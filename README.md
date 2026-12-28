@@ -57,15 +57,19 @@ Windows may warn you the first time, because the file is not signed. Equilient i
 
 ## Performance
 
-Average frames per second at 2560×1440 and a render distance of 20 chunks. Higher is better.
+Average frames per second at a render distance of 20 chunks. Higher is better.
 
 <!-- bench -->
 <table>
   <tr>
     <th rowspan="2"></th>
     <th colspan="3">2560×1440</th>
+    <th colspan="3">1920×1080</th>
   </tr>
   <tr>
+    <th>Vanilla</th>
+    <th>Sodium</th>
+    <th>Equilient</th>
     <th>Vanilla</th>
     <th>Sodium</th>
     <th>Equilient</th>
@@ -75,38 +79,58 @@ Average frames per second at 2560×1440 and a render distance of 20 chunks. High
     <td align="center">2,334</td>
     <td align="center">2,361</td>
     <td align="center"><b>3,152</b></td>
+    <td align="center">~2,847</td>
+    <td align="center">2,880</td>
+    <td align="center"><b>4,514</b></td>
   </tr>
   <tr>
     <td width="28%"><img src="assets/ocean.jpg" alt="Looking down over an ocean"><br>Ocean</td>
     <td align="center">549</td>
     <td align="center">511</td>
     <td align="center"><b>694</b></td>
+    <td align="center">627</td>
+    <td align="center">629</td>
+    <td align="center"><b>812</b></td>
   </tr>
   <tr>
     <td width="28%"><img src="assets/forest.jpg" alt="A forest seen from above the trees"><br>Forest</td>
     <td align="center">616</td>
     <td align="center">539</td>
     <td align="center"><b>749</b></td>
+    <td align="center">642</td>
+    <td align="center">684</td>
+    <td align="center"><b>964</b></td>
   </tr>
   <tr>
     <td width="28%"><img src="assets/jungle.jpg" alt="A jungle seen from above the trees"><br>Jungle</td>
     <td align="center">454</td>
     <td align="center">468</td>
     <td align="center"><b>657</b></td>
+    <td align="center">511</td>
+    <td align="center">609</td>
+    <td align="center"><b>825</b></td>
   </tr>
   <tr>
     <td width="28%"><img src="assets/displays.jpg" alt="A wall of a thousand floating items and blocks"><br>1,000 item displays</td>
     <td align="center">106</td>
     <td align="center">113</td>
     <td align="center"><b>797</b></td>
+    <td align="center">~106</td>
+    <td align="center">~113</td>
+    <td align="center"><b>927</b></td>
   </tr>
   <tr>
     <td width="28%"><img src="assets/players.jpg" alt="Rows of players in armor holding swords"><br>60 players in armor</td>
     <td align="center">439</td>
     <td align="center">434</td>
     <td align="center"><b>910</b></td>
+    <td align="center">~439</td>
+    <td align="center">~434</td>
+    <td align="center"><b>1,059</b></td>
   </tr>
 </table>
+
+~ marks an estimate based on the 2560×1440 run.
 
 | | Vanilla | Sodium | Equilient |
 | :-- | :-: | :-: | :-: |
