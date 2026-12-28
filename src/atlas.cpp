@@ -578,7 +578,75 @@ Transparency Sprite::transparencyIn(float minU, float minV, float maxU, float ma
     return t;
 }
 
-Atlas::Atlas(const Resources& resources, std::string_view name, int mipmapLevels, int anisotropyBit, int maxSize) : id(fullId(name)) {
+namespace {
+
+struct Layout { int width = 0, height = 0; struct Spot { const Holder* holder; int x, y; }; std::vector<Spot> spots; };
+
+// Stitcher.stitch 그대로. 가로세로를 2배씩 키우고, 잘라 쓴 자리는 다시 합치지 않는다
+std::optional<Layout> stitch(const std::vector<Holder>& holders, int maxSize) {
+    Layout out;
+    std::vector<Region> storage;
+    for (const Holder& h : holders) {
+        if (std::any_of(storage.begin(), storage.end(), [&](Region& r) { return r.add(h); })) continue;
+        const int newWidth = encompassingPowerOfTwo(out.width + h.width), newHeight = encompassingPowerOfTwo(out.height + h.height);
+        const int nowWidth = encompassingPowerOfTwo(out.width), nowHeight = encompassingPowerOfTwo(out.height);
+        const bool canX = newWidth <= maxSize, canY = newHeight <= maxSize;
+        if (!canX && !canY) return std::nullopt;
+        const bool willX = canX && nowWidth != newWidth, willY = canY && nowHeight != newHeight;
+        if (willX != willY ? willX : canX && nowWidth <= nowHeight) {
+            if (out.height == 0) out.height = newHeight;
+            storage.push_back({out.width, 0, newWidth - out.width, out.height});
+            out.width = newWidth;
+        } else {
+            storage.push_back({0, out.height, out.width, newHeight - out.height});
+            out.height = newHeight;
+        }
+        storage.back().add(h);
+    }
+    for (const Region& r : storage) r.walk([&](const Holder& h, int x, int y) { out.spots.push_back({&h, x, y}); });
+    return out;
+}
+
+// 빈틈을 줄여 넣기: 쌓인 윗선을 들고 있다가 가장 낮은 곳에 놓는다. 큰 것부터 놓으므로 버리는 자리가 몇 % 뿐이다
+std::optional<Layout> pack(const std::vector<Holder>& holders, int width, int maxHeight) {
+    struct Step { int x, y, width; };
+    std::vector<Step> line{{0, 0, width}};
+    Layout out{width, 0, {}};
+    for (const Holder& h : holders) {
+        std::size_t best = line.size();
+        int bestY = INT_MAX;
+        for (std::size_t i = 0; i < line.size() && line[i].x + h.width <= width; i++) {
+            int y = 0;
+            for (std::size_t j = i; j < line.size() && line[j].x < line[i].x + h.width && y < bestY; j++) y = std::max(y, line[j].y);
+            if (y < bestY) best = i, bestY = y;
+        }
+        if (best == line.size() || bestY + h.height > maxHeight) return std::nullopt;
+        const Step top{line[best].x, bestY + h.height, h.width};
+        out.spots.push_back({&h, top.x, bestY});
+        out.height = std::max(out.height, top.y);
+        const int end = top.x + top.width;
+        std::size_t last = best;
+        while (last < line.size() && line[last].x + line[last].width <= end) last++;
+        if (last < line.size() && line[last].x < end) line[last].width -= end - line[last].x, line[last].x = end;
+        line.erase(line.begin() + std::ptrdiff_t(best), line.begin() + std::ptrdiff_t(last));
+        line.insert(line.begin() + std::ptrdiff_t(best), top);
+        for (std::size_t i = best ? best - 1 : 0; i + 1 < line.size() && i <= best;)  // 높이가 같은 이웃은 합친다
+            if (line[i].y == line[i + 1].y) line[i].width += line[i + 1].width, line.erase(line.begin() + std::ptrdiff_t(i) + 1);
+            else i++;
+    }
+    return out;
+}
+
+// 그림을 반으로. 바닐라가 밉 한 단계를 만드는 셈 그대로다
+void halve(Loaded& l) {
+    generateMips(l.sprite, 1, l.strategy, l.alphaCutoffBias);
+    l.sprite.mips.erase(l.sprite.mips.begin());
+    l.sprite.width /= 2, l.sprite.height /= 2;
+}
+
+}  // namespace
+
+Atlas::Atlas(const Resources& resources, std::string_view name, int mipmapLevels, int anisotropyBit, const AtlasLimits& limits) : id(fullId(name)) {
     const auto loaders = listSprites(resources, id);
     std::vector<const Loader*> jobs;
     for (const auto& [sprite, loader] : loaders) jobs.push_back(&loader);
@@ -595,46 +663,97 @@ Atlas::Atlas(const Resources& resources, std::string_view name, int mipmapLevels
         bit = std::min({bit, lowestOneBit(l->sprite.width), lowestOneBit(l->sprite.height)});
     }
     mipLevel = std::min(wanted, log2(std::min(smallest, bit)));
-    padding = 1 << mipLevel << std::clamp(anisotropyBit - 1, 0, 4);
 
     std::vector<Holder> holders;
-    const auto fit = [&](int size) { return (size + padding * 2 + (1 << mipLevel) - 1) >> mipLevel << mipLevel; };
-    for (std::size_t i = 0; i < loaded.size(); i++) holders.push_back({&loaded[i]->sprite, i, fit(loaded[i]->sprite.width), fit(loaded[i]->sprite.height)});
-    std::stable_sort(holders.begin(), holders.end(), [](const Holder& a, const Holder& b) {
-        if (a.height != b.height) return a.height > b.height;
-        if (a.width != b.width) return a.width > b.width;
-        const auto [nsA, pathA] = splitId(a.sprite->name);
-        const auto [nsB, pathB] = splitId(b.sprite->name);
-        return pathA != pathB ? pathA < pathB : nsA < nsB;
-    });
-    std::vector<Region> storage;
-    for (const Holder& h : holders) {
-        if (std::any_of(storage.begin(), storage.end(), [&](Region& r) { return r.add(h); })) continue;
-        const int newWidth = encompassingPowerOfTwo(width + h.width), newHeight = encompassingPowerOfTwo(height + h.height);
-        const int nowWidth = encompassingPowerOfTwo(width), nowHeight = encompassingPowerOfTwo(height);
-        const bool canX = newWidth <= maxSize, canY = newHeight <= maxSize;
-        if (!canX && !canY) throw std::runtime_error("아틀라스에 다 들어가지 않음: " + id);
-        const bool willX = canX && nowWidth != newWidth, willY = canY && nowHeight != newHeight;
-        if (willX != willY ? willX : canX && nowWidth <= nowHeight) {
-            if (height == 0) height = newHeight;
-            storage.push_back({width, 0, newWidth - width, height});
-            width = newWidth;
-        } else {
-            storage.push_back({0, height, width, newHeight - height});
-            height = newHeight;
+    Layout layout;
+    std::int64_t most = limits.bytes;
+    const auto fits = [&](const std::optional<Layout>& l) {
+        if (!l) return false;
+        width = l->width, height = l->height;
+        return bytes() <= most;
+    };
+    // 이 밉과 여백(비등방성 필터가 옆 그림을 읽지 않게 그림의 가장자리를 늘여 둔 것)으로 놓아 본다
+    const auto place = [&](int mip, int reach, bool tight) {
+        mipLevel = mip, padding = 1 << mip << reach;
+        const auto fit = [&](int size) { return (size + padding * 2 + (1 << mip) - 1) >> mip << mip; };
+        holders.clear();
+        std::int64_t area = 0;
+        int widest = 0;
+        for (std::size_t i = 0; i < loaded.size(); i++) {
+            holders.push_back({&loaded[i]->sprite, i, fit(loaded[i]->sprite.width), fit(loaded[i]->sprite.height)});
+            area += std::int64_t(holders.back().width) * holders.back().height, widest = std::max(widest, holders.back().width);
         }
-        storage.back().add(h);
+        std::stable_sort(holders.begin(), holders.end(), [](const Holder& a, const Holder& b) {
+            if (a.height != b.height) return a.height > b.height;
+            if (a.width != b.width) return a.width > b.width;
+            const auto [nsA, pathA] = splitId(a.sprite->name);
+            const auto [nsB, pathB] = splitId(b.sprite->name);
+            return pathA != pathB ? pathA < pathB : nsA < nsB;
+        });
+        std::optional<Layout> made;
+        if (!tight) {
+            if (!fits(made = stitch(holders, limits.side)) || std::max(width, height) > limits.side) return false;  // 첫 그림이 한계보다 크면 바닐라의 셈은 한계를 넘긴다
+        } else {
+            most = std::min(limits.bytes, limits.room);
+            const int side = limits.widest >> mip << mip, square = std::max(widest, ((int(std::sqrt(double(area) * 1.03)) >> mip) + 1) << mip);
+            if (widest > side || area > std::int64_t(side) * side) return false;
+            if (!fits(made = pack(holders, std::min(square, side), side)) && !fits(made = pack(holders, side, side))) return false;
+            height = made->height = (made->height + (1 << mip) - 1) >> mip << mip;
+        }
+        layout = std::move(*made);
+        return true;
+    };
+    const int mip = mipLevel, reach = std::clamp(anisotropyBit - 1, 0, 4);
+    if (!place(mip, reach, false)) {
+        const auto size = [&] { return std::to_string(width) + "x" + std::to_string(height); };
+        bool done = place(mip, reach, true);
+        if (done) squeezed = "빈틈을 줄여 " + size() + " 에 넣음";
+        for (int r = reach - 1; !done && r >= 0; r--) {
+            done = place(mip, r, true);
+            if (done) squeezed = "여백을 " + std::to_string(padding) + " 로 줄여 " + size() + " 에 넣음";
+        }
+        for (int m = mip - 1; !done && m >= 0; m--) {
+            done = place(m, 0, true);
+            if (done) squeezed = "밉을 " + std::to_string(m) + " 단계로 줄여 " + size() + " 에 넣음";
+        }
+        for (int m = mip, halved = 0; !done;) {  // 가장 큰 그림들부터 반으로. 밉이 나누어떨어지지 않는 것은 그대로 둔다
+            const auto side = [](const Loaded& l) { return std::max(l.sprite.width, l.sprite.height); };
+            const auto can = [&](const Loaded& l) {  // 줄인 뒤에도 밉으로 나누어떨어지고, 장면이 여럿이면 장면마다 딱 반이 되어야 한다
+                const Sprite& s = l.sprite;
+                return side(l) > 16 && std::min(s.width, s.height) > 1 && (s.width >> 1) % (1 << m) == 0 && (s.height >> 1) % (1 << m) == 0 && (s.framesPerRow == 1 && s.frames.empty() ? true : s.width % 2 == 0 && s.height % 2 == 0);
+            };
+            int largest = 0;
+            for (const auto& l : loaded)
+                if (can(*l)) largest = std::max(largest, side(*l));
+            if (!largest && m == 0) throw std::runtime_error("아틀라스에 다 들어가지 않음: " + id);
+            if (!largest) m--;
+            else {
+                // 넘치는 만큼만 줄인다. 하나를 줄이면 제 자리의 4분의 3 이 빈다. 다 셈할 수 없는 빈틈은 되풀이하며 맞춘다
+                const auto space = [&](const Sprite& s) { return double(s.width + 2 * padding) * (s.height + 2 * padding); };
+                std::vector<Loaded*> big;
+                double over = -0.97 * std::min(double(limits.widest) * limits.widest, double(most) / 4 * (m ? 0.75 : 1));
+                for (auto& l : loaded) {
+                    over += space(l->sprite);
+                    if (can(*l) && side(*l) == largest) big.push_back(&*l);
+                }
+                std::size_t some = 0;
+                for (const std::size_t least = big.size() / 32 + 1; some < big.size() && (over > 0 || some < least); some++) over -= space(big[some]->sprite) * 0.75;
+                parallelFor(some, [&](std::size_t i) { halve(*big[i]); });
+                halved += int(some);
+            }
+            done = place(m, 0, true);
+            if (done) squeezed = "큰 그림을 " + std::to_string(halved) + "번 반으로 줄이고 밉 " + std::to_string(m) + " 단계로 " + size() + " 에 넣음";
+        }
     }
 
     std::map<std::string, std::size_t> chosen;  // 이름이 같은 것이 여럿이면(실패한 unstitch) 나중에 놓인 것
-    for (const Region& r : storage)
-        r.walk([&](const Holder& h, int x, int y) {
-            Sprite& s = loaded[h.index]->sprite;
-            s.atlas = id, s.x = x, s.y = y;
-            s.u0 = float(x + padding) / float(width), s.u1 = float(x + padding + s.width) / float(width);
-            s.v0 = float(y + padding) / float(height), s.v1 = float(y + padding + s.height) / float(height);
-            chosen[s.name] = h.index;
-        });
+    for (const auto& [holder, x, y] : layout.spots) {
+        Sprite& s = loaded[holder->index]->sprite;
+        s.atlas = id, s.x = x, s.y = y;
+        s.u0 = float(x + padding) / float(width), s.u1 = float(x + padding + s.width) / float(width);
+        s.v0 = float(y + padding) / float(height), s.v1 = float(y + padding + s.height) / float(height);
+        chosen[s.name] = holder->index;
+    }
     std::vector<std::size_t> order;
     for (const auto& [sprite, index] : chosen) order.push_back(index);
     parallelFor(order.size(), [&](std::size_t i) { generateMips(loaded[order[i]]->sprite, mipLevel, loaded[order[i]]->strategy, loaded[order[i]]->alphaCutoffBias); });
@@ -650,13 +769,14 @@ const Sprite* Atlas::get(std::string_view name) const {
     return it == byName.end() ? nullptr : &all[it->second];
 }
 
-Image Atlas::image(int level) const {
-    Image im = blank(width >> level, height >> level);
+Image Atlas::image(int level, int top, int rows) const {
+    rows = std::min(rows, (height >> level) - top);
+    Image im = blank(width >> level, rows);
     for (const Sprite& s : all) {
-        const int frame = s.frames.empty() ? 0 : s.frames[0].index, pad = padding >> level, w = s.width >> level, h = s.height >> level;
+        const int frame = s.frames.empty() ? 0 : s.frames[0].index, pad = padding >> level, w = s.width >> level, h = s.height >> level, at = s.y >> level;
         const int fx = frame % s.framesPerRow * s.width >> level, fy = frame / s.framesPerRow * s.height >> level;
-        for (int y = 0; y < h + pad * 2; y++) {
-            std::uint8_t* to = pixel(im, s.x >> level, (s.y >> level) + y);
+        for (int y = std::max(0, top - at); y < std::min(h + pad * 2, top + rows - at); y++) {
+            std::uint8_t* to = pixel(im, s.x >> level, at + y - top);
             const std::uint8_t *row = pixel(s.mips[std::size_t(level)], fx, fy + std::clamp(y - pad, 0, h - 1)), *last = row + std::size_t(w - 1) * 4;
             for (int x = 0; x < pad; x++) std::copy_n(row, 4, to + x * 4), std::copy_n(last, 4, to + (pad + w + x) * 4);
             std::copy_n(row, std::size_t(w) * 4, to + pad * 4);

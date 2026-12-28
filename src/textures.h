@@ -54,6 +54,7 @@ private:
 class Atlases {
 public:
     Atlases(RenderContext& context, const Resources& resources, int mipmapLevels, int anisotropyBit);
+    static AtlasLimits limits(const gpu::Device& device);
     const AtlasTexture& at(std::string_view id) const { return *all.find(id)->second; }  // "minecraft:blocks". kAtlasIds 에 있는 것만
     const AtlasTexture* find(std::string_view id) const;                                 // 없으면 nullptr
     const AtlasTexture* byTexture(std::string_view path) const;                          // "minecraft:textures/atlas/blocks.png". 아틀라스가 아니면 nullptr

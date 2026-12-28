@@ -26,6 +26,7 @@ struct Shell {  // 서버가 바뀌어도 그대로인 것
     bool silent = false;                        // 대본 시험
     std::function<void()> save, reload;         // 설정을 적는다, 켠 팩을 처음부터 다시 읽는다
     std::shared_ptr<Baked> baked;               // 지난번에 읽은 팩
+    std::function<bool()> dropPacks;            // 사용자가 켠 팩을 모두 끄고 설정에 적는다. 켠 것이 없었으면 거짓
 };
 
 class WorldView {
@@ -67,6 +68,7 @@ public:
     };
     std::unique_ptr<Scene> scene;
     void load(const std::vector<std::shared_ptr<Pack>>& extra = {});
+    void build(const std::vector<std::shared_ptr<Pack>>& extra);  // load 의 몸통. 팩이 잘못되면 던진다
     void reload(std::vector<std::shared_ptr<Pack>> extra);  // 노는 중에: 바닐라처럼 로고로 덮고 나서 읽는다
     void whenCovered(std::function<void()> action);
     bool reloading() const { return bool(waiting); }

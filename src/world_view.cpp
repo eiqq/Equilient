@@ -126,7 +126,17 @@ WorldView::~WorldView() {
     if (scene) shell.device.waitIdle();
 }
 
-void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra) {
+void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra) try {
+    build(extra);
+} catch (const std::exception& e) {
+    // Minecraft.rollbackResourcePacks: 켠 팩을 모두 끄고 다시 읽는다. 서버의 팩이 얹혀 있으면 그것부터 빼 본다 (ServerPacks::apply)
+    if (!extra.empty() || !shell.dropPacks || !shell.dropPacks()) throw;
+    std::printf("리소스팩을 읽지 못해 모두 끔: %s\n", e.what());
+    build({});
+    toasts.packLoadFailure();
+}
+
+void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     std::vector<std::shared_ptr<Pack>> all = shell.packs;
     all.insert(all.end(), extra.begin(), extra.end());
     shell.device.waitIdle();

@@ -479,7 +479,8 @@ int wmain(int argc, wchar_t** argv) try {
             if (key[0] != 'O' || !(std::istringstream(key.substr(2)) >> mips >> anisotropy >> size)) continue;
             std::uint64_t h = 0;
             try {
-                const Atlas a(pack.resources, "blocks", mips, anisotropy, size);
+                const Atlas a(pack.resources, "blocks", mips, anisotropy, AtlasLimits{size, size});
+                if (!a.squeezed.empty()) throw std::runtime_error("바닐라는 실패한다");  // 우리는 줄여서라도 넣는다 (verify_atlas_fit)
                 h = hashOf(a);
                 std::vector<const Sprite*> sorted;  // 자바의 Identifier 순서: 경로, 이름공간
                 for (const Sprite& s : a.sprites()) sorted.push_back(&s);

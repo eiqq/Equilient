@@ -32,7 +32,10 @@ namespace mc::gpu {
 namespace {
 
 void check(VkResult r, const char* what) {
-    if (r != VK_SUCCESS) throw std::runtime_error(std::string("Vulkan error: ") + what + " (" + std::to_string(int(r)) + ")");
+    if (r == VK_SUCCESS) return;
+    const std::string text = std::string("Vulkan error: ") + what + " (" + std::to_string(int(r)) + ")";
+    if (r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) throw OutOfMemory(text);
+    throw std::runtime_error(text);
 }
 
 std::vector<std::string> split(std::string_view s, char sep) {
@@ -522,6 +525,23 @@ Device::Info Device::info() const {
     const bool nvidia = p.vendorID == 0x10de;
     const std::string driver = nvidia ? std::to_string(v >> 22) + "." + std::to_string(v >> 14 & 255) : std::to_string(VK_VERSION_MAJOR(v)) + "." + std::to_string(VK_VERSION_MINOR(v)) + "." + std::to_string(VK_VERSION_PATCH(v));
     return {p.deviceName, nvidia ? "NVIDIA" : p.vendorID == 0x1002 ? "AMD" : p.vendorID == 0x8086 ? "Intel" : std::to_string(p.vendorID), driver};
+}
+int Device::maxTextureSide() const { return int(d->properties.limits.maxImageDimension2D); }
+std::int64_t Device::maxAllocation() const {
+    VkPhysicalDeviceMaintenance3Properties once{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+    VkPhysicalDeviceProperties2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &once};
+    vkGetPhysicalDeviceProperties2(d->physical, &all);
+    return std::int64_t(std::min<VkDeviceSize>(once.maxMemoryAllocationSize, INT64_MAX));
+}
+std::int64_t Device::roomForTexture() const {  // 그래픽 메모리의 절반. 내장 그래픽은 PC 의 메모리를 나눠 쓰므로 모두 합친 것의 4분의 1
+    VkPhysicalDeviceMemoryProperties m;
+    vkGetPhysicalDeviceMemoryProperties(d->physical, &m);
+    VkDeviceSize all = 0, own = 0;
+    for (std::uint32_t i = 0; i < m.memoryHeapCount; i++) {
+        all += m.memoryHeaps[i].size;
+        if (m.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) own = std::max(own, m.memoryHeaps[i].size);
+    }
+    return std::int64_t(d->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? own / 2 : all / 4);
 }
 std::string Device::name() const { return d->properties.deviceName; }
 int Device::validationMessages() const { return d->messages; }
@@ -1023,6 +1043,15 @@ void Device::waitIdle() {
     if (d->frames[d->current].recording) submit();
     drain();
     check(vkDeviceWaitIdle(d->device), "GPU 기다리기");
+}
+
+void Device::trim() {
+    waitIdle();
+    for (Impl::Frame& f : d->frames) {
+        d->finish(f);
+        for (const Buffer& b : f.blocks) d->destroy(b.handle, b.memory);
+        f.blocks.clear(), f.block = f.used = 0;
+    }
 }
 
 Swapchain::Swapchain(Device& dev, VkSurfaceKHR s) : device(dev), surface(s) {

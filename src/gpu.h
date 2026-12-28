@@ -10,6 +10,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <stdexcept>
 #include <optional>
 #include <tuple>
 
@@ -100,6 +101,10 @@ struct Compute {  // 계산 셰이더 하나. 저장 버퍼만 받는다 (바인
 };
 using ComputePtr = std::shared_ptr<Compute>;
 
+struct OutOfMemory : std::runtime_error {  // 그래픽 카드나 PC 의 메모리가 모자란다
+    using std::runtime_error::runtime_error;
+};
+
 class Device {
 public:
     explicit Device(bool validation, const std::vector<const char*>& instanceExtensions = {});
@@ -111,6 +116,9 @@ public:
     std::string name() const;
     struct Info { std::string name, vendor, driver; };
     Info info() const;  // F3 화면
+    int maxTextureSide() const;            // 만들 수 있는 가장 긴 변
+    std::int64_t maxAllocation() const;    // 한 번에 잡을 수 있는 메모리
+    std::int64_t roomForTexture() const;   // 텍스처 한 장이 차지해도 버벅이지 않을 만큼
     int validationMessages() const;  // 검증 레이어가 지적한 수
 
     BufferPtr createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool cpuVisible = false);
@@ -150,6 +158,7 @@ public:
     void submit(Send how = {});
     void drain();     // 다른 스레드에 맡긴 제출이 모두 끝나기를 기다린다. 거기서 난 오류는 여기나 다음 submit 에서 던진다
     void waitIdle();
+    void trim();      // 큰 그림을 올리느라 늘어난 임시 메모리를 돌려준다. 팩을 읽은 뒤에
     bool threaded = false;  // 제출과 화면 내보내기를 다른 스레드가 하게 한다. 그동안 다음 프레임을 만들 수 있다
 
     struct Impl;

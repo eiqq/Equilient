@@ -5,6 +5,8 @@
 #include "json.h"
 #include "pack.h"
 
+#include <climits>
+#include <cstdint>
 #include <functional>
 #include <map>
 
@@ -60,17 +62,28 @@ constexpr const char* kAtlasIds[] = {"minecraft:banner_patterns", "minecraft:blo
                                      "minecraft:gui", "minecraft:map_decorations", "minecraft:paintings", "minecraft:particles", "minecraft:shield_patterns",
                                      "minecraft:shulker_boxes", "minecraft:celestials"};
 
+// 그래픽 카드가 받아들이는 크기
+struct AtlasLimits {
+    int side = 16384;                 // 바닐라의 한계(DeviceLimits.maxTextureSizeForFormat). 2의 거듭제곱
+    int widest = 16384;               // 정말로 만들 수 있는 가장 긴 변. 바닐라 방식으로 안 들어갈 때만 여기까지 쓴다
+    std::int64_t bytes = INT64_MAX;   // 밉까지 합쳐 한 번에 잡을 수 있는 메모리
+    std::int64_t room = INT64_MAX;    // 바닐라 방식으로 안 들어갈 때 여기까지만 쓴다. 그래픽 메모리를 다 차지하면 들어가도 버벅인다
+};
+
 class Atlas {
 public:
     // mipmapLevels 는 설정값이고 blocks 에만 쓰인다. anisotropyBit 는 이방성 필터를 켰을 때만 설정값(1~3), 아니면 0.
-    // maxSize 는 GPU 의 최대 텍스처 크기. 다 들어가지 않으면 바닐라처럼 실패한다(runtime_error)
-    Atlas(const Resources& resources, std::string_view id, int mipmapLevels = 4, int anisotropyBit = 0, int maxSize = 16384);
+    // 바닐라의 방식으로 들어가면 자리까지 바닐라와 같다. 바닐라는 안 들어가면 팩을 통째로 끄지만, 우리는 빈틈을 줄이고, 여백과 밉을 줄이고,
+    // 가장 큰 그림부터 반으로 줄여서라도 넣는다. 그래도 안 되면 실패한다(runtime_error)
+    Atlas(const Resources& resources, std::string_view id, int mipmapLevels = 4, int anisotropyBit = 0, const AtlasLimits& limits = {});
     Atlas(Atlas&&) = default;  // Sprite 주소는 옮겨도 그대로다
     Atlas& operator=(Atlas&&) = default;
 
     std::string id;  // "minecraft:blocks"
     int width = 0, height = 0, padding = 1;
     int mipLevel = 0;  // 마지막 단계 번호. 그림은 mipLevel + 1 장
+    std::string squeezed;  // 바닐라의 방식으로는 안 들어가서 한 일. 비었으면 바닐라와 똑같다
+    std::int64_t bytes() const { return std::int64_t(width) * height * 4 * (mipLevel ? 4 : 3) / 3; }
 
     const Sprite* get(std::string_view name) const;                                                                // 없으면 nullptr
     const Sprite& find(std::string_view name) const { const Sprite* s = get(name); return s ? *s : missing(); }  // 없으면 자주·검정 바둑판
@@ -78,7 +91,7 @@ public:
     const std::vector<Sprite>& sprites() const { return all; }
 
     // 아틀라스 그림 한 단계. 바닐라가 core/animate_sprite 셰이더로 찍는 결과와 같다(움직이는 것은 첫 장면, 여백은 가장자리 픽셀을 늘인 것)
-    Image image(int level) const;
+    Image image(int level, int top = 0, int rows = INT_MAX) const;  // top 줄부터 rows 줄만. 큰 것을 통째로 만들면 1 GB 가 든다
     std::vector<Image> images() const;  // 모든 단계. 큰 팩은 수백 MB 라서, 한 단계씩 올릴 수 있으면 image 를 쓴다
 
     // 그래픽 카드에 올리고 모델까지 다 구운 뒤에 부르면 Sprite::mips 를 비워 메모리를 돌려준다 (큰 팩은 수백 MB)

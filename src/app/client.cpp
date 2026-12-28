@@ -253,6 +253,13 @@ int wmain(int argc, wchar_t** argv) try {
         for (const fs::path& p : extra) shell.packs.push_back(Pack::open(p));
     };
     choosePacks();
+    shell.dropPacks = [&] {
+        if (shell.packs.size() <= vanilla.size()) return false;
+        options.resourcePacks.clear();
+        options.incompatibleResourcePacks.clear();
+        saveOptions();
+        return choosePacks(), true;
+    };
 
     std::unique_ptr<WorldView> lobby;   // 로비. 서버에 들어가면 치운다
     std::unique_ptr<Play> play, next;   // 지금 하는 것과 들어가는 중인 것

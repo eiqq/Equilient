@@ -1,5 +1,9 @@
 #include "textures.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <future>
 
 namespace mc {
@@ -81,9 +85,14 @@ AtlasTexture::AtlasTexture(RenderContext& context, Atlas made) : atlas(std::move
     const int levels = atlas.mipLevel + 1;
     image = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, atlas.width, atlas.height, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, levels);
     image->sampler = {false, false, false, false, 1, 0};
+    std::size_t sent = 0;
     for (int m = 0; m < levels; m++) {
-        const Image level = atlas.image(m);
-        device.upload(*image, level.rgba.data(), level.width, level.height, 0, 0, m);
+        const int w = atlas.width >> m, h = atlas.height >> m, rows = std::max(16, (16 << 20) / (w * 4));
+        for (int y = 0; y < h; y += rows) {  // 16 MB 씩 나눠 만들어 올린다. 통째로 하면 큰 팩은 그림의 두 배쯤 되는 메모리가 한꺼번에 든다
+            const Image part = atlas.image(m, y, rows);
+            device.upload(*image, part.rgba.data(), part.width, part.height, 0, y, m);
+            if ((sent += part.rgba.size()) >= 64 << 20) device.waitIdle(), sent = 0;
+        }
         mips.push_back(device.mipView(image, m));
     }
     std::vector<std::uint8_t> blocks;
@@ -122,8 +131,36 @@ AtlasTexture::AtlasTexture(RenderContext& context, Atlas made) : atlas(std::move
 
 Atlases::Atlases(RenderContext& context, const Resources& resources, int mipmapLevels, int anisotropyBit) {
     std::vector<std::future<std::unique_ptr<Atlas>>> made;
-    for (const char* id : kAtlasIds) made.push_back(std::async(std::launch::async, [&, id] { return std::make_unique<Atlas>(resources, id, mipmapLevels, anisotropyBit); }));
-    for (std::size_t i = 0; i < made.size(); i++) all[kAtlasIds[i]] = std::make_unique<AtlasTexture>(context, std::move(*made[i].get()));
+    AtlasLimits most = limits(context.device);
+    for (const char* id : kAtlasIds) made.push_back(std::async(std::launch::async, [&, id] { return std::make_unique<Atlas>(resources, id, mipmapLevels, anisotropyBit, most); }));
+    for (std::size_t i = 0; i < made.size(); i++) {
+        auto atlas = made[i].get();
+        for (AtlasLimits less = most;;) {
+            const std::int64_t size = atlas->bytes();
+            if (!atlas->squeezed.empty()) std::printf("%s 아틀라스가 한계(%d)에 안 들어가 줄임: %s\n", kAtlasIds[i], less.side, atlas->squeezed.c_str());
+            try {
+                all[kAtlasIds[i]] = std::make_unique<AtlasTexture>(context, std::move(*atlas));
+                break;
+            } catch (const gpu::OutOfMemory&) {  // 그래픽 메모리가 모자란다. 바닐라는 팩을 끄지만, 반 크기로 다시 짜 본다
+                context.device.trim();
+                less.bytes = less.room = size / 2;
+                if (less.bytes < 4 << 20) throw;
+                atlas = std::make_unique<Atlas>(resources, kAtlasIds[i], mipmapLevels, anisotropyBit, less);
+            }
+        }
+    }
+    context.device.trim();
+}
+
+AtlasLimits Atlases::limits(const gpu::Device& device) {  // DeviceLimits.maxTextureSizeForFormat(RGBA8_UNORM)
+    AtlasLimits l;
+    l.bytes = device.maxAllocation(), l.room = device.roomForTexture();
+    l.widest = int(std::min(double(device.maxTextureSide()), std::sqrt(double(l.bytes) / 4)));
+    char low[16];
+    std::size_t n = 0;
+    if (getenv_s(&n, low, "MC_MAX_ATLAS") == 0 && n > 1) l.widest = std::min(l.widest, std::atoi(low));  // 검사: 저사양 그래픽 카드 흉내
+    for (l.side = 1; l.side * 2 <= l.widest;) l.side *= 2;
+    return l;
 }
 
 const AtlasTexture* Atlases::find(std::string_view id) const {
