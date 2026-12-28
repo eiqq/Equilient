@@ -11,6 +11,12 @@
 namespace mc {
 namespace {
 
+void appendUtf8(std::string& to, char32_t c) {
+    if (c < 0x80) to += char(c);
+    else if (c < 0x800) to += char(0xc0 | c >> 6), to += char(0x80 | (c & 63));
+    else if (c < 0x10000) to += char(0xe0 | c >> 12), to += char(0x80 | (c >> 6 & 63)), to += char(0x80 | (c & 63));
+    else to += char(0xf0 | c >> 18), to += char(0x80 | (c >> 12 & 63)), to += char(0x80 | (c >> 6 & 63)), to += char(0x80 | (c & 63));
+}
 bool starts(std::string_view s, std::string_view with) { return s.substr(0, with.size()) == with; }
 std::string word(std::string_view s) {  // 앞에서부터 번호에 쓰는 글자만
     std::size_t n = 0;
@@ -23,12 +29,12 @@ std::string imgur(std::string_view s) {  // 번호는 다섯이나 일곱 글자
     return id.size() == 5 || id.size() == 7 ? id : "";
 }
 
-Bytes grab(const std::string& url) { return httpGet(url, {{"User-Agent", APP_NAME " (+" APP_PAGE ")"}}, 4 << 20); }
+Bytes grab(const std::string& url) { return httpGet(url, {{"User-Agent", APP_NAME " (+" APP_PAGE ")"}}, 16 << 20); }
 std::string text(const Bytes& b) { return {b.begin(), b.end()}; }
 
-std::optional<Image> fetch(const std::string& name) {
+std::optional<LinkPreviews::Picture> fetch(const std::string& name) {
     const bool large = name[0] == '+';
-    const std::string key = name.substr(large), size = large ? "h.jpg" : "l.jpg";
+    const std::string key = name.substr(large), size = "h.jpg";
     const auto slash = key.find('/');
     const std::string site = key.substr(0, slash), id = key.substr(slash + 1), pictures = "https://i.imgur.com/";
     std::string url;
@@ -49,12 +55,12 @@ std::optional<Image> fetch(const std::string& name) {
         if (const Json* photos = media->find("photos"); photos && !photos->items().empty()) url = photos->items()[0].string("url", "");
         else if (const Json* videos = media->find("videos"); videos && !videos->items().empty()) url = videos->items()[0].string("thumbnail_url", "");
         if (!starts(url, "https://pbs.twimg.com/")) return {};
-        url = url.substr(0, url.find('?')) + (large ? "?name=large" : "?name=small");
+        url = url.substr(0, url.find('?')) + (large ? "?name=orig" : "?name=medium");
     }
     Bytes data;
-    if (site == "youtube" && large) try { data = grab("https://i.ytimg.com/vi/" + id + "/maxresdefault.jpg"); } catch (const std::exception&) {}  // 없는 영상도 있다
+    if (site == "youtube") try { data = grab("https://i.ytimg.com/vi/" + id + "/maxresdefault.jpg"); } catch (const std::exception&) {}  // 없는 영상도 있다
     if (data.empty()) data = grab(url);
-    auto image = decodePicture(data, large ? 1920 : 480, large ? 1080 : 360);  // stb 는 X 의 점진식 JPEG 를 못 푼다
+    auto image = decodePicture(data, large ? 1920 : 960, large ? 1920 : 960);  // stb 는 X 의 점진식 JPEG 를 못 푼다
     if (!image) throw std::runtime_error("그림을 풀 수 없음");
     if (site == "youtube" && image->width * 3 == image->height * 4) {  // 4:3 그림의 위아래 검은 띠
         const int band = image->height / 8;
@@ -63,7 +69,7 @@ std::optional<Image> fetch(const std::string& name) {
         image->rgba.erase(image->rgba.begin(), image->rgba.begin() + band * row);
         image->height -= band * 2;
     }
-    return image;
+    return LinkPreviews::Picture{std::move(*image), std::move(data)};
 }
 
 }  // namespace
@@ -95,11 +101,13 @@ std::string LinkPreviews::keyOf(std::string_view url) {
 }
 
 LinkPreviews::Link LinkPreviews::find(const Component& message, const Language& language) {
-    std::string plain;
-    for (const TextPart& part : flatten(message, language)) {
+    std::string plain, text;
+    const auto parts = flatten(message, language);
+    for (const StyledRun& run : visualOrder(parts)) for (const char32_t c : run.text) appendUtf8(text, c < 32 ? U' ' : c);
+    for (const TextPart& part : parts) {
         if (part.style.clickEvent && part.style.clickEvent->string("action") == "open_url") {
             const std::string url = part.style.clickEvent->string("url");
-            if (std::string key = keyOf(url); !key.empty()) return {std::move(key), url};
+            if (std::string key = keyOf(url); !key.empty()) return {std::move(key), url, text};
         }
         for (const char16_t c : part.text) plain += c > 32 && c < 127 ? char(c) : ' ';
     }
@@ -109,7 +117,7 @@ LinkPreviews::Link LinkPreviews::find(const Component& message, const Language& 
         at = end + 1;
         if (std::string key = keyOf(url); !key.empty()) {
             const auto http = url.find("http");
-            return {std::move(key), http == url.npos ? "https://" + url : url.substr(http)};
+            return {std::move(key), http == url.npos ? "https://" + url : url.substr(http), text};
         }
     }
     return {};
@@ -119,7 +127,7 @@ const LinkPreviews::Preview& LinkPreviews::get(const std::string& key) {
     auto it = all.find(key);
     if (it == all.end()) {
         if (key[0] == '+') for (auto e = all.begin(); e != all.end();) e = e->first[0] == '+' && !e->second.image.valid() ? all.erase(e) : std::next(e);  // 큰 것은 하나만 둔다
-        bool taken[64] = {};
+        bool taken[32] = {};
         if (all.size() >= std::size(taken)) {  // 가장 오래 안 쓴 것을 버린다. 받는 중인 것은 버리면 기다려야 하니 둔다
             auto old = all.end();
             for (auto e = all.begin(); e != all.end(); ++e) if (!e->second.image.valid() && (old == all.end() || e->second.used < old->second.used)) old = e;
@@ -141,14 +149,17 @@ bool LinkPreviews::poll(const std::function<void(const std::string&, const Image
     for (auto& [key, e] : all) {
         if (!e.image.valid()) continue;
         if (e.image.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { running++; continue; }
-        std::optional<Image> image;
+        std::optional<Picture> picture;
         try {
-            image = e.image.get();
+            picture = e.image.get();
         } catch (const std::exception& error) {  // 못 받으면 없는 것으로 둔다
             std::fprintf(stderr, "링크의 그림을 못 받음: %s: %s\n", key.c_str(), error.what());
         }
-        e.preview.state = image ? Preview::Ready : Preview::Failed;
-        if (image) upload(e.preview.texture, *image), e.preview.width = image->width, e.preview.height = image->height, revision++;
+        e.preview.state = picture ? Preview::Ready : Preview::Failed;
+        if (picture) {
+            upload(e.preview.texture, picture->image), e.preview.width = picture->image.width, e.preview.height = picture->image.height;
+            if (key[0] == '+') e.kept = std::move(picture);
+        }
         changed = true;
     }
     pending = running > 0;
@@ -160,6 +171,11 @@ bool LinkPreviews::poll(const std::function<void(const std::string&, const Image
         e.started = true, e.image = std::async(std::launch::async, download, next->first), running++, pending = true;
     }
     return changed;
+}
+
+const LinkPreviews::Picture* LinkPreviews::large(const std::string& key) const {
+    const auto it = all.find("+" + key);
+    return it != all.end() && it->second.kept ? &*it->second.kept : nullptr;
 }
 
 void LinkPreviews::clear() {

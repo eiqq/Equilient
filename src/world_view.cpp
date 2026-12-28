@@ -157,6 +157,8 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     toasts.resourcesChanged(), debug.resourcesChanged();
     LoadingOverlay::registerLogo(a.textures, *shell.jar);
     hud.hud.loadWaypoints(scene->resources), hud.hud.previews.clear();
+    hud.hud.previews.folder = shell.home / "link-pictures";
+    hud.hud.chime = [this] { if (ui.host.sound) ui.host.sound("minecraft:entity.item.pickup", 1, 1.5f); };
     for (const BlockType& b : game.blocks.types) if (b.name == "minecraft:nether_portal") hud.portalSprite = a.blockModels.particle(b.defaultState);
     itemTooltipContext(game.registries).mapInfo = [this](int id) { return maps.info(id); };
     if (playing) playing = 0, toasts.nowPlaying({});
@@ -325,10 +327,10 @@ void WorldView::playVideo() {
     if (!wanted) { player.reset(), videoId.clear(); return; }
     if (!player) {
         player = std::make_unique<VideoPlayer>(shell.window.handle(), "dev/natives/WebView2Loader.dll", std::filesystem::temp_directory_path() / APP_NAME / "webview2");
-        player->link = [this](const std::string& url) { if (ui.host.link) ui.host.link(url); };
     }
     if (videoId != wanted->id) player->play(videoId = wanted->id, wanted->start, shell.options.videoVolume);
     player->setVolume(shell.options.videoVolume);
+    if (const std::string url = player->takeLink(); !url.empty() && ui.host.link) ui.host.link(url);
     const auto [w, h] = shell.window.size();
     const int scale = Renderer::guiScale(w, h, shell.options);
     const bool seen = (!ui.now() || dynamic_cast<ChatScreen*>(ui.now())) && !shell.window.resting() && !hud.hidden;

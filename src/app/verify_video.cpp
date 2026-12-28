@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include <algorithm>
 #include <cstdio>
 
 #pragma comment(lib, "gdi32.lib")
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
     const HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, c.lpszClassName, L"", WS_POPUP, -4000, -4000, 1280, 720, nullptr, nullptr, nullptr, nullptr);
     ShowWindow(window, SW_SHOWNOACTIVATE);
     int bad = 0;
+    double longest = 0;
     const auto check = [&](bool ok, const char* what) { bad += !ok, std::printf("%s %s\n", ok ? "PASS" : "FAIL", what), std::fflush(stdout); };
     {
         VideoPlayer p(window, "third_party/webview2/WebView2Loader.dll", std::filesystem::absolute("build/video/browser"));
@@ -48,13 +50,27 @@ int main(int argc, char** argv) {
         check(hears(3), "처음 정한 음량으로 나온다");
         p.setVolume(1);
         check(hears(1), "재생하는 중에 바꿔도 바로 먹는다");
+        // 게임을 붙잡는 시간. 부르는 스레드가 기다린 것만 잰다
+        const auto cost = [&](const char* what, const auto& call) {
+            LARGE_INTEGER a, b, f;
+            QueryPerformanceFrequency(&f), QueryPerformanceCounter(&a), call(), QueryPerformanceCounter(&b);
+            const double ms = double(b.QuadPart - a.QuadPart) * 1000 / double(f.QuadPart);
+            std::printf("     %-8s %7.2f ms\n", what, ms);
+            longest = std::max(longest, ms);
+            until(p, {}, 400);
+        };
+        for (int i = 0; i < 3; i++) cost("숨기기", [&] { p.place(100, 100, 640, 360, false); }), cost("보이기", [&] { p.place(100, 100, 640, 360, true); }), cost("옮기기", [&] { p.place(120 + i, 100, 640, 360, true); });
+        cost("닫기", [&] { p.stop(); });
+        cost("켜기", [&] { p.play("dQw4w9WgXcQ", 43, 0); });
+        until(p, {State::Playing}, 20000);
+        check(longest < .5, "게임을 붙잡지 않는다");
         p.play("aaaaaaaaaaa", 0, 0);
         check(until(p, {State::Playing, State::Failed}, 20000) && p.state() == State::Failed, "없는 영상은 실패로 알린다");
         p.stop();
         check(p.state() == State::Closed, "닫힌다");
         VideoPlayer q(window, "third_party/webview2/없는것.dll", "build/video/browser");
         q.play("dQw4w9WgXcQ", 43, 0);
-        check(q.state() == State::Failed, "WebView2 가 없으면 실패로 알린다");
+        check(until(q, {State::Failed}, 5000), "WebView2 가 없으면 실패로 알린다");
     }
     DestroyWindow(window);
     return bad ? 1 : 0;

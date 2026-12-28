@@ -8,8 +8,10 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstring>
 
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "user32.lib")
 #pragma comment(lib, "windowscodecs.lib")
 
 namespace mc {
@@ -40,6 +42,27 @@ std::optional<Image> decodePicture(const Bytes& data, int width, int height) {
     if (FAILED(factory->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(frame.Get(), w, h, WICBitmapInterpolationModeFant)) ||
         FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA, scaler.Get(), &source)) || FAILED(source->CopyPixels(nullptr, w * 4, UINT(out.rgba.size()), out.rgba.data()))) return {};
     return out;
+}
+
+bool copyPicture(const Image& image) {  // CF_DIB: 아래 줄부터, BGRA. 비치는 곳은 흰 바탕으로 (받는 쪽이 대개 투명을 모른다)
+    const std::size_t row = std::size_t(image.width) * 4, size = sizeof(BITMAPINFOHEADER) + row * std::size_t(image.height);
+    const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (!memory) return false;
+    auto* to = static_cast<std::uint8_t*>(GlobalLock(memory));
+    BITMAPINFOHEADER head{sizeof head, image.width, image.height, 1, 32, BI_RGB};
+    std::memcpy(to, &head, sizeof head), to += sizeof head;
+    for (int y = image.height; y-- > 0;)
+        for (const std::uint8_t* p = image.rgba.data() + std::size_t(y) * row, * end = p + row; p != end; p += 4, to += 4)
+            for (int c = 0; c < 4; c++) to[c] = c == 3 ? 255 : std::uint8_t(255 + (p[2 - c] - 255) * p[3] / 255);
+    GlobalUnlock(memory);
+    if (OpenClipboard(nullptr)) {
+        EmptyClipboard();
+        const bool done = SetClipboardData(CF_DIB, memory) != nullptr;
+        CloseClipboard();
+        if (done) return true;
+    }
+    GlobalFree(memory);
+    return false;
 }
 
 std::optional<std::filesystem::path> choosePicture(void* window) {

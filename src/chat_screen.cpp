@@ -274,8 +274,9 @@ bool ChatScreen::pressed(const MousePress& e) {
     if (e.button == 1) {
         auto target = hit(int(e.x),int(e.y));
         LinkPreviews::Link open;
-        if (const auto* link = target.row >= 0 ? hud.pictureOn(target.row) : nullptr) open = *link;
-        if (hud.clickPopup(e.x,e.y,open) || !open.key.empty()) {
+        bool taken = hud.clickPopup(e.x,e.y,open);
+        if (const auto* link = !taken && target.row >= 0 ? hud.pictureOn(target.row) : nullptr) open = *link, taken = true;
+        if (taken) {
             if (!open.key.empty() && !hud.playVideo(open)) host.open(pictureScreen(host,hud.previews,open));
             return true;
         }
@@ -289,6 +290,11 @@ bool ChatScreen::pressed(const MousePress& e) {
         }
     }
     return WidgetScreen::pressed(e);
+}
+bool ChatScreen::dragged(const MousePress& e, double dx, double dy) { return hud.dragPopup(e.x,e.y) || WidgetScreen::dragged(e,dx,dy); }
+bool ChatScreen::released(const MousePress& e) {
+    hud.dropPopup();
+    return WidgetScreen::released(e);
 }
 void ChatScreen::drawSuggestions(GuiGraphics& g, int x, int y) {
     if (choices.empty()) {
@@ -334,6 +340,7 @@ void ChatScreen::draw(GuiGraphics& g, int x, int y, float partial) {
     chat.focused = true;
     chat.mouseX = x; chat.mouseY = y;
     view.chat = chat;
+    view.millis = host.millis ? host.millis() : 0;
     view.backgroundOpacity = backgroundOpacity;
     hud.draw(g,view,Hud::Chat);
     auto target = hit(x,y);

@@ -33,6 +33,7 @@ const Constants& constants() { static const Constants c; return c; }
 
 void backdrop(ScreenHost& host, GuiGraphics& g, bool world, bool panorama) {
     g.nextStratum();
+    if (panorama && host.panorama) host.panorama(g);
     if (panorama) g.blit("textures/gui/title/background/panorama_overlay.png", 0, 0, g.width(), g.height(), 0, 1, 0, 1);
     if (host.options.menuBackgroundBlurriness > 0) g.blurBeforeThisStratum();
     g.blit(world ? "textures/gui/inworld_menu_background.png" : "textures/gui/menu_background.png",

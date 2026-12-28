@@ -8,9 +8,15 @@
 #include "../third_party/webview2/WebView2.h"
 #include "../third_party/webview2/WebView2EnvironmentOptions.h"
 
+#include <atomic>
 #include <cstdio>
 #include <fstream>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
 
+#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "ole32.lib")
 
@@ -55,22 +61,63 @@ struct Text {  // WebView2 가 준 글. CoTaskMemFree 로 돌려준다
 }  // namespace
 
 struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
-    HWND window;
+    HWND game;
     std::filesystem::path loader, folder;
+    std::atomic<State> state{State::Closed};
+    std::atomic<int> heard{-1};
+    std::mutex lock;  // 아래 셋
+    std::vector<std::function<void()>> jobs;
+    std::string clicked;
+    bool working = false;
+
+    // ---- 게임 쪽이 마지막으로 시킨 것
+    RECT asked{};
+    bool wanted = false;
+    int loud = -1;
+
+    // ---- 여기부터는 일하는 스레드만 만진다
+    HWND window = nullptr;  // 게임 창의 자식. 이 안에 브라우저를 둔다
     HMODULE dll = nullptr;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
-    std::function<void(const std::string&)>* link = nullptr;
     std::wstring address;
-    RECT at{};
+    RECT at{};  // 창을 만들기 전에 정해 줄 수도 있고, 다음 영상도 그 자리를 이어 쓴다
     bool shown = false;
-    State state = State::Closed;
-    int volume = 0, heard = -1;
+    int volume = 0;
     int turn = 0;  // 닫은 뒤에 늦게 온 답을 버린다
+    bool leaving = false;
+
+    void ask(std::function<void()> job) {
+        const std::lock_guard<std::mutex> hold(lock);
+        jobs.push_back(std::move(job));
+        if (!std::exchange(working, true)) std::thread([self = shared_from_this()] { self->work(); }).detach();  // 다 닫을 때까지 스스로 살아 있는다
+    }
+    void work() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        while (!leaving) {
+            std::vector<std::function<void()>> now;
+            {
+                const std::lock_guard<std::mutex> hold(lock);
+                now.swap(jobs);
+            }
+            for (const auto& job : now) job();
+            MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) TranslateMessage(&m), DispatchMessageW(&m);
+        }
+        close();
+        CoUninitialize();
+    }
 
     void open() {
         namespace fs = std::filesystem;
         std::error_code error;
+        if (!window) {
+            WNDCLASSW c{};
+            c.lpfnWndProc = DefWindowProcW, c.lpszClassName = L"EquilientVideo", c.hInstance = GetModuleHandleW(nullptr), c.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+            RegisterClassW(&c);
+            window = CreateWindowExW(WS_EX_NOACTIVATE, c.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN | (shown ? WS_VISIBLE : 0), at.left, at.top, at.right - at.left, at.bottom - at.top, game, nullptr, c.hInstance, nullptr);
+            if (!window) return void(fail("창", HRESULT_FROM_WIN32(GetLastError())));
+        }
         fs::create_directories(folder / "page", error);
         std::ofstream(folder / "page/player.html", std::ios::binary) << kPage;
         if (!dll) dll = LoadLibraryW(fs::absolute(loader).c_str());
@@ -105,6 +152,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
         ComPtr<ICoreWebView2_3> hosts;
         ComPtr<ICoreWebView2Settings> settings;
         if (FAILED(c->get_CoreWebView2(&view)) || FAILED(view.As(&hosts)) || FAILED(view->get_Settings(&settings))) return fail("설정", E_NOINTERFACE);
+        if (ComPtr<ICoreWebView2Controller2> look; SUCCEEDED(controller.As(&look))) look->put_DefaultBackgroundColor({255, 0, 0, 0});  // 페이지가 뜨기 전에 하얗게 번쩍이지 않게
         settings->put_AreDefaultContextMenusEnabled(FALSE), settings->put_AreDevToolsEnabled(FALSE), settings->put_IsStatusBarEnabled(FALSE), settings->put_IsZoomControlEnabled(FALSE);
         hosts->SetVirtualHostNameToFolderMapping(kHost, (folder / "page").c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
         EventRegistrationToken token;
@@ -123,7 +171,10 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
         view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([weak](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* e) -> HRESULT {  // 제목이나 로고를 눌렀다
             Text url;
             e->put_Handled(TRUE);
-            if (const auto self = weak.lock(); self && self->link && *self->link && SUCCEEDED(e->get_Uri(&url.s))) (*self->link)(url.get());
+            if (const auto self = weak.lock(); self && SUCCEEDED(e->get_Uri(&url.s))) {
+                const std::lock_guard<std::mutex> hold(self->lock);
+                self->clicked = url.get();
+            }
             return S_OK;
         }).Get(), &token);
         view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([weak](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
@@ -131,47 +182,72 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             return S_OK;
         }).Get(), &token);
         c->add_GotFocus(Callback<ICoreWebView2FocusChangedEventHandler>([weak](ICoreWebView2Controller*, IUnknown*) -> HRESULT {  // 키보드는 게임의 것이다
-            if (const auto self = weak.lock()) SetFocus(self->window);
+            if (const auto self = weak.lock()) SetFocus(self->game);
             return S_OK;
         }).Get(), &token);
-        c->put_Bounds(at), c->put_IsVisible(shown);
+        fill(), c->put_IsVisible(shown);
         view->Navigate(address.c_str());
         return S_OK;
     }
 
+    void fill() {
+        RECT r{};
+        GetClientRect(window, &r);
+        if (controller) controller->put_Bounds(r);
+    }
+    void move(RECT r, bool visible) {
+        at = r;
+        if (window) SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE), fill();
+        if (std::exchange(shown, visible) == visible || !window) return;
+        ShowWindow(window, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (controller) controller->put_IsVisible(visible), view->PostWebMessageAsString(visible ? L"show" : L"hide");
+    }
     void say(int percent) { if (view) view->PostWebMessageAsString(std::to_wstring(percent).c_str()); }
 
     void close() {
         turn++, heard = -1;
         view.Reset();
+        if (window) DestroyWindow(std::exchange(window, nullptr));  // 창부터 치운다. 브라우저가 다 닫히기를 기다리지 않는다
         if (controller) controller->Close();
         controller.Reset();
-        state = State::Closed;
     }
 };
 
 VideoPlayer::VideoPlayer(void* window, std::filesystem::path loader, std::filesystem::path folder) : d(std::make_shared<Impl>()) {
-    d->window = static_cast<HWND>(window), d->loader = std::move(loader), d->folder = std::move(folder), d->link = &link;
+    d->game = static_cast<HWND>(window), d->loader = std::move(loader), d->folder = std::move(folder);
 }
-VideoPlayer::~VideoPlayer() { d->close(), d->link = nullptr; }
+VideoPlayer::~VideoPlayer() {
+    d->state = State::Closed;
+    if (d->working) d->ask([i = d.get()] { i->leaving = true; });
+}
 
 void VideoPlayer::play(const std::string& id, int start, int volume) {
-    d->close();
-    d->state = State::Opening, d->volume = volume;
-    d->address = L"https://" + std::wstring(kHost) + L"/player.html?v=" + std::wstring(id.begin(), id.end()) + L"&start=" + std::to_wstring(start) + L"&volume=" + std::to_wstring(volume);
-    d->open();
+    d->state = State::Opening, d->heard = -1, d->loud = volume;
+    d->ask([i = d.get(), volume, address = L"https://" + std::wstring(kHost) + L"/player.html?v=" + std::wstring(id.begin(), id.end()) + L"&start=" + std::to_wstring(start) + L"&volume=" + std::to_wstring(volume)] {
+        i->close();
+        i->volume = volume, i->address = address;
+        i->open();
+    });
 }
 
 void VideoPlayer::place(int x, int y, int w, int h, bool visible) {
     const RECT r{x, y, x + w, y + h};
-    if (d->controller && !EqualRect(&r, &d->at)) d->controller->put_Bounds(r);
-    if (d->controller && visible != d->shown) d->controller->put_IsVisible(visible), d->view->PostWebMessageAsString(visible ? L"show" : L"hide");
-    d->at = r, d->shown = visible;
+    if (EqualRect(&r, &d->asked) && visible == d->wanted) return;
+    d->asked = r, d->wanted = visible;
+    d->ask([i = d.get(), r, visible] { i->move(r, visible); });
 }
 
-void VideoPlayer::setVolume(int percent) { if (std::exchange(d->volume, percent) != percent) d->say(percent); }
+void VideoPlayer::stop() {
+    if (d->state.exchange(State::Closed) != State::Closed) d->ask([i = d.get()] { i->close(); });
+}
+void VideoPlayer::setVolume(int percent) {
+    if (std::exchange(d->loud, percent) != percent) d->ask([i = d.get(), percent] { i->volume = percent, i->say(percent); });
+}
 int VideoPlayer::heard() const { return d->heard; }
-void VideoPlayer::stop() { if (d->state != State::Closed) d->close(); }
+std::string VideoPlayer::takeLink() {
+    const std::lock_guard<std::mutex> hold(d->lock);
+    return std::exchange(d->clicked, {});
+}
 VideoPlayer::State VideoPlayer::state() const { return d->state; }
 
 }  // namespace mc

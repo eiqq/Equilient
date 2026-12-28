@@ -39,7 +39,8 @@ struct Options {
     int previewLines = 8;          // 채팅에 끼워 넣는 그림의 높이 (줄)
     bool videoAutoplay = false;    // 유튜브 링크가 올라오면 바로 재생한다. 아니면 누를 때
     int videoVolume = 50;
-    int popupSize = 30, popupX = 75, popupY = 50, popupTime = 30;  // 팝업의 너비와 자리(%), 보이는 시간(초)
+    int popupSize = 250, popupX = 75, popupY = 50, popupTime = 30;  // 팝업의 그림이 들 크기(픽셀), 가운데의 자리(%), 보이는 시간(초)
+    bool previewSound = true;      // 링크가 올라오면 소리로 알린다
     bool backgroundForChatOnly = false, advancedItemTooltips = false, pauseOnLostFocus = false, allowServerListing = false;
     double mouseSensitivity = 0, mouseWheelSensitivity = 0, chatOpacity = 0, chatLineSpacing = 0, textBackgroundOpacity = 0;
     double chatHeightFocused = 0, chatHeightUnfocused = 0, chatDelay = 0, chatScale = 0, chatWidth = 0, notificationDisplayTime = 0;

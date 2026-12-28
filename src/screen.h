@@ -31,6 +31,7 @@ struct ScreenHost {
     Font* font = nullptr;
     const Language* language = nullptr;
     std::function<void(int packet, const Writer& body)> send;                      // play 단계의 보내는 패킷
+    std::function<void(GuiGraphics&)> panorama;      // 월드 밖의 배경 (흐리기 전). 끊긴 화면처럼 로비의 것이 아닌 화면도 쓴다
     std::function<void(std::unique_ptr<Screen>)> open;                              // 화면을 바꾼다. nullptr 이면 닫는다. 부른 화면은 지금 부른 함수가 끝난 뒤에 사라진다
     std::function<void(const std::string& id, float volume, float pitch)> sound;    // 화면에서 나는 소리 (SimpleSoundInstance.forUI)
     std::function<std::string()> clipboard;

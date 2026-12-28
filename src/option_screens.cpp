@@ -287,7 +287,9 @@ class SettingsPanel final : public MenuScreen {
     std::vector<ChoiceSlider*> sliders;
     std::vector<Cycle> cycles;
     OptionSpec resolution, device, scale, viewDistance, simulation;
-    std::deque<OptionSpec> ours;  // 단추가 가리키는 동안 자리가 옮겨지지 않아야 한다
+    std::deque<OptionSpec> ours;             // 단추가 가리키는 동안 자리가 옮겨지지 않아야 한다
+    std::map<Widget*, StyledText> captions;  // 왼쪽에 이름을 적고 오른쪽에 조절하는 것을 두는 줄
+    bool regroup = false;                    // 보일 줄이 달라졌다
     std::unique_ptr<SelectionList> area;
     int offset = 0, selectedKey = -1, lastScroll = -1;
     std::int64_t lastKeySelection = -20;
@@ -456,7 +458,6 @@ void SettingsPanel::mainMenu() {
     center(tr("options.title"), 12);
     option({width / 2 - 154, 29, 150, 20}, table().specs.at("fov"));
     link({width / 2 + 4, 29, 150, 20}, "options.online", Page::Online, page);
-    if (hooks.extras) link({width / 2 - 154, 53, 308, 20}, "options.equilient", Page::Equilient, page);  // 비어 있던 자리다
     auto cell = [this](int i) {
         return GuiRect{width / 2 - 154 + (i % 2) * 158, std::min(91, height - 153) + (i / 2) * 24, 150, 20};
     };
@@ -468,9 +469,12 @@ void SettingsPanel::mainMenu() {
     link(cell(5), "options.chat", Page::Chat, page);
     link(cell(6), "options.resourcepack", Page::Packs, page);
     link(cell(7), "options.accessibility", Page::Accessibility, page);
-    auto& telemetry = button(cell(8), "options.telemetry", {});
-    telemetry.active = false;
-    telemetry.tooltip = tr("options.telemetry.disabled");
+    if (hooks.extras) link(cell(8), "options.equilient", Page::Equilient, page);  // 우리는 모장에 기록을 보내지 않는다. 늘 꺼져 있을 단추의 자리에 둔다
+    else {
+        auto& telemetry = button(cell(8), "options.telemetry", {});
+        telemetry.active = false;
+        telemetry.tooltip = tr("options.telemetry.disabled");
+    }
     button(cell(9), "options.credits_and_attribution", hooks.credits);
 }
 
@@ -536,30 +540,52 @@ void SettingsPanel::content() {
     case Page::Mouse: small(data.layouts.at("MouseSettingsScreen.options")); break;
     case Page::Chat: small(data.layouts.at("ChatOptionsScreen.options")); break;
     case Page::Font: small(data.layouts.at("FontOptionsScreen.options")); break;
-    case Page::Equilient: {
+    case Page::Equilient: {  // 한 줄에 하나씩: 왼쪽에 이름, 오른쪽에 같은 크기의 단추. 지금 쓰지 않는 줄은 보이지 않는다
         ours.clear();
         const auto text = [](const std::string& name) { return tr("options.equilient." + name); };
-        const auto slider = [&](GuiRect box, const std::string& name, int from, int to, int step, const char* unit) -> Widget& {
+        const auto place = [&] { return GuiRect{width / 2 + 25, 37 + offset, 130, 20}; };
+        const auto row = [&](const std::string& name, Widget& control) -> Widget& {
+            captions.emplace(&control, visualOrder(flatten(text(name), *host.language)));
+            offset += 25;
+            return control;
+        };
+        const auto choose = [&](const std::string& name, std::vector<Component> choices, int now, std::function<void(int)> change) -> Widget& {
+            auto& b = add<CycleButton>(place(), text(name), std::move(choices), now, std::move(change));
+            b.valueOnly = true;
+            return row(name, b);
+        };
+        const auto toggle = [&](const std::string& name, bool Options::*value) -> Widget& {
+            return choose(name, {tr("options.off"), tr("options.on")}, opts.*value, [this, value](int i) { opts.*value = i == 1; });
+        };
+        const auto slide = [&](const std::string& name, int from, int to, int step, const char* unit) -> Widget& {
             OptionSpec& spec = ours.emplace_back();
             spec.name = "equilient." + name, spec.kind = "slider";
-            for (int i = from; i <= to; i += step) spec.values.push_back(std::to_string(i)), spec.labels.push_back(label(text(name), literal(std::to_string(i) + unit)));
-            return option(box, spec);
+            for (int i = from; i <= to; i += step) spec.values.push_back(std::to_string(i)), spec.labels.push_back(literal(std::to_string(i) + unit));
+            return row(name, option(place(), spec));
         };
-        add<OptionCycle>(slot(), text("chatHistory"), std::vector<Component>{tr("options.on"), tr("options.off")}, opts.moreChatHistory ? 0 : 1, [this](int i) { opts.moreChatHistory = i == 0; }).tooltip = text("chatHistory.tooltip");
-        slider(slot(1), "zoom", 2, 10, 1, "x").tooltip = text("zoom.tooltip");
-        offset += 25;
-        keyRow(opts.keys.find("key.equilient.zoom"));
-        header("options.equilient.linkPreviews");
-        add<OptionCycle>(big(), text("linkPreviews"), std::vector<Component>{tr("options.off"), text("linkPreviews.1"), text("linkPreviews.2"), text("linkPreviews.3")}, opts.linkPreviews, [this](int i) { opts.linkPreviews = i; }).tooltip = text("linkPreviews.tooltip");
-        slider(slot(), "previewLines", 3, 16, 1, " lines"), slider(slot(1), "popupSize", 10, 60, 5, "%");
-        offset += 25;
-        slider(slot(), "popupX", 0, 100, 5, "%"), slider(slot(1), "popupY", 0, 100, 5, "%");
-        offset += 25;
-        slider(slot(), "popupTime", 5, 60, 5, " s");
-        slider(slot(1), "videoVolume", 0, 100, 5, "%");
-        offset += 25;
-        add<OptionCycle>(big(), text("video"), std::vector<Component>{text("video.click"), text("video.auto")}, opts.videoAutoplay ? 1 : 0, [this](int i) { opts.videoAutoplay = i == 1; }).tooltip = text("video.tooltip");
-        keyRow(opts.keys.find("key.equilient.previews")), keyRow(opts.keys.find("key.equilient.closePopup"));
+        const auto key = [&](const std::string& name, const char* id) {
+            const int i = opts.keys.find(std::string("key.equilient.") + id);
+            auto& change = button(place(), "", [this, i] { selectedKey = i; updateKeys(); });
+            keyRows.push_back({i, &change, nullptr, {}});
+            row(name, change);
+        };
+        header("options.equilient.chat");
+        toggle("chatHistory", &Options::moreChatHistory).tooltip = text("chatHistory.tooltip");
+        header("options.equilient.zooming");
+        key("zoomKey", "zoom");
+        slide("zoom", 2, 10, 1, "x").tooltip = text("zoom.tooltip");
+        header("options.equilient.previews");
+        choose("linkPreviews", {tr("options.off"), text("linkPreviews.1"), text("linkPreviews.2"), text("linkPreviews.3")}, opts.linkPreviews, [this](int i) { opts.linkPreviews = i, regroup = true; }).tooltip = text("linkPreviews.tooltip");
+        key("previewsKey", "previews");
+        if (opts.linkPreviews >= 2) toggle("previewSound", &Options::previewSound);
+        if (opts.linkPreviews == 2) slide("previewLines", 3, 16, 1, " lines");
+        if (opts.linkPreviews == 3) {
+            slide("popupSize", 100, 400, 10, " px"), slide("popupX", 0, 100, 5, "%"), slide("popupY", 0, 100, 5, "%"), slide("popupTime", 3, 180, 1, " s");
+            key("closePopupKey", "closePopup");
+            header("options.equilient.videos");
+            choose("video", {text("video.click"), text("video.auto")}, opts.videoAutoplay, [this](int i) { opts.videoAutoplay = i == 1; }).tooltip = text("video.tooltip");
+            slide("videoVolume", 0, 100, 5, "%");
+        }
         break;
     }
     case Page::Skin: {
@@ -643,8 +669,7 @@ void SettingsPanel::updateKeys() {
     canReset = false;
     for (auto& row : keyRows) {
         int i = row.index;
-        row.reset->active = bindings[i].key != bindings[i].defaultKey;
-        canReset |= row.reset->active;
+        if (row.reset) row.reset->active = bindings[i].key != bindings[i].defaultKey, canReset |= row.reset->active;
         auto text = bindings.display(i, *host.language);
         auto surround = [&](bool selecting) {
             text.style.color = 0xffffff;
@@ -686,6 +711,7 @@ void SettingsPanel::layout(int w, int h) {
     sliders.clear();
     cycles.clear();
     keyRows.clear();
+    captions.clear();
     title = warning = nullptr;
     anisotropy = nullptr;
     reset = nullptr;
@@ -711,7 +737,7 @@ void SettingsPanel::layout(int w, int h) {
             rows.push_back({widget, widget->box.y, dynamic_cast<TextLabel*>(widget)});
         }
         // 제목 행과 일반 행의 높이가 달라서 하나의 가변 길이 목록으로 그린다.
-        int rowWidth = page == Page::KeyBinds || page == Page::Equilient ? 340 : 310;
+        int rowWidth = page == Page::KeyBinds ? 340 : 310;
         area = std::make_unique<SelectionList>(host, GuiRect{0, 33, width, height - 66}, 1, offset, rowWidth);
         area->scrollRate = page == Page::KeyBinds ? 10 : 12;
         area->scrollbarX = width / 2 + rowWidth / 2 + 8;
@@ -746,16 +772,16 @@ void SettingsPanel::drawRows(GuiGraphics& g, int x, int y, float partial) {
         bool visible = box.bottom() + 3 >= area->box.y && box.y - 2 <= area->box.bottom();
         if (keyRow < keyRows.size() && widget == keyRows[keyRow].change) {
             auto& key = keyRows[keyRow++];
-            ++i;
+            if (key.reset) ++i;
             if (!visible) continue;
-            key.reset->draw(g, x, y, partial);
+            if (key.reset) key.reset->draw(g, x, y, partial), g.text(key.name, width / 2 - 168, box.y + 6, 0xffffffff);
             key.change->draw(g, x, y, partial);
-            g.text(key.name, width / 2 - 168, box.y + 6, 0xffffffff);
             if (key.change->tooltip) g.fill(box.x - 6, box.y + 1, box.x - 3, box.y + 18, 0xffffff00);
         } else if (visible) {
             if (auto* text = rows[i].text) text->fillBackground = text->focused;
             widget->draw(g, x, y, partial);
         }
+        if (const auto caption = captions.find(widget); visible && caption != captions.end()) g.text(caption->second, width / 2 - 155, box.y + 6, 0xffffffff);
     }
 }
 void SettingsPanel::draw(GuiGraphics& g, int x, int y, float partial) {
@@ -769,6 +795,12 @@ void SettingsPanel::draw(GuiGraphics& g, int x, int y, float partial) {
     for (auto* slider : sliders) if (slider->applyAt >= 0 && slider->applyAt <= now()) apply(*slider);
 }
 void SettingsPanel::tick() {
+    if (std::exchange(regroup, false)) {  // 누르는 도중에 줄을 바꾸면 초점이 엉뚱한 것으로 간다
+        std::size_t at = 0;
+        while (at < children.size() && children[at].get() != focused()) ++at;
+        layout(width, height);
+        if (at < children.size()) setFocus(children[at].get());
+    }
     if (anisotropy) anisotropy->active = opts.textureFiltering == 2;
     restartNotice();
 }

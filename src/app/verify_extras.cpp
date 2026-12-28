@@ -32,7 +32,8 @@ static void settings() {
     Options o;
     const int zoom = o.keys.find("key.equilient.zoom");
     const auto before = saved(o);
-    check(zoom >= 0 && o.keys[zoom].key == 0 && !o.moreChatHistory, "처음에는 둘 다 꺼져 있다");
+    check(zoom >= 0 && o.keys[zoom].key == 0 && !o.moreChatHistory && !o.linkPreviews, "처음에는 모두 꺼져 있다");
+    check(o.get("key_key.equilient.previews") == "key.keyboard.minus", "미리보기를 켜고 끄는 키는 처음부터 -");
     for (const auto& l : before) check(l.find("equilient") == l.npos, "안 쓰면 설정 파일에 없다");
     o.keys.bind(zoom, KeyBinds::parse("key.keyboard.c")), o.moreChatHistory = true, o.zoomStrength = 7, o.linkPreviews = 2;
     check(saved(o).size() == before.size() + 4, "바꾼 것만 적는다");
@@ -98,13 +99,13 @@ static void history() {
     // ---- 링크의 그림. 받는 일은 흉내 낸다
     std::atomic<int> running{0}, most{0}, asked{0};
     Hud h;
-    h.previews.download = [&](const std::string& key) -> std::optional<Image> {
+    h.previews.download = [&](const std::string& key) -> std::optional<LinkPreviews::Picture> {
         asked++;
         for (int now = ++running, m = most; now > m && !most.compare_exchange_weak(m, now);) {}
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
         running--;
         if (key == "youtube/aaaaaaaaaaa") return {};
-        return Image{320, 180, std::vector<std::uint8_t>(320 * 180 * 4, 255)};
+        return LinkPreviews::Picture{Image{320, 180, std::vector<std::uint8_t>(320 * 180 * 4, 255)}, {}};
     };
     auto settle = [&] {
         for (int i = 0; i < 2000 && h.previews.busy(); i++) h.previews.poll([](const std::string&, const Image&) {}), std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -117,70 +118,69 @@ static void history() {
     Hud::PreviewOptions o;
     o.mode = 1, h.previewOptions(o), h.prepareChat(g, in), settle(), h.prepareChat(g, in);
     check(asked == 0 && rows() == 1, "가리킬 때만이면 가리키기 전에는 받지 않는다");
-    o.mode = 2, h.previewOptions(o), h.prepareChat(g, in), settle(), h.prepareChat(g, in);
-    check(asked == 1 && rows() == 9, "자동이면 말 아래에 여덟 줄의 자리가 생긴다");
+    o.mode = 2, h.previewOptions(o), h.prepareChat(g, in);
+    check(rows() == 9, "채팅 안이면 말 아래에 여덟 줄의 자리가 바로 생긴다. 다 받기 전에도");
+    settle(), h.prepareChat(g, in);
+    check(asked == 1 && rows() == 9, "다 받아도 자리는 그대로다");
     const StyledText* row = h.visibleChatLine(0);
     check(row && row->at(0).style.clickEvent && row->at(0).style.clickEvent->string("url") == "https://youtu.be/dQw4w9WgXcQ", "그림의 자리는 누를 수 있다");
     check(h.pictureOn(0) && h.pictureOn(7) && !h.pictureOn(8), "그림과 글을 가린다");
-    o.lines = 4, h.previewOptions(o), h.prepareChat(g, in), settle(), h.prepareChat(g, in);
+    o.lines = 4, h.previewOptions(o), h.prepareChat(g, in);
     check(rows() == 5, "그림의 높이를 줄이면 자리도 준다");
-    o.lines = 8, h.previewOptions(o), h.prepareChat(g, in);
-    h.addChat(Component::literal("https://youtu.be/aaaaaaaaaaa"));
-    h.prepareChat(g, in), settle(), h.prepareChat(g, in);
-    check(rows() == 10, "못 받은 것은 자리를 만들지 않는다");
-    o.mode = 0, h.previewOptions(o), h.prepareChat(g, in);
-    check(rows() == 2, "끄면 자리도 없어진다");
+    o.lines = 8, o.mode = 0, h.previewOptions(o), h.prepareChat(g, in);
+    check(rows() == 1, "끄면 자리도 없어진다");
     o.mode = 2, h.previewOptions(o);
     for (int i = 0; i < 300; i++) h.addChat(Component::literal("https://imgur.com/" + std::to_string(1000000 + i)));
     h.prepareChat(g, in), settle(), h.prepareChat(g, in);
     check(most <= 4 && !h.previews.busy(), "한꺼번에 많이 와도 넷씩 받는다");
-    // ---- 팝업
+    // ---- 팝업. 640x360 에서 가운데는 75%, 50% = (480, 180). 320x180 짜리 그림은 250 에 맞춰 250x140, 틀은 260x171
     HudInput plain;
+    plain.millis = 1000;
     LinkPreviews::Link open;
-    auto show = [&] { h.draw(g, plain, Hud::Chat), settle(), h.draw(g, plain, Hud::Chat); };
+    int rings = 0;
+    h.chime = [&] { rings++; };
+    auto paint = [&] { h.draw(g, plain, Hud::Chat); };
+    auto show = [&] { paint(), settle(), paint(), plain.millis += 400, paint(); };
     auto at = [&](double x, double y) { return open = {}, h.clickPopup(x, y, open); };
+    auto say = [&](const char* text) { h.addChat(Component::literal(text)), show(); };
     h.clearChat(), o.mode = 3, h.previewOptions(o);
-    h.addChat(Component::literal("https://youtu.be/dQw4w9WgXcQ")), show();
-    // 640x360 에서 너비 30% = 192, 16:9 라 높이 108. 남는 자리의 75%, 50% = (336, 126)
-    check(at(340, 200) && open.key == "youtube/dQw4w9WgXcQ" && !at(330, 200) && !at(340, 120), "팝업이 정한 자리에 뜨고 누르면 크게 본다");
-    check(at(525, 128) && open.key.empty() && !at(340, 200), "x 를 누르면 닫힌다");
+    say("<Steve> https://youtu.be/dQw4w9WgXcQ");
+    check(rings == 1 && at(357, 120) && open.key == "youtube/dQw4w9WgXcQ" && open.text == "<Steve> https://youtu.be/dQw4w9WgXcQ" && at(603, 253) && !at(340, 180) && !at(480, 90), "정한 자리에 뜨고, 그림을 누르면 연다");
+    check(at(360, 104) && open.key.empty() && h.dragPopup(160, 134), "머리줄을 잡아 끈다");
+    h.dropPopup(), show();
+    check(!h.dragPopup(300, 300) && at(160, 200) && !open.key.empty() && !at(500, 200), "놓은 자리에 남는다");
+    h.dropPopup(), h.clearChat();
+    say("https://youtu.be/aaaaaaaaaa1"), say("https://youtu.be/aaaaaaaaaa2");
+    check(at(400, 200) && open.key == "youtube/aaaaaaaaaa2" && at(357, 125) && open.key == "youtube/aaaaaaaaaa1", "새 것이 오른쪽 아래로 어긋나게 위에 쌓인다");
+    check(at(620, 124) && open.key.empty(), "Close");
     show();
-    check(!at(340, 200), "닫은 것은 다시 뜨지 않는다");
-    for (const char* id : {"aaaaaaaaaa1", "aaaaaaaaaa2", "aaaaaaaaaa3", "aaaaaaaaaa4"}) h.addChat(Component::literal(std::string("https://youtu.be/") + id));
-    show();
-    check(at(340, 130) && open.key == "youtube/aaaaaaaaaa4" && at(340, 250) && open.key == "youtube/aaaaaaaaaa3", "새 것이 위에 쌓인다");
-    h.closePopup(), show();
-    check(at(340, 130) && open.key == "youtube/aaaaaaaaaa3", "키로 새 것부터 닫는다");
-    for (int i = 0; i < 30 * 20 + 1; i++) h.tick(plain);
-    show();
-    check(!at(340, 130), "시간이 지나면 사라진다");
+    check(at(400, 200) && open.key == "youtube/aaaaaaaaaa1", "닫은 것은 사라진다");
+    say("https://youtu.be/aaaaaaaaaa3"), h.closePopup(), show();
+    check(at(400, 200) && open.key == "youtube/aaaaaaaaaa1", "키로 새 것부터 닫는다");
+    plain.millis += 30000, paint();
+    check(!at(400, 200), "시간이 지나면 사라진다");
     // ---- 유튜브. 플레이어를 띄우는 일은 화면이 한다
-    h.clearChat(), h.addChat(Component::literal("https://youtu.be/dQw4w9WgXcQ")), show();
-    check(!h.video() && at(340, 200), "누르기 전에는 재생하지 않는다");
-    open.url += "?t=43";
+    say("https://youtu.be/dQw4w9WgXcQ?t=43");
+    check(!h.video() && at(400, 200), "누르기 전에는 재생하지 않는다");
     check(h.playVideo(open), "유튜브는 재생할 수 있다"), show();
-    auto playing = h.video();
-    // 480x270 보다 작지 않게: 배율 2 에서 240x135. 위에 11 짜리 막대
-    check(playing && playing->id == "dQw4w9WgXcQ" && playing->start == 43 && playing->box == GuiRect{300, 118, 240, 135}, "누르면 재생할 자리가 생긴다");
-    for (int i = 0; i < 30 * 20 + 1; i++) h.tick(plain);
-    show();
+    const auto playing = h.video();
+    check(playing && playing->id == "dQw4w9WgXcQ" && playing->start == 43 && playing->box == GuiRect{355, 115, 250, 140}, "그 팝업에서 재생한다");
+    plain.millis += 31000, paint();
     check(h.video().has_value(), "재생하는 동안은 시간이 지나도 남는다");
-    h.addChat(Component::literal("https://imgur.com/bC1CARn")), show();
-    check(h.video() && h.video()->box == GuiRect{300, 118, 240, 135}, "새 팝업이 와도 영상은 제자리다");
+    say("https://imgur.com/bC1CARn");
+    check(h.video() && h.video()->box == GuiRect{355, 115, 250, 140} && at(200, 200) && open.key == "imgur/bC1CARn", "새 팝업은 영상을 피해 옆에 뜬다");
     h.videoOver(false), show();
-    check(!h.video() && at(340, 200) && open.key == "youtube/dQw4w9WgXcQ", "끝나면 썸네일로 돌아간다");
-    h.playVideo(open), show();
-    check(at(535, 110) && open.key.empty() && !h.video(), "x 를 누르면 영상도 닫힌다");
-    h.playVideo(open = {"youtube/bbbbbbbbbbb", ""}), show(), h.videoOver(true), show();
-    check(!h.playVideo(open) && !h.playVideo({"imgur/bC1CARn", ""}), "막아 둔 영상과 그림은 재생하지 않는다");
-    h.clearChat(), o.autoplay = true, h.previewOptions(o), h.addChat(Component::literal("https://youtu.be/aaaaaaaaaa5")), show();
+    check(!h.video() && at(357, 118) && open.key == "youtube/dQw4w9WgXcQ", "끝나면 썸네일로 돌아간다");
+    h.playVideo(open = {"youtube/bbbbbbbbbbb", "", ""}), show(), h.videoOver(true), show();
+    check(!h.playVideo(open) && !h.playVideo({"imgur/bC1CARn", "", ""}), "막아 둔 영상과 그림은 재생하지 않는다");
+    h.clearChat(), o.autoplay = true, h.previewOptions(o), say("https://youtu.be/aaaaaaaaaa5");
     check(h.video() && h.video()->id == "aaaaaaaaaa5", "자동이면 올라오자마자 재생한다");
-    h.addChat(Component::literal("https://youtu.be/aaaaaaaaaa6")), show();
+    say("https://youtu.be/aaaaaaaaaa6");
     check(h.video() && h.video()->id == "aaaaaaaaaa5", "보고 있는 것을 가로채지 않는다");
-    h.clearChat(), o.mode = 2, h.previewOptions(o), h.addChat(Component::literal("https://youtu.be/aaaaaaaaaa7")), show();
-    check(h.video() && h.video()->id == "aaaaaaaaaa7", "채팅 안에 보일 때도 자동으로 재생한다");
-    h.clearChat(), o.mode = 0, h.previewOptions(o), h.addChat(Component::literal("https://youtu.be/aaaaaaaaaa8")), show();
-    check(!h.video(), "미리보기를 끄면 재생하지 않는다");
+    h.closePopup(), h.closePopup(), show();
+    check(!h.video(), "영상도 키로 닫힌다");
+    h.clearChat(), o.mode = 0, h.previewOptions(o), rings = 0, say("https://youtu.be/aaaaaaaaaa8");
+    check(!h.video() && !rings, "미리보기를 끄면 조용하다");
     std::printf("말 1만 6천 개일 때 한 번에 %.2f µs\n", us);
 }
 
@@ -189,10 +189,10 @@ static int network() {  // verify_extras net: 진짜 사이트에서 받아 본�
     for (const char* key : {"youtube/dQw4w9WgXcQ", "+youtube/dQw4w9WgXcQ", "imgur/bC1CARn", "+imgur/bC1CARn", "x/440322224407314432", "+x/440322224407314432"}) {
         const auto t = std::chrono::steady_clock::now();
         std::string why = "없음";
-        std::optional<Image> image;
-        try { image = p.download(key); } catch (const std::exception& e) { why = e.what(); }
+        std::optional<LinkPreviews::Picture> got;
+        try { got = p.download(key); } catch (const std::exception& e) { why = e.what(); }
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
-        bad += !image, std::printf("%s %s %s %lld ms\n", image ? "PASS" : "FAIL", key, image ? (std::to_string(image->width) + "x" + std::to_string(image->height)).c_str() : why.c_str(), static_cast<long long>(ms));
+        bad += !got, std::printf("%s %s %s %lld ms\n", got ? "PASS" : "FAIL", key, got ? (std::to_string(got->image.width) + "x" + std::to_string(got->image.height) + ", " + std::to_string(got->file.size() / 1024) + " KB").c_str() : why.c_str(), static_cast<long long>(ms));
     }
     return bad;
 }

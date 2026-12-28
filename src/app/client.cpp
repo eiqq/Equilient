@@ -465,6 +465,11 @@ int wmain(int argc, wchar_t** argv) try {
         play.reset();
         lobby = std::make_unique<WorldView>(shell);
         lobby->ui.fallback = [&] { return titleScreen(lobby->ui.host, lobbyHooks()); };
+        lobby->ui.host.panorama = [&, spin = 0.f, last = seconds()](GuiGraphics& g) mutable {
+            const double t = seconds();
+            spin = mth::wrapDegrees(spin + float((t - std::exchange(last, t)) * 20 * options.panoramaScrollSpeed) * .1f);
+            if (lobby && lobby->scene) lobby->scene->pictures.panorama(g, -spin);
+        };
         lobby->load();
         lobby->ui.global = [&](int key, bool) {
             static const int kFull = options.keys.find("key.fullscreen"), kShot = options.keys.find("key.screenshot");
@@ -648,7 +653,7 @@ int wmain(int argc, wchar_t** argv) try {
             next.reset();
             if (end.transfer) follow(target, *end.transfer);
             else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }));
-            if (!end.asked && !end.transfer && scripted) throw std::runtime_error("들어가지 못함");
+            if (!end.asked && !end.transfer && scripted && !atLobby) throw std::runtime_error("들어가지 못함");
         }
         if (next && next->joined()) {
             auto global = lobby->ui.global;
@@ -670,7 +675,7 @@ int wmain(int argc, wchar_t** argv) try {
                 lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
             } else {
                 lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }));
-                if (scripted) throw std::runtime_error("서버에서 끊김");
+                if (scripted && !atLobby) throw std::runtime_error("서버에서 끊김");
             }
         }
         if (reload) reload = false, now().reload(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>());

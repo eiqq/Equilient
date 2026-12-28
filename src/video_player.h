@@ -1,8 +1,8 @@
 #pragma once
 // 유튜브의 임베드 플레이어를 게임 창 위에 띄운다 (바닐라에는 없다). 윈도우에 든 WebView2 를 쓰고, 쓰지 않을 때는 아무것도 켜 두지 않는다.
+// 브라우저를 다루는 호출은 수십 ms 를 기다리기도 해서 따로 둔 스레드가 한다. 여기의 함수들은 시키기만 하고 바로 돌아온다.
 // 유튜브의 약관이 허락하는 길은 임베드 플레이어뿐이다. 페이지를 고치거나 광고를 막지 않고, 안 보일 때는 멈춘다
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <string>
 
@@ -10,7 +10,7 @@ namespace mc {
 
 class VideoPlayer {
 public:
-    // window: 게임 창(HWND). loader: WebView2Loader.dll. folder: 브라우저가 쓸 폴더. 모두 창을 만든 스레드에서 부른다
+    // window: 게임 창(HWND). loader: WebView2Loader.dll. folder: 브라우저가 쓸 폴더
     VideoPlayer(void* window, std::filesystem::path loader, std::filesystem::path folder);
     ~VideoPlayer();
     VideoPlayer(const VideoPlayer&) = delete;
@@ -22,7 +22,7 @@ public:
     int heard() const;                             // 플레이어가 그렇게 했다고 답한 음량. 아직이면 -1
     void stop();
     State state() const;
-    std::function<void(const std::string& url)> link;  // 플레이어가 다른 페이지를 열려고 할 때
+    std::string takeLink();                        // 플레이어가 열려고 한 다른 페이지. 없으면 빈 글
 
 private:
     struct Impl;

@@ -87,6 +87,7 @@ void Hud::clearChat() {
 }
 void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
     const auto& opts = in.chat;
+    clock = in.millis;
     if (opts.scale <= 0) return;
     const int limit = mth::floor(width(opts) / opts.scale);
     if (limit != chatWidth || chatFont != &g.font || chatLanguage != &g.language || opts.colors != chatColors) {
@@ -99,12 +100,6 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
         relayChat();
         for (auto& m : messages) m.lines.clear();
     }
-    if (shown.mode == 2 && std::exchange(pictures, previews.revision) != previews.revision)
-        for (std::size_t i = 0; i < chatReady; ++i)
-            if (Message& m = messages[i]; const int n = m.link && !m.link->key.empty() ? makeRoom(m, rowHeight(opts), previews.ready(m.link->key)) : 0) {  // 여기서 새로 받으면 64장이 넘을 때 끝없이 되풀이된다
-                chatLines += n;
-                if (chatCount && opts.focused && chatScroll > 0) scrollChat(n);
-            }
     for (; chatReady < messages.size(); ++chatReady) {
         Message& m = messages[chatReady];
         if (visibility && (m.source == ChatSource::Player || (visibility == 2 && m.source == ChatSource::Server))) continue;
@@ -117,8 +112,7 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
                 m.lines.push_back(std::move(text));
             }
             if (m.lines.empty()) m.lines.emplace_back();
-            m.picture = 0, popUp(m);
-            if (shown.mode == 2) makeRoom(m, rowHeight(opts), preview(m));
+            m.picture = 0, announce(m);
             if (chatCount && opts.focused && chatScroll > 0) {
                 chatChanged = true;
                 scrollChat(int(m.lines.size()));
@@ -138,7 +132,7 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
     prepareChat(g, in);
     if (!chatCount && !opts.restricted) return;
     struct Line {
-        const Message* parent;
+        Message* parent;
         const StyledText* text;
         bool last;
         int bottom;
@@ -178,13 +172,11 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
     for (const auto& l : lines) {
         const int top = l.bottom - offset;
         const auto opacity = alpha(l.opacity * textAlpha);
-        if (l.slice >= 0) {  // 그림은 줄마다 나누어 그린다: 채팅의 끝에 걸리면 걸린 만큼만 보인다
-            const LinkPreviews::Preview& p = previews.get(l.parent->link->key);
-            if (p.state != LinkPreviews::Preview::Ready || !opacity) continue;
-            const auto [w, h] = thumbnail(p, height);
-            const int y0 = std::max(l.slice * height, 1), y1 = std::min((l.slice + 1) * height, 1 + h), from = l.bottom - (l.slice + 1) * height;
-            if (y0 < y1) g.blit(p.texture, 0, from + y0, w, from + y1, 0, 1, float(y0 - 1) / float(h), float(y1 - 1) / float(h), opacity | 0xffffff);
+        if (l.slice >= 0) {  // 채팅에 끼워 넣은 그림. 이 말의 보이는 줄들 가운데 맨 위에서 한 번에 그린다
             if (l.parent->tag) g.fill(-4, l.bottom - height, -2, l.bottom, opacity | (l.parent->tag->color & 0xffffff));
+            if (&l != lines.data() && (&l)[-1].parent == l.parent && (&l)[-1].slice >= 0) continue;
+            const int from = l.bottom - height, top0 = from - l.slice * height;
+            embed(g, in, *l.parent, height, top0, from, std::min(bottom, top0 + l.parent->picture * height), l.opacity * textAlpha);
             continue;
         }
         if (opacity) g.text(*l.text, 0, top, opacity | 0xffffff);

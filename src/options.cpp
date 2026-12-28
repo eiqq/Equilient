@@ -70,12 +70,16 @@ struct OptionTable {
             ids.emplace(std::move(name), f.index);
             return fields.emplace_back(std::move(f));
         };
-        for (const std::string key : {"zoom", "previews", "closePopup"}) ours("key_key.equilient." + key, "key.keyboard.unknown").key = keys.find("key.equilient." + key);
+        for (const std::string key : {"zoom", "previews", "closePopup"}) {
+            const int at = keys.find("key.equilient." + key);
+            ours("key_key.equilient." + key, KeyBinds::name(keys[at].defaultKey)).key = at;
+        }
         ours("equilient.moreChatHistory", "false").flag = &Options::moreChatHistory;
         ours("equilient.videoAutoplay", "false").flag = &Options::videoAutoplay;
+        ours("equilient.previewSound", "true").flag = &Options::previewSound;
         struct Number { const char* name; int Options::*value; const char* initial, * least, * most; };
         const Number numbers[] = {{"zoom", &Options::zoomStrength, "4", "2", "10"}, {"linkPreviews", &Options::linkPreviews, "0", "0", "3"}, {"previewLines", &Options::previewLines, "8", "3", "16"},
-                {"popupSize", &Options::popupSize, "30", "10", "60"}, {"popupX", &Options::popupX, "75", "0", "100"}, {"popupY", &Options::popupY, "50", "0", "100"}, {"popupTime", &Options::popupTime, "30", "5", "60"}, {"videoVolume", &Options::videoVolume, "50", "0", "100"}};
+                {"popupSize", &Options::popupSize, "250", "100", "400"}, {"popupX", &Options::popupX, "75", "0", "100"}, {"popupY", &Options::popupY, "50", "0", "100"}, {"popupTime", &Options::popupTime, "30", "3", "180"}, {"videoVolume", &Options::videoVolume, "50", "0", "100"}};
         for (const Number& n : numbers) {
             Field& f = ours(std::string("equilient.") + n.name, n.initial);
             f.integer = n.value, f.kind = "int", f.choices = {n.least, n.most};

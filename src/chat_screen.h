@@ -19,6 +19,8 @@ public:
     bool key(const KeyPress&) override;
     bool keyUp(const KeyPress&) override;
     bool pressed(const MousePress&) override;
+    bool dragged(const MousePress&, double, double) override;
+    bool released(const MousePress&) override;
     bool scrolled(double, double, double, double) override;
     void insertText(const std::string& text, bool replace = false);
     void moveInHistory(int dir);
