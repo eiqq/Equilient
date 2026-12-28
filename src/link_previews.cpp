@@ -3,17 +3,10 @@
 #include "http.h"
 #include "json.h"
 #include "nbt.h"
+#include "picture_file.h"
 
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <wincodec.h>
-#include <wrl/client.h>
 #include <algorithm>
 #include <cstdio>
-
-#pragma comment(lib, "ole32.lib")
-#pragma comment(lib, "windowscodecs.lib")
 
 namespace mc {
 namespace {
@@ -28,31 +21,6 @@ std::string imgur(std::string_view s) {  // 번호는 다섯이나 일곱 글자
     std::string id = word(s);
     if (id.size() == 6 || id.size() == 8) id.pop_back();
     return id.size() == 5 || id.size() == 7 ? id : "";
-}
-
-std::optional<Image> decode(const Bytes& data, int width, int height) {  // 윈도우의 디코더로 풀고, 크면 이 크기에 들게 줄인다 (stb 는 X 의 점진식 JPEG 를 못 푼다)
-    using Microsoft::WRL::ComPtr;
-    struct Com {
-        HRESULT r = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        ~Com() { if (SUCCEEDED(r)) CoUninitialize(); }
-    } com;
-    ComPtr<IWICImagingFactory> factory;
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICBitmapScaler> scaler;
-    ComPtr<IWICBitmapSource> source;
-    UINT w = 0, h = 0;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) || FAILED(factory->CreateStream(&stream)) ||
-        FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(data.data()), DWORD(data.size()))) || FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
-        FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h || w > 8192 || h > 8192) return {};
-    const double k = std::min({1.0, double(width) / w, double(height) / h});
-    w = std::max(1u, UINT(w * k)), h = std::max(1u, UINT(h * k));
-    Image out;
-    out.width = int(w), out.height = int(h), out.rgba.resize(std::size_t(w) * h * 4);
-    if (FAILED(factory->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(frame.Get(), w, h, WICBitmapInterpolationModeFant)) ||
-        FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA, scaler.Get(), &source)) || FAILED(source->CopyPixels(nullptr, w * 4, UINT(out.rgba.size()), out.rgba.data()))) return {};
-    return out;
 }
 
 Bytes grab(const std::string& url) { return httpGet(url, {{"User-Agent", APP_NAME " (+" APP_PAGE ")"}}, 4 << 20); }
@@ -86,7 +54,7 @@ std::optional<Image> fetch(const std::string& name) {
     Bytes data;
     if (site == "youtube" && large) try { data = grab("https://i.ytimg.com/vi/" + id + "/maxresdefault.jpg"); } catch (const std::exception&) {}  // 없는 영상도 있다
     if (data.empty()) data = grab(url);
-    auto image = decode(data, large ? 1920 : 480, large ? 1080 : 360);
+    auto image = decodePicture(data, large ? 1920 : 480, large ? 1080 : 360);  // stb 는 X 의 점진식 JPEG 를 못 푼다
     if (!image) throw std::runtime_error("그림을 풀 수 없음");
     if (site == "youtube" && image->width * 3 == image->height * 4) {  // 4:3 그림의 위아래 검은 띠
         const int band = image->height / 8;

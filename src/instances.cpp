@@ -40,14 +40,14 @@ std::wstring folderName(const std::string& name) {  // 폴더에 쓸 수 없는 
     return w;
 }
 
-void write(const fs::path& home, const std::string& name, std::int64_t played) {
+void write(const Instance& i) {
     std::string text = "{\"name\": \"";
-    for (const char c : name) {
+    for (const char c : i.name) {
         if (c == '"' || c == '\\') text += '\\';
         if (static_cast<unsigned char>(c) >= 32) text += c;
     }
-    text += "\", \"played\": \"" + std::to_string(played) + "\"}\n";
-    const fs::path to = home / kFile, next = home / "instance.json.tmp";
+    text += "\", \"played\": \"" + std::to_string(i.played) + "\"" + (i.icon.empty() ? "" : ", \"icon\": \"" + i.icon + "\"") + "}\n";
+    const fs::path to = i.home / kFile, next = i.home / "instance.json.tmp";
     {
         std::ofstream out(next, std::ios::binary);
         if (!(out << text) || !out.flush()) throw std::runtime_error("Could not write " + to.u8string());
@@ -56,12 +56,14 @@ void write(const fs::path& home, const std::string& name, std::int64_t played) {
 }
 
 Instance read(const fs::path& home, const std::string& otherwise, bool first) {
-    Instance out{home, otherwise, 0, first};
+    Instance out{home, otherwise, 0, {}, first};
     try {
         std::ifstream in(home / kFile, std::ios::binary);
         const Json j = Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
         if (const std::string name = trimmed(j.string("name", "")); !name.empty()) out.name = name;
         out.played = std::atoll(j.string("played", "0").c_str());
+        out.icon = j.string("icon", "");
+        if (out.icon.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != out.icon.npos) out.icon.clear();
     } catch (const std::exception&) {}  // 아직 없거나 손으로 고치다 틀렸다
     return out;
 }
@@ -111,7 +113,7 @@ std::size_t Instances::add(const std::string& name) {
     fs::path at = folder / base;
     for (int n = 2; fs::exists(at); n++) at = folder / (base + L" (" + std::to_wstring(n) + L")");
     fs::create_directories(at / ".minecraft");
-    write(at / ".minecraft", name, 0);
+    write({at / ".minecraft", name});
     load();
     return indexOf(at / ".minecraft");
 }
@@ -144,8 +146,15 @@ void Instances::rename(std::size_t index, const std::string& name) {
     const Instance old = list.at(index);
     list.erase(list.begin() + std::ptrdiff_t(index));  // 자기 이름은 이미 있는 것으로 치지 않는다
     const std::string chosen = fresh(name);
-    write(old.home, chosen, old.played);
+    write({old.home, chosen, old.played, old.icon});
     load();
+}
+
+void Instances::dress(std::size_t index, const std::string& icon, const Image* picture) {
+    Instance& i = list.at(index);
+    if (picture) picture->save(i.home / "icon.png");
+    i.icon = icon;
+    write(i);
 }
 
 void Instances::remove(std::size_t index) {
@@ -164,7 +173,7 @@ void Instances::touch(const fs::path& home) {
     const std::size_t i = indexOf(home);
     if (i == list.size()) return;
     list[i].played = std::int64_t(std::time(nullptr));
-    write(list[i].home, list[i].name, list[i].played);
+    write(list[i]);
 }
 
 }  // namespace mc

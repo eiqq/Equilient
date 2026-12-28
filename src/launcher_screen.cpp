@@ -1,12 +1,15 @@
 #include "launcher_screen.h"
+#include "picture_file.h"
 #include "app_name.h"
 #include "json.h"
 
+#include <algorithm>
 #include <cmath>
 #include <ctime>
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <set>
 
 namespace mc {
 namespace {
@@ -31,6 +34,20 @@ Component reason(login::Why why) {
     }
 }
 
+constexpr const char* kIcons[] = {"mint", "core", "sunset", "violet", "equal", "half", "ink"};  // data/icon_*.png (개발 판은 src/icons/*.png)
+constexpr const char* kPlain = "minecraft:textures/block/grass_block_side.png";
+
+struct IconButton final : Button {
+    std::string texture, value;  // value: Instance::icon
+    bool chosen = false;
+    using Button::Button;
+    void render(GuiGraphics& g, int, int, float) override {
+        g.fill(box.x, box.y, box.right(), box.bottom(), chosen ? 0xffffffff : highlighted() ? 0xffa0a0a0 : 0xff303030);
+        g.fill(box.x + 1, box.y + 1, box.right() - 1, box.bottom() - 1, 0xff000000);
+        g.blit(texture, box.x + 2, box.y + 2, box.right() - 2, box.bottom() - 2, 0, 1, 0, 1);
+    }
+};
+
 class LauncherScreen final : public WidgetScreen {
     LauncherHooks hooks;
     std::unique_ptr<login::SignIn> signing;
@@ -49,6 +66,9 @@ class LauncherScreen final : public WidgetScreen {
     GuiRect gear{};
     std::uint32_t statusColor = 0xffffffff;
     std::string typed, failed, done;   // 적던 이름, 안 된 까닭, 된 일
+    std::string icon;                  // 이름을 적는 화면에서 고른 아이콘 (Instance::icon)
+    std::optional<Image> picture;      // 새로 고른 그림. 저장할 때 적는다
+    std::set<std::string> loaded;      // 올려 둔 icon.png 의 주인들
     std::future<std::size_t> copying;  // 큰 리소스팩까지 베끼면 몇 초 걸린다
     int ticks = 0;
 
@@ -62,11 +82,35 @@ class LauncherScreen final : public WidgetScreen {
         return i < all().size() ? int(i) : 0;
     }
     Instance& one() const { return all()[std::size_t(index())]; }
+    std::string textureOf(const Instance& i) {
+        if (i.icon.empty()) return kPlain;
+        if (i.icon != "file") return std::find(std::begin(kIcons), std::end(kIcons), i.icon) == std::end(kIcons) ? kPlain : "equilient:icon/" + i.icon;
+        const std::string id = "equilient:icon/of/" + i.home.u8string();
+        if (loaded.insert(id).second) {
+            const auto image = Image::load(i.home / "icon.png");
+            hooks.texture(id, image ? *image : Image{1, 1, {80, 80, 80, 255}});
+        }
+        return id;
+    }
+    void pick(const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        auto image = decodePicture(Bytes(std::istreambuf_iterator<char>(in), {}), 128, 128);
+        if (!image) failed = "That file is not a picture.";
+        else {  // 정사각형으로. 모자라는 곳은 비워 둔다
+            const int side = std::max(image->width, image->height), left = (side - image->width) / 2, top = (side - image->height) / 2;
+            Image square{side, side, std::vector<std::uint8_t>(std::size_t(side) * std::size_t(side) * 4)};
+            for (int y = 0; y < image->height; y++) std::copy_n(image->rgba.begin() + std::ptrdiff_t(y) * image->width * 4, image->width * 4, square.rgba.begin() + (std::ptrdiff_t(y + top) * side + left) * 4);
+            hooks.texture("equilient:icon/new", square);
+            picture = std::move(square), icon = "file", failed.clear();
+        }
+        layout(width, height);
+    }
     std::vector<StyledText> split(const Component& text, int w) const { return host.font->split(flatten(text, *host.language), w); }
 
     void show(Mode next) {
         mode = next, failed.clear(), done.clear(), hooks.failed.reset();
         typed = next == Mode::Edit ? one().name : next == Mode::Copy ? hooks.instances->fresh(one().name) : hooks.instances->suggestion();
+        icon = next == Mode::Edit || next == Mode::Copy ? one().icon : "", picture.reset();
         layout(width, height);
     }
     void refresh() {
@@ -109,12 +153,21 @@ class LauncherScreen final : public WidgetScreen {
         const Mode was = std::exchange(mode, Mode::Main);
         const std::string wanted = name ? name->value() : std::string();
         try {
-            if (was == Mode::Create) picked = all()[hooks.instances->create(wanted)].home;
-            else if (was == Mode::Edit) hooks.instances->rename(std::size_t(index()), wanted);
+            const auto dress = [icon = icon, picture = picture](Instances& to, std::size_t at) { to.dress(at, icon, picture ? &*picture : nullptr); };
+            if (was == Mode::Create) {
+                picked = all()[hooks.instances->create(wanted)].home;
+                dress(*hooks.instances, std::size_t(index()));
+            } else if (was == Mode::Edit) {
+                hooks.instances->rename(std::size_t(index()), wanted);
+                dress(*hooks.instances, std::size_t(index())), loaded.erase("equilient:icon/of/" + one().home.u8string());
+            }
             else if (was == Mode::Delete) hooks.instances->remove(std::size_t(index()));
             else if (was == Mode::Copy) {
                 auto work = std::make_shared<Instances>(*hooks.instances);  // 베끼는 동안 화면은 옛 목록을 그린다
-                copying = std::async(std::launch::async, [work, at = std::size_t(index()), wanted] { return work->copy(at, wanted); });
+                copying = std::async(std::launch::async, [work, dress, at = std::size_t(index()), wanted] {
+                    const std::size_t made = work->copy(at, wanted);
+                    return dress(*work, made), made;
+                });
             }
         } catch (const std::exception& e) {
             failed = e.what();
@@ -135,13 +188,27 @@ class LauncherScreen final : public WidgetScreen {
     void dialog(int low) {  // 이름을 적거나 지울지 묻는다
         const int x = width / 2;
         const bool asking = mode == Mode::Delete;
-        hintX = x, hintY = height / 2 - 24;
+        hintX = x, hintY = height / 2 - (asking ? 24 : 46);
         if (asking) hint = split(Component::literal("Delete \"" + one().name + "\"? Its settings, server list, resource packs and screenshots will go to the Recycle Bin."), std::min(width - 40, 300));
         else {
             hint = split(say(mode == Mode::Create ? "Name of the new instance" : mode == Mode::Copy ? "Name of the copy" : "Name"), width - 20);
-            name = &add<EditBox>({x - 100, height / 2 - 10, 200, 20}, say("Name"));
+            name = &add<EditBox>({x - 100, height / 2 - 32, 200, 20}, say("Name"));
             name->setMaxLength(60), name->setValue(typed), name->moveCursorTo(0), name->moveCursorTo(name->length(), true);
-            if (mode == Mode::Edit) add<Button>({x - 100, height / 2 + 16, 200, 20}, say("Open folder"), [this] { hooks.folder(one().home); });
+            std::vector<std::pair<std::string, std::string>> choices{{"", kPlain}};  // Instance::icon 과 그림
+            for (const char* i : kIcons) choices.emplace_back(i, std::string("equilient:icon/") + i);
+            if (picture) choices.emplace_back("file", "equilient:icon/new");
+            else if ((mode == Mode::Edit || mode == Mode::Copy) && one().icon == "file") choices.emplace_back("file", textureOf(one()));
+            int at = x - int(choices.size()) * 13 + 1;
+            for (const auto& [value, texture] : choices) {
+                auto& b = add<IconButton>({at, height / 2 - 6, 24, 24}, say("Icon"), [this, value = value] {
+                    icon = value;
+                    for (const auto& w : children) if (auto* tile = dynamic_cast<IconButton*>(w.get())) tile->chosen = tile->value == icon;  // 화면을 다시 짜면 초점을 잃는다
+                });
+                b.texture = texture, b.value = value, b.chosen = icon == value, at += 26;
+            }
+            const bool edit = mode == Mode::Edit;
+            add<Button>({x - 100, height / 2 + 24, edit ? 98 : 200, 20}, say("Choose file..."), [this] { if (const auto file = hooks.choosePicture()) pick(*file); });
+            if (edit) add<Button>({x + 2, height / 2 + 24, 98, 20}, say("Open folder"), [this] { hooks.folder(one().home); });
         }
         add<Button>({x - 154, low, 150, 20}, say(asking ? "Delete" : mode == Mode::Create ? "Create" : mode == Mode::Copy ? "Copy" : "Save"), [this] { finish(); });
         Button& cancel = add<Button>({x + 4, low, 150, 20}, say("Cancel"), [this] { show(Mode::Main); });
@@ -150,10 +217,17 @@ class LauncherScreen final : public WidgetScreen {
 
 public:
     LauncherScreen(ScreenHost& h, LauncherHooks init) : WidgetScreen(h), hooks(std::move(init)) {  // 마지막에 켰던 것을 골라 둔다
+        for (const char* i : kIcons) {
+            const std::string packed = std::string("data/icon_") + i + ".png";
+            if (const auto image = Image::load(std::filesystem::exists(packed) ? packed : std::string("src/icons/") + i + ".png")) hooks.texture(std::string("equilient:icon/") + i, *image);
+        }
         hooks.instances->load();
         picked = std::max_element(all().begin(), all().end(), [](const Instance& a, const Instance& b) { return a.played < b.played; })->home;
     }
 
+    void filesDropped(const std::vector<std::string>& files) override {
+        if (name && !files.empty()) pick(std::filesystem::u8path(files.front()));
+    }
     void layout(int w, int h) override {
         Screen::layout(w, h);
         const double scrolled = list ? list->scroll : 0, scrolledPeople = people ? people->scroll : 0;
@@ -184,7 +258,7 @@ public:
         list->drawRow = [this, wide](GuiGraphics& g, int i, GuiRect r, int, int, float) {
             const Instance& it = all()[std::size_t(i)];
             const int up = wide ? 1 : 4;
-            g.blit("minecraft:textures/block/grass_block_side.png", r.x + 5, r.y + up, r.x + 21, r.y + up + 16, 0, 1, 0, 1);
+            g.blit(textureOf(it), r.x + 5, r.y + up, r.x + 21, r.y + up + 16, 0, 1, 0, 1);
             g.text(Component::literal(it.name), r.x + 27, r.y + (wide ? 5 : 3), 0xffffffff);
             char when[48] = "Never played";
             if (const std::time_t t = std::time_t(it.played); t) {
@@ -333,7 +407,7 @@ public:
     bool key(const KeyPress& e) override {
         const bool enter = e.key == 40 || e.key == 88;
         if (enter && list && (list == focused() || people == focused())) return play(), true;
-        if (enter && name && name == focused()) return finish(), true;
+        if (enter && name && (name == focused() || dynamic_cast<IconButton*>(focused()))) return finish(), true;  // 아이콘은 스페이스로 고르고 엔터로 저장한다
         if (mode != Mode::Main && e.key == 41) return show(Mode::Main), true;
         return WidgetScreen::key(e);
     }

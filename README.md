@@ -34,7 +34,7 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 - **Resource packs load fast.** With a 150 MB pack turned on, it still starts in 5.2 s. Vanilla takes 18.9 s.
 - **Starts in about a second.** The title screen is up after 1.0 s, where vanilla needs 10.3 s.
 - **Several accounts.** Sign in once with each of them and pick one when you play.
-- **Several instances.** Each one has its own settings, server list and resource packs, and they share your accounts and the game files.
+- **Several instances.** Each one has its own icon, settings, server list and resource packs, and they share your accounts and the game files.
 - **A few extras, all off at first.** Zoom, a longer chat history, and previews of YouTube, X and Imgur links.
 
 ## Download

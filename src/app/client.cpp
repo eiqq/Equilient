@@ -8,6 +8,7 @@
 //   down·up 키, tap 키, mouse x y(GUI 좌표), click x y, type 글자, turn 가로 세로, shot 파일, stats, sample 파일, heap 파일, quit
 #include "../account.h"
 #include "../launcher_screen.h"
+#include "../picture_file.h"
 #include "../app_name.h"
 #include "../install.h"
 #include "../lobby_screens.h"
@@ -400,6 +401,8 @@ int wmain(int argc, wchar_t** argv) try {
     const auto openLauncher = [&](std::optional<login::Why> failed) {
         LauncherHooks h{accounts, instances, settings, updater, installed->client, window.displayScale()};
         h.play = [&](const Instance& i) { entering = i.home; };
+        h.texture = [&](const std::string& id, const Image& image) { if (lobby && lobby->scene) lobby->scene->renderer.parts().textures.add(id, image, {true, true, false, false}); };
+        h.choosePicture = [&] { return choosePicture(window.handle()); };
         h.folder = [](const fs::path& at) { ShellExecuteW(nullptr, L"open", at.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
         h.saveSettings = [&] { settings->save(installed->home / "launcher.json"); };
         h.restart = [&] {  // 갈아 끼운 exe 로
@@ -543,6 +546,10 @@ int wmain(int argc, wchar_t** argv) try {
                 if (Entity* me = now().game.entities.find(now().game.playerId)) me->yRot = me->oldYRot = me->headYRot = me->oldHeadYRot = std::stof(s.first), me->xRot = me->oldXRot = std::stof(s.second);
             } else if (s.what == "close") {  // 떠 있는 화면이 있으면 닫는다
                 if (now().ui.now()) press(keyNamed("esc"), true), press(keyNamed("esc"), false);
+            } else if (s.what == "drop") {  // 창에 파일을 끌어다 놓는다
+                WindowEvent e{WindowEvent::Drop};
+                e.text = s.second.empty() ? s.first : s.first + " " + s.second;
+                window.pretend(std::move(e));
             } else if (s.what == "wheel") {
                 WindowEvent e{WindowEvent::Wheel};
                 e.y = std::stof(s.first);

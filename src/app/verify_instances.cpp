@@ -47,8 +47,15 @@ int main(int argc, char** argv) try {
     check(all.list[0].name == "Main" && all.list[0].first, "첫 번째 것도 이름을 바꿀 수 있다");
     check(all.suggestion() == "26.3", "비게 된 기본 이름을 다시 쓴다");
 
+    const Image dot{2, 2, std::vector<std::uint8_t>(16, 255)};
+    all.dress(all.indexOf(copied), "violet"), all.dress(0, "file", &dot);
+    all.rename(all.indexOf(copied), "Renamed");
     all.touch(copied);
     Instances again(base, "26.3");
+    check(again.list[again.indexOf(copied)].icon == "violet" && again.list[0].icon == "file" && Image::load(base / "icon.png"), "아이콘이 남는다. 이름을 바꾸거나 켜도");
+    put(copied / "instance.json", "{\"name\": \"Renamed\", \"played\": \"1800000000\", \"icon\": \"../../x\"}");
+    again.load();
+    check(again.list[again.indexOf(copied)].icon.empty(), "이상한 아이콘 이름은 기본으로");
     check(again.list.size() == all.list.size() && again.list[0].name == "Main" && again.list[again.indexOf(copied)].played > 1700000000 && again.list[again.indexOf(copied)].name == "Renamed", "다시 읽어도 그대로");
     bool sorted = true;
     for (std::size_t k = 2; k < again.list.size(); k++) sorted = sorted && _stricmp(again.list[k - 1].name.c_str(), again.list[k].name.c_str()) <= 0;
