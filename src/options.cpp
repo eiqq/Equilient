@@ -16,6 +16,7 @@ struct Field {
     std::string name, initial, kind, caption;
     std::vector<std::string> choices, presets;
     std::size_t index = 0;
+    bool ours = false;  // 바닐라에 없는 것
     int mask = 0, sound = -1, key = -1, toggle = -1;
     int Options::*integer = nullptr;
     float Options::*real = nullptr;
@@ -63,6 +64,22 @@ struct OptionTable {
             ids.emplace(f.name, f.index);
             fields.push_back(std::move(f));
         });
+        const auto ours = [&](std::string name, std::string initial) -> Field& {
+            Field f;
+            f.index = fields.size(), f.name = name, f.initial = std::move(initial), f.ours = true;
+            ids.emplace(std::move(name), f.index);
+            return fields.emplace_back(std::move(f));
+        };
+        for (const std::string key : {"zoom", "previews", "closePopup"}) ours("key_key.equilient." + key, "key.keyboard.unknown").key = keys.find("key.equilient." + key);
+        ours("equilient.moreChatHistory", "false").flag = &Options::moreChatHistory;
+        ours("equilient.videoAutoplay", "false").flag = &Options::videoAutoplay;
+        struct Number { const char* name; int Options::*value; const char* initial, * least, * most; };
+        const Number numbers[] = {{"zoom", &Options::zoomStrength, "4", "2", "10"}, {"linkPreviews", &Options::linkPreviews, "0", "0", "3"}, {"previewLines", &Options::previewLines, "8", "3", "16"},
+                {"popupSize", &Options::popupSize, "30", "10", "60"}, {"popupX", &Options::popupX, "75", "0", "100"}, {"popupY", &Options::popupY, "50", "0", "100"}, {"popupTime", &Options::popupTime, "30", "5", "60"}, {"videoVolume", &Options::videoVolume, "50", "0", "100"}};
+        for (const Number& n : numbers) {
+            Field& f = ours(std::string("equilient.") + n.name, n.initial);
+            f.integer = n.value, f.kind = "int", f.choices = {n.least, n.most};
+        }
         readTable("controls", [&](const auto& row) {
             auto& f = at(row.at(0));
             f.caption = row.at(1);
@@ -338,7 +355,8 @@ bool Options::load(const std::string& path) {
 bool Options::save(const std::string& path) const {
     std::ofstream out(std::filesystem::u8path(path), std::ios::binary);
     if (!out) return false;
-    for (const auto& f : table().fields) out << f.name << ':' << get(f.name) << "\r\n";
+    for (const auto& f : table().fields)
+        if (const std::string value = get(f.name); !f.ours || value != f.initial) out << f.name << ':' << value << "\r\n";  // 우리 것을 안 쓰면 바닐라와 같은 파일이다
     if (!fullscreenResolution.empty()) out << "fullscreenResolution:" << fullscreenResolution << "\r\n";
     for (const auto& line : unknown) out << line << "\r\n";
     out.close();

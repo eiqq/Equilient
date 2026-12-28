@@ -35,10 +35,11 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 - **Starts in about a second.** The title screen is up after 1.0 s, where vanilla needs 10.3 s.
 - **Several accounts.** Sign in once with each of them and pick one when you play.
 - **Several instances.** Each one has its own settings, server list and resource packs, and they share your accounts and the game files.
+- **A few extras, all off at first.** Zoom, a longer chat history, and previews of YouTube, X and Imgur links.
 
 ## Download
 
-**[Equilient-26.3.exe](https://github.com/eiqq/Equilient/releases/latest/download/Equilient-26.3.exe)** for 64-bit Windows. Put it in an empty folder and run it. Everything it needs goes into a `.minecraft` folder next to it, so a copy of the folder is a second, separate client. When it starts, it asks GitHub once whether a newer version is out, and it can install that version itself.
+**[Equilient.exe](https://github.com/eiqq/Equilient/releases/latest/download/Equilient.exe)** for 64-bit Windows. Run it and choose **Install**. It installs for your Windows account only, adds shortcuts to the desktop and the Start menu, and can be removed under Installed apps. **Run without installing** keeps everything in a `.minecraft` folder next to the file instead. When it starts, it asks GitHub once whether a newer version is out, and it can install that version itself.
 
 > [!NOTE]
 > Mojang has to approve third-party apps before players can sign in with them. Equilient has applied, and signing in will work once it is approved.

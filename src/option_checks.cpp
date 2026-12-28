@@ -57,7 +57,7 @@ int checkKeys(mc::KeyBinds& keys) {
             if (down) keys.click(keys[i].key);
         }
         std::string states;
-        for (int i = 0; i < keys.size(); ++i) {
+        for (int i = 0; i < 62; ++i) {  // 그 뒤는 우리 것
             if (i) states += ',';
             states += keys.isDown(i) ? '+' : '-';
             states += std::to_string(keys[i].clicks);
@@ -114,7 +114,9 @@ void verifyLobbyOptions() {
     const std::string path = "build/lobby/verify_options.txt";
     Options o;
     int fields = checkSave(o, "options", path);
-    expectSetting(o.keys.size() == 62, "bindings");
+    int vanilla = 0;
+    for (int i = 0; i < o.keys.size(); ++i) vanilla += o.keys[i].category != "key.category.equilient";
+    expectSetting(vanilla == 62 && o.keys.size() == 65, "bindings");  // 줌, 미리보기, 팝업 닫기는 우리 것
     for (int i = 0; i < o.keys.size(); ++i) expectSetting(o.keys.conflicts(i).empty(), o.keys[i].name);
     std::ifstream codes("data/lobby_codes.tsv");
     int n, names = 0;

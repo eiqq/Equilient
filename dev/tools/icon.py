@@ -1,25 +1,22 @@
-# exe 의 아이콘: 파란 블록에 E (우리 것. 모장의 그림이 아니다). python dev/tools/icon.py -> src/app/client.ico
-from PIL import Image
-N = 16; import random; random.seed(7)
-def face(base, marks=()):  # 16x16 도트 한 면
-    im = Image.new('RGBA', (N, N))
-    for y in range(N):
-        for x in range(N):
-            k = 1 + random.uniform(-.09, .09) - (.25 if x in (0, N - 1) or y in (0, N - 1) else 0)
-            im.putpixel((x, y), tuple(min(255, int(c * k)) for c in base) + (255,))
-    for x, y in marks: im.putpixel((x, y), (255, 255, 255, 255))
-    return im
-LETTER = ['######', '##....', '##....', '#####.', '##....', '##....', '######']
-word = [(5 + x, 4 + y) for y, row in enumerate(LETTER) for x, c in enumerate(row) if c == '#']
-top, left, right = face((96, 178, 238)), face((36, 116, 190), word), face((22, 82, 146))
-S = 256; out = Image.new('RGBA', (S, S)); W, H = 112, 56  # 등각: 윗면 마름모의 반너비, 반높이
-cx, cy, E = S / 2, 14, 2 * H + 8
-for py in range(S):
-    for px in range(S):
-        x, y = px + .5 - cx, py + .5 - cy
-        u, v = (x / W + y / H) / 2, (y / H - x / W) / 2
-        if 0 <= u < 1 and 0 <= v < 1: out.putpixel((px, py), top.getpixel((int(u * N), int(v * N)))); continue
-        s = x / W; d = (y - H - (H - abs(x) / W * H)) / E
-        if 0 <= d < 1 and -1 <= s < 0: out.putpixel((px, py), left.getpixel((int((s + 1) * N), int(d * N))))
-        elif 0 <= d < 1 and 0 <= s < 1: out.putpixel((px, py), right.getpixel((int(s * N), int(d * N))))
-out.save('src/app/client.ico', sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)]); out.save('build/icon.png')
+# exe 의 아이콘. python dev/tools/icon.py -> src/app/client.ico, build/icon.png (README 의 그림)
+#   큰 크기: 홈 두 줄을 판 정육면체. 왼쪽 면은 E, 오른쪽 면은 ≡ (똑같다는 기호). 작은 크기: 같은 색 바탕에 흰 E, 픽셀에 맞춰 그린다
+import math, sys
+from PIL import Image, ImageDraw
+def cube(size, slot, top='#9DFFE4', left='#22CDBE', right='#4A5CF5', inner='#0F7F93', spine=.62):  # 홈의 두께는 크기마다 다르게: 작을수록 굵어야 보인다
+    K = 8; n = size * K; im = Image.new('RGBA', (n, n)); d = ImageDraw.Draw(im); s = .2465; c = math.cos(math.radians(30))
+    def face(color, *points): d.polygon([(n * (.5 + (x - y) * c * s), n * (.5 + (x + y) * .5 * s - z * s)) for x, y, z in points], fill=color)
+    t = (2 - 2 * slot) / 3; floors = [-1, -1 + t + slot, -1 + 2 * (t + slot)]
+    for a in floors:  # 아래 판부터
+        b = a + t; face(top if a == floors[-1] else inner, (-1, -1, b), (1, -1, b), (1, 1, b), (-1, 1, b)); face(right, (1, -1, a), (1, 1, a), (1, 1, b), (1, -1, b)); face(left, (-1, 1, a), (1, 1, a), (1, 1, b), (-1, 1, b))
+    face(left, (-1, 1, -1), (-1 + spine, 1, -1), (-1 + spine, 1, 1), (-1, 1, 1)); return im.resize((size, size), Image.LANCZOS)
+def tile(size, spine, bars, radius, a=(25, 205, 190), b=(74, 63, 232)):  # spine, bars: 픽셀로 잰 네모 (x, y, 너비, 높이)
+    K = 8; n = size * K; mask = Image.new('L', (n, n)); ImageDraw.Draw(mask).rounded_rectangle([0, 0, n - 1, n - 1], radius * K, fill=255); im = Image.new('RGBA', (size, size)); d = ImageDraw.Draw(im)
+    for y in range(size): d.line([(0, y), (size, y)], fill=tuple(round(p + (q - p) * y / (size - 1)) for p, q in zip(a, b)) + (255,))
+    for x, y, w, h in (spine, *bars): d.rectangle([x, y, x + w - 1, y + h - 1], fill=(255, 255, 255, 255))
+    im.putalpha(mask.resize((size, size), Image.LANCZOS)); return im
+def icons():
+    small = {16: tile(16, (4, 4, 2, 8), [(7, 4, 5, 2), (7, 7, 5, 2), (7, 10, 5, 2)], 3.5), 20: tile(20, (5, 5, 3, 10), [(9, 5, 6, 2), (9, 9, 6, 2), (9, 13, 6, 2)], 4.5), 24: tile(24, (6, 6, 3, 12), [(10, 6, 8, 3), (10, 10.5, 8, 3), (10, 15, 8, 3)], 5)}
+    small[24] = tile(24, (6, 6, 3, 13), [(10, 6, 8, 3), (10, 11, 8, 3), (10, 16, 8, 3)], 5)
+    return {**small, **{s: cube(s, slot) for s, slot in ((32, .44), (40, .42), (48, .4), (64, .38), (96, .36), (128, .35), (256, .34))}}
+if __name__ == '__main__':
+    all = icons(); all[256].save('src/app/client.ico', format='ICO', sizes=[(s, s) for s in all], append_images=[all[s] for s in all if s != 256]); cube(512, .34).save('build/icon.png')

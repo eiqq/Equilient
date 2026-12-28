@@ -93,7 +93,7 @@ class LauncherScreen final : public WidgetScreen {
         using U = update::Updater;
         switch (offer) {
             case U::Checking: return say("Checking...");
-            case U::Available: return say("Update");
+            case U::Available: return say("New update");
             case U::Downloading: return Component::literal("Downloading " + std::to_string(percent) + "%");
             case U::Done: return say("Restarting...");
             case U::Failed: return say("Try again");
@@ -279,10 +279,11 @@ public:
             static const char* cog[]{"....###....", ".##.###.##.", ".#########.", "..#######..", "####...####", "####...####", "####...####", "..#######..", ".#########.", ".##.###.##.", "....###...."};  // 바닐라에는 톱니바퀴 그림이 없다
             for (int y = 0; y < 11; y++) for (int x = 0; x < 11; x++) if (cog[y][x] == '#') g.fill(gear.x + 5 + x, gear.y + 5 + y, gear.x + 6 + x, gear.y + 6 + y, 0xffe0e0e0);
             using U = update::Updater;
-            if (offer == U::Available) {  // 스플래시처럼 살짝 커졌다 작아진다
-                const float beat = 1 + .06f * std::sin(float(host.millis() % 1000) / 1000 * 6.2831853f);
-                g.push(), g.translate(38, 31), g.scale(beat, beat);
-                g.centeredText(say("New update!"), 0, -4, 0xffffff00);
+            if (offer == U::Available) {  // 단추의 모서리에 빨간 딱지. 눈에 띄게 살짝 커졌다 작아진다
+                const float beat = 1 + .1f * std::sin(float(host.millis() % 1000) / 1000 * 6.2831853f);
+                g.push(), g.translate(float(renew->box.right() - 2), float(renew->box.y + 3)), g.scale(beat, beat);
+                g.fill(-6, -6, 6, 6, 0xff000000), g.fill(-5, -5, 5, 5, 0xffe02020);
+                g.text(say("!"), -1, -4, 0xffffffff, false);
                 g.pop();
             } else if (offer == U::Current) g.text(say("Up to date"), 6, 27, 0xff808080);
             else if (offer == U::Offline) g.text(say("Could not check"), 6, 27, 0xff808080);

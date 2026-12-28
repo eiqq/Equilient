@@ -173,9 +173,10 @@ struct Checker {
                 const std::string code = r.utf();
                 language = Language::load(resources, code);
                 std::uint64_t sum = 0;
-                for (const auto& [k, v] : language.entries) sum += hashOf(k + '\0' + v);
+                int ours = 0;  // 바닐라에 없는 옵션의 글
+                for (const auto& [k, v] : language.entries) k.find("equilient") == k.npos ? sum += hashOf(k + '\0' + v) : ours++;
                 const int count = r.i32();
-                check("언어", count == int(language.entries.size()) && std::uint64_t(r.i64()) == sum, code + " 바닐라 " + std::to_string(count) + "개, C++ " + std::to_string(language.entries.size()) + "개");
+                check("언어", count == int(language.entries.size()) - ours && std::uint64_t(r.i64()) == sum, code + " 바닐라 " + std::to_string(count) + "개, C++ " + std::to_string(language.entries.size()) + "개");
             } else if (op == 2) {
                 std::vector<std::string> want(std::size_t(r.varint()));
                 for (std::string& s : want) s = r.utf();

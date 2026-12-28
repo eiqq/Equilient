@@ -337,6 +337,8 @@ const HudInput& HudFeed::input(float partial, std::int64_t millis, float deltaTi
         }
     }
     hud.chatVisibility(options.chatVisibility);
+    hud.chatLimit = options.moreChatHistory ? 16384 : 100;
+    hud.previewOptions({options.linkPreviews, options.previewLines, options.popupSize, options.popupX, options.popupY, options.popupTime, options.videoAutoplay});
     in.chat.queued = queued ? queued() : 0;
     in.until = std::numeric_limits<std::int64_t>::max();
     in.nausea = game.sight.blend(Sight::Effect::Nausea, partial);

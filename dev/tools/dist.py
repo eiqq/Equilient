@@ -5,7 +5,7 @@ import hashlib, io, os, pathlib, shutil, sys, zipfile
 root = pathlib.Path(__file__).resolve().parents[2]; os.chdir(root)
 src, out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'build/main/client.exe'), pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else 'build/dist/Equilient.exe')
 files = {f'data/{f.name}': f.read_bytes() for f in sorted(pathlib.Path('data').iterdir()) if f.is_file()}
-files.update({n: pathlib.Path('dev/natives', n).read_bytes() for n in ('SDL3.dll', 'shaderc.dll', 'freetype.dll', 'OpenAL.dll')})
+files.update({n: pathlib.Path('dev/natives', n).read_bytes() for n in ('SDL3.dll', 'shaderc.dll', 'freetype.dll', 'OpenAL.dll', 'WebView2Loader.dll')})
 files['version.tsv'] = pathlib.Path('dev/version.tsv').read_bytes()  # jar, 에셋 목록: 검사값, 크기, 주소 (모장의 26.3.json 에서)
 client = pathlib.Path('dev/client_id.txt')  # 마이크로소프트에 등록한 앱 번호. 비밀이 아니다
 if client.exists(): files['client_id.txt'] = client.read_bytes()

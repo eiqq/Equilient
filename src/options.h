@@ -32,6 +32,14 @@ struct Options {
     bool chatColors = false, chatLinks = false, chatLinksPrompt = false, onlyShowSecureChat = false, saveChatDrafts = false;
     bool invertXMouse = false, invertYMouse = false, discreteMouseScroll = false, highContrast = false, highContrastBlockOutline = false;
     bool smoothCamera = false;  // 실행 중에만 바뀐다
+    // 바닐라에 없는 것
+    bool moreChatHistory = false;  // 채팅을 100줄 대신 16384줄까지 둔다
+    int zoomStrength = 4;          // 줌 키를 누르면 처음에 당기는 배율
+    int linkPreviews = 0;          // 채팅의 링크 썸네일: 0 끔, 1 가리킬 때, 2 채팅에 끼워 넣기, 3 팝업
+    int previewLines = 8;          // 채팅에 끼워 넣는 그림의 높이 (줄)
+    bool videoAutoplay = false;    // 유튜브 링크가 올라오면 바로 재생한다. 아니면 누를 때
+    int videoVolume = 50;
+    int popupSize = 30, popupX = 75, popupY = 50, popupTime = 30;  // 팝업의 너비와 자리(%), 보이는 시간(초)
     bool backgroundForChatOnly = false, advancedItemTooltips = false, pauseOnLostFocus = false, allowServerListing = false;
     double mouseSensitivity = 0, mouseWheelSensitivity = 0, chatOpacity = 0, chatLineSpacing = 0, textBackgroundOpacity = 0;
     double chatHeightFocused = 0, chatHeightUnfocused = 0, chatDelay = 0, chatScale = 0, chatWidth = 0, notificationDisplayTime = 0;

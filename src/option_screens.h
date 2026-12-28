@@ -5,12 +5,13 @@
 
 namespace mc {
 
-enum class OptionPage { Main, Video, Sound, Controls, Mouse, KeyBinds, Chat, Skin, Language, Accessibility, Online, Packs, Font };
+enum class OptionPage { Main, Video, Sound, Controls, Mouse, KeyBinds, Chat, Skin, Language, Accessibility, Online, Packs, Font, Equilient };
 
 struct OptionHooks {
     std::function<void()> back, save, reload, openFolder, credits;
     std::function<void(GuiGraphics&, float)> panorama;
     bool inGame = false, textFiltering = false, minecartImprovements = false;
+    bool extras = false;  // 바닐라에 없는 옵션도 보인다
     int maxScale = 0, maxDistance = 32;  // 바닐라 1GB 미만은 16
     std::string startupBackend;
     bool vulkanOnly = false;             // OpenGL 로는 그리지 않는다. 그 설정을 잠가 둔다 (바닐라와 견주는 검사에서는 거짓)

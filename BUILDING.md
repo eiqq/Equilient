@@ -23,6 +23,10 @@ python dev/tools/dist.py build/client.exe
 
 Signing in needs an app ID that is registered with Microsoft and approved by Mojang. Forks cannot use the one in the official builds. Register your own, put it in `dev/client_id.txt` and run `dist.py` again.
 
+## Forking
+
+Change the name and the page in `src/app_name.h`. Your build looks for updates on that page, so with the original address it would offer to replace itself with the official one.
+
 ## Finding your way around
 
 | Folder | Contents |

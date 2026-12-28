@@ -1,6 +1,7 @@
 #include "world_view.h"
 
 #include "ambience.h"
+#include "app_name.h"
 #include "chat_screen.h"
 #include "container_screen.h"
 #include "item_tooltip.h"
@@ -155,7 +156,7 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     ui.host.resources = &scene->resources, ui.host.font = &a.font, ui.host.language = &a.language;
     toasts.resourcesChanged(), debug.resourcesChanged();
     LoadingOverlay::registerLogo(a.textures, *shell.jar);
-    hud.hud.loadWaypoints(scene->resources);
+    hud.hud.loadWaypoints(scene->resources), hud.hud.previews.clear();
     for (const BlockType& b : game.blocks.types) if (b.name == "minecraft:nether_portal") hud.portalSprite = a.blockModels.particle(b.defaultState);
     itemTooltipContext(game.registries).mapInfo = [this](int id) { return maps.info(id); };
     if (playing) playing = 0, toasts.nowPlaying({});
@@ -288,6 +289,8 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     static const int kList = keys.find("key.playerlist");
     const bool tab = keys.isDown(kList);
     if (scene->renderer.parts().itemModels.inputChanged()) stale = true;
+    playVideo();
+    if (hud.hud.previews.busy() && hud.hud.previews.poll([this](const std::string& id, const Image& image) { scene->renderer.parts().textures.add(id, image, {true, true, false, false}); })) stale = true;
     if (!ui.now() && !busy && !stale && last.tab == tab && last.hidden == hud.hidden && shell.millis() < last.until) {
         scene->renderer.renderGui(color, depth, {});
         return;
@@ -314,6 +317,22 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
         above(g, ticks);
     });
     if (!live && !busy && !ui.now()) last.until = in.until;
+}
+
+void WorldView::playVideo() {
+    using State = VideoPlayer::State;
+    const auto wanted = hud.hud.video();
+    if (!wanted) { player.reset(), videoId.clear(); return; }
+    if (!player) {
+        player = std::make_unique<VideoPlayer>(shell.window.handle(), "dev/natives/WebView2Loader.dll", std::filesystem::temp_directory_path() / APP_NAME / "webview2");
+        player->link = [this](const std::string& url) { if (ui.host.link) ui.host.link(url); };
+    }
+    if (videoId != wanted->id) player->play(videoId = wanted->id, wanted->start, shell.options.videoVolume);
+    const auto [w, h] = shell.window.size();
+    const int scale = Renderer::guiScale(w, h, shell.options);
+    const bool seen = (!ui.now() || dynamic_cast<ChatScreen*>(ui.now())) && !shell.window.resting() && !hud.hidden;
+    player->place(wanted->box.x * scale, wanted->box.y * scale, wanted->box.w * scale, wanted->box.h * scale, seen);
+    if (const State s = player->state(); s == State::Ended || s == State::Failed) hud.hud.videoOver(s == State::Failed), player.reset(), videoId.clear(), stale = true;
 }
 
 }  // namespace mc

@@ -136,7 +136,7 @@ int wmain(int argc, wchar_t** argv) try {
     int width = 1280, height = 720, distance = 0;
     std::vector<fs::path> extra;
     std::vector<Step> script;
-    bool scripted = false, capped = true, atLobby = false, named = false, sized = false, hidden = false;
+    bool scripted = false, capped = true, atLobby = false, named = false, sized = false, hidden = false, away = false, removing = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = fs::path(argv[i]).u8string();
         const auto next = [&] { return ++i < argc ? fs::path(argv[i]).u8string() : throw std::runtime_error(a + " 뒤에 값이 없음"); };
@@ -160,7 +160,9 @@ int wmain(int argc, wchar_t** argv) try {
         }
         else if (a == "--free") capped = false;    // 겨루기용: 창을 띄우고 상한 없이 그린다
         else if (a == "--hide") hidden = true;     // --free 와 함께: 창을 띄우지 않고 잰다
+        else if (a == "--away") away = true;       // 창을 화면 밖에 띄운다. 영상처럼 진짜 창이 있어야 하는 시험
         else if (a == "--lobby") atLobby = true;
+        else if (a == "--uninstall") removing = true;  // 윈도우의 '설치된 앱'에서
         else if (a == "--distance") distance = std::stoi(next());
         else if (a == "--size") {
             const std::string s = next();
@@ -173,6 +175,8 @@ int wmain(int argc, wchar_t** argv) try {
     wchar_t self[1024];
     GetModuleFileNameW(nullptr, self, 1024);
     const fs::path exe = self;
+    if (removing && install::uninstall(exe)) return 0;
+    if (!scripted && !named && home.empty() && address.empty() && install::setup(exe)) return 0;
     const auto installed = install::prepare(exe, scripted);
     if (installed) fs::current_path(installed->tools);
     else if (!fs::exists("data")) fs::current_path(exe.parent_path().parent_path().parent_path());  // 개발 판을 런처가 켰다. 프로젝트 폴더는 build/main/client.exe 의 두 칸 위
@@ -195,7 +199,6 @@ int wmain(int argc, wchar_t** argv) try {
     };
     openLogs();
     if (installed) Skins::folder = installed->assets / "skins", Session::brand = APP_BRAND;
-    if (installed && installed->first && !scripted) install::offerShortcut(exe);
     if (!official.empty())
         for (const char* name : {"options.txt", "servers.dat"})
             if (!fs::exists(home / name) && fs::exists(official / name)) fs::copy_file(official / name, home / name);
@@ -222,6 +225,7 @@ int wmain(int argc, wchar_t** argv) try {
     const std::vector<std::shared_ptr<Pack>> vanilla{jar, Pack::fromAssetIndex(fs::u8path(assets.substr(0, assets.find('\t'))), assets.substr(assets.find('\t') + 1))};
 
     Window window(fs::absolute("dev/natives"), APP_NAME " 26.3", width, height, scripted && (capped || hidden));
+    if (away) SetWindowPos(static_cast<HWND>(window.handle()), HWND_BOTTOM, -4000, -4000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0, Window::vulkanExtensions());
     device.threaded = true;
     gpu::Swapchain screen(device, window.createSurface(device.instance()));
@@ -295,7 +299,7 @@ int wmain(int argc, wchar_t** argv) try {
     std::future<std::optional<Component>> restriction;
     struct Saving { fs::path file; std::future<std::string> done; };     // F2 로 찍어 뒤에서 적는 중인 사진. 답은 안 된 까닭, 되었으면 빈 것
     std::vector<Saving> savings;
-    const auto updater = std::make_shared<update::Updater>(exe, "https://api.github.com/repos/eiqq/Equilient/releases/latest", APP_NAME "-26.3.exe");
+    const auto updater = std::make_shared<update::Updater>(exe, "https://api.github.com/repos" + std::string(APP_PAGE).substr(sizeof "https://github.com" - 1) + "/releases/latest", APP_NAME ".exe");
     const auto update = std::make_shared<std::string>();         // 새 판이 있으면 그 번호. 타이틀에 알린다
     if (installed && !scripted) {
         std::thread([exe] { Sleep(3000), update::sweep(exe); }).detach();  // 갈아 끼우고 다시 켰으면 옛 exe 가 꺼지기를 기다렸다 지운다
@@ -326,7 +330,7 @@ int wmain(int argc, wchar_t** argv) try {
     // ---- 설정 화면이 시키는 일 ----
     auto optionHooks = [&](std::function<void()> back, bool inGame) {
         OptionHooks h;
-        h.back = std::move(back), h.inGame = inGame, h.vulkanOnly = true;
+        h.back = std::move(back), h.inGame = inGame, h.vulkanOnly = h.extras = true;
         h.save = saveOptions;
         h.reload = [&] { choosePacks(), reload = true; };
         h.directory = home / "resourcepacks";

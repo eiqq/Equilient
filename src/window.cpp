@@ -197,6 +197,7 @@ bool Window::resting() const {
 }
 
 void Window::quitShortcuts(bool on) { SDL_SetHint("SDL_WINDOWS_CLOSE_ON_ALT_F4", on ? "1" : "0"); }
+void* Window::handle() const { return SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr); }
 void Window::raise() { SDL_RaiseWindow(window); }
 
 void Window::cursor(int next) {

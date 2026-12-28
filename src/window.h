@@ -53,6 +53,7 @@ public:
     bool resting() const;                  // 최소화했거나, 독차지한 전체 화면에서 다른 창으로 갔다 (FramerateLimitTracker 의 WINDOW_ICONIFIED)
     void quitShortcuts(bool on);           // Alt+F4 로 끌 수 있는가
     void raise();                          // 앞으로 데려온다
+    void* handle() const;                  // HWND
     void cursor(int shape);                // GuiGraphics::cursor
     static std::string clipboard();
     static void copy(const std::string& text);

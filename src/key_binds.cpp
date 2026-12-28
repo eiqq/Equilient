@@ -44,6 +44,8 @@ std::vector<KeyBinds::Mapping> loadMappings() {
         keys.push_back(k);
     }
     if (keys.empty()) throw std::runtime_error("data/lobby_keys.tsv");
+    int order = 0;
+    for (const char* name : {"zoom", "previews", "closePopup"}) keys.push_back({std::string("key.equilient.") + name, "key.category.equilient", 8, order++});  // 우리가 더한 것. 바닐라의 갈래(0-7) 뒤에 오고 처음에는 키가 없다
     return keys;
 }
 

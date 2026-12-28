@@ -5,6 +5,8 @@
 import concurrent.futures, contextlib, functools, msvcrt, os, pathlib, re, subprocess, sys, time
 root = pathlib.Path(__file__).resolve().parents[2]; os.chdir(root)
 from msvc import KIT, V, VC, env
+try: import quiet
+except ImportError: quiet = type('', (), {'wait': staticmethod(lambda: None)})  # 공개 저장소에는 없다
 FLAGS = ('/nologo /std:c++17 /O2 /DNDEBUG /EHsc /MT /W4 /permissive- /utf-8 /DVK_NO_PROTOTYPES /external:I third_party/vulkan /external:I third_party/SDL3/include '
          '/external:W0 /experimental:external').split()
 out = pathlib.Path(os.environ.get('OUT', 'build')); obj = out / 'obj'; (obj / 'app').mkdir(parents=True, exist_ok=True)
@@ -44,6 +46,8 @@ SLOTS = pathlib.Path('build/.slots'); SLOTS.mkdir(parents=True, exist_ok=True)
 @contextlib.contextmanager
 def slot(n=4):  # 제작자가 PC 를 쓰는 동안 버벅이지 않을 만큼 (2026-12-28 "cpu 지나치게 많이쓰진마")
      # 여러 작업자가 동시에 빌드해도 PC 전체에서 컴파일러는 n 개까지만. 프로세스가 죽으면 잠금은 저절로 풀린다
+    quiet.wait()
+    if os.environ.get('WITH_GAME'): n = 2
     while True:
         if (SLOTS / 'pause').exists() and time.time() - (SLOTS / 'pause').stat().st_mtime < 900: time.sleep(1); continue  # bench.py 가 프레임을 재는 중
         for i in range(n):

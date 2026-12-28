@@ -37,13 +37,14 @@ int playerScore(const Game& game) {
 }
 
 struct Keys {  // options.keys 의 번호. 이름은 한 번만 찾는다
-    int attack, use, pick, forward, back, left, right, jump, sneak, sprint, drop, inventory, chat, command, social, toggleGui, perspective, shaders, swap, save, load, advancements, quick, spectator, hotbar[9];
+    int attack, use, pick, forward, back, left, right, jump, sneak, sprint, drop, inventory, chat, command, social, toggleGui, perspective, shaders, swap, save, load, advancements, quick, spectator, zoom, previews, closePopup, hotbar[9];
     explicit Keys(const KeyBinds& k) {
         const std::pair<int*, const char*> all[] = {{&attack, "attack"}, {&use, "use"}, {&pick, "pickItem"}, {&forward, "forward"}, {&back, "back"}, {&left, "left"}, {&right, "right"}, {&jump, "jump"}, {&sneak, "sneak"},
             {&sprint, "sprint"}, {&drop, "drop"}, {&inventory, "inventory"}, {&chat, "chat"}, {&command, "command"}, {&social, "socialInteractions"}, {&toggleGui, "toggleGui"}, {&perspective, "togglePerspective"}, {&shaders, "toggleSpectatorShaderEffects"}, {&swap, "swapOffhand"},
             {&save, "saveToolbarActivator"}, {&load, "loadToolbarActivator"}, {&advancements, "advancements"}, {&quick, "quickActions"}, {&spectator, "spectatorHotbar"}};
         for (const auto& [to, name] : all) *to = k.find(std::string("key.") + name);
         for (int i = 0; i < 9; i++) hotbar[i] = k.find("key.hotbar." + std::to_string(i + 1));
+        zoom = k.find("key.equilient.zoom"), previews = k.find("key.equilient.previews"), closePopup = k.find("key.equilient.closePopup");
     }
 };
 
@@ -578,6 +579,8 @@ void Play::wheel(float x, float y) {  // MouseHandler.onScroll, ScrollWheelHandl
     if (!dx && !dy) return;
     wheelX -= dx, wheelY -= dy;
     const int turn = dy == 0 ? -dx : dy;
+    const KeyBinds& keys = view.shell.options.keys;
+    if (keys.isDown(keysOf(keys).zoom)) { zoomTo = std::clamp(zoomTo * std::pow(1.25, turn), 1.25, 50.0); return; }
     Game& game = view.game;
     if (game.spectator()) {
         if (view.hud.hud.spectatorActive()) view.hud.hud.scrollSpectator(view.hud.input(1, view.shell.millis(), 0, false), -turn);
@@ -640,6 +643,14 @@ void Play::keybinds(InteractionInput& in) {
         which.text = it->second.size() == 1 ? game.registries.name("minecraft:dialog", it->second.front()) : "minecraft:quick_actions";
         ui.host.dialog(which);
     }
+    while (keys.consumeClick(k.previews)) {
+        int& mode = view.shell.options.linkPreviews;
+        if (mode) previewed = std::exchange(mode, 0);
+        else mode = previewed;
+        view.shell.save();
+        view.hud.hud.setOverlayMessage(Component::translatable("options.generic_value", {Component::translatable("options.equilient.linkPreviews"), Component::translatable(mode ? "options.equilient.linkPreviews." + std::to_string(mode) : "options.off")}));
+    }
+    while (keys.consumeClick(k.closePopup)) view.hud.hud.closePopup();
     while (keys.consumeClick(k.swap)) if (!game.spectator()) in.swap++;
     while (keys.consumeClick(k.drop)) if (!game.spectator()) in.drop++;
     while (keys.consumeClick(k.attack)) in.attack++;
@@ -811,11 +822,15 @@ void Play::frame() try {
     if (view.shell.window.focused() || !view.shell.options.pauseOnLostFocus || !joined()) unfocused = now;
     else if (now - unfocused > 500 && !view.ui.now()) pause();
     const Options& o = view.shell.options;
-    double dt = 0;
-    if (o.smoothCamera) {
-        const auto frameTime = std::chrono::steady_clock::now();
-        dt = std::chrono::duration<double>(frameTime - lastTurn).count();
-        lastTurn = frameTime;
+    const auto frameTime = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(frameTime - lastTurn).count();
+    lastTurn = frameTime;
+    // 줌 (바닐라에는 없다): 누르는 동안 부드럽게 당기고, 휠로 배율을 바꾸고, 그만큼 마우스를 늦춘다
+    const bool zooming = o.keys.isDown(keysOf(o.keys).zoom);
+    if (!zooming) zoomTo = o.zoomStrength;
+    if (const double goal = zooming ? zoomTo : 1; game.zoom != goal) {
+        game.zoom *= std::pow(goal / game.zoom, 1 - std::exp(-18 * dt));
+        if (std::abs(game.zoom / goal - 1) < .001) game.zoom = goal;
     }
     if ((o.smoothCamera || view.ui.turnX != 0 || view.ui.turnY != 0) && view.shell.window.mouseGrabbed() && view.shell.window.focused()) {
         const double k = PlayerControl::mouseScale(o.mouseSensitivity);
@@ -823,6 +838,7 @@ void Play::frame() try {
         if (o.smoothCamera) {
             dx = turnX.step(dx, dt * k), dy = turnY.step(dy, dt * k);
         } else if (view.eyes.type == CameraType::FirstPerson && game.scoping) dx /= 8, dy /= 8;
+        dx /= game.zoom, dy /= game.zoom;
         tutorial.mouse(dx, dy);
         if (dx != 0 || dy != 0) control.turn(o.invertXMouse ? -dx : dx, o.invertYMouse ? -dy : dy);
     }

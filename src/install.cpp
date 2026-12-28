@@ -162,7 +162,6 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     f.client = bundle->read("client_id.txt").value_or("");
     while (!f.client.empty() && f.client.back() <= ' ') f.client.pop_back();
     std::error_code e;
-    f.first = !fs::exists(f.home);
     fs::create_directories(f.home, e);
     if (e) throw std::runtime_error("This folder cannot be written to. Move the exe to another folder: " + exe.parent_path().u8string());
 
@@ -227,24 +226,6 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     if (!p.error.empty()) throw std::runtime_error(p.error);
     if (p.stop) throw Cancelled();
     return f;
-}
-
-void offerShortcut(const fs::path& exe) {
-    if (MessageBoxW(nullptr, L"Create a desktop shortcut?", L"" APP_NAME, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-    wchar_t* desktop = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop))) return;
-    fs::path link = fs::path(desktop) / (exe.stem().wstring() + L".lnk");
-    if (fs::exists(link)) link = fs::path(desktop) / (exe.stem().wstring() + L" (" + exe.parent_path().filename().wstring() + L").lnk");  // 다른 폴더에 둔 클라이언트의 것
-    CoTaskMemFree(desktop);
-    const HRESULT opened = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    IShellLinkW* shell = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&shell)))) {
-        shell->SetPath(exe.c_str()), shell->SetWorkingDirectory(exe.parent_path().c_str());
-        IPersistFile* file = nullptr;
-        if (SUCCEEDED(shell->QueryInterface(IID_PPV_ARGS(&file)))) file->Save(link.c_str(), TRUE), file->Release();
-        shell->Release();
-    }
-    if (SUCCEEDED(opened)) CoUninitialize();
 }
 
 fs::path report(const fs::path& home, const std::string& text) {

@@ -18,6 +18,7 @@ if not java: sys.exit('JDK 25 not found. Install it and set JAVA_HOME.')
 def used(l): return all(r['action'] == 'allow' and r.get('os', {}).get('name', 'windows') == 'windows' or r['action'] == 'disallow' and r.get('os', {}).get('name') != 'windows' for r in l.get('rules', []))
 libraries = [game / 'libraries' / l['downloads']['artifact']['path'] for l in version['libraries'] if used(l) and not l['name'].endswith(('-arm64', '-x86'))]
 N = pathlib.Path('dev/natives'); N.mkdir(parents=True, exist_ok=True)
+shutil.copyfile('third_party/webview2/WebView2Loader.dll', N / 'WebView2Loader.dll')
 for module, dll in (('sdl', 'SDL3'), ('shaderc', 'shaderc'), ('freetype', 'freetype'), ('openal', 'OpenAL')):
     source = next(p for p in libraries if p.name.startswith(f'lwjgl-{module}-') and p.name.endswith('natives-windows.jar')); (N / f'{dll}.dll').write_bytes(zipfile.ZipFile(source).read(f'windows/x64/org/lwjgl/{module}/{dll}.dll'))
 from msvc import VC, env

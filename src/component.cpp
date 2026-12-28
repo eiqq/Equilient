@@ -369,6 +369,35 @@ Language Language::load(const Resources& resources, const std::string& code) {
         if (!any && language == "en_us") throw std::runtime_error("언어 파일이 없음: en_us");  // 모르는 언어면 바닐라처럼 영어로 둔다
     }
 
+    // 우리가 더한 글. 바닐라에 없으니 어느 언어에서나 영어다. 팩이 번역을 넣으면 그것을 쓴다
+    static const std::pair<const char*, const char*> kOurs[] = {
+        {"key.category.equilient", "Equilient"},
+        {"key.equilient.zoom", "Zoom (hold, scroll to adjust)"},
+        {"key.equilient.previews", "Link Previews On/Off"},
+        {"key.equilient.closePopup", "Close Link Popup"},
+        {"options.equilient", "Equilient..."},
+        {"options.equilient.chatHistory", "Longer Chat History"},
+        {"options.equilient.chatHistory.tooltip", "Keeps 16,384 lines of chat instead of 100."},
+        {"options.equilient.zoom", "Zoom Strength"},
+        {"options.equilient.zoom.tooltip", "How far the zoom key zooms in. Scroll while holding it to change this for the moment."},
+        {"options.equilient.linkPreviews", "Link Previews"},
+        {"options.equilient.linkPreviews.1", "On Hover"},
+        {"options.equilient.linkPreviews.2", "In Chat"},
+        {"options.equilient.linkPreviews.3", "Popup"},
+        {"options.equilient.linkPreviews.tooltip", "Shows the thumbnails of YouTube, X and Imgur links in chat. They are downloaded from those sites, and FxTwitter looks up the ones on X."},
+        {"options.equilient.previewLines", "Picture Height"},
+        {"options.equilient.popupSize", "Popup Size"},
+        {"options.equilient.popupX", "Popup X"},
+        {"options.equilient.popupY", "Popup Y"},
+        {"options.equilient.popupTime", "Popup Time"},
+        {"options.equilient.video", "YouTube"},
+        {"options.equilient.video.click", "Click to Play"},
+        {"options.equilient.video.auto", "Autoplay"},
+        {"options.equilient.video.tooltip", "Plays videos in YouTube's own player, over the game."},
+        {"options.equilient.videoVolume", "Video Volume"},
+    };
+    for (const auto& [key, text] : kOurs) out.entries.emplace(key, text);
+
     // DeprecatedTranslationsInfo: 옛 키를 지우거나 이름을 바꾼다. 팩이 덮어써도 게임에 든 것만 본다
     const auto stack = resources.readStack("lang/deprecated.json");
     if (stack.empty()) return out;

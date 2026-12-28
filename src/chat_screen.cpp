@@ -1,4 +1,5 @@
 #include "chat_screen.h"
+#include "picture_screen.h"
 #include "gen/packet_ids.h"
 
 #include <algorithm>
@@ -251,7 +252,7 @@ ChatScreen::Hit ChatScreen::hit(int x, int y) const {
         StyledText prefix;
         for (const auto& run : *row) {
             prefix.push_back(run);
-            if (mx < float(host.font->width(prefix))) return {&run.style};
+            if (mx < float(host.font->width(prefix))) return {&run.style,false,false,false,count};
         }
         return {};
     }
@@ -272,6 +273,12 @@ bool ChatScreen::pressed(const MousePress& e) {
     }
     if (e.button == 1) {
         auto target = hit(int(e.x),int(e.y));
+        LinkPreviews::Link open;
+        if (const auto* link = target.row >= 0 ? hud.pictureOn(target.row) : nullptr) open = *link;
+        if (hud.clickPopup(e.x,e.y,open) || !open.key.empty()) {
+            if (!open.key.empty() && !hud.playVideo(open)) host.open(pictureScreen(host,hud.previews,open));
+            return true;
+        }
         if (!shift && target.queue) { if (acceptQueued) acceptQueued(); return true; }
         if (!shift && target.restriction) { if (openRestrictions) openRestrictions(); return true; }
         if (target.style && chatClick(host,*target.style,shift,[this](const std::string& text,bool replace){
@@ -331,6 +338,7 @@ void ChatScreen::draw(GuiGraphics& g, int x, int y, float partial) {
     hud.draw(g,view,Hud::Chat);
     auto target = hit(x,y);
     if (target.style) chatHover(g,*target.style,x,y,itemTooltip,advancedTooltips);
+    if (target.row >= 0) hud.hoverPreview(g,target.row,x,y);
     if (target.queue || target.restriction || (target.style && target.style->clickEvent)) g.cursor = 11;
     if (target.queue || (target.restriction && target.clipped)) {
         auto text = Component::translatable(target.queue ? "chat.queue.tooltip" : "chat_screen.restricted");

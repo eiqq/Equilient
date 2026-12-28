@@ -66,6 +66,7 @@ public:
     float fovEffectScale = 1;    // 설정
     int drawingBow = 0;          // 활을 당긴 틱
     bool scoping = false;        // 망원경을 보는 중
+    double zoom = 1;             // 줌 키로 당긴 배율. 바닐라에는 없다
     bool firstPerson = true;
     const PlayerPhysics* playerPhysics = nullptr;  // 직접 움직이는 동안의 수중 판정과 받친 블록
     int food = 20;

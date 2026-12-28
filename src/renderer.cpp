@@ -358,7 +358,8 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     view.fluid = fluid == Fluid::Water || fluid == Fluid::Lava;
     if (self) view = self->view(body, time.camera, far, view.fluid);
     else game.cameraDeath(view.dead, view.deathTime, time.camera);
-    const float fov = view.modifiedFov(options.fov * game.fovModifier(time.camera), options);
+    float fov = view.modifiedFov(options.fov * game.fovModifier(time.camera), options);
+    if (game.zoom != 1) fov = float(2 * std::atan(std::tan(double(fov * kDegToRad) / 2) / game.zoom) / double(kDegToRad));
     // 줌과 흔들림은 가시성 판정을 좁히지 않는다.
     if (fov > options.fov) camera.projection = Mat4::perspective(fov, width / height, 0.05f, far);
     camera.updateFrustum();

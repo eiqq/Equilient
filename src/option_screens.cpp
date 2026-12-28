@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <numeric>
@@ -286,6 +287,7 @@ class SettingsPanel final : public MenuScreen {
     std::vector<ChoiceSlider*> sliders;
     std::vector<Cycle> cycles;
     OptionSpec resolution, device, scale, viewDistance, simulation;
+    std::deque<OptionSpec> ours;  // 단추가 가리키는 동안 자리가 옮겨지지 않아야 한다
     std::unique_ptr<SelectionList> area;
     int offset = 0, selectedKey = -1, lastScroll = -1;
     std::int64_t lastKeySelection = -20;
@@ -426,6 +428,7 @@ class SettingsPanel final : public MenuScreen {
     void mainMenu();
     void video();
     void keys();
+    void keyRow(int i);
     void updateKeys();
     void bind(int value);
     void content();
@@ -453,6 +456,7 @@ void SettingsPanel::mainMenu() {
     center(tr("options.title"), 12);
     option({width / 2 - 154, 29, 150, 20}, table().specs.at("fov"));
     link({width / 2 + 4, 29, 150, 20}, "options.online", Page::Online, page);
+    if (hooks.extras) link({width / 2 - 154, 53, 308, 20}, "options.equilient", Page::Equilient, page);  // 비어 있던 자리다
     auto cell = [this](int i) {
         return GuiRect{width / 2 - 154 + (i % 2) * 158, std::min(91, height - 153) + (i / 2) * 24, 150, 20};
     };
@@ -532,6 +536,32 @@ void SettingsPanel::content() {
     case Page::Mouse: small(data.layouts.at("MouseSettingsScreen.options")); break;
     case Page::Chat: small(data.layouts.at("ChatOptionsScreen.options")); break;
     case Page::Font: small(data.layouts.at("FontOptionsScreen.options")); break;
+    case Page::Equilient: {
+        ours.clear();
+        const auto text = [](const std::string& name) { return tr("options.equilient." + name); };
+        const auto slider = [&](GuiRect box, const std::string& name, int from, int to, int step, const char* unit) -> Widget& {
+            OptionSpec& spec = ours.emplace_back();
+            spec.name = "equilient." + name, spec.kind = "slider";
+            for (int i = from; i <= to; i += step) spec.values.push_back(std::to_string(i)), spec.labels.push_back(label(text(name), literal(std::to_string(i) + unit)));
+            return option(box, spec);
+        };
+        add<OptionCycle>(slot(), text("chatHistory"), std::vector<Component>{tr("options.on"), tr("options.off")}, opts.moreChatHistory ? 0 : 1, [this](int i) { opts.moreChatHistory = i == 0; }).tooltip = text("chatHistory.tooltip");
+        slider(slot(1), "zoom", 2, 10, 1, "x").tooltip = text("zoom.tooltip");
+        offset += 25;
+        keyRow(opts.keys.find("key.equilient.zoom"));
+        header("options.equilient.linkPreviews");
+        add<OptionCycle>(big(), text("linkPreviews"), std::vector<Component>{tr("options.off"), text("linkPreviews.1"), text("linkPreviews.2"), text("linkPreviews.3")}, opts.linkPreviews, [this](int i) { opts.linkPreviews = i; }).tooltip = text("linkPreviews.tooltip");
+        slider(slot(), "previewLines", 3, 16, 1, " lines"), slider(slot(1), "popupSize", 10, 60, 5, "%");
+        offset += 25;
+        slider(slot(), "popupX", 0, 100, 5, "%"), slider(slot(1), "popupY", 0, 100, 5, "%");
+        offset += 25;
+        slider(slot(), "popupTime", 5, 60, 5, " s");
+        slider(slot(1), "videoVolume", 0, 100, 5, "%");
+        offset += 25;
+        add<OptionCycle>(big(), text("video"), std::vector<Component>{text("video.click"), text("video.auto")}, opts.videoAutoplay ? 1 : 0, [this](int i) { opts.videoAutoplay = i == 1; }).tooltip = text("video.tooltip");
+        keyRow(opts.keys.find("key.equilient.previews")), keyRow(opts.keys.find("key.equilient.closePopup"));
+        break;
+    }
     case Page::Skin: {
         int column = 0;
         for (const auto& part : data.parts) {
@@ -584,23 +614,28 @@ void SettingsPanel::keys() {
     });
     std::string category;
     for (int i : order) {
+        if (!hooks.extras && bindings[i].category == "key.category.equilient") continue;
         if (category != bindings[i].category) {
             category = bindings[i].category;
             headerLabel(category, 36 + offset);
             offset += 20;
         }
-        auto name = visualOrder(flatten(tr(bindings[i].name), *host.language));
-        // 목록 밖의 키 이름도 이때 측정해야 글리프의 아틀라스 자리가 같다.
-        host.font->width(name);
-        int right = width / 2 + 178;
-        auto& change = button({right - 140, 35 + offset, 75, 20}, "", [this, i] { selectedKey = i; updateKeys(); });
-        auto& restore = button({right - 60, 35 + offset, 50, 20}, "controls.reset", [this, i] {
-            opts.keys.bind(i, opts.keys[i].defaultKey);
-            updateKeys();
-        });
-        keyRows.push_back({i, &change, &restore, std::move(name)});
-        offset += 20;
+        keyRow(i);
     }
+}
+
+void SettingsPanel::keyRow(int i) {
+    auto name = visualOrder(flatten(tr(opts.keys[i].name), *host.language));
+    // 목록 밖의 키 이름도 이때 측정해야 글리프의 아틀라스 자리가 같다.
+    host.font->width(name);
+    int right = width / 2 + 178;
+    auto& change = button({right - 140, 35 + offset, 75, 20}, "", [this, i] { selectedKey = i; updateKeys(); });
+    auto& restore = button({right - 60, 35 + offset, 50, 20}, "controls.reset", [this, i] {
+        opts.keys.bind(i, opts.keys[i].defaultKey);
+        updateKeys();
+    });
+    keyRows.push_back({i, &change, &restore, std::move(name)});
+    offset += 20;
 }
 
 void SettingsPanel::updateKeys() {
@@ -661,7 +696,7 @@ void SettingsPanel::layout(int w, int h) {
     else {
         static constexpr const char* captions[] = {"", "options.videoTitle", "options.sounds.title", "controls.title",
             "options.mouse_settings.title", "controls.keybinds.title", "options.chat.title", "options.skinCustomisation.title",
-            "options.language.title", "options.accessibility.title", "options.online.title", "resourcePack.title", "options.font.title"};
+            "options.language.title", "options.accessibility.title", "options.online.title", "resourcePack.title", "options.font.title", "key.category.equilient"};
         title = &center(tr(captions[int(page)]), 12);
         if (page == Page::Video) {
             warning = &add<TextLabel>({0, 18, 0, 9}, Component{});
@@ -676,7 +711,7 @@ void SettingsPanel::layout(int w, int h) {
             rows.push_back({widget, widget->box.y, dynamic_cast<TextLabel*>(widget)});
         }
         // 제목 행과 일반 행의 높이가 달라서 하나의 가변 길이 목록으로 그린다.
-        int rowWidth = page == Page::KeyBinds ? 340 : 310;
+        int rowWidth = page == Page::KeyBinds || page == Page::Equilient ? 340 : 310;
         area = std::make_unique<SelectionList>(host, GuiRect{0, 33, width, height - 66}, 1, offset, rowWidth);
         area->scrollRate = page == Page::KeyBinds ? 10 : 12;
         area->scrollbarX = width / 2 + rowWidth / 2 + 8;
@@ -690,8 +725,8 @@ void SettingsPanel::layout(int w, int h) {
         button(footer(0), "options.accessibility.link", [this] { if (host.link) host.link("https://aka.ms/MinecraftJavaAccessibility"); });
     } else if (page == Page::KeyBinds) {
         reset = &button(footer(0), "controls.resetAll", [this] { opts.keys.reset(); updateKeys(); });
-        updateKeys();
     }
+    if (!keyRows.empty()) updateKeys();
     bool pair = page == Page::Accessibility || page == Page::KeyBinds;
     button(pair ? footer(1) : GuiRect{width / 2 - 100, height - 26, 200, 20}, "gui.done", [this] { close(); });
     restartNotice();

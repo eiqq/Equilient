@@ -1,10 +1,12 @@
 #pragma once
 // 네트워크·창과 독립된 HUD 입력. 시간은 일시정지하지 않는 단조 시계(ms), partial 은 게임 틱의 소수부.
 #include "gui.h"
+#include "link_previews.h"
 
 #include <array>
 #include <deque>
 #include <map>
+#include <set>
 
 namespace mc {
 
@@ -145,6 +147,18 @@ public:
     enum class ChatSource { Client, Server, Player };
     void addChat(Component text, std::optional<HudInput::Tag> tag = {}, std::uint64_t id = 0, ChatSource source = ChatSource::Client);
     void chatVisibility(int visibility);
+    int chatLimit = 100;  // 두는 말의 수이자 보이는 줄의 수
+    LinkPreviews previews;
+    struct PreviewOptions { int mode = 0, lines = 8, size = 30, x = 75, y = 50, seconds = 30; bool autoplay = false; };  // Options::linkPreviews 부터
+    void previewOptions(const PreviewOptions& o);
+    void hoverPreview(GuiGraphics& g, int row, int x, int y);   // 채팅창에서 맨 아래에서 row 번째 줄을 가리킬 때
+    const LinkPreviews::Link* pictureOn(int row);               // 그 줄이 채팅에 끼워 넣은 그림이면 그 링크
+    bool clickPopup(double x, double y, LinkPreviews::Link& open);  // 팝업을 눌렀으면 참. 크게 볼 것이면 open 을 채운다
+    bool playVideo(const LinkPreviews::Link& link);             // 유튜브면 팝업으로 재생한다. 한 번에 하나. 재생할 수 없는 것이면 거짓
+    struct Video { std::string id; int start; GuiRect box; };   // start: 초
+    std::optional<Video> video() const;                         // 지금 재생할 유튜브 영상과 자리
+    void videoOver(bool failed);                                // 끝났거나 못 띄웠다. 썸네일로 돌아간다
+    void closePopup() { if (!popups.empty()) popups.pop_front(); }
     void replaceChat(std::uint64_t id, Component text, std::optional<HudInput::Tag> tag);  // 지워진 말을 그 자리에서 바꾼다
     void prepareChat(GuiGraphics& g, const HudInput& in);
     void scrollChat(int lines);
@@ -182,8 +196,25 @@ private:
         std::vector<StyledText> lines;
         std::uint64_t id = 0;
         ChatSource source;
+        std::optional<LinkPreviews::Link> link;  // 미리 볼 링크. 한 번만 찾는다
+        int picture = 0;                         // 그림이 차지하는, 줄의 끝에 덧붙인 빈 줄의 수
+        bool popped = false;                     // 팝업으로 띄웠거나 띄울 때가 지났다
     };
+    struct Popup { LinkPreviews::Link link; std::optional<int> from; GuiRect box; bool video = false; };  // from: 처음 보인 틱. video: 재생 중. 늘 맨 앞에 둔다
+    std::deque<Popup> popups;  // 새 것이 앞
+    std::set<std::string> unplayable;  // 퍼가기를 막아 둔 영상
+    PreviewOptions shown;
+    int pictures = 0;  // 자리를 마지막으로 살폈을 때의 LinkPreviews::revision
+    const LinkPreviews::Preview* preview(Message& m);
+    std::pair<int, int> thumbnail(const LinkPreviews::Preview& p, int row) const;
+    int makeRoom(Message& m, int row, const LinkPreviews::Preview* p);
+    void popUp(Message& m);
+    Message* messageOn(int row);
+    void drawPopups(GuiGraphics& g, const HudInput& in);
     std::deque<Message> messages;
+    std::size_t chatReady = 0;  // 앞에서부터 이만큼은 줄로 나누어 세었다. 새로 온 말만 나눈다
+    int chatLines = 0;
+    void relayChat() { chatReady = 0, chatLines = 0; }
     int chatScroll = 0, chatWidth = 0, chatCount = 0, visibility = 0;
     bool chatChanged = false, chatColors = true;
     const Font* chatFont = nullptr;

@@ -9,6 +9,7 @@
 #include "screen_stack.h"
 #include "sound_feed.h"
 #include "toasts.h"
+#include "video_player.h"
 #include <future>
 
 namespace mc {
@@ -43,6 +44,9 @@ public:
     Game game;
     Interaction play;
     HudFeed hud;
+    std::unique_ptr<VideoPlayer> player;  // 유튜브 영상. 재생하는 동안만 있다
+    std::string videoId;                  // 재생하고 있는 영상
+    void playVideo();
     ScreenStack ui;
     ThirdPerson eyes;
     Maps maps;
