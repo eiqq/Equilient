@@ -1,0 +1,568 @@
+#include "lobby_screens.h"
+#include "app_name.h"
+#include "random.h"
+#include "server_ping.h"
+#include "widgets.h"
+#include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <sstream>
+
+namespace mc {
+namespace {
+using Color = GuiGraphics::Color;
+constexpr Color white = 0xffffffff, gray = 0xff808080;
+constexpr auto unknownIcon = "minecraft:textures/misc/unknown_server.png";
+Component tr(const char* id) { return Component::translatable(id); }
+StyledText plainText(const std::string& s) { return visualOrder({{{},utf16(s)}}); }
+std::int64_t now(ScreenHost& h) { return h.millis ? h.millis() : 0; }
+
+std::string chooseSplash(const LobbyHooks& hooks, const Resources* resources, LegacyRandom& random) {
+    if (hooks.splash) return *hooks.splash;
+    auto clock = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &clock);
+    switch ((local.tm_mon + 1) * 100 + local.tm_mday) {
+        case 1224: return "Merry X-mas!";
+        case 101: return "Happy new year!";
+        case 1031: return "OOoooOOOoooo! Spooky!";
+    }
+    if (!resources) return {};
+    auto file = resources->read("minecraft:texts/splashes.txt");
+    if (!file) return {};
+    std::istringstream input(*file);
+    std::vector<std::string> splashes;
+    for (std::string line; std::getline(input, line);) {
+        const auto first = line.find_first_not_of(" \t\r\f\v");
+        line = first == line.npos ? "" : line.substr(first, line.find_last_not_of(" \t\r\f\v") - first + 1);
+        std::uint32_t hash = 0;
+        for (auto c : utf16(line)) hash = hash * 31 + c;
+        if (hash != 125780783) splashes.push_back(std::move(line));
+    }
+    if (splashes.empty()) return {};
+    if (!hooks.username.empty() && random.nextInt(int(splashes.size())) == 42) {
+        std::string name = hooks.username;
+        for (char& c : name) if (c >= 'a' && c <= 'z') c -= 32;
+        return name + " IS YOU";
+    }
+    return splashes[random.nextInt(int(splashes.size()))];
+}
+
+enum class Page { Title, Warning, Servers, Direct, New, Edit, Delete, Connecting };
+
+struct Lobby {
+    ScreenHost& host;
+    LobbyHooks hooks;
+    float spin = 0;
+    std::int64_t prev = -1;
+    std::optional<Component> splash;
+    bool egg = false;
+    bool supplied = false, checked = false;
+    int selected = -1;
+    double scroll = 0;
+    std::function<Component()> status;
+    std::function<void()> cancel;
+
+    Lobby(ScreenHost& h, LobbyHooks init) : host(h), hooks(std::move(init)), supplied(bool(hooks.servers)) {}
+    ServerList& servers() {
+        if (!hooks.servers) {
+            hooks.servers = std::make_shared<ServerList>();
+            hooks.servers->load(hooks.serversFile);
+        }
+        return *hooks.servers;
+    }
+    void save() const {
+        if (hooks.options.save) hooks.options.save();
+        else host.options.save();
+    }
+    void background(GuiGraphics& g) {
+        auto tick = now(host);
+        float dt = hooks.realtimeTicks ? hooks.realtimeTicks() : prev < 0 ? 0 : float(tick - prev) / 50;
+        prev = tick;
+        spin = mth::wrapDegrees(spin + float(dt * host.options.panoramaScrollSpeed) * .1f);
+        if (hooks.panorama) hooks.panorama(g, -spin);
+        g.blit("minecraft:textures/gui/title/background/panorama_overlay.png", 0, 0, g.width(), g.height(), 0, 1, 0, 1);
+    }
+};
+
+struct RowCache {
+    std::string icon = unknownIcon;
+    bool uploaded = false, valid = false, iconDirty = true;
+    StyledText name, status;
+    std::vector<StyledText> lines;
+    int width = 0;
+};
+
+class LobbyScreen final : public WidgetScreen {
+    std::shared_ptr<Lobby> lobby;
+    Page page;
+    EditBox *name = nullptr, *address = nullptr;
+    Button *submit = nullptr, *edit = nullptr, *remove = nullptr;
+    SelectionList* list = nullptr;
+    ServerData draft;
+    ServerPing pinger;
+    LanDiscovery lan;
+    std::vector<RowCache> rows;
+    std::vector<StyledText> lines;
+    StyledText splashText, scanningLabel, formTitle, nameLabel, ipLabel;
+    std::optional<std::int64_t> fadeStart;
+    int splashWidth = 0;
+    bool stopped = false;
+
+    void open(Page p) { host.open(std::make_unique<LobbyScreen>(lobby, p)); }
+    void options(OptionPage p) {
+        auto hooks = lobby->hooks.options;
+        hooks.back = [s = lobby] { s->host.open(std::make_unique<LobbyScreen>(s, Page::Title)); };
+        if (!hooks.save) hooks.save = [s = lobby] { s->save(); };
+        if (!hooks.credits) hooks.credits = lobby->hooks.credits;
+        hooks.panorama = [s = lobby](GuiGraphics& g, float) { s->background(g); };
+        host.open(optionScreen(host, p, std::move(hooks)));
+    }
+    void title() {
+        const int x = width / 2, y = height / 4 + 48;
+        if (!lobby->splash) {
+            LegacyRandom random(lobby->hooks.seed.value_or(std::chrono::steady_clock::now().time_since_epoch().count()));
+            lobby->egg = random.nextFloat() < .0001;
+            lobby->splash = Component::literal(chooseSplash(lobby->hooks, host.resources, random));
+            lobby->splash->style.color = 0xffff00;
+        }
+        splashText = visualOrder(flatten(*lobby->splash,*host.language));
+        splashWidth = -1;
+        add<Button>({x-100,y,200,20}, tr("menu.singleplayer")).active = false;
+        auto& multiplayer = add<Button>({x-100,y+24,200,20}, tr("menu.multiplayer"), [this] {
+            if (!lobby->supplied) lobby->hooks.servers.reset();
+            lobby->selected = -1;
+            lobby->scroll = 0;
+            lobby->checked = false;
+            open(host.options.skipMultiplayerWarning ? Page::Servers : Page::Warning);
+        });
+        if (lobby->hooks.blocked && *lobby->hooks.blocked) multiplayer.active = false, multiplayer.tooltip = **lobby->hooks.blocked;
+        add<Button>({x-100,y+48,200,20}, tr("menu.online")).active = false;
+        auto icon = [&](int dx, const char* id, const char* key, std::function<void()> action) -> Button& {
+            auto& button = add<Button>({x+dx,y+72,20,20}, tr(key), std::move(action));
+            button.kind = Button::Icon;
+            button.iconOnly = true;
+            button.sprite = id;
+            button.iconWidth = button.iconHeight = 15;
+            return button;
+        };
+        icon(-34,"friends/friends","gui.friends.open",{}).active = false;
+        icon(-10,"icon/language","options.language",[this] { options(OptionPage::Language); }).tooltip = tr("options.language.tooltip");
+        icon(14,"icon/accessibility","options.accessibility",[this] { options(OptionPage::Accessibility); }).tooltip = tr("options.accessibility.tooltip");
+        add<Button>({x-100,y+96,98,20}, tr("menu.options"), [this] { options(OptionPage::Main); });
+        add<Button>({x+2,y+96,98,20}, tr("menu.quit"), lobby->hooks.quit);
+        auto label = tr("title.credits");
+        int w = widgets::width(host, label);
+        add<Button>({width-w-2,height-10,w,10}, std::move(label), lobby->hooks.credits).kind = Button::Link;
+        if (lobby->hooks.update && !lobby->hooks.update->empty()) {
+            auto news = Component::literal(APP_NAME " " + *lobby->hooks.update + " is available");
+            news.style.color = 0xffff55;
+            w = widgets::width(host, news);
+            add<Button>({2,height-22,w,10}, std::move(news), [this] { host.browse(APP_PAGE "/releases/latest"); }).kind = Button::Link;
+        }
+        if (lobby->hooks.accounts) {
+            auto who = Component::head(lobby->hooks.user);
+            who.extra.push_back(Component::literal(" " + lobby->hooks.username));
+            w = widgets::width(host, who) + 12;
+            add<Button>({width-w-4,4,w,20}, std::move(who), lobby->hooks.accounts).tooltip = Component::literal("Accounts");
+        }
+    }
+    void drawTitle(GuiGraphics& g, int mx, int my, float t) {
+        float alpha = 1;
+        if (lobby->hooks.fade) {
+            auto time = now(host);
+            if (!fadeStart) fadeStart = time;
+            alpha = std::clamp(float(time - *fadeStart) / 2000, .5f, 1.f) * 2 - 1;
+            for (const auto& w : children) w->alpha = alpha;
+            if (alpha == 1) lobby->hooks.fade = false;
+        }
+        lobby->background(g);
+        drawWidgets(g, mx, my, t);
+        int x = width / 2;
+        Color color = (Color(alpha * 255) << 24) | 0xffffff;
+        g.blit(lobby->egg ? "minecraft:textures/gui/title/minceraft.png" : "minecraft:textures/gui/title/minecraft.png",
+               x-128,30,x+128,74,0,1,0,44.f/64,color);
+        g.blit("minecraft:textures/gui/title/edition.png",x-64,67,x+64,81,0,1,0,14.f/16,color);
+        if (!host.options.hideSplashTexts && !lobby->splash->text.empty()) {
+            // 폭을 재는 순서도 글리프 페이지의 UV를 결정한다.
+            if (splashWidth < 0) splashWidth = g.font.width(splashText);
+            float phase = 1.8f - std::abs(mth::sin(float(now(host)%1000) / 1000 * (kPi * 2)) * .1f);
+            float scale = phase * 100 / float(splashWidth + 32);
+            g.push();
+            g.translate(float(width) / 2 + 123, 69);
+            g.rotate(-.34906585f);
+            g.scale(scale,scale);
+            g.text(splashText, -splashWidth/2, -8, color);
+            g.pop();
+        }
+        g.text(plainText(lobby->hooks.version),2,height-10,color);
+    }
+    void heading(int y,Component text) {
+        int w = widgets::width(host,text);
+        add<TextLabel>({(width-w)/2,y,w,9},std::move(text));
+    }
+    void warning() {
+        auto titleText = tr("multiplayerWarning.header");
+        titleText.style.bold = true;
+        const int titleWidth = widgets::width(host,titleText);
+        // 체크 상자의 기본 폭을 먼저 잰 뒤 본문 높이를 정한다.
+        auto via = tr("multiplayerWarning.check");
+        via.style.color = 0xe0e0e0;
+        int cw = widgets::width(host, via) + 21;
+        int w = std::max(9,width - 100);
+        lines = host.font->split(flatten(tr("multiplayerWarning.message"), *host.language), w-8);
+        int full = int(lines.size()) * 9 + 8, h = std::min(full, std::max(9, height - 100));
+        int x = width / 2, y = (height - 94 - h) / 2;
+        add<TextLabel>({(width-titleWidth)/2,y,titleWidth,9},std::move(titleText));
+        auto& area = add<ScrollArea>({(width-w)/2,y+29,w,h},full);
+        area.drawContents = [this, left = area.box.x+4, top = area.box.y+4](GuiGraphics& g, int,int,float) {
+            int yy = top;
+            for (const auto& line : lines) { g.text(line,left,yy,white); yy += 9; }
+        };
+        auto& check = add<Checkbox>({x-154+(308-cw)/2,y+49+h,cw,17},std::move(via),lobby->checked,
+                                   [this](bool v) { lobby->checked = v; });
+        add<Button>({x-154,y+74+h,150,20}, tr("gui.proceed"), [this,&check] {
+            if (check.selected) {
+                host.options.skipMultiplayerWarning = true;
+                lobby->save();
+            }
+            open(Page::Servers);
+        });
+        add<Button>({x+4,y+74+h,150,20}, tr("gui.back"), [this] { close(); });
+    }
+    void confirmDelete() {
+        auto titleText = tr("selectServer.deleteQuestion");
+        const int titleWidth = widgets::width(host,titleText);
+        auto message = Component::translatable("selectServer.deleteWarning",{Component::literal(draft.name)});
+        int wrap = std::max(1,width-50);
+        auto rowsOfText = host.font->split(flatten(message,*host.language),wrap);
+        int n = std::min(15,int(rowsOfText.size())), h = n * 9, y = (height-61-h)/2;
+        int textWidth = 0;
+        for (int i = 0; i < n; ++i) textWidth = std::max(textWidth,host.font->width(rowsOfText[i]));
+        // 전체 레이아웃과 각 행을 따로 가운데 맞춰야 홀수 폭에서 같은 픽셀이 된다.
+        const int total = std::max({304,titleWidth,textWidth});
+        auto left = [&](int w) { return (width-total)/2 + (total-w)/2; };
+        add<TextLabel>({left(titleWidth),y,titleWidth,9},std::move(titleText));
+        auto& warningLabel = add<TextLabel>({left(textWidth)+textWidth/2-wrap/2,y+17,wrap,h},std::move(message),true);
+        warningLabel.maxRows = 15;
+        warningLabel.alignment = .5f;
+        add<Button>({left(304),y+41+h,150,20},tr("selectServer.deleteButton"),[this] {
+            auto& servers = lobby->servers();
+            servers.visible.erase(servers.visible.begin()+lobby->selected);
+            servers.save();
+            lobby->selected = -1;
+            close();
+        });
+        add<Button>({left(304)+154,y+41+h,150,20},tr("gui.cancel"),[this] { close(); });
+    }
+    void accept() {
+        auto& servers = lobby->servers();
+        draft.ip = address->value();
+        draft.name = name ? name->value() : "";
+        if (draft.name.empty()) {
+            auto parts = flatten(tr("selectServer.defaultName"),*host.language);
+            for (auto& part : parts) draft.name += widgets::utf8(part.text);
+        }
+        if (page == Page::Direct) {
+            auto* server = servers.find(draft.ip);
+            if (!server) {
+                server = &servers.add(draft,true);
+                servers.save();
+            }
+            if (lobby->hooks.join) lobby->hooks.join(*server);
+            return;
+        }
+        if (page == Page::Edit) {
+            auto& server = servers.visible[lobby->selected];
+            server.name = draft.name;
+            server.ip = draft.ip;
+            server.pack = draft.pack;
+            server.state = ServerData::State::Initial;
+        } else {
+            if (auto* server = servers.unhide(draft.ip)) {
+                server->name = draft.name;
+                server->icon = draft.icon;
+            } else servers.add(draft);
+            lobby->selected = -1;
+        }
+        servers.save();
+        close();
+    }
+    void form() {
+        bool direct = page == Page::Direct;
+        int left = width/2-100, y = height/4;
+        formTitle = visualOrder(flatten(tr(direct ? "selectServer.direct" : page == Page::New ?
+            "manageServer.add.title" : "manageServer.edit.title"),*host.language));
+        if (!direct) {
+            name = &add<EditBox>({left,66,200,20}, tr("manageServer.enterName"));
+            nameLabel = visualOrder(flatten(name->message,*host.language));
+            name->setValue(draft.name);
+            name->hint = tr("selectServer.defaultName");
+        }
+        address = &add<EditBox>({left,direct ? 116 : 106,200,20}, tr("manageServer.enterIp"));
+        ipLabel = visualOrder(flatten(address->message,*host.language));
+        address->setMaxLength(128);
+        address->setValue(draft.ip);
+        if (!direct) {
+            std::vector<Component> labels{tr("manageServer.resourcePack.enabled"), tr("manageServer.resourcePack.disabled"),
+                                          tr("manageServer.resourcePack.prompt")};
+            add<CycleButton>({left,y+72,200,20},tr("manageServer.resourcePack"),std::move(labels),int(draft.pack),
+                [this](int i) { draft.pack = ServerData::Pack(i); });
+        }
+        y += direct ? 108 : 114;
+        submit = &add<Button>({left,y,200,20},tr(direct ? "selectServer.select" : "gui.done"),[this] { accept(); });
+        add<Button>({left,y+24,200,20},tr("gui.cancel"),[this] { close(); });
+        address->responder = [this](const std::string& ip) { submit->active = parseServerAddress(ip).has_value(); };
+        address->responder(address->value());
+        setFocus(name ? name : address);
+    }
+    void drawForm(GuiGraphics& g, int mx, int my, float t) {
+        // 입력 순서와 그리기 순서가 다르다.
+        for (auto& child : children) if (child.get()!=address && child.get()!=name) child->draw(g,mx,my,t);
+        int x = width / 2;
+        g.centeredText(formTitle,x,name ? 17 : 20,white);
+        if (name) g.text(nameLabel,x-99,53,0xffa0a0a0);
+        g.text(ipLabel,x-99,name ? 94 : 100,0xffa0a0a0);
+        if (name) name->draw(g,mx,my,t);
+        address->draw(g,mx,my,t);
+        if (focused()) focused()->drawPreedit(g);
+    }
+    int count() const { return int(lobby->servers().visible.size()); }
+    void join(int index) {
+        if (index < 0 || index == count() || !lobby->hooks.join) return;
+        lobby->hooks.join(index < count() ? lobby->servers().visible[index] : lan.servers[index-count()-1]);
+    }
+    void swapRows(int i, int to) {
+        lobby->servers().swap(i,to);
+        std::swap(rows[i],rows[to]);
+        list->select(to);
+        list->ensureVisible(to);
+    }
+    void refresh() {
+        if (!lobby->supplied) lobby->servers().load(lobby->hooks.serversFile);
+        else if (lobby->hooks.network) for (auto& entry : lobby->servers().visible) entry.state = ServerData::State::Initial;
+        list->setScroll(0);
+        lobby->selected = -1;
+        lobby->scroll = 0;
+        open(Page::Servers);
+    }
+    void releaseIcons() {
+        if (lobby->hooks.icon) for (auto& row : rows) if (row.uploaded) lobby->hooks.icon(row.icon,nullptr);
+        rows.clear();
+    }
+    void serverMenu() {
+        int x = width/2, y = height-52;
+        rows.resize(count());
+        scanningLabel = visualOrder(flatten(tr("lanServer.scanning"),*host.language));
+        heading(12,tr("multiplayer.title"));
+        list = &add<SelectionList>({0,33,width,height-93},count()+1+int(lan.servers.size()),36,305);
+        list->inWorld = false;
+        list->drawRow = [this](GuiGraphics& g,int i,GuiRect r,int mx,int my,float) { drawRow(g,i,r,mx,my); };
+        list->onClick = [this](int i,const MousePress& e) {
+            if (i < count()) {
+                auto r = list->rowBox(i);
+                int dx = int(e.x)-r.x-2, dy = int(e.y)-r.y-2;
+                if (dx >= 0 && dx < 32 && dy >= 0 && dy < 32) {
+                    if (dx >= 16) { join(i); return false; }
+                    int to = i + (dy < 16 ? -1 : 1);
+                    if (to >= 0 && to < count()) { swapRows(i,to); return false; }
+                }
+            }
+            if (e.twice) join(i);
+            return true;
+        };
+        submit = &add<Button>({x-154,y,100,20},tr("selectServer.select"),[this] { join(list->selected); });
+        add<Button>({x-50,y,100,20},tr("selectServer.direct"),[this] { open(Page::Direct); });
+        add<Button>({x+54,y,100,20},tr("selectServer.add"),[this] { open(Page::New); });
+        edit = &add<Button>({x-154,y+24,74,20},tr("selectServer.edit"),[this] { open(Page::Edit); });
+        remove = &add<Button>({x-76,y+24,74,20},tr("selectServer.delete"),[this] { open(Page::Delete); });
+        add<Button>({x+2,y+24,74,20},tr("selectServer.refresh"),[this] { refresh(); });
+        add<Button>({x+80,y+24,74,20},tr("gui.back"),[this] { close(); });
+        list->onSelect = [this](int index) {
+            lobby->selected = index;
+            submit->active = index >= 0 && index != count();
+            edit->active = remove->active = index >= 0 && index < count();
+        };
+        list->setScroll(lobby->scroll);
+        list->select(lobby->selected);
+        list->onSelect(list->selected);
+    }
+    void drawRow(GuiGraphics& g,int i,GuiRect box,int mx,int my) {
+        int x = box.x + 2, y = box.y + 2;
+        if (i == count()) {
+            static const StyledText dots[] = {plainText("O o o"),plainText("o O o"),plainText("o o O"),plainText("o O o")};
+            g.centeredText(scanningLabel,x+150,y+2,white);
+            g.centeredText(dots[std::uint64_t(now(host)/300)&3],x+150,y+17,gray);
+            return;
+        }
+        if (i > count()) {
+            auto& local = lan.servers[i-count()-1];
+            g.text(tr("lanServer.title"),x+35,y+1,white);
+            g.text(local.name,x+35,y+12,gray);
+            if (host.options.hideServerAddress) g.text(tr("selectServer.hiddenAddress"),x+35,y+23,gray);
+            else g.text(local.ip,x+35,y+23,gray);
+            return;
+        }
+        auto& data = lobby->servers().visible[i];
+        auto& cache = rows[i];
+        if (data.state == ServerData::State::Initial && lobby->hooks.network) pinger.start(data);
+        if (!cache.valid) cache.name = plainText(data.name);
+        g.text(cache.name,x+35,y+1,white);
+        if (!cache.valid) cache.lines = g.font.split(flatten(data.motd,g.language),box.w-38);
+        for (int k = 0; k < std::min(2,int(cache.lines.size())); ++k) g.text(cache.lines[k],x+35,y+12+k*9,gray);
+        g.blit(cache.icon,x,y,x+32,y+32,0,1,0,1);
+        int pingX = box.right()-17;
+        g.sprite(data.pingSprite(i,now(host)),pingX,y,10,8);
+        if (!cache.valid) {
+            // 바뀐 그림은 지금 그린 다음 프레임부터 보인다.
+            if (cache.iconDirty && lobby->hooks.icon) {
+                cache.iconDirty = false;
+                if (cache.uploaded) lobby->hooks.icon(cache.icon,nullptr);
+                cache.uploaded = false;
+                cache.icon = unknownIcon;
+                if (!data.icon.empty()) {
+                    if (auto image = data.decodeIcon()) {
+                        cache.icon = data.iconTexture();
+                        lobby->hooks.icon(cache.icon,&*image);
+                        cache.uploaded = true;
+                    } else {
+                        data.icon.clear();
+                        lobby->servers().save();
+                    }
+                }
+            }
+            bool old = data.state == ServerData::State::Incompatible;
+            auto label = old ? data.version : data.status;
+            if (old) label.style.color = 0xff5555;
+            cache.status = visualOrder(flatten(label,g.language));
+            cache.width = g.font.width(cache.status);
+            cache.valid = true;
+        }
+        int statusX = pingX-cache.width-5;
+        g.text(cache.status,statusX,y+1,gray);
+        if (my >= y && my <= y+8) {
+            if (mx >= pingX && mx <= pingX+10) g.deferTooltip({visualOrder(flatten(data.pingTooltip(),g.language))},mx,my);
+            else if (mx >= statusX && mx <= statusX+cache.width && !data.playerList.empty()) {
+                std::vector<StyledText> tip;
+                for (auto& player : data.playerList) tip.push_back(visualOrder(flatten(player,g.language)));
+                g.deferTooltip(std::move(tip),mx,my);
+            }
+        }
+        if (list->hoveredRow == i) {
+            g.fill(x,y,x+32,y+32,Color(-1601138544));
+            bool left = mx >= x && mx < x+16 && my >= y && my < y+32;
+            bool right = mx >= x+16 && mx < x+32 && my >= y && my < y+32;
+            if (right || (left && (my < y+16 ? i > 0 : i+1 < count()))) g.cursor = 11;
+            g.sprite(right ? "server_list/join_highlighted" : "server_list/join",x,y,32,32);
+            if (i > 0) g.sprite(left && my < y+16 ? "server_list/move_up_highlighted" : "server_list/move_up",x,y,32,32);
+            if (i+1 < count()) g.sprite(left && my >= y+16 ? "server_list/move_down_highlighted" : "server_list/move_down",x,y,32,32);
+        }
+    }
+
+public:
+    LobbyScreen(std::shared_ptr<Lobby> state, Page p) : WidgetScreen(state->host), lobby(std::move(state)), page(p) {
+        escapeCloses = p != Page::Title && p != Page::Connecting;
+        if (p == Page::Edit || p == Page::Delete) draft = lobby->servers().visible.at(lobby->selected);
+        if (p == Page::Direct) draft.ip = host.options.lastServer;
+        if (p == Page::Servers && lobby->hooks.network) lan.start();
+    }
+    void layout(int w,int h) override {
+        Screen::layout(w,h);
+        if (address) draft.ip = address->value();
+        if (name) draft.name = name->value();
+        if (list) lobby->scroll = list->scroll;
+        clearWidgets();
+        switch (page) {
+            case Page::Title: title(); break;
+            case Page::Warning: warning(); break;
+            case Page::Servers: serverMenu(); break;
+            case Page::Direct: case Page::New: case Page::Edit: form(); break;
+            case Page::Delete: confirmDelete(); break;
+            case Page::Connecting:
+                add<Button>({w/2-100,h/4+132,200,20},tr("gui.cancel"),[this] {
+                    if (lobby->cancel) lobby->cancel();
+                    else open(Page::Servers);
+                });
+                break;
+        }
+    }
+    void draw(GuiGraphics& g,int mx,int my,float t) override {
+        g.nextStratum();
+        if (page == Page::Title) {
+            g.nextStratum();
+            drawTitle(g,mx,my,t);
+            return;
+        }
+        lobby->background(g);
+        if (host.options.menuBackgroundBlurriness >= 1) g.blurBeforeThisStratum();
+        g.blit("minecraft:textures/gui/menu_background.png",0,0,width,height,0,float(width)/32,0,float(height)/32);
+        g.nextStratum();
+        if (address) drawForm(g,mx,my,t);
+        else drawWidgets(g,mx,my,t);
+        if (page == Page::Connecting)
+            g.centeredText(lobby->status ? lobby->status() : tr("connect.connecting"),width/2,height/2-50,white);
+    }
+    bool key(const KeyPress& e) override {
+        if (page == Page::Direct && focused() == address && submit->active && (e.key == 40 || e.key == 88)) {
+            accept();
+            return true;
+        }
+        if (list && list == focused() && list->selected >= 0) {
+            int i = list->selected;
+            if (i != count() && (e.key == 40 || e.key == 44 || e.key == 88)) { join(i); return true; }
+            if (i < count() && e.mods.shift() && ((e.key == 81 && i+1 < count()) || (e.key == 82 && i))) {
+                swapRows(i,i+(e.key == 81 ? 1 : -1));
+                return true;
+            }
+        }
+        if (WidgetScreen::key(e)) return true;
+        if (list && e.code == 1073741886) { refresh(); return true; }
+        return false;
+    }
+    void tick() override {
+        if (!list || !lobby->hooks.network) return;
+        pinger.poll(lobby->servers(),[this](int i,bool icon) {
+            rows[i].valid = false;
+            rows[i].iconDirty |= icon;
+        });
+        if (lan.poll()) list->setCount(count()+1+int(lan.servers.size()));
+    }
+    void close() override {
+        if (escapeCloses) open(page == Page::Servers || page == Page::Warning ? Page::Title : Page::Servers);
+    }
+    void closed() override {
+        if (stopped) return;
+        stopped = true;
+        if (list) {
+            lobby->scroll = list->scroll;
+            pinger.cancel();
+            lan.stop();
+            for (auto& server : lobby->servers().visible)
+                if (server.state == ServerData::State::Pinging) server.state = ServerData::State::Initial;
+            releaseIcons();
+        }
+        if (page == Page::Direct && address) {
+            host.options.lastServer = address->value();
+            lobby->save();
+        }
+    }
+};
+}  // namespace
+
+std::unique_ptr<Screen> titleScreen(ScreenHost& h, LobbyHooks hooks) {
+    return std::make_unique<LobbyScreen>(std::make_shared<Lobby>(h,std::move(hooks)),Page::Title);
+}
+std::unique_ptr<Screen> multiplayerScreen(ScreenHost& h, LobbyHooks hooks) {
+    return std::make_unique<LobbyScreen>(std::make_shared<Lobby>(h,std::move(hooks)),Page::Servers);
+}
+std::unique_ptr<Screen> directJoinScreen(ScreenHost& h, LobbyHooks hooks) {
+    return std::make_unique<LobbyScreen>(std::make_shared<Lobby>(h,std::move(hooks)),Page::Direct);
+}
+std::unique_ptr<Screen> connectingScreen(ScreenHost& h, std::function<Component()> status,
+                                        std::function<void()> cancel, LobbyHooks hooks) {
+    auto lobby = std::make_shared<Lobby>(h,std::move(hooks));
+    lobby->status = std::move(status);
+    lobby->cancel = std::move(cancel);
+    return std::make_unique<LobbyScreen>(std::move(lobby),Page::Connecting);
+}
+}  // namespace mc

@@ -1,0 +1,279 @@
+#include "pack.h"
+
+#include "image.h"
+#include "json.h"
+
+#include <algorithm>
+#include <climits>
+#include <fstream>
+#include <iterator>
+#include <regex>
+#include <set>
+#include <stdexcept>
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+namespace fs = std::filesystem;
+
+namespace mc {
+namespace {
+
+bool endsWith(std::string_view s, std::string_view suffix) { return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix; }
+
+std::uint32_t little(const std::uint8_t* p, int n) {
+    std::uint32_t v = 0;
+    for (int i = n; i-- > 0;) v = v << 8 | p[i];
+    return v;
+}
+
+// "min_format": 97 또는 [97, 1]. 소수 자리를 안 적으면 아래쪽은 0, 위쪽은 끝까지
+std::pair<int, int> formatOf(const Json& j, int defaultMinor) {
+    if (j.is(Json::Type::Number)) return {j.integer(), defaultMinor};
+    const auto& v = j.items();
+    if (v.empty()) throw JsonError("pack_format 이 비었음");
+    return {v[0].integer(), v.size() > 1 ? v[1].integer() : defaultMinor};
+}
+
+bool applies(const Json& entry) {
+    const std::pair<int, int> now{kPackFormatMajor, kPackFormatMinor};
+    const Json *min = entry.find("min_format"), *max = entry.find("max_format");
+    if (min && max) return formatOf(*min, 0) <= now && now <= formatOf(*max, INT_MAX);
+    const Json* formats = entry.find("formats");
+    if (!formats) return false;
+    if (formats->is(Json::Type::Number)) return formats->integer() == now.first;
+    if (formats->is(Json::Type::Array)) return formats->items().size() == 2 && formats->items()[0].integer() <= now.first && now.first <= formats->items()[1].integer();
+    return formats->at("min_inclusive").integer() <= now.first && now.first <= formats->at("max_inclusive").integer();
+}
+
+}  // namespace
+
+std::pair<std::string, std::string> splitId(std::string_view id) {
+    const auto colon = id.find(':');
+    if (colon == std::string_view::npos) return {"minecraft", std::string(id)};
+    return {colon == 0 ? "minecraft" : std::string(id.substr(0, colon)), std::string(id.substr(colon + 1))};
+}
+
+std::string fullId(std::string_view id) {
+    const auto [ns, path] = splitId(id);
+    return ns + ":" + path;
+}
+
+bool validNamespace(std::string_view s) {
+    return std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'; });
+}
+
+bool validPath(std::string_view s) {
+    return std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '/'; });
+}
+
+std::shared_ptr<Pack> Pack::open(const fs::path& at) {
+    if (fs::is_directory(at)) {
+        auto pack = std::make_shared<Pack>();
+        for (const auto& f : fs::recursive_directory_iterator(at))
+            if (f.is_regular_file()) pack->files[f.path().lexically_relative(at).generic_u8string()] = {f.path()};
+        pack->applyMetadata();
+        return pack;
+    }
+    const HANDLE file = CreateFileW(at.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LARGE_INTEGER size{};
+    if (file == INVALID_HANDLE_VALUE || !GetFileSizeEx(file, &size) || size.QuadPart == 0) {
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        throw std::runtime_error("팩을 열 수 없음: " + at.u8string());
+    }
+    const HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    const void* view = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : nullptr;
+    if (mapping) CloseHandle(mapping);  // 보고 있는 동안은 남아 있다
+    CloseHandle(file);
+    if (!view) throw std::runtime_error("팩을 읽을 수 없음: " + at.u8string());
+    auto pack = std::make_shared<Pack>();
+    pack->zip = {static_cast<const std::uint8_t*>(view), std::size_t(size.QuadPart), std::shared_ptr<const void>(view, [](const void* p) { UnmapViewOfFile(p); })};
+    pack->indexZip();
+    pack->applyMetadata();
+    return pack;
+}
+
+std::shared_ptr<Pack> Pack::fromZip(std::vector<std::uint8_t> bytes) {
+    auto pack = std::make_shared<Pack>();
+    const auto kept = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
+    pack->zip = {kept->data(), kept->size(), kept};
+    pack->indexZip();
+    pack->applyMetadata();
+    return pack;
+}
+
+std::shared_ptr<Pack> Pack::fromAssetIndex(const fs::path& folder, const std::string& index) {
+    std::ifstream in(folder / "indexes" / (index + ".json"), std::ios::binary);
+    if (!in) throw std::runtime_error("에셋 목록이 없음: " + (folder / "indexes" / (index + ".json")).u8string());
+    const Json list = Json::parse(std::string{std::istreambuf_iterator<char>(in), {}});
+    auto pack = std::make_shared<Pack>();
+    for (const auto& [path, o] : list.at("objects").fields()) {
+        const std::string hash = o.at("hash").string();
+        pack->files["assets/" + path] = {folder / "objects" / hash.substr(0, 2) / hash};
+    }
+    pack->applyMetadata();
+    return pack;
+}
+
+void Pack::indexZip() {
+    // 자바 ZipFile 처럼 끝에 있는 목록(central directory)만 믿는다
+    std::size_t end = zip.size();
+    for (std::size_t i = zip.size() >= 22 ? zip.size() - 22 : 0; zip.size() >= 22; i--) {
+        if (little(&zip[i], 4) == 0x06054b50) {
+            end = i;
+            break;
+        }
+        if (i == 0 || zip.size() - i > 22 + 65535) break;
+    }
+    if (end == zip.size()) throw std::runtime_error("zip 이 아님");
+    std::size_t at = little(&zip[end + 16], 4);
+    for (std::uint32_t n = little(&zip[end + 10], 2); n-- > 0;) {
+        if (at + 46 > zip.size() || little(&zip[at], 4) != 0x02014b50) throw std::runtime_error("zip 목록이 깨졌음");
+        const std::uint32_t name = little(&zip[at + 28], 2), extra = little(&zip[at + 30], 2), comment = little(&zip[at + 32], 2);
+        if (at + 46 + name > zip.size()) throw std::runtime_error("zip 목록이 깨졌음");
+        Entry e;
+        e.method = int(little(&zip[at + 10], 2));
+        e.packed = little(&zip[at + 20], 4);
+        e.size = little(&zip[at + 24], 4);
+        e.offset = little(&zip[at + 42], 4);
+        std::string path(reinterpret_cast<const char*>(&zip[at + 46]), name);
+        if (!path.empty() && path.back() != '/') files[std::move(path)] = e;
+        at += 46 + name + extra + comment;
+    }
+}
+
+std::string Pack::load(const Entry& e) const {
+    if (!e.file.empty()) {
+        std::ifstream in(e.file, std::ios::binary | std::ios::ate);
+        std::string all(in ? std::size_t(in.tellg()) : 0, '\0');
+        in.seekg(0);
+        in.read(all.data(), std::streamsize(all.size()));
+        return all;
+    }
+    if (std::size_t(e.offset) + 30 > zip.size()) throw std::runtime_error("zip 이 깨졌음");
+    const std::size_t data = std::size_t(e.offset) + 30 + little(&zip[e.offset + 26], 2) + little(&zip[e.offset + 28], 2);
+    if (data + e.packed > zip.size() || (e.method == 0 && e.size != e.packed)) throw std::runtime_error("zip 이 깨졌음");
+    if (e.method == 0) return {reinterpret_cast<const char*>(zip.data() + data), e.size};
+    std::vector<std::uint8_t> out(e.size);
+    if (e.method != 8 || (e.size && !inflateRaw(zip.data() + data, e.packed, out))) throw std::runtime_error("zip 안의 파일을 풀 수 없음");
+    return {out.begin(), out.end()};
+}
+
+void Pack::applyMetadata() {
+    std::vector<std::string> overlays;
+    if (const auto meta = files.find("pack.mcmeta"); meta != files.end()) {
+        try {
+            const Json j = Json::parse(load(meta->second));
+            if (const Json* o = j.find("overlays"))
+                for (const Json& e : o->at("entries").items())
+                    if (applies(e)) overlays.push_back(e.at("directory").string());
+            if (const Json* f = j.find("filter"))
+                for (const Json& b : f->at("block").items()) blocked.emplace_back(b.string("namespace", ".*"), b.string("path", ".*"));
+        } catch (const JsonError&) {
+            overlays.clear();  // 바닐라도 못 읽으면 없는 것으로 친다
+        }
+    }
+    std::unordered_map<std::string, Entry> merged;
+    for (const auto& [path, e] : files)
+        if (path.compare(0, 7, "assets/") == 0 || path.compare(0, 5, "data/") == 0 || path.find('/') == std::string::npos) merged[path] = e;
+    for (const std::string& dir : overlays)  // 뒤에 적힌 오버레이가 이긴다
+        for (const auto& [path, e] : files)
+            if (path.compare(0, dir.size() + 8, dir + "/assets/") == 0) merged[path.substr(dir.size() + 1)] = e;
+    files = std::move(merged);
+    for (const auto& [path, e] : files) names.push_back(path);
+    std::sort(names.begin(), names.end());
+}
+
+std::optional<std::string> Pack::read(const std::string& path) const {
+    const auto e = files.find(path);
+    if (e == files.end()) return std::nullopt;
+    return load(e->second);
+}
+
+void Pack::list(std::string_view prefix, const std::function<void(const std::string&)>& each) const {
+    for (auto it = std::lower_bound(names.begin(), names.end(), prefix); it != names.end() && it->compare(0, prefix.size(), prefix) == 0; ++it) each(*it);
+}
+
+bool Pack::filters(std::string_view ns, std::string_view path) const {
+    for (const auto& [n, p] : blocked)
+        if (std::regex_search(std::string(ns), std::regex(n)) && std::regex_search(std::string(path), std::regex(p))) return true;
+    return false;
+}
+
+std::optional<std::string> Resources::read(std::string_view id) const {
+    const auto [ns, path] = splitId(id);
+    for (auto p = packs.rbegin(); p != packs.rend(); ++p) {
+        if (auto data = (*p)->read("assets/" + ns + "/" + path)) return data;
+        if ((*p)->filters(ns, path)) break;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> Resources::readMeta(std::string_view id) const {
+    const auto [ns, path] = splitId(id);
+    for (auto p = packs.rbegin(); p != packs.rend(); ++p) {
+        if (auto data = (*p)->read("assets/" + ns + "/" + path + ".mcmeta")) return data;
+        if ((*p)->has("assets/" + ns + "/" + path) || (*p)->filters(ns, path + ".mcmeta")) break;
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> Resources::readStack(std::string_view id) const {
+    const auto [ns, path] = splitId(id);
+    std::vector<std::string> out;
+    for (auto p = packs.rbegin(); p != packs.rend(); ++p) {
+        if (auto data = (*p)->read("assets/" + ns + "/" + path)) out.push_back(std::move(*data));
+        if ((*p)->filters(ns, path)) break;
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+std::size_t Resources::namespaces() const {
+    std::set<std::string> found;
+    for (const auto& pack : packs)
+        pack->list("assets/", [&](const std::string& full) {
+            const auto slash = full.find('/', 7);
+            if (slash != full.npos && validNamespace(std::string_view(full).substr(7, slash - 7))) found.insert(full.substr(7, slash - 7));
+        });
+    return found.size();
+}
+
+std::vector<std::string> Resources::list(std::string_view directory, std::string_view suffix) const {
+    std::set<std::string> found;
+    for (const auto& pack : packs) {
+        for (auto it = found.begin(); it != found.end();) {
+            const auto [ns, path] = splitId(*it);
+            it = pack->filters(ns, path) ? found.erase(it) : std::next(it);
+        }
+        pack->list("assets/", [&](const std::string& full) {
+            const auto slash = full.find('/', 7);
+            if (slash == std::string::npos) return;
+            const std::string_view path = std::string_view(full).substr(slash + 1);
+            if (!directory.empty() && (path.size() <= directory.size() || path.substr(0, directory.size()) != directory || path[directory.size()] != '/')) return;
+            if (!endsWith(path, suffix) || (suffix.empty() && endsWith(path, ".mcmeta"))) return;
+            const std::string_view ns = std::string_view(full).substr(7, slash - 7);
+            if (validNamespace(ns) && validPath(path)) found.insert(std::string(ns) + ":" + std::string(path));
+        });
+    }
+    return {found.begin(), found.end()};
+}
+
+std::vector<NamedResources> loadPackList(const fs::path& list) {
+    std::ifstream in(list, std::ios::binary);
+    if (!in) throw std::runtime_error("팩 목록을 열 수 없음: " + list.u8string());
+    std::vector<NamedResources> out;
+    std::shared_ptr<Pack> vanilla;
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        const auto tab = line.find('\t');
+        if (tab == std::string::npos) continue;
+        auto pack = Pack::open(fs::u8path(line.substr(tab + 1)));
+        if (!vanilla) out.push_back({line.substr(0, tab), Resources({vanilla = pack})});
+        else out.push_back({line.substr(0, tab), Resources({vanilla, pack})});
+    }
+    return out;
+}
+
+}  // namespace mc

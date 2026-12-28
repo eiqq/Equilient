@@ -1,0 +1,114 @@
+#include "http.h"
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <bcrypt.h>
+#include <winhttp.h>
+
+#include <memory>
+
+#pragma comment(lib, "winhttp")
+#pragma comment(lib, "bcrypt")
+
+namespace mc {
+namespace {
+
+std::wstring wide(const std::string& s) {
+    std::wstring w(std::size_t(MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0)), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), int(w.size()));
+    return w;
+}
+
+[[noreturn]] void fail(const std::string& what) { throw std::runtime_error("Download failed: " + what + " (" + std::to_string(GetLastError()) + ")"); }
+
+struct Close { void operator()(void* h) const { WinHttpCloseHandle(h); } };
+using Handle = std::unique_ptr<void, Close>;
+
+}  // namespace
+
+bool validHttpUrl(const std::string& url) {
+    if (url.empty() || url.find_first_of("\r\n\0", 0, 3) != std::string::npos) return false;
+    const auto address = wide(url);
+    URL_COMPONENTS parts{sizeof(URL_COMPONENTS)};
+    parts.dwHostNameLength = DWORD(-1);
+    return WinHttpCrackUrl(address.c_str(), 0, 0, &parts) && parts.lpszHostName && parts.dwHostNameLength && parts.dwHostNameLength < 256 &&
+           (parts.nScheme == INTERNET_SCHEME_HTTP || parts.nScheme == INTERNET_SCHEME_HTTPS);
+}
+
+namespace {
+
+// GET 이거나, body 가 있으면 JSON 을 POST 한다. 상태와 내용을 돌려준다
+int ask(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string* body, std::size_t limit, Bytes& out, const char* method = nullptr, const HttpProgress& progress = {}) {
+    const std::wstring address = wide(url);
+    URL_COMPONENTS parts{sizeof(URL_COMPONENTS)};
+    wchar_t host[256];
+    parts.lpszHostName = host, parts.dwHostNameLength = 256;
+    parts.dwUrlPathLength = parts.dwExtraInfoLength = DWORD(-1);
+    if (!WinHttpCrackUrl(address.c_str(), 0, 0, &parts)) fail("bad address");
+    const std::wstring path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+    static const HINTERNET session = WinHttpOpen(L"Minecraft Java/26.3", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);  // 하나만 두면 같은 서버와의 연결을 이어 쓴다. 끌 때 닫지 않는다 (뒤에서 쓰는 중일 수 있다)
+    if (!session) fail("start");
+    const Handle connection(WinHttpConnect(session, host, parts.nPort, 0));
+    if (!connection) fail("connect");
+    const Handle request(WinHttpOpenRequest(connection.get(), method ? wide(method).c_str() : body ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
+    if (!request) fail("request");
+    for (const auto& [name, value] : headers) WinHttpAddRequestHeaders(request.get(), wide(name + ": " + value).c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
+    if (body && !method) WinHttpAddRequestHeaders(request.get(), L"Content-Type: application/json; charset=utf-8", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
+    const DWORD length = body ? DWORD(body->size()) : 0;
+    if (!WinHttpSendRequest(request.get(), nullptr, 0, body ? const_cast<char*>(body->data()) : nullptr, length, length, 0) || !WinHttpReceiveResponse(request.get(), nullptr)) fail("응답");
+    DWORD status = 0, size = sizeof status;
+    WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size, nullptr);
+    if (!body && status != 200) return int(status);
+    std::int64_t total = -1;
+    if (DWORD length2 = 0, size2 = sizeof length2; progress && WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &length2, &size2, nullptr)) total = length2;
+    if (progress) progress(0, total);
+    for (;;) {
+        DWORD ready = 0, got = 0;
+        if (!WinHttpQueryDataAvailable(request.get(), &ready)) fail("read");
+        if (ready == 0) return int(status);
+        if (out.size() + ready > limit) throw std::runtime_error("Download failed: too large");
+        const std::size_t at = out.size();
+        out.resize(at + ready);
+        if (!WinHttpReadData(request.get(), &out[at], ready, &got)) fail("read");
+        out.resize(at + got);
+        if (progress) progress(std::int64_t(out.size()), total);
+    }
+}
+
+}  // namespace
+
+Bytes httpGet(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, std::size_t limit, const HttpProgress& progress) {
+    Bytes out;
+    if (const int status = ask(url, headers, nullptr, limit, out, nullptr, progress); status != 200) throw std::runtime_error("Download failed: the server answered " + std::to_string(status));
+    return out;
+}
+
+HttpReply httpAsk(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers) {
+    Bytes out;
+    const std::string nothing;
+    const int status = ask(url, headers, &nothing, 4 << 20, out, method.c_str());
+    return {status, std::string(out.begin(), out.end())};
+}
+
+HttpReply httpPost(const std::string& url, const std::string& json) {
+    Bytes out;
+    const int status = ask(url, {}, &json, 1 << 20, out);
+    return {status, std::string(out.begin(), out.end())};
+}
+
+HttpReply httpSend(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body) {
+    Bytes out;
+    const int status = ask(url, headers, &body, 4 << 20, out, method.c_str());
+    return {status, std::string(out.begin(), out.end())};
+}
+
+std::string sha1Hex(const Bytes& data) {
+    std::uint8_t hash[20];
+    if (BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, const_cast<PUCHAR>(data.data()), ULONG(data.size()), hash, sizeof hash) != 0) throw std::runtime_error("SHA-1 실패");
+    std::string out;
+    for (const std::uint8_t b : hash) out += "0123456789abcdef"[b >> 4], out += "0123456789abcdef"[b & 15];
+    return out;
+}
+
+}  // namespace mc

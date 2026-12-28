@@ -1,0 +1,821 @@
+#include "play.h"
+
+#include "account.h"
+#include "ambience.h"
+#include "container_screen.h"
+#include "edit_screens.h"
+#include "gen/packet_ids.h"
+#include "http.h"
+#include "item_tooltip.h"
+#include "option_screens.h"
+#include "profile.h"
+#include "recipe_book.h"
+#include "server_packs.h"
+#include "server_ping.h"
+#include "world_options.h"
+
+#include <fstream>
+
+namespace mc {
+namespace {
+
+namespace in_ = packets::play_in;
+namespace out_ = packets::play_out;
+namespace config = packets::configuration_in;
+
+namespace fs = std::filesystem;
+
+}  // namespace
+namespace {
+
+Component tr(const char* key) { return Component::translatable(key); }
+
+int playerScore(const Game& game) {
+    const auto* me = game.entities.find(game.playerId);
+    const auto* score = me ? me->get<int>(entityField("Player.DATA_SCORE_ID")) : nullptr;
+    return score ? *score : 0;
+}
+
+struct Keys {  // options.keys 의 번호. 이름은 한 번만 찾는다
+    int attack, use, pick, forward, back, left, right, jump, sneak, sprint, drop, inventory, chat, command, social, toggleGui, perspective, shaders, swap, save, load, advancements, quick, spectator, hotbar[9];
+    explicit Keys(const KeyBinds& k) {
+        const std::pair<int*, const char*> all[] = {{&attack, "attack"}, {&use, "use"}, {&pick, "pickItem"}, {&forward, "forward"}, {&back, "back"}, {&left, "left"}, {&right, "right"}, {&jump, "jump"}, {&sneak, "sneak"},
+            {&sprint, "sprint"}, {&drop, "drop"}, {&inventory, "inventory"}, {&chat, "chat"}, {&command, "command"}, {&social, "socialInteractions"}, {&toggleGui, "toggleGui"}, {&perspective, "togglePerspective"}, {&shaders, "toggleSpectatorShaderEffects"}, {&swap, "swapOffhand"},
+            {&save, "saveToolbarActivator"}, {&load, "loadToolbarActivator"}, {&advancements, "advancements"}, {&quick, "quickActions"}, {&spectator, "spectatorHotbar"}};
+        for (const auto& [to, name] : all) *to = k.find(std::string("key.") + name);
+        for (int i = 0; i < 9; i++) hotbar[i] = k.find("key.hotbar." + std::to_string(i + 1));
+    }
+};
+
+const Keys& keysOf(const KeyBinds& k) {
+    static const Keys keys(k);
+    return keys;
+}
+
+bool ends(const std::string& s, std::string_view tail) { return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0; }
+
+bool ownInventory(const std::string& type) {  // HasCustomInventoryScreen: 탄 채로 가방을 열면 서버가 그쪽 창을 연다
+    return ends(type, "_chest_boat") || ends(type, "_chest_raft") || ends(type, "horse") || ends(type, "llama") || ends(type, "nautilus") || ends(type, ":donkey") || ends(type, ":mule") || ends(type, ":camel") || ends(type, ":camel_husk");
+}
+
+}  // namespace
+
+namespace {
+
+const std::vector<Bytes>& mojangKeys(bool ask) {  // 남의 채팅 열쇠를 확인할 모장의 공개 키. 정품 계정일 때만 한 번 묻는다
+    static const std::vector<Bytes> none;
+    if (!ask) return none;
+    static const std::vector<Bytes> keys = [] {
+        try {
+            return account::certificateKeys(account::send);
+        } catch (const std::exception&) {
+            return std::vector<Bytes>{};
+        }
+    }();
+    return keys;
+}
+
+}  // namespace
+
+class Play::Packs : public ServerPacks {
+public:
+    Packs(Session& s, WorldView& view)
+        : ServerPacks([&s](const Uuid& id, Session::PackReply r) { s.replyPack(id, r); }, downloader(view.shell.account, view.shell.home)) {
+        progress = [this, &view](int index, int count, std::int64_t bytes, std::int64_t size) {
+            if (!token) token = view.toasts.downloadToken();
+            view.toasts.download(*token, index, count, bytes, size);
+        };
+        finished = [this, &view](int failed, int count) {
+            if (!token && failed) token = view.toasts.downloadToken();
+            if (token) view.toasts.downloadFinished(*token, failed, count), token.reset();
+        };
+    }
+    std::optional<Component> prompt;
+    struct Prompt {
+        std::vector<menus::PackRequest> requests;
+        std::unique_ptr<Screen> parent;
+        const Screen* question = nullptr;
+    };
+    std::weak_ptr<Prompt> asking;  // 로비가 사라지면 그 화면에 딸린 부모도 함께 사라진다
+    std::optional<ToastManager::System> token;
+    const Screen* connecting = nullptr;
+    bool lobbyChanged = false;
+};
+
+Play::Play(Shell& shell, Target to)
+    : target(std::move(to)), view(shell), control(view.game, "data"), chat(view.ui.host), menus(menus::makeSession()), dialogs(std::make_shared<DialogOptions>()) {
+    dialing = background([host = target.host, port = target.port, stop = cancelled] {
+        const auto real = resolveServerAddress({host, port});
+        if (!real || stop->load()) throw std::runtime_error("unknownHost");
+        return std::make_unique<Connection>(real->host, real->port, stop.get());
+    });
+    if (!shell.account.token.empty()) allowing = background([token = shell.account.token] {
+        try {
+            const account::Attributes a = account::attributes(token, account::send);
+            return std::pair{a.profanityFilter, a.chatAllowed};
+        } catch (const std::exception&) { return std::pair{false, true}; }  // 물을 수 없으면 막지 않는다 (UserApiService.OFFLINE)
+    });
+    wire();
+}
+
+Play::~Play() {
+    view.game.playerPhysics = nullptr;
+    cancelled->store(true);
+    if (!ending || !stage || stage == &view.ui) return;
+    if (ending->transfer && packs && stage->now() != packs->connecting) stage->take();
+    if (packs && packs->lobbyChanged && stage->applyPacks) {
+        try { stage->applyPacks({}); } catch (const std::exception& e) { std::printf("%s\n", e.what()); }
+    }
+}
+
+void Play::wire() {
+    ScreenHost& h = view.ui.host;
+    h.send = [this](int id, const Writer& body) { if (session && session->state == State::Play && joined()) net->send(id, body), view.sent++; };
+    h.disconnect = [this] { leave(); };
+    h.link = [this](const std::string& url) {
+        const Options& o = view.shell.options;
+        if (!o.chatLinks) return;
+        if (!o.chatLinksPrompt) return view.ui.host.browse(url);
+        auto shared = std::make_shared<std::unique_ptr<Screen>>(view.ui.take());
+        view.ui.open(menus::confirmLink(view.ui.host, url, false, [this, url, shared](bool ok) {
+            if (ok) view.ui.host.browse(url);
+            view.ui.open(std::move(*shared));
+        }));
+    };
+    h.dialog = [this](const Nbt& dialog) {
+        auto below = view.ui.take();
+        if (below) below->closed();
+        view.ui.adopt(dialogScreen(view.ui.host, dialog, *dialogs, std::move(below)));
+    };
+    dialogs->commands = &chat.commands;
+    dialogs->configuring = [this] { return session && session->state == State::Configuration; };
+    dialogs->suggestCommand = [this](const std::string& text) { openChat(text); };
+    dialogs->disconnectWithReason = [this](const Component& reason) { ending = Ending{tr("disconnect.lost"), reason, false, {}}; };
+    dialogs->insertText = [](Screen& screen, const std::string& text) {
+        if (auto* input = dynamic_cast<ChatScreen*>(&screen)) input->insertText(text, true);
+    };
+    chat.sender = [this](std::string_view text, bool command) {
+        if (!secure) return;
+        if (!command) return secure->sendChat(text);
+        const auto all = chat.commands.signedArguments(view.game, text);
+        if (all.empty()) return view.ui.host.send(out_::CHAT_COMMAND, Writer().utf(text));
+        std::vector<signing::Argument> arguments;
+        for (const auto& [name, value] : all) arguments.push_back({name, value});
+        secure->sendCommand(text, arguments);
+    };
+    chat.confirmCommand = [this](Component title, Component message, Component accept, std::function<void()> then) {
+        view.ui.open(menus::confirm(view.ui.host, std::move(title), std::move(message), [this, then](bool ok) {
+            view.ui.open(nullptr);
+            if (ok) then();
+        }, std::move(accept)));
+    };
+    const fs::path history = view.shell.home / "command_history.txt";
+    {
+        std::ifstream file(history);
+        std::deque<std::string> lines;
+        for (std::string line; std::getline(file, line);) if (!line.empty()) lines.push_back(line);
+        chat.restoreHistory(std::move(lines));
+    }
+    chat.saveHistory = [history](const std::deque<std::string>& all) {
+        std::ofstream file(history, std::ios::binary);
+        for (const std::string& line : all) file << line << '\n';
+    };
+    auto& hooks = containers::hooks(view.ui.host);
+    const Account& profile = view.shell.account;
+    std::string idText;
+    constexpr char hex[] = "0123456789abcdef";
+    for (auto b : profile.id.value_or(offlineUuid(profile.name))) idText += hex[b >> 4], idText += hex[b & 15];
+    hooks.hotbarFile = view.shell.home / ("hotbar_" + idText + ".nbt");
+    hooks.hotbarSaved = [this](Component c) { view.hud.hud.setOverlayMessage(std::move(c)); };
+    view.ui.playable = true;
+    view.ui.fallback = [this] { return instead(); };
+    view.ui.escape = [this] { pause(); };
+    view.ui.wheel = [this](float x, float y) { wheel(x, y); };
+    view.game.entities.context.inventory = &view.play.inventory;
+    view.game.entities.context.send = [this](int id, const Bytes& body) {
+        Writer w;
+        w.data = body;
+        if (ticking) control.riding.emplace_back(id, body);
+        else view.ui.host.send(id, w);
+    };
+}
+
+signing::Time Play::chatTime() const {
+    using namespace std::chrono;
+    return {duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count(), view.shell.millis(), chatTick};
+}
+
+Component Play::status() const {  // ClientHandshakePacketListenerImpl.State
+    if (!session) return tr(target.transferred ? "connect.transferring" : "connect.connecting");
+    return tr(session->state == State::Login ? session->loginStatus : "connect.joining");
+}
+
+void Play::fail(const std::exception& e) {
+    if (ending) return;
+    const auto* told = dynamic_cast<const Disconnected*>(&e);
+    const char* title = joined() ? "disconnect.lost" : target.transferred ? "connect.failed.transfer" : "connect.failed";
+    if (told && told->reason) ending = Ending{tr(title), Component::fromNbt(told->reason), false, {}};
+    else if (told && told->format == Disconnected::LoginJson) {
+        try { ending = Ending{tr(title), Component::fromJson(Json::parse(told->what(), true)), false, {}}; }
+        catch (const std::exception&) { ending = Ending{tr(title), tr("disconnect.packetError"), false, {}}; }
+    } else if (told && told->format == Disconnected::Auth) {
+        auto cause = Component::translatable(std::string("disconnect.loginFailedInfo.") + told->what());
+        ending = Ending{tr(title), Component::translatable("disconnect.loginFailedInfo", {cause}), false, {}};
+    }
+    else if (told && std::string(told->what()) == "disconnect.timeout") ending = Ending{tr(title), tr("disconnect.timeout"), false, {}};
+    else if (told) ending = Ending{tr(title), Component::literal(told->what()), false, {}};
+    else if (std::string(e.what()) == "unknownHost") ending = Ending{tr(title), tr("disconnect.unknownHost"), false, {}};
+    else if (dynamic_cast<const ConnectionClosed*>(&e)) ending = Ending{tr(title), tr("disconnect.endOfStream"), false, {}};
+    else ending = Ending{tr(title), Component::translatable("disconnect.genericReason", {Component::literal(e.what())}), false, {}};
+}
+
+void Play::receive(double seconds) try {
+    if (ending) return;
+    if (!session) {
+        if (dialing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        if (allowing.valid()) {
+            if (allowing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+            std::tie(view.game.textFiltering, view.game.chatAllowed) = allowing.get();
+        }
+        net = dialing.get();
+        session = std::make_unique<Session>(*net, target.host, target.port, view.shell.account, target.transferred, target.cookies);
+        packs = std::make_unique<Packs>(*session, view);
+        packs->connecting = stage ? stage->now() : nullptr;
+        const Account& who = view.shell.account;
+        secure = std::make_unique<signing::Chat>(view.game.registries, mojangKeys(!who.token.empty()));
+        view.hud.queued = [this] { return int(secure->queued()); };
+        secure->send = view.ui.host.send;
+        secure->display = [this](signing::Message&& m) {
+            Hud& hud = view.hud.hud;
+            view.stale = true;
+            if (m.overlay) hud.setOverlayMessage(std::move(m.text));
+            else if (m.replace) hud.replaceChat(m.id, std::move(m.text), std::move(m.tag));
+            else hud.addChat(std::move(m.text), std::move(m.tag), m.id, m.player ? Hud::ChatSource::Player : Hud::ChatSource::Server);
+        };
+        secure->blocked = [this](const Uuid& id) { return menus::hidden(menus, id); };
+        if (!who.token.empty() && who.id) profileKeys = std::make_shared<signing::ProfileKeys>(*who.id);
+        session->information = [this] { return optionClientInformation(view.shell.options, view.game.textFiltering); };
+        session->onPacket = [this](State state, const Packet& p) { packet(state, p); };
+        session->ready = [this] { return settled(); };
+        session->lan = target.server.lan;
+        session->selectPacks = [this] { return view.game.registries.knownPacks(); };
+        // 묶음 안의 직전 탑승·회전까지 반영한 실제 좌표로 확인한다.
+        session->readPose = [this] {
+            if (const Entity* me = view.game.entities.find(view.game.playerId)) {
+                session->x = me->pos[0], session->y = me->pos[1], session->z = me->pos[2];
+                session->yRot = me->yRot, session->xRot = me->xRot;
+            }
+        };
+        session->afterTeleport = [this] { view.play.stopDestroy(view.ui.host.send); };
+        session->onPack = [this](const Session::PackPush& p) {  // handleResourcePackPush
+            using P = ServerData::Pack;
+            const P policy = target.server.pack;
+            if (policy == P::Enabled) return packs->push(p);
+            if (policy == P::Disabled && !p.required) return session->replyPack(p.id, Session::Declined);
+            auto request = packs->asking.lock();
+            if (!request || request->question != stage->now()) {
+                request = std::make_shared<Packs::Prompt>();
+                request->parent = stage->take();
+                packs->asking = request;
+            }
+            request->requests.push_back({p, packs->prompt});
+            auto restore = [this, request] { stage->open(std::move(request->parent)); };
+            auto answer = [this, required = p.required](const Session::PackPush& pack, Session::PackReply reply) {
+                if (reply == Session::Accepted || !required) {
+                    const P policyAfter = reply == Session::Accepted ? P::Enabled : P::Disabled;
+                    if (target.server.pack != policyAfter) {
+                        target.server.pack = policyAfter;
+                        target.server.saveSingle(view.shell.home / "servers.dat");
+                    }
+                } else {
+                    ending = Ending{tr("disconnect.lost"), tr("multiplayer.requiredTexturePrompt.disconnect"), false, {}};
+                }
+                if (reply == Session::Accepted) packs->push(pack);
+                else session->replyPack(pack.id, reply);
+            };
+            stage->open(menus::resourcePacks(stage->host, request->requests, answer, restore, joined()));
+            request->question = stage->now();
+        };
+        session->onConduct = [this](const std::string& text) {  // CodeOfConductScreen
+            if (target.server.hasAcceptedCodeOfConduct(text)) return session->acceptConduct();
+            stage->open(menus::codeOfConduct(stage->host, stage->take(), text, [this, text](bool ok, bool remember) {
+                if (ok && remember) target.server.acceptCodeOfConduct(text);
+                else target.server.acceptedCodeOfConduct = 0;
+                target.server.saveSingle(view.shell.home / "servers.dat");
+                if (ok) session->acceptConduct();
+                else ending = Ending{tr("disconnect.lost"), tr("multiplayer.disconnect.code_of_conduct"), false, {}};
+            }));
+        };
+        dialogs->sendConfiguration = [this](int id, const Writer& body) {
+            if (session->state == State::Configuration) net->send(id, body);
+        };
+    }
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (std::chrono::steady_clock::now() < until && session->poll()) {
+        view.stale = true;
+        if (session->transfer) {
+            ending = Ending{{}, {}, false, session->transfer};
+            target.cookies = session->cookies, target.warned = target.warned || view.toasts.warned();
+            return;
+        }
+        // 다음 화면 패킷을 받기 전에 로비에서 월드로 호스트와 자원을 넘긴다.
+        if (joined() && (stage != &view.ui || registries != view.game.registryEpoch)) break;
+    }
+    if (net->timedOut()) throw Disconnected("disconnect.timeout");
+} catch (const std::exception& e) {
+    if (session && session->state != State::Login && session->handling >= 0 &&
+        !dynamic_cast<const Disconnected*>(&e) && !dynamic_cast<const ConnectionClosed*>(&e)) return packetError(e);
+    fail(e);
+}
+
+void Play::packet(State state, const Packet& p) {
+    Game& game = view.game;
+    const bool configuring = state == State::Configuration;
+    view.received++;
+    if (state != State::Login && p.id == (configuring ? int(config::CUSTOM_PAYLOAD) : int(in_::CUSTOM_PAYLOAD))) {
+        Reader r(p.body);
+        if (fullId(r.utf()) == "minecraft:brand") view.brand = r.utf();
+    }
+    if (p.id == (configuring ? int(config::RESOURCE_PACK_PUSH) : int(in_::RESOURCE_PACK_PUSH)) && state != State::Login) packs->prompt = menus::readPack(Reader(p.body)).prompt;
+    if (p.id == (configuring ? int(config::RESOURCE_PACK_POP) : int(in_::RESOURCE_PACK_POP)) && state != State::Login) {
+        Reader r(p.body);
+        packs->pop(r.boolean() ? std::optional<Uuid>(r.uuid()) : std::nullopt);
+    }
+    if (configuring && p.id == config::UPDATE_TAGS) chat.commands.readTags(Reader(p.body)), recipeBook(view.ui.host).readTags(view.ui.host, Reader(p.body));
+    if (state != State::Play) {
+        if (configuring && p.id == config::RESET_CHAT) view.hud.hud.clearChat();
+        game.handle(state, p);
+        return show(state, p);
+    }
+    const std::string before = p.id == in_::RESPAWN ? game.world.dimension().name : std::string();
+    const bool dead = game.health <= 0;
+    static const Language none;  // 첫 장면을 만들기 전에 온 말
+    const bool said = secure->receive(p.id, Reader(p.body), view.ui.host.language ? *view.ui.host.language : none, chatTime());
+    if (p.id == in_::START_CONFIGURATION) {
+        view.ui.host.sentInformation.reset();
+        // 채팅 확인을 보낸 뒤부터는 이전 화면의 종료 콜백도 플레이 패킷을 보낼 수 없다.
+        game.handle(state, p);
+        if (view.scene) view.scene->sound.stop();
+        loading.reset();
+        sleeping = nullptr;
+        registries = -1;
+        view.ui.playable = false;
+        view.ui.turnX = view.ui.turnY = wheelX = wheelY = 0;
+        return stage->open(menus::reconfiguring(stage->host, [this] { leave(); }));
+    }
+    const bool pickup = p.id == in_::TAKE_ITEM_ENTITY;
+    if (pickup && view.scene && view.scene->effects) view.scene->effects->handle(p.id, Reader(p.body));  // 묶음을 줄이기 전에 입자용 그림을 뜬다.
+    if (p.id == in_::RESPAWN && view.play.inventory.containerId()) view.play.inventory.close(view.ui.host.send);
+    const bool creativeCursor = p.id == in_::SET_CURSOR_ITEM && isCreativeScreen(view.ui.now());
+    if (!view.play.handle(p, creativeCursor)) {  // 내가 미리 놓거나 캔 블록에 대한 답은 상호작용이 처리한다
+        game.handle(state, p);
+        if (!said) view.hud.handle(p.id, Reader(p.body), view.shell.millis());
+    }
+    if (view.scene) {
+        if (p.id == in_::RESPAWN && before != game.world.dimension().name) view.scene->sound.stop();
+        view.scene->renderer.transient.handle(p.id, Reader(p.body), std::chrono::steady_clock::now().time_since_epoch().count());
+        view.scene->sounds.handle(p.id, Reader(p.body));
+        if (!pickup && view.scene->effects) view.scene->effects->handle(p.id, Reader(p.body));
+    }
+    view.maps.handle(p);
+    view.toasts.handle(p, secure->enforced(), !target.warned), view.debug.handle(p, view.shell.millis()), view.apply(view.debugKeys.handle(view.ui.host, p));
+    containerPacket(view.ui.host, p);
+    if (!said) chat.receive(p.id, Reader(p.body));
+    menus::handle(menus, game, p);
+    worldOptionsPacket(view.ui.host, view.ui.now(), p);
+    switch (p.id) {
+        case in_::LOGIN: {
+            Reader r(p.body);
+            const auto login = mc::packet::Login::read(r, game.registries);
+            hardcore = login.hardcore, immediateRespawn = !login.showDeathScreen;
+            updateKey(true);
+            view.ui.playable = true;
+            view.hud.online = login.onlineMode, view.hud.hardcore = hardcore;
+            waitForWorld(menus::LoadReason::Other);
+            break;
+        }
+        case in_::RESPAWN: {
+            spectate(nullptr);
+            const std::string& now = game.world.dimension().name;
+            auto either = [&](const char* name) { return now == name || before == name; };
+            if (now != before) view.debug.clearMarkers();
+            waitForWorld(dead ? menus::LoadReason::Other : either("minecraft:the_nether") ? menus::LoadReason::Nether : either("minecraft:the_end") ? menus::LoadReason::End : menus::LoadReason::Other);
+            break;
+        }
+        case in_::SERVER_DATA:
+            target.server.update(Reader(p.body));
+            target.server.saveSingle(view.shell.home / "servers.dat");
+            break;
+        case in_::SET_CAMERA: spectate(game.cameraEntity()); break;
+        case in_::ENTITY_EVENT: {
+            Reader r(p.body);
+            if (r.i32() == game.playerId && r.u8() == 35 && view.scene && view.scene->self)
+                view.scene->self->protect(view.shell.millis());
+            break;
+        }
+        case in_::SET_PASSENGERS: {
+            if (!game.entities.justBoarded) break;
+            const auto* vehicle = game.entities.find(Reader(p.body).varint());
+            if (!vehicle) break;
+            const auto& keys = view.shell.options.keys;
+            const auto shift = keys.display(keys.find("key.sneak"), view.ui.host.language ? *view.ui.host.language : none);
+            const bool sit = entityType(vehicle->type).name == "minecraft:cushion";
+            view.hud.hud.setOverlayMessage(Component::translatable(sit ? "mount.sit" : "mount.onboard", {shift}));
+            break;
+        }
+        case in_::EXPLODE: {
+            Reader r(p.body);
+            const auto boom = mc::packet::Explode::read(r, game.registries);
+            if (Entity* me = game.entities.find(game.playerId); me && boom.knockback)
+                for (std::size_t i = 0; i < 3; i++) me->motion[i] += (*boom.knockback)[i];
+            break;
+        }
+        case in_::GAME_EVENT: {
+            Reader r(p.body);
+            const int event = r.u8();
+            const float value = r.f32();
+            if (event == mc::packet::GameEvent::NoRespawnBlock) {
+                HudInput::Tag tag;
+                tag.tooltip = tr("chat.tag.system");
+                view.hud.hud.addChat(tr("block.minecraft.spawn.not_valid"), std::move(tag), 0, Hud::ChatSource::Server);
+            } else if (event == mc::packet::GameEvent::Demo) {
+                menus::demoEvent(view.ui.host, view.hud.hud, value);
+            } else if (event == mc::packet::GameEvent::WinGame) {
+                view.ui.open(menus::win(view.ui.host, view.shell.account.name,
+                    [this](GuiGraphics& g) { if (view.scene) view.scene->pictures.portal(g); },
+                    [this] { if (view.scene && view.scene->effects) view.scene->effects->ambience().screenMusic.reset(); }));
+            }
+            if (event == 11) immediateRespawn = value != 0;       // IMMEDIATE_RESPAWN
+            if (event == 13 && loading) loading->packetsReceived = true;  // LEVEL_CHUNKS_LOAD_START
+            break;
+        }
+        case in_::PLAYER_COMBAT_KILL: {
+            Reader r(p.body);
+            if (r.varint() != game.playerId) break;
+            if (immediateRespawn) view.ui.host.send(out_::CLIENT_COMMAND, Writer().varint(0));
+            else view.ui.open(menus::death(view.ui.host, Component::fromNbt(readTag(r)), playerScore(game), hardcore));
+            break;
+        }
+        default: break;
+    }
+    show(state, p);
+}
+
+void Play::show(State state, const Packet& p) {
+    ScreenStack& ui = *stage;
+    if (state == State::Play && joined()) {
+        if (edit::handle(ui.host, p, view.game.textFiltering, &chat)) return;
+        if (ui.now() && edit::handle(*ui.now(), p)) return;
+        if (p.id == in_::OPEN_SCREEN || (p.id == in_::MOUNT_SCREEN_OPEN && view.play.inventory.openedMount()))
+            return ui.open(containerScreen(ui.host));
+        if (p.id == in_::CONTAINER_CLOSE) return ui.open(nullptr);
+    }
+    namespace c = config;
+    const bool config = state == State::Configuration;
+    for (const int id : {config ? int(c::SHOW_DIALOG) : int(in_::SHOW_DIALOG), config ? int(c::CLEAR_DIALOG) : int(in_::CLEAR_DIALOG), config ? int(c::SERVER_LINKS) : int(in_::SERVER_LINKS), config ? int(c::UPDATE_TAGS) : int(in_::UPDATE_TAGS)})
+        if (p.id == id && (config || state == State::Play)) {
+            dialogs->configuration = config;
+            return ui.adopt(dialogPacket(ui.host, ui.take(), state, p, *dialogs));
+        }
+}
+
+void Play::waitForWorld(menus::LoadReason reason) {
+    if (dynamic_cast<ChatScreen*>(view.ui.now())) {
+        preservedChat = view.ui.take();
+        preservedChat->closed();
+    }
+    loading = std::make_shared<menus::Terrain>();
+    loading->reason = reason, loading->nether = [this] { return view.hud.portalSprite; };
+    loading->portal = [this](GuiGraphics& g) { if (view.scene) view.scene->pictures.portal(g); };
+    view.ui.open(menus::loading(view.ui.host, loading));
+}
+
+bool Play::settled() const {
+    if (!view.scene || !session || !session->chunksArriving()) return false;
+    const Camera eye = view.game.camera(1);
+    const int x = mth::floor(eye.position[0]), y = mth::floor(eye.position[1]), z = mth::floor(eye.position[2]);
+    const Dimension& d = view.game.world.dimension();
+    return y < d.minY || y >= d.minY + d.height || view.game.spectator() || view.game.health <= 0 || view.scene->renderer.ready(x, y, z);
+}
+
+std::unique_ptr<Screen> Play::instead() {  // Gui.setScreen(null)
+    if (joined() && view.game.health > 0 && preservedChat) return std::move(preservedChat);
+    if (joined() && view.game.health <= 0) {
+        if (!immediateRespawn) return menus::death(view.ui.host, std::nullopt, playerScore(view.game), hardcore);
+        view.ui.host.send(out_::CLIENT_COMMAND, Writer().varint(0));
+    }
+    return nullptr;
+}
+
+std::vector<std::shared_ptr<Pack>> Play::serverPacks() const { return packs ? packs->list() : std::vector<std::shared_ptr<Pack>>(); }
+
+void Play::pause() {
+    menus::PauseOptions o;
+    o.showMenu = true;  // 멀티플레이에서는 F3+Esc로도 월드가 멈추지 않는다
+    o.nowPlaying = [this](GuiGraphics& g) { view.toasts.drawNowPlaying(g); };
+    o.session = menus, o.dialogs = dialogs, o.options = openOptions;
+    o.worldOptions = [this] { view.ui.open(worldOptions(view.ui.host, [this] { pause(); })); };
+    o.social.serverName = target.server.name;
+    o.social.skin = [this](const Uuid& id) { return view.skinOf(id); };
+    view.ui.open(menus::pause(view.ui.host, std::move(o)));
+    view.play.stopDestroy(view.ui.host.send);
+}
+
+void Play::spectate(const Entity* e) {  // GameRenderer.checkEntityPostEffect
+    const std::string name = e ? entityType(e->type).name : "";
+    spectated = name == "minecraft:creeper" ? "minecraft:creeper" : name == "minecraft:spider" || name == "minecraft:cave_spider" ? "minecraft:spider" : name == "minecraft:enderman" ? "minecraft:invert" : "";
+    if (!spectated.empty()) spectating = true;
+    if (view.scene) view.scene->renderer.spectated = spectating ? spectated : "";
+}
+
+void Play::openChat(const std::string& text, bool inBed) {
+    std::unique_ptr<Screen> next = inBed ? menus::sleeping(view.ui.host, chat, view.hud.hud, text)
+                                         : std::make_unique<ChatScreen>(view.ui.host, chat, view.hud.hud, text);
+    auto* screen = static_cast<ChatScreen*>(next.get());
+    screen->acceptQueued = [this] {
+        secure->acceptNext(chatTime());
+        view.stale = true;
+    };
+    screen->openRestrictions = [this] {
+        auto saved = std::make_shared<std::unique_ptr<Screen>>(view.ui.take());
+        (*saved)->closed();
+        auto back = [this, saved] {
+            static_cast<ChatScreen*>(saved->get())->readOptions();
+            view.ui.open(std::move(*saved));
+        };
+        view.ui.open(menus::restrictions(view.ui.host, back, [this, back] {
+            OptionHooks hooks;
+            hooks.inGame = true, hooks.back = back, hooks.save = view.shell.save;
+            view.ui.open(optionScreen(view.ui.host, OptionPage::Chat, std::move(hooks)));
+        }));
+    };
+    screen->visibleLine = [this](int row) { return view.hud.hud.visibleChatLine(row); };
+    screen->itemTooltip = [this](const ItemStack& stack) {
+        std::vector<StyledText> lines;
+        for (const Component& c : itemTooltip(stack, view.shell.options.advancedItemTooltips, &view.game.registries)) lines.push_back(visualOrder(flatten(c, *view.ui.host.language)));
+        return lines;
+    };
+    view.ui.open(std::move(next));
+}
+
+void Play::wheel(float x, float y) {  // MouseHandler.onScroll, ScrollWheelHandler
+    auto add = [](double& sum, double v) {
+        if (sum != 0 && (v > 0) - (v < 0) != (sum > 0) - (sum < 0)) sum = 0;
+        sum += v;
+    };
+    add(wheelX, double(x)), add(wheelY, double(y));
+    const int dx = int(wheelX), dy = int(wheelY);
+    if (!dx && !dy) return;
+    wheelX -= dx, wheelY -= dy;
+    const int turn = dy == 0 ? -dx : dy;
+    Game& game = view.game;
+    if (game.spectator()) {
+        if (view.hud.hud.spectatorActive()) view.hud.hud.scrollSpectator(view.hud.input(1, view.shell.millis(), 0, false), -turn);
+        else game.flySpeed = std::clamp(game.flySpeed + float(dy) * 0.005f, 0.0f, 0.2f);
+    } else {
+        view.play.inventory.select(((view.play.inventory.selected() - (turn > 0 ? 1 : -1)) % 9 + 9) % 9);
+    }
+    view.stale = true;
+}
+
+void Play::keybinds(InteractionInput& in) {
+    KeyBinds& keys = view.shell.options.keys;
+    const Keys& k = keysOf(keys);
+    ScreenStack& ui = view.ui;
+    Game& game = view.game;
+    while (keys.consumeClick(k.perspective)) {
+        const bool first = view.eyes.type == CameraType::FirstPerson;
+        view.eyes.cycle();
+        if (first != (view.eyes.type == CameraType::FirstPerson)) spectate(first ? nullptr : game.cameraEntity());
+    }
+    static const int smooth = keys.find("key.smoothCamera");
+    while (keys.consumeClick(smooth)) {
+        view.shell.options.smoothCamera = !view.shell.options.smoothCamera;
+        lastTurn = std::chrono::steady_clock::now();
+        turnX = {}, turnY = {};
+    }
+    while (keys.consumeClick(k.shaders)) if (view.scene) spectating = !spectating, view.scene->renderer.spectated = spectating ? spectated : "";
+    while (keys.consumeClick(k.toggleGui)) view.hud.hidden = !view.hud.hidden;
+    while (keys.consumeClick(k.advancements)) ui.open(menus::advancements(ui.host, menus));
+    while (keys.consumeClick(k.social)) {
+        view.toasts.hideSocialInteractions();
+        menus::SocialOptions o;
+        o.serverName = target.server.name;
+        o.skin = [this](const Uuid& id) { return view.skinOf(id); };
+        ui.open(menus::social(ui.host, menus, {}, std::move(o)));
+    }
+    while (keys.consumeClick(k.chat)) openChat("");
+    if (!ui.now() && keys.consumeClick(k.command)) openChat("/");
+    auto pick = [&](int slot) {
+        if (const auto who = view.hud.hud.selectSpectator(view.hud.input(1, view.shell.millis(), 0, false), slot)) net->send(out_::TELEPORT_TO_ENTITY, Writer().uuid(*who));
+    };
+    for (int i = 0; i < 9; i++) {
+        const bool save = keys.isDown(k.save), load = keys.isDown(k.load);
+        if (!keys.consumeClick(k.hotbar[i])) continue;
+        if (game.spectator()) pick(i);
+        else if (game.gameMode != 1 || ui.now() || (!save && !load)) view.play.inventory.select(i);
+        else creativeHotbar(ui.host, i, load);
+    }
+    while (keys.consumeClick(k.inventory)) {
+        const Entity* me = game.entities.find(game.playerId);
+        const Entity* mount = me && me->vehicle >= 0 ? game.entities.find(me->vehicle) : nullptr;
+        if (mount && ownInventory(entityType(mount->type).name)) net->send(out_::PLAYER_COMMAND, Writer().varint(game.playerId).varint(5).varint(0));
+        else tutorial.openInventory(), ui.open(containerScreen(ui.host));
+    }
+    while (keys.consumeClick(k.quick)) {  // Minecraft.getQuickActionsDialog
+        const auto it = dialogs->tags.find("minecraft:quick_actions");
+        if (it == dialogs->tags.end() || it->second.empty()) continue;
+        Nbt which;
+        which.type = Nbt::String;
+        which.text = it->second.size() == 1 ? game.registries.name("minecraft:dialog", it->second.front()) : "minecraft:quick_actions";
+        ui.host.dialog(which);
+    }
+    while (keys.consumeClick(k.swap)) if (!game.spectator()) in.swap++;
+    while (keys.consumeClick(k.drop)) if (!game.spectator()) in.drop++;
+    while (keys.consumeClick(k.attack)) in.attack++;
+    while (keys.consumeClick(k.use)) in.use++;
+    while (keys.consumeClick(k.pick)) in.pick++;
+    if (game.spectator()) while (keys.consumeClick(k.spectator)) pick(-1);
+}
+
+void Play::updateKey(bool login) {
+    if (!profileKeys || !secure->online() || *view.shell.account.id != view.game.myUuid) return;
+    const auto now = chatTime().utc;
+    if (login && currentKey && !currentKey->expired(now)) secure->setKeyPair(view.game.myUuid, *currentKey);
+    if (certificate.valid()) {
+        if (certificate.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        currentKey = certificate.get();
+        if (currentKey && !currentKey->expired(now)) secure->setKeyPair(view.game.myUuid, *currentKey);
+    }
+    // prepare가 돌아가는 동안에는 캐시를 읽지 않는다.
+    if (profileKeys->shouldRefresh(now))
+        certificate = background([keys = profileKeys, token = view.shell.account.token, now] {
+            return keys->prepare(now, [&] { return account::certificates(token, account::send); });
+        });
+}
+
+void Play::tick() try {
+    if (!session || ending) return;
+    view.debug.logBandwidth(net->takeReceivedBytes());
+    if (!joined() || session->state != State::Play) return view.ui.tick();
+    // 숫자 키가 바꾼 칸은 같은 틱에 공격·사용하지 않으면 다음 틱에 전송한다.
+    view.play.inventory.sync(view.ui.host.send);
+    updateKey(false);
+    session->tickConnection();
+    Game& game = view.game;
+    KeyBinds& keys = view.shell.options.keys;
+    const Keys& k = keysOf(keys);
+    std::uint8_t moves = 0;
+    const std::pair<int, int> bindings[] = {{k.forward, PlayerPhysics::Forward}, {k.back, PlayerPhysics::Backward}, {k.left, PlayerPhysics::Left}, {k.right, PlayerPhysics::Right}, {k.jump, PlayerPhysics::Jump}, {k.sneak, PlayerPhysics::Shift}, {k.sprint, PlayerPhysics::Sprint}};
+    for (const auto& [key, bit] : bindings) moves |= std::uint8_t(keys.isDown(key) ? bit : 0);
+    game.entities.context.keys = moves;
+    game.entities.context.rotateWithMinecart = view.shell.options.rotateWithMinecart;
+    game.fovEffectScale = view.shell.options.fovEffectScale;
+    game.firstPerson = view.eyes.type == CameraType::FirstPerson;
+    game.drawingBow = view.play.usingItem() && view.play.activeItem().item == "minecraft:bow" ? view.play.useDuration() - view.play.useRemaining() : 0;
+    game.ready = session->playerLoaded;
+    if (joined()) {
+        Entity* me = game.entities.find(game.playerId);
+        static const int kPose = entityField("Entity.DATA_POSE");
+        const std::string* pose = me ? me->get<std::string>(kPose) : nullptr;
+        const bool asleep = pose && *pose == "sleeping";
+        if (!view.ui.now()) {  // Gui.tick
+            if (game.health <= 0) view.ui.open(nullptr);
+            else if (asleep) openChat("", true), sleeping = view.ui.now();
+        } else if (view.ui.now() == sleeping && !asleep) {
+            static_cast<ChatScreen*>(view.ui.now())->wokeUp();
+        }
+        InteractionInput in;
+        if (tutorial.finding()) {
+            in.hit = view.play.target();
+            tutorial.lookAt(*in.hit);
+        }
+        in.slotSynced = true;
+        if (!view.ui.now() && !view.ui.overlay) keybinds(in);
+        in.screen = view.ui.now() != nullptr;
+        in.overlay = view.ui.overlay;
+        in.grabbed = view.shell.window.mouseGrabbed();
+        int count = 0;
+        const bool* board = view.shell.window.keyboard(count);
+        in.control = count > 228 && (board[224] || board[228]);
+        in.sneak = control.shiftDown();
+        in.busy = me && view.play.rowing(*me);  // 입력과 손은 직전 탑승 틱의 노 젓기를 본다
+        in.gameMaster = game.permission >= 2;  // 즉시 건설 능력은 Interaction이 패킷에서 읽는다
+        in.attackHeld = keys.isDown(k.attack), in.useHeld = keys.isDown(k.use), in.pickHeld = keys.isDown(k.pick), in.dropHeld = keys.isDown(k.drop), in.swapHeld = keys.isDown(k.swap);
+        Effects* effects = view.scene ? view.scene->effects.get() : nullptr;
+        if (session->state == State::Play && session->playerLoaded) {
+            // 삼지창을 놓는 것과 때리는 것은 내 몸의 속도도 바꾼다
+            view.play.tick([&](int id, const Writer& body) {
+                net->send(id, body), view.sent++;
+                if (id != int(out_::ATTACK)) return;
+                if (Entity* target = game.entities.find(Reader(body.data).varint())) {
+                    if (control.struck(*target, view.play.attackTicks()) && view.scene)
+                        view.scene->particles.track(target->id, Particle{"minecraft:crit"});
+                }
+            }, in, [&](const InteractionEvent& e) {
+                if (e.kind == InteractionEvent::Riptide) return control.riptide(e.strength);
+                if (view.scene && view.scene->self) view.scene->self->event(e);
+                if (effects) effects->interaction(e);
+                if (e.kind == InteractionEvent::EditBlock || e.kind == InteractionEvent::EditMinecart)
+                    edit::openEditor(view.ui.host, e, chat.commands);
+                else if (!view.ui.now()) edit::handle(view.ui.host, e, game.textFiltering);
+            });
+        }
+        // 조준과 공격은 이번 틱의 엔티티 보간보다 먼저 한다.
+        view.eyes.tick(game, &control.body());
+        ticking = true;
+        { PROFILE("게임 틱"); game.tick(); }
+        ticking = false;
+        if (session->state == State::Play && session->playerLoaded) {
+            Sight::PlayerInput seen;
+            seen.inPortal = effects && effects->inPortal();
+            seen.loading = menus::isLoading(view.ui.now());
+            seen.hideLightningFlashes = view.shell.options.hideLightningFlash;
+            if (me && !me->removed) {
+                seen.random = &me->random;
+                seen.portalProcessed = true;
+                if (game.sight.player.updatePortal(seen)) {
+                    if (const Screen* screen = view.ui.now(); screen && screen->inPortal() != Screen::Portal::Keep) {
+                        if (screen->inPortal() == Screen::Portal::Container) view.play.inventory.close(view.ui.host.send);
+                        view.ui.open(nullptr);
+                    }
+                    if (effects && game.sight.player.trigger) effects->triggerPortal(game.sight.player.portalPitch);
+                }
+            }
+            control.autoJump = view.shell.options.autoJump, control.sprintWindow = view.shell.options.sprintWindow;
+            control.moved = [this, effects](const PlayerPhysics& p) { view.eyes.moved(p); if (effects) effects->playerTick(p); };
+            control.tick(*net, moves, view.play);
+            game.playerPhysics = &control.body();
+            game.see(seen);
+        }
+        constexpr int movementKeys = PlayerPhysics::Forward | PlayerPhysics::Backward | PlayerPhysics::Left | PlayerPhysics::Right | PlayerPhysics::Jump;
+        tutorial.tick(session->playerLoaded && (moves & movementKeys) != 0);
+        if (loading && session->playerLoaded) loading->sectionReady = true, loading.reset();
+    }
+    view.tick();
+    const Options& o = view.shell.options;
+    secure->onlyShowSecureChat = o.onlyShowSecureChat, secure->hideMatchedNames = o.get("hideMatchedNames") != "false";
+    secure->receivePlayers = o.chatVisibility == 0 && view.game.chatAllowed, secure->receiveSystem = o.chatVisibility != 2, secure->delayMs = std::int64_t(o.chatDelay * 1000);
+    chatTick++, secure->tick(chatTime());
+    session->tick(false);
+} catch (const std::exception& e) {
+    fail(e);
+}
+
+double Play::SmoothTurn::step(double delta, double time) {
+    target += delta;
+    double d = target - remaining;
+    const double next = mth::lerp(0.5, last, d);
+    if (d > 0 ? d > last : d < 0 && d < last) d = next;
+    last = next;
+    remaining += d * time;
+    return d * time;
+}
+
+void Play::frame() try {
+    if (!session || ending) return;
+    packs->poll();
+    Game& game = view.game;
+    const bool newWorld = game.environment && registries != game.registryEpoch;
+    if (packs->changed()) {
+        auto apply = [this] {
+            try {
+                packs->apply([this](const ServerPacks::List& extra) {
+                    ScreenStack& ui = stage && stage->applyPacks ? *stage : view.ui;
+                    ui.applyPacks(extra);
+                    if (&ui != &view.ui) packs->lobbyChanged = !extra.empty();
+                    else if (view.game.environment) registries = view.game.registryEpoch;
+                });
+            } catch (const std::exception& e) { fail(e); }
+        };
+        if (!game.environment || newWorld || !view.scene) apply();
+        else if (!view.reloading()) view.whenCovered(apply);
+    } else if (newWorld) {
+        view.load(packs->list()), registries = game.registryEpoch;
+    }
+    if (!joined()) return;
+    // Minecraft.runTick: 창을 떠난 지 0.5초가 지나면 일시 정지 화면
+    const std::int64_t now = view.shell.millis();
+    if (view.shell.window.focused() || !view.shell.options.pauseOnLostFocus || !joined()) unfocused = now;
+    else if (now - unfocused > 500 && !view.ui.now()) pause();
+    const Options& o = view.shell.options;
+    double dt = 0;
+    if (o.smoothCamera) {
+        const auto frameTime = std::chrono::steady_clock::now();
+        dt = std::chrono::duration<double>(frameTime - lastTurn).count();
+        lastTurn = frameTime;
+    }
+    if ((o.smoothCamera || view.ui.turnX != 0 || view.ui.turnY != 0) && view.shell.window.mouseGrabbed() && view.shell.window.focused()) {
+        const double k = PlayerControl::mouseScale(o.mouseSensitivity);
+        double dx = view.ui.turnX * k, dy = view.ui.turnY * k;
+        if (o.smoothCamera) {
+            dx = turnX.step(dx, dt * k), dy = turnY.step(dy, dt * k);
+        } else if (view.eyes.type == CameraType::FirstPerson && game.scoping) dx /= 8, dy /= 8;
+        tutorial.mouse(dx, dy);
+        if (dx != 0 || dy != 0) control.turn(o.invertXMouse ? -dx : dx, o.invertYMouse ? -dy : dy);
+    }
+} catch (const std::exception& e) {
+    fail(e);
+}
+
+}  // namespace mc

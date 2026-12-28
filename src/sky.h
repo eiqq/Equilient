@@ -1,0 +1,34 @@
+#pragma once
+// 하늘판, 노을, 해·달·별, 엔드 하늘 (바닐라 SkyRenderer)
+#include "render_context.h"
+
+namespace mc {
+
+struct SkyState {
+    enum class Box { None, Overworld, End } box = Box::Overworld;
+    float sunAngle = 0, moonAngle = 0, starAngle = 0;  // 라디안
+    float rainBrightness = 1, starBrightness = 0;
+    Float4 sunrise{};
+    int moonPhase = 0;
+    Float3 color{};
+    bool darkDisc = false;
+    float endFlash = 0, endFlashX = 0, endFlashY = 0;
+};
+
+class Sky {
+public:
+    // uv(스프라이트 이름) -> u0, v0, u1, v1 (천체 아틀라스)
+    Sky(RenderContext& context, const std::function<Float4(const std::string&)>& uv, gpu::TexturePtr celestials, gpu::TexturePtr endSky);
+    void render(gpu::RenderPass& pass, const Mat4& view, const SkyState& state) const;
+
+private:
+    RenderContext& gfx;
+    gpu::TexturePtr celestials, endSkyTexture;
+    gpu::BufferPtr top, bottom, stars, sunrise, sun, moon, flash, endSky;
+    int starQuads = 0;
+
+    void draw(gpu::RenderPass& pass, std::string_view pipeline, const gpu::BufferPtr& vertices, const Mat4& modelView, const Float4& color, int count, bool quads,
+              int baseVertex = 0) const;
+};
+
+}  // namespace mc

@@ -1,0 +1,704 @@
+// 클라이언트: 로비(타이틀, 서버 목록, 설정)에서 서버에 들어가 논다.
+// exe 하나로 굴러간다: 옆에 .minecraft 를 만들고 (install.h), 마이크로소프트로 로그인해 (accounts.h) 타이틀로 간다. 뒤에 묶음이 붙지 않은 개발 판은 프로젝트 폴더에서 이름만으로 켠다
+// 사용: client [주소[:포트]] [--name 이름] [--home 폴더] [--pack 폴더나 zip]... [--size 1280x720] [--distance 청크] [--do "대본"] [--free]
+// 정품 런처가 자바에 주는 인자를 그대로 받아도 된다: --username, --uuid, --accessToken, --quickPlayMultiplayer, --gameDir 를 쓰고 나머지는 넘긴다.
+//   gameDir 는 읽기만 한다: 처음 켤 때 거기의 options.txt 와 servers.dat 를 우리 폴더(home, 기본 run)로 베껴 오고, 리소스팩은 거기서도 찾는다
+// 대본: 월드에 들어간 뒤(--lobby 면 타이틀이 뜬 뒤)의 초와 할 일을 ; 로 잇는다. 창을 띄우지 않는다. 예: "2 shot build/shots/a.png; 3 down w; 5 up w; 6 turn 90 0; 7 quit"
+//   --do - 이면 표준 입력에서 한 줄씩 "할 일 ..." 을 바로 한다 (dev/tools/twin.py)
+//   down·up 키, tap 키, mouse x y(GUI 좌표), click x y, type 글자, turn 가로 세로, shot 파일, stats, sample 파일, heap 파일, quit
+#include "../account.h"
+#include "../account_screen.h"
+#include "../app_name.h"
+#include "../install.h"
+#include "../lobby_screens.h"
+#include "../play.h"
+#include "../profile.h"
+#include "../server_ping.h"
+#include "../skins.h"
+#include "crash.h"
+#include "sampler.h"
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <psapi.h>
+#include <shellapi.h>
+#pragma comment(lib, "user32")
+#pragma comment(lib, "psapi")
+#pragma comment(lib, "shell32")
+
+#include <chrono>
+#include <ctime>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <sstream>
+#include <thread>
+
+using namespace mc;
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+
+bool watched = false;  // 콘솔이나 시험 도구가 보고 있다. 아니면 logs/latest.log 에 적고 잘못되면 창으로 알린다
+
+std::string firstLine(const fs::path& p) {
+    std::ifstream in(p);
+    std::string line;
+    if (!std::getline(in, line)) throw std::runtime_error("읽을 수 없음: " + p.u8string());
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    return line;
+}
+
+struct Step { double at = 0; std::string what, first, second; };  // 대본의 한 줄
+
+struct Typed {  // 표준 입력으로 온 대본. 읽는 스레드가 쌓고 본 스레드가 꺼낸다
+    std::mutex lock;
+    std::vector<std::string> lines;
+    static void listen() {
+        for (std::string line; std::getline(std::cin, line);) {
+            Typed& t = get();
+            std::lock_guard guard(t.lock);
+            t.lines.push_back(line);
+        }
+    }
+    static Typed& get() {
+        static Typed t;
+        return t;
+    }
+    std::vector<std::string> take() {
+        std::lock_guard guard(lock);
+        return std::exchange(lines, {});
+    }
+};
+
+std::vector<Step> readScript(const std::string& text) {
+    std::vector<Step> out;
+    std::istringstream all(text);
+    for (std::string line; std::getline(all, line, ';');) {
+        std::istringstream words(line);
+        Step s;
+        if (!(words >> s.at >> s.what)) continue;
+        words >> s.first;
+        std::getline(words >> std::ws, s.second);
+        out.push_back(s);
+    }
+    return out;
+}
+
+int keyNamed(const std::string& name) {  // 자판의 자리. 마우스 단추는 음수
+    static const std::map<std::string, int> kKeys{{"space", 44}, {"shift", 225}, {"ctrl", 224}, {"tab", 43}, {"esc", 41}, {"enter", 40}, {"backspace", 42}, {"up", 82}, {"down", 81}, {"slash", 56}, {"left", -1}, {"middle", -2}, {"right", -3},
+        {"f1", 58}, {"f2", 59}, {"f3", 60}, {"f4", 61}, {"f5", 62}, {"f11", 68}};
+    if (const auto it = kKeys.find(name); it != kKeys.end()) return it->second;
+    if (name.size() == 1 && name[0] >= 'a' && name[0] <= 'z') return name[0] - 'a' + 4;
+    if (name.size() == 1 && name[0] >= '1' && name[0] <= '9') return name[0] - '1' + 30;
+    throw std::runtime_error("모르는 키: " + name);
+}
+
+WindowEvent keyEvent(int key, bool down) {
+    WindowEvent e{key < 0 ? (down ? WindowEvent::ButtonDown : WindowEvent::ButtonUp) : (down ? WindowEvent::KeyDown : WindowEvent::KeyUp)};
+    e.key = std::abs(key);
+    static int mods = 0;  // SDL_Keymod: 왼쪽 시프트, 컨트롤, 알트
+    const int bit = key == 225 ? 1 : key == 224 ? 0x40 : key == 226 ? 0x100 : 0;
+    e.mods = mods = down ? mods | bit : mods & ~bit;
+    static const std::map<int, int> kCodes{{40, 13}, {41, 27}, {42, 8}, {43, 9}, {44, 32}, {56, '/'}, {81, 1073741905}, {82, 1073741906}};
+    if (key >= 4 && key < 30) e.code = 'a' + key - 4;
+    else if (key >= 30 && key < 39) e.code = '1' + key - 30;
+    else if (const auto it = kCodes.find(key); it != kCodes.end()) e.code = it->second;
+    return e;
+}
+
+std::shared_ptr<Pack> userPack(const std::vector<fs::path>& folders, const std::string& id) {  // options.txt 의 resourcePacks 한 칸
+    if (id.compare(0, 5, "file/") != 0) return nullptr;
+    for (const fs::path& folder : folders)
+        if (const fs::path p = folder / "resourcepacks" / fs::u8path(id.substr(5)); fs::exists(p)) return Pack::open(p);
+    return nullptr;
+}
+
+}  // namespace
+
+static bool newer(const std::string& tag, const char* mine) {  // v0.2.0 과 0.1.0
+    int a[3]{}, b[3]{};
+    return std::sscanf(tag.c_str(), "v%d.%d.%d", a, a + 1, a + 2) == 3 && std::sscanf(mine, "%d.%d.%d", b, b + 1, b + 2) == 3 && std::lexicographical_compare(b, b + 3, a, a + 3);
+}
+
+int wmain(int argc, wchar_t** argv) try {
+    // 창만 뜨는 프로그램이다. 콘솔에서 켰으면 그 콘솔에 적는다
+    watched = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN;
+    if (!watched && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE* f = nullptr;
+        freopen_s(&f, "CONOUT$", "w", stdout), freopen_s(&f, "CONOUT$", "w", stderr);
+        watched = true;
+    }
+    SetConsoleOutputCP(CP_UTF8);
+    // 공식 런처는 Java Executable 로 고른 프로그램에 먼저 -jar JavaCheck.jar 를 돌려 버전을 묻는다. 26.3 이 바라는 버전을 답한다
+    if (argc > 1 && (!std::wcscmp(argv[1], L"-jar") || !std::wcscmp(argv[1], L"-version"))) return std::puts("25.0.1"), 0;
+    reportCrashes();
+    Account account{"Player", {}, {}};
+    std::string address;
+    fs::path home, official;
+    int width = 1280, height = 720, distance = 0;
+    std::vector<fs::path> extra;
+    std::vector<Step> script;
+    bool scripted = false, capped = true, atLobby = false, named = false, sized = false;
+    for (int i = 1; i < argc; i++) {
+        const std::string a = fs::path(argv[i]).u8string();
+        const auto next = [&] { return ++i < argc ? fs::path(argv[i]).u8string() : throw std::runtime_error(a + " 뒤에 값이 없음"); };
+        if (a == "--name" || a == "--username") account.name = next(), named = true;
+        else if (a == "--accessToken") account.token = next(), named = true;
+        else if (a == "--uuid") {
+            std::string s = next();
+            s.erase(std::remove(s.begin(), s.end(), '-'), s.end());
+            Uuid id{};
+            for (std::size_t k = 0; k < 16 && s.size() == 32; k++) id[k] = std::uint8_t(std::stoi(s.substr(k * 2, 2), nullptr, 16));
+            account.id = id;
+        } else if (a == "--quickPlayMultiplayer") address = next();
+        else if (a == "--gameDir") official = fs::u8path(next());
+        else if (a == "--home") home = fs::absolute(fs::u8path(next()));
+        else if (a == "--pack") extra.push_back(fs::absolute(fs::u8path(next())));
+        else if (a == "--do") {
+            const std::string text = next();
+            scripted = true;
+            if (text == "-") std::thread(Typed::listen).detach();
+            else script = readScript(text);
+        }
+        else if (a == "--free") capped = false;    // 겨루기용: 창을 띄우고 상한 없이 그린다
+        else if (a == "--lobby") atLobby = true;
+        else if (a == "--distance") distance = std::stoi(next());
+        else if (a == "--size") {
+            const std::string s = next();
+            sized = true, width = std::stoi(s), height = std::stoi(s.substr(s.find('x') + 1));
+        } else if (a == "--width") width = std::stoi(next()), sized = true;
+        else if (a == "--height") height = std::stoi(next()), sized = true;
+        else if (a == "-cp" || (a.compare(0, 2, "--") == 0 && a.find('=') == std::string::npos)) i++;  // 모르는 것은 값째로 넘긴다 (--이름=값 은 그것만)
+        else if (a[0] != '-' && a.compare(0, 14, "net.minecraft.") != 0) address = a;
+    }
+    wchar_t self[1024];
+    GetModuleFileNameW(nullptr, self, 1024);
+    const fs::path exe = self;
+    const auto installed = install::prepare(exe, scripted);
+    if (installed) fs::current_path(installed->tools);
+    else if (!fs::exists("data")) fs::current_path(exe.parent_path().parent_path().parent_path());  // 개발 판을 런처가 켰다. 프로젝트 폴더는 build/main/client.exe 의 두 칸 위
+    // 나눠 주는 판은 게임을 산 계정으로만 된다. 오프라인 모드 서버여도 그렇다 (모장의 승인 조건). 런처가 넘겨준 계정도 모장에 물어보고 쓴다. 이름만으로 되는 것은 개발 판뿐이다
+    std::future<login::Player> given;
+    if (installed && !account.token.empty()) given = std::async(std::launch::async, [token = account.token] { return login::owner(login::send, token); });
+    if (home.empty()) home = installed ? installed->home : fs::absolute("run");
+    for (const char* folder : {"logs", "crash-reports", "resourcepacks"}) fs::create_directories(home / folder);
+    if (!watched) {
+        FILE* f = nullptr;
+        std::error_code none;
+        fs::rename(home / "logs/latest.log", home / "logs/previous.log", none);
+        _wfreopen_s(&f, (home / "logs/latest.log").c_str(), L"w", stdout), _wfreopen_s(&f, (home / "logs/latest.log").c_str(), L"a", stderr);
+        wcscpy_s(crashFile, (home / "crash-reports/crash-native.txt").c_str());
+    }
+    if (installed) Skins::folder = installed->assets / "skins";
+    if (installed && installed->first && !scripted) install::offerShortcut(exe);
+    if (!official.empty())
+        for (const char* name : {"options.txt", "servers.dat"})
+            if (!fs::exists(home / name) && fs::exists(official / name)) fs::copy_file(official / name, home / name);
+
+    const auto start = Clock::now();
+    auto seconds = [&] { return std::chrono::duration<double>(Clock::now() - start).count(); };
+    Options options;
+    options.load((home / "options.txt").u8string());
+    if (const int w = std::atoi(options.get("overrideWidth").c_str()), h = std::atoi(options.get("overrideHeight").c_str()); w > 0 && h > 0 && !sized) width = w, height = h;
+    if (distance) options.renderDistance = distance;
+    const bool testing = scripted;
+    auto saveOptions = [&] { if (!testing) options.save((home / "options.txt").u8string()); };
+
+    const auto jar = Pack::open(installed ? installed->jar : fs::u8path(firstLine("dev/client.txt")));
+    const std::string assets = installed ? installed->assets.u8string() + "\t" + installed->index : firstLine("dev/assets.txt");
+    const std::vector<std::shared_ptr<Pack>> vanilla{jar, Pack::fromAssetIndex(fs::u8path(assets.substr(0, assets.find('\t'))), assets.substr(assets.find('\t') + 1))};
+
+    Window window(fs::absolute("dev/natives"), APP_NAME " 26.3", width, height, scripted && capped);
+    gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0, Window::vulkanExtensions());
+    device.threaded = true;
+    gpu::Swapchain screen(device, window.createSurface(device.instance()));
+    const ShaderCompiler compiler("dev/natives/shaderc.dll");
+    const auto fullscreen = [&] { window.setFullscreen(options.fullscreen, options.exclusiveFullscreen, options.fullscreenResolution); };
+    if (options.fullscreen) fullscreen();
+    window.quitShortcuts(options.get("quitShortcuts") != "false");
+
+    // Options.loadSelectedResourcePacks: 없어진 팩과, 이제 맞지 않는데 쓰겠다고 하지 않은 팩은 목록에서 뺀다
+    for (auto it = options.resourcePacks.begin(); it != options.resourcePacks.end();) {
+        auto& old = options.incompatibleResourcePacks;
+        bool keep = *it == "vanilla" || *it == "programmer_art" || *it == "high_contrast", fits = keep;
+        try {
+            auto pack = userPack({home, official}, *it);
+            if (!pack && it->compare(0, 5, "file/") != 0 && !keep) pack = userPack({home, official}, "file/" + *it);
+            if (pack) {
+                fits = packCompatibility(Json::parse(pack->read("pack.mcmeta").value_or("{}")).at("pack")).empty();
+                keep = fits || std::find(old.begin(), old.end(), *it) != old.end();
+            }
+        } catch (const std::exception&) {}
+        if (fits) old.erase(std::remove(old.begin(), old.end(), *it), old.end());
+        if (!keep) std::printf("팩을 목록에서 뺌: %s\n", it->c_str());
+        it = keep ? it + 1 : options.resourcePacks.erase(it);
+    }
+
+    std::function<void()> choosePacks;
+    bool reload = false;
+    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted, saveOptions, [&] { choosePacks(), reload = true; }};
+    choosePacks = [&] {
+        shell.packs = vanilla;
+        for (const std::string& id : options.resourcePacks) {
+            if (id == "programmer_art" || id == "high_contrast") {  // 바닐라에 든 팩
+                if (const auto zip = vanilla.back()->read("assets/minecraft/resourcepacks/" + id + ".zip")) shell.packs.push_back(Pack::fromZip({zip->begin(), zip->end()}));
+            } else if (auto p = userPack({home, official}, id.compare(0, 5, "file/") == 0 ? id : "file/" + id)) {
+                shell.packs.push_back(std::move(p));
+            }
+        }
+        for (const fs::path& p : extra) shell.packs.push_back(Pack::open(p));
+    };
+    choosePacks();
+
+    std::unique_ptr<WorldView> lobby;   // 로비. 서버에 들어가면 치운다
+    std::unique_ptr<Play> play, next;   // 지금 하는 것과 들어가는 중인 것
+    std::optional<login::Why> refused;   // 런처가 준 계정을 쓸 수 없는 까닭
+    if (installed) try {
+        named = given.valid();
+        if (named) { const login::Player p = given.get(); shell.account = {p.name, p.id, p.token}; }
+    } catch (const std::exception& e) {
+        const auto* why = dynamic_cast<const login::Error*>(&e);
+        refused = why ? why->why : login::Why::Service, named = false;
+    }
+    // 우리가 로그인하는 계정들. 런처가 계정을 주었거나 개발 판이면 없다
+    const auto accounts = installed && !named ? std::make_shared<Accounts>(home / "accounts.json") : nullptr;
+    std::unique_ptr<login::SignIn> renewing;                 // 하루가 지난 토큰을 뒤에서 다시 받는 중
+    std::optional<ServerData> postponed;                         // 그동안 들어가기를 미룬 서버
+    const auto blocked = std::make_shared<std::optional<Component>>();   // 이 계정이 멀티플레이를 할 수 없는 까닭
+    std::future<std::optional<Component>> restriction;
+    struct Saving { fs::path file; std::future<std::string> done; };     // F2 로 찍어 뒤에서 적는 중인 사진. 답은 안 된 까닭, 되었으면 빈 것
+    std::vector<Saving> savings;
+    // 새 판이 나왔는지 GitHub 에 한 번 묻는다. 못 물으면 조용히 넘어가고, 묻는 중에 꺼도 기다리지 않는다
+    struct News { std::atomic<bool> ready{false}; std::string tag; };
+    const auto news = std::make_shared<News>();
+    const auto update = std::make_shared<std::string>();
+    if (installed && !scripted) std::thread([news] {
+        try {
+            const HttpReply r = httpAsk("GET", "https://api.github.com/repos/eiqq/Equilient/releases/latest", {{"User-Agent", APP_NAME}});
+            news->tag = r.status == 200 ? Json::parse(r.body).string("tag_name", {}) : std::string();
+            news->ready = newer(news->tag, APP_VERSION);
+        } catch (const std::exception&) {}
+    }).detach();
+    auto servers = std::make_shared<ServerList>();
+    servers->load(home / "servers.dat");
+    bool quit = false, shot = false;
+    std::string shotName;
+    auto now = [&]() -> WorldView& { return play ? play->view : *lobby; };
+
+    // 로비에서 음량을 만지면 그 분류의 소리를 들려준다 (SoundPreviewHandler)
+    SoundHandle sampling = 0;
+    std::string sampled;
+    const auto sample = [&](const std::string& category) {
+        static const std::map<std::string, const char*> kSounds{{"record", "block.note_block.guitar"}, {"weather", "entity.lightning_bolt.thunder"}, {"block", "block.grass.place"}, {"hostile", "entity.zombie.ambient"},
+            {"neutral", "entity.cow.ambient"}, {"player", "entity.generic.eat"}, {"ambient", "ambient.cave"}, {"ui", "ui.button.click"}};
+        if (play || !lobby || !lobby->scene) return;
+        SoundEngine& sound = lobby->scene->sound;
+        if (sampled != category) sampled = category, sound.stop(sampling);
+        const auto it = kSounds.find(category);
+        if (it == kSounds.end() || sound.active(sampling)) return;
+        SoundRequest r;
+        r.id = std::string("minecraft:") + it->second, r.source = SoundSource::UI, r.volume = float(std::atof(options.get("soundCategory_" + category).c_str())), r.relative = true, r.attenuation = Attenuation::NONE;
+        r.seed = Clock::now().time_since_epoch().count();
+        sampling = sound.play(std::move(r));
+    };
+    // ---- 설정 화면이 시키는 일 ----
+    auto optionHooks = [&](std::function<void()> back, bool inGame) {
+        OptionHooks h;
+        h.back = std::move(back), h.inGame = inGame, h.vulkanOnly = true;
+        h.save = saveOptions;
+        h.reload = [&] { choosePacks(), reload = true; };
+        h.directory = home / "resourcepacks";
+        h.openFolder = [folder = h.directory] {
+            fs::create_directories(folder);
+            ShellExecuteW(nullptr, L"open", fs::absolute(folder).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        };
+        h.basePack = jar;
+        h.enabledPacks = shell.packs;
+        for (const Window::Mode& m : window.modes()) {
+            char rate[16];
+            std::snprintf(rate, sizeof rate, m.rate == std::rint(m.rate) ? "%.0f" : "%.2f", double(m.rate));
+            h.videoModes.push_back({m.width, m.height, m.red + m.green + m.blue, rate, m.id()});
+        }
+        h.packIcon = [&](const std::string& id, const Image& image) {
+            const std::string name = "minecraft:pack_icon/" + id;
+            now().scene->renderer.parts().textures.add(name, image);
+            return name;
+        };
+        if (now().scene) h.audioDevices = now().scene->sound.devices();
+        h.changed = [&](const std::string& key) {
+            if (key == "fullscreen" || key == "exclusiveFullscreen" || key == "fullscreenResolution") fullscreen();
+            else if (key == "quitShortcuts") window.quitShortcuts(options.get(key) != "false");
+            else if (key.compare(0, 14, "soundCategory_") == 0) now().volumes(), sample(key.substr(14));
+            else if (key == "guiScale") now().ui.refresh();
+            else if (key == "forceUnicodeFont" || key == "japaneseGlyphVariants") now().load(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>()), now().ui.refresh();
+            else {  // LevelExtractor.allChanged
+                static const std::set<std::string> kTerrain{"ao", "biomeBlendRadius", "cutoutLeaves", "renderDistance"};
+                if (kTerrain.count(key) && now().scene) now().scene->renderer.reloadTerrain();
+            }
+        };
+        return h;
+    };
+    // ---- 로비가 시키는 일 ----
+    auto enter = [&](Play::Target to) {
+        next = std::make_unique<Play>(shell, std::move(to));
+        next->stage = &lobby->ui;
+    };
+    auto join = [&](ServerData server) {
+        if (accounts && !(accounts->active() && accounts->active()->fresh())) return;  // 모장이 확인해 준 계정이 아니면 어디에도 들어가지 않는다
+        if (const auto at = parseServerAddress(server.ip)) enter({server, at->host, at->port, false, false, {}});
+    };
+    auto follow = [&](Play::Target target, const ServerTarget& to) {  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
+        target.host = to.host, target.port = to.port, target.transferred = true;
+        enter(std::move(target));
+    };
+    std::function<LobbyHooks()> lobbyHooks;
+    const auto judge = [&] {  // 이 계정이 멀티플레이를 해도 되나 (TitleScreen.getMultiplayerDisabledReason)
+        restriction = std::async(std::launch::async, [token = shell.account.token]() -> std::optional<Component> {
+            try {
+                const account::Attributes a = account::attributes(token, account::send);
+                if (a.multiplayerBan) return Component::translatable(a.multiplayerBan->expires.empty() ? "title.multiplayer.disabled.banned.permanent" : "title.multiplayer.disabled.banned.temporary");
+                if (!a.serversAllowed) return Component::translatable("title.multiplayer.disabled");
+            } catch (const std::exception&) {}  // 물을 수 없으면 막지 않는다
+            return std::nullopt;
+        });
+    };
+    const auto useAccount = [&] {  // 고른 계정으로 논다. 토큰이 하루를 다 썼으면 뒤에서 다시 받는다
+        const login::Player* p = accounts->active();
+        if (!p) return;
+        shell.account = {p->name, p->id, p->token};
+        renewing.reset();
+        if (!p->fresh() && !p->refresh.empty()) renewing = std::make_unique<login::SignIn>(installed->client, p->refresh);
+        blocked->reset();
+        if (p->fresh()) judge();
+    };
+    const auto openAccounts = [&](std::optional<login::Why> failed) {
+        lobby->ui.open(accountScreen(lobby->ui.host, {accounts, installed->client, [&] {
+            useAccount(), window.raise();
+            lobby->ui.open(titleScreen(lobby->ui.host, lobbyHooks()));
+        }, [&] { quit = true; }, [&, turned = std::make_shared<std::pair<float, double>>(0.f, seconds())](GuiGraphics& g) {
+            const double t = seconds();
+            turned->first = mth::wrapDegrees(turned->first + float((t - turned->second) * 20 * options.panoramaScrollSpeed) * .1f), turned->second = t;
+            if (lobby->scene) lobby->scene->pictures.panorama(g, -turned->first);
+            g.blit("minecraft:textures/gui/title/background/panorama_overlay.png", 0, 0, g.width(), g.height(), 0, 1, 0, 1);
+        }, failed}));
+    };
+    lobbyHooks = [&] {
+        LobbyHooks h;
+        if (accounts) h.accounts = [&] { openAccounts(std::nullopt); };
+        h.options = optionHooks([&] { lobby->ui.open(titleScreen(lobby->ui.host, lobbyHooks())); }, false);
+        h.join = [&](ServerData s) {
+            if (accounts && !renewing && accounts->active() && !accounts->active()->fresh()) useAccount();
+            if (renewing) {  // 새 토큰이 오면 그때 들어간다
+                postponed = std::move(s);
+                return lobby->ui.open(connectingScreen(lobby->ui.host, [] { return Component::translatable("connect.authorizing"); }, [&] {
+                    postponed.reset();
+                    lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
+                }, lobbyHooks()));
+            }
+            join(std::move(s));
+            if (!next) return;
+            lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] {
+                if (next) next->leave();
+                lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
+            }, lobbyHooks()));
+        };
+        h.quit = [&] { quit = true; };
+        h.icon = [&](const std::string& id, const Image* image) {
+            if (image && lobby && lobby->scene) lobby->scene->renderer.parts().textures.add(id, *image);
+        };
+        h.serversFile = home / "servers.dat", h.servers = servers;
+        h.username = shell.account.name, h.user = shell.account.id.value_or(Uuid{}), h.blocked = blocked, h.version = APP_NAME " " APP_VERSION " (Minecraft 26.3)", h.update = update;
+        h.panorama = [&](GuiGraphics& g, float yaw) { if (lobby && lobby->scene) lobby->scene->pictures.panorama(g, yaw); };
+        return h;
+    };
+    auto openLobby = [&] {
+        play.reset();
+        lobby = std::make_unique<WorldView>(shell);
+        lobby->ui.fallback = [&] { return titleScreen(lobby->ui.host, lobbyHooks()); };
+        lobby->load();
+        lobby->ui.global = [&](int key, bool) {
+            static const int kFull = options.keys.find("key.fullscreen"), kShot = options.keys.find("key.screenshot");
+            if (key == options.keys[kFull].key) return options.fullscreen = !options.fullscreen, fullscreen(), saveOptions(), true;
+            if (key == options.keys[kShot].key) return shot = true;
+            return false;
+        };
+    };
+    openLobby();
+    if (accounts) useAccount();
+    else if (installed) judge();
+    if (accounts && (refused || !accounts->active() || accounts->active()->refresh.empty())) {
+        openAccounts(refused);
+    } else if (address.empty()) {
+        if (!scripted || atLobby) lobby->ui.open(titleScreen(lobby->ui.host, lobbyHooks()));
+        else return std::puts("대본에는 주소나 --lobby 가 필요함"), 2;
+    } else {
+        ServerData s(address, address);
+        if (scripted) s.pack = ServerData::Pack::Enabled;
+        if (const ServerData* known = servers->find(address)) s = *known;
+        lobbyHooks().join(std::move(s));
+    }
+
+    std::vector<float> times;  // 지난 stats 뒤로 프레임마다 이 스레드가 쓴 CPU 시간(ms)
+    auto report = [&] {
+        if (times.empty()) return;
+        std::sort(times.begin(), times.end());
+        double sum = 0;
+        for (const float t : times) sum += double(t);
+        PROCESS_MEMORY_COUNTERS_EX m{};
+        GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m);
+        const Terrain::Stats s = now().scene ? now().scene->renderer.terrainStats() : Terrain::Stats{};
+        static double last = 0;
+        const double fps = double(times.size()) / (seconds() - last);
+        last = seconds();
+        std::printf("초당 %.1f · 프레임 %zu개, 한 프레임의 CPU 평균 %.2f ms, 가운데 %.2f, 느린 1%% %.2f, 가장 느린 %.2f · 메모리 %zu MB · 구역 %d 면 %dk 엔티티 %zu · 지형 %s\n", fps, times.size(), sum / double(times.size()), double(times[times.size() / 2]),
+                    double(times[times.size() * 99 / 100]), double(times.back()), m.PrivateUsage >> 20, s.visible, s.quads / 1000, now().game.entities.size(), now().scene && now().scene->renderer.busy() ? "만드는 중" : "완성");
+        profileReport(int(times.size()));
+        device.gpuReport(), device.timing = true;
+        std::fflush(stdout);
+        times.clear();
+    };
+
+    gpu::TexturePtr color, depth;
+    double reported = 0, begun = -1, due = 0, touched = 0;
+    std::string titled;
+    std::size_t step = 0;
+    std::unique_ptr<Sampler> sampler;  // 대본의 sample: 다음 stats 까지 어디서 시간을 쓰는지 적는다
+    std::string samplePath;
+    std::vector<std::pair<int, int>> held;  // 대본의 hold: 단추와 남은 틱
+    while (!quit) {
+        // ---- 대본 ----
+        if (begun < 0 && ((atLobby && lobby) || (play && play->session && play->session->playerLoaded && !play->view.scene->renderer.busy()))) begun = seconds(), std::puts(atLobby ? "로비 준비됨" : "월드 준비됨"), std::fflush(stdout);
+        if (scripted) for (const std::string& line : Typed::get().take()) for (Step& s : readScript("0 " + line)) script.push_back(std::move(s));
+        for (; begun >= 0 && step < script.size() && seconds() - begun >= script[step].at; step++) {
+            const Step& s = script[step];
+            auto press = [&](int key, bool down) { window.pretend(keyEvent(key, down)); };
+            auto point = [&](const std::string& x, const std::string& y) {  // GUI 좌표 -> 창 좌표
+                const auto [w, h] = window.points();
+                WindowEvent e{WindowEvent::Move};
+                const auto [ox, oy] = window.mouse();
+                e.x = std::stof(x) * float(w) / float(std::max(1, now().ui.width)), e.y = std::stof(y) * float(h) / float(std::max(1, now().ui.height));
+                e.dx = e.x - ox, e.dy = e.y - oy;
+                window.pretend(std::move(e));
+            };
+            if (s.what == "down" || s.what == "up") press(keyNamed(s.first), s.what == "down");
+            else if (s.what == "tap") press(keyNamed(s.first), true), press(keyNamed(s.first), false);
+            else if (s.what == "hold") press(keyNamed(s.first), true), held.push_back({keyNamed(s.first), std::stoi(s.second)});  // 그만큼의 틱 동안
+            else if (s.what == "look") {  // 절대 방향
+                if (Entity* me = now().game.entities.find(now().game.playerId)) me->yRot = me->oldYRot = me->headYRot = me->oldHeadYRot = std::stof(s.first), me->xRot = me->oldXRot = std::stof(s.second);
+            } else if (s.what == "close") {  // 떠 있는 화면이 있으면 닫는다
+                if (now().ui.now()) press(keyNamed("esc"), true), press(keyNamed("esc"), false);
+            } else if (s.what == "wheel") {
+                WindowEvent e{WindowEvent::Wheel};
+                e.y = std::stof(s.first);
+                window.pretend(std::move(e));
+            }
+            else if (s.what == "mouse") point(s.first, s.second);
+            else if (s.what == "click") point(s.first, s.second), press(-1, true), press(-1, false);
+            else if (s.what == "type") {
+                WindowEvent e{WindowEvent::Text};
+                e.text = s.second.empty() ? s.first : s.first + " " + s.second;
+                window.pretend(std::move(e));
+            } else if (s.what == "turn") {
+                window.grabMouse(true);
+                WindowEvent e{WindowEvent::Move};
+                e.dx = float(std::stod(s.first) / 0.15 / PlayerControl::mouseScale(options.mouseSensitivity)), e.dy = float(std::stod(s.second) / 0.15 / PlayerControl::mouseScale(options.mouseSensitivity));
+                window.pretend(std::move(e));
+            } else if (s.what == "shot") shot = true, shotName = s.first;
+            else if (s.what == "stats") sampler.reset(), report();
+            else if (s.what == "heap") heapCensus(s.first.c_str());
+            else if (s.what == "sample") samplePath = s.first, sampler = std::make_unique<Sampler>(samplePath.c_str());
+            else if (s.what == "quit") quit = true;
+            else throw std::runtime_error("모르는 일: " + s.what);
+        }
+
+        // ---- 입력 ----
+        const std::vector<WindowEvent> events = window.poll();
+        const double cpu = cpuMillis();
+        for (const WindowEvent& e : events) quit = quit || e.kind == WindowEvent::Quit;
+        if (!events.empty()) touched = seconds();
+        now().ui.input(events);
+
+        // ---- 시간 (DeltaTracker): 이번 프레임에 돌릴 틱. 서버가 틱을 늦추면(/tick rate) 따라 늦어진다 ----
+        const Sight::Timing* clock = &now().game.sight.timing;
+        int ticks = now().game.sight.timing.advance(shell.millis());
+        if (next) next->view.game.sight.timing.advance(shell.millis());
+
+        // ---- 서버 ----
+        { PROFILE("패킷"); if (play) play->receive(0.01); if (next) next->receive(0.01); }
+        if (restriction.valid() && restriction.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            *blocked = restriction.get();
+            if (*blocked && lobby) lobby->ui.refresh();
+        }
+        if (news->ready && update->empty()) {
+            *update = news->tag;
+            if (lobby) lobby->ui.refresh();
+        }
+        if (renewing && renewing->done()) {
+            const auto done = std::move(renewing);
+            if (done->player()) {
+                accounts->remember(*done->player());
+                useAccount();
+            } else if (lobby && (postponed || done->why() == login::Why::Expired)) {  // 비밀번호를 바꿨거나 오래 켜지 않았거나, 들어가려는데 확인하지 못했다
+                postponed.reset();
+                openAccounts(done->why());
+            }
+            if (postponed && lobby) {
+                const ServerData server = *std::exchange(postponed, std::nullopt);
+                join(server);
+                if (next) lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] { if (next) next->leave(); lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, lobbyHooks()));
+            }
+        }
+        if (next && next->ending) {  // 들어가지 못했다
+            const Play::Ending end = *next->ending;
+            const Play::Target target = next->target;
+            next.reset();
+            if (end.transfer) follow(target, *end.transfer);
+            else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }));
+            if (!end.asked && !end.transfer && scripted) throw std::runtime_error("들어가지 못함");
+        }
+        if (next && next->joined()) {
+            auto global = lobby->ui.global;
+            lobby.reset();
+            play = std::move(next);
+            play->stage = &play->view.ui;
+            play->view.ui.global = std::move(global);
+            play->openOptions = [&] { play->view.ui.open(optionScreen(play->view.ui.host, OptionPage::Main, optionHooks([&] { play->pause(); }, true))); };
+            touched = seconds();
+        }
+        if (play && play->ending) {
+            const Play::Ending end = *play->ending;
+            const Play::Target target = play->target;
+            openLobby();
+            if (end.transfer) {
+                follow(target, *end.transfer);
+                lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] { if (next) next->leave(); lobby->ui.open(nullptr); }, lobbyHooks()));
+            } else if (end.asked) {
+                lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
+            } else {
+                lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }));
+                if (scripted) throw std::runtime_error("서버에서 끊김");
+            }
+        }
+        if (reload) reload = false, now().reload(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>());
+        if (play) play->frame();
+        if (next) next->frame();
+
+        // ---- 틱 ----
+        if (clock != &now().game.sight.timing) ticks = 0;  // 방금 다른 세계로 넘어왔다
+        for (; ticks > 0; ticks--) {
+            for (auto& [key, left] : held) if (left-- == 0) now().ui.input({keyEvent(key, false)});
+            held.erase(std::remove_if(held.begin(), held.end(), [](const auto& h) { return h.second < 0; }), held.end());
+            if (play) play->tick();
+            else lobby->tick();
+        }
+        now().ui.settle();
+
+        // ---- 그리기 ----
+        const auto [w, h] = window.size();
+        if (w <= 0 || h <= 0 || (window.resting() && !scripted)) {  // 보이지 않는다. 틱과 통신만 이어 간다 (초당 10번)
+            Sleep(100);
+            continue;
+        }
+        if (!color || color->width != w || color->height != h) {
+            color = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, w, h, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+            depth = device.createTexture(VK_FORMAT_D32_SFLOAT, w, h, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+            now().stale = true;
+        }
+        const double shown = seconds();
+        now().render(color, depth, now().game.sight.timing.frame(shell.millis()), shown);
+        if (shot) {
+            shot = false;
+            const bool mine = shotName.empty();  // F2 로 찍었다 (Screenshot.grab)
+            if (mine) {
+                const std::time_t t = std::time(nullptr);
+                std::tm local{};
+                localtime_s(&local, &t);
+                char stem[32];
+                std::strftime(stem, sizeof stem, "%Y-%m-%d_%H.%M.%S", &local);
+                fs::path to = home / "screenshots" / (std::string(stem) + ".png");
+                const auto taken = [&] { return fs::exists(to) || std::any_of(savings.begin(), savings.end(), [&](const Saving& s) { return s.file == to; }); };
+                for (int n = 1; taken(); n++) to = home / "screenshots" / (std::string(stem) + "_" + std::to_string(n) + ".png");
+                shotName = to.u8string();
+            }
+            Image picture;
+            picture.width = w, picture.height = h, picture.rgba = device.read(*color);
+            auto write = [picture = std::move(picture), file = fs::absolute(fs::u8path(shotName))]() mutable {
+                fs::create_directories(file.parent_path());
+                picture.flipVertically();
+                for (std::size_t i = 3; i < picture.rgba.size(); i += 4) picture.rgba[i] = 255;
+                picture.save(file);
+            };
+            if (mine) savings.push_back({fs::u8path(shotName), std::async(std::launch::async, [write = std::move(write)]() mutable {
+                try { write(); } catch (const std::exception& e) { return std::string(e.what()); }
+                return std::string();
+            })});
+            else write(), std::printf("사진 %s\n", shotName.c_str());
+            shotName.clear();
+        }
+        while (!savings.empty() && savings.front().done.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const fs::path file = fs::absolute(savings.front().file);
+            const std::string why = savings.front().done.get();
+            savings.erase(savings.begin());
+            if (why.empty()) {
+                now().ui.host.files.insert(file.u8string());
+                Nbt click;
+                click.type = Nbt::Compound;
+                for (const auto& [key, value] : {std::pair<std::string, std::string>{"action", "open_file"}, {"path", file.u8string()}}) {
+                    Nbt text;
+                    text.type = Nbt::String, text.text = value;
+                    click.fields.emplace_back(key, std::move(text));
+                }
+                Component name = Component::literal(file.filename().u8string());
+                name.style.underlined = true, name.style.clickEvent = std::make_shared<const Nbt>(std::move(click));
+                now().hud.hud.addChat(Component::translatable("screenshot.success", {std::move(name)}));
+            } else {
+                now().hud.hud.addChat(Component::translatable("screenshot.failure", {Component::literal(why)}));
+            }
+        }
+        times.push_back(float(cpuMillis() - cpu));
+        const bool free = !capped;
+        { PROFILE("내보내기"); screen.present(*color, w, h, !free && !scripted && options.enableVsync); }
+
+        // ---- 프레임 상한 (FramerateLimitTracker). 창이 없는 시험은 초당 60장까지 ----
+        const double idle = seconds() - touched;
+        int limit = free ? 0 : scripted ? 60 : options.maxFps >= 260 ? 0 : options.maxFps;
+        if (!free && !scripted) {
+            auto atMost = [&](int fps) { limit = limit ? std::min(limit, fps) : fps; };
+            if (!play) atMost(60);
+            if (options.get("inactivityFpsLimit") == "\"afk\"") {
+                if (idle > 600) atMost(10);
+                else if (idle > 60) atMost(30);
+            }
+        }
+        if (limit) {
+            due = std::max(due + 1.0 / limit, seconds());
+            const double wait = due - seconds();
+            if (wait > 0.002) Sleep(DWORD((wait - 0.001) * 1000));
+            while (seconds() < due) YieldProcessor();
+        }
+
+        if (shown - reported >= 1) {
+            std::string title = APP_NAME " 26.3";  // Minecraft.createTitle 에서 이름만 우리 것으로
+            if (const Language* words = now().ui.host.language; words && play) {
+                const auto it = words->entries.find("title.multiplayer.other");
+                title += " - " + (it == words->entries.end() ? std::string("Multiplayer (3rd-party Server)") : it->second);
+            }
+            if (title != titled) window.setTitle(titled = title);
+            reported = shown;
+        }
+    }
+    device.waitIdle();
+    return 0;
+} catch (const install::Cancelled&) {
+    return 0;
+} catch (const std::exception& e) {
+    std::printf("끝남: %s\n", e.what());
+    if (!watched) {
+        if (crashFile[0]) install::report(fs::path(crashFile).parent_path().parent_path(), e.what());
+        MessageBoxW(nullptr, fs::u8path(std::string(APP_NAME " has crashed.\n\n") + e.what()).c_str(), L"" APP_NAME, MB_ICONERROR);
+    }
+    return 1;
+}

@@ -1,0 +1,200 @@
+#include "screen_stack.h"
+
+namespace mc {
+
+ScreenStack::ScreenStack(Window& w, Game& game, Interaction& play, Options& options) : host{game, play, options}, window(w) {
+    host.open = [this](std::unique_ptr<Screen> next) { open(std::move(next)); };
+    host.clipboard = [] { return Window::clipboard(); };
+    host.copy = [](const std::string& text) { Window::copy(text); };
+    host.browse = [](const std::string& url) { Window::browse(url); };
+}
+
+ScreenStack::~ScreenStack() = default;
+
+std::pair<double, double> ScreenStack::scaled(double x, double y) const {
+    const auto [w, h] = window.points();
+    return {x * width / std::max(1, w), y * height / std::max(1, h)};
+}
+
+std::pair<double, double> ScreenStack::mouse() const {
+    const auto [x, y] = window.mouse();
+    return scaled(double(x), double(y));
+}
+
+void ScreenStack::open(std::unique_ptr<Screen> next) {
+    if (screen) {
+        window.textInput(false);
+        Screen* old = screen.get();
+        leaving.push_back(std::move(screen));
+        old->closed();
+    }
+    if (!next && fallback) next = fallback();
+    screen = std::move(next);
+    if (screen) {
+        window.grabMouse(false);
+        host.options.keys.releaseAll();
+        screen->layout(width, height);
+    } else if (playable) {
+        host.options.keys.restoreToggleStatesOnScreenClosed();
+        grab();
+    }
+}
+
+std::unique_ptr<Screen> ScreenStack::take() {
+    taken = screen.get();
+    return std::move(screen);
+}
+
+void ScreenStack::adopt(std::unique_ptr<Screen> next) {
+    if (next.get() == taken) screen = std::move(next);
+    else open(std::move(next));
+}
+
+void ScreenStack::settle() {
+    leaving.clear();
+    const auto area = screen ? screen->textArea() : std::nullopt;
+    window.textInput(area.has_value());
+    if (area) {
+        const auto [w, h] = window.points();
+        const double kx = double(w) / std::max(1, width), ky = double(h) / std::max(1, height);
+        window.textArea(int(std::lround(area->x * kx)), int(std::lround(area->y * ky)), int(std::lround(area->w * kx)), int(std::lround(area->h * ky)));
+    }
+}
+
+void ScreenStack::layout(int w, int h) {
+    if (w == width && h == height) return;
+    width = w, height = h;
+    if (screen) screen->layout(w, h);
+}
+
+void ScreenStack::draw(GuiGraphics& g, float partial) {
+    if (!screen) return;
+    const auto [x, y] = mouse();
+    screen->draw(g, int(x), int(y), partial);
+    g.extractDeferredElements();
+}
+
+void ScreenStack::grab() {
+    if (!window.focused() || window.mouseGrabbed()) return;
+    int count = 0;
+    const bool* keyboard = window.keyboard(count);
+    host.options.keys.setAll(keyboard, count);
+    window.grabMouse(true);
+}
+
+void ScreenStack::button(const WindowEvent& e, bool down) {
+    active = down ? e.key : 0;
+    if (overlay) return;
+    InputMods mods{e.mods};
+    if (down && global && global(-e.key, mods.control())) return;
+    if (!screen) {
+        if (playable && down) grab();
+    } else {
+        const auto [x, y] = mouse();
+        const MousePress press{x, y, e.key, mods, false};
+        Screen* s = screen.get();
+        if (down) {
+            const std::int64_t now = host.millis();
+            MousePress first = press;
+            first.twice = lastScreen == s && lastButton == e.key && now - lastClick < 250;
+            if (s->pressed(first)) {
+                lastScreen = s, lastButton = e.key, lastClick = now;
+                return;
+            }
+        } else if (s->released(press)) {
+            return;
+        }
+    }
+    if (screen || overlay) return;
+    host.options.keys.set(-e.key, down);
+    if (down) host.options.keys.click(-e.key);
+}
+
+void ScreenStack::key(const WindowEvent& e, bool down) {
+    KeyBinds& keys = host.options.keys;
+    static const int kModifier = keys.find("key.debug.modifier");
+    const InputMods mods{e.mods};
+    keys.shiftDown = mods.shift();
+    const bool modifier = keys.isDown(kModifier);
+    if (down && !e.repeat && !modifier && global && (!screen || screen->allowGlobalShortcut()) && global(e.key, mods.control())) return;
+    if (screen) {
+        const KeyPress press{e.key, e.code, mods, e.repeat};
+        if (down ? screen->key(press) : screen->keyUp(press)) {
+            if (down && !screen) keys.set(e.key, false);
+            return;
+        }
+    }
+    const bool plays = !screen;
+    const bool did = debugKey && debugKey(KeyPress{e.key, e.code, mods, e.repeat}, down);
+    if (!down) return keys.set(e.key, false);
+    if (!plays) return;
+    if (e.key == 41 && !modifier) {  // Esc
+        if (escape) escape();
+        return;
+    }
+    if (did) return keys.set(e.key, false);
+    keys.set(e.key, true);
+    keys.click(e.key);
+}
+
+void ScreenStack::input(const std::vector<WindowEvent>& events) {
+    turnX = turnY = 0;
+    std::vector<std::string> dropped;
+    for (const WindowEvent& e : events) {
+        switch (e.kind) {
+            case WindowEvent::KeyDown: key(e, true); break;
+            case WindowEvent::KeyUp: key(e, false); break;
+            case WindowEvent::ButtonDown: button(e, true); break;
+            case WindowEvent::ButtonUp: button(e, false); break;
+            case WindowEvent::Move: window.moved(e), movedX += double(e.dx), movedY += double(e.dy); break;
+            case WindowEvent::Wheel: {
+                if (overlay) break;
+                const Options& o = host.options;
+                auto amount = [&](float v) { return double(o.discreteMouseScroll ? float((v > 0) - (v < 0)) : v) * o.mouseWheelSensitivity; };
+                if (screen) {
+                    const auto [x, y] = mouse();
+                    screen->scrolled(x, y, amount(e.x), amount(e.y));
+                } else if (wheel) {
+                    wheel(float(amount(e.x)), float(amount(e.y)));
+                }
+                break;
+            }
+            case WindowEvent::Text:
+                host.lastPreedit.reset();
+                if (overlay) break;
+                if (screen) screen->preedit(std::nullopt);
+                for (const char32_t c : utf32(e.text))
+                    if (screen) screen->typed(std::uint32_t(c));
+                break;
+            case WindowEvent::Compose: {
+                if (e.text.empty()) host.lastPreedit.reset();
+                else {
+                    const int total = int(utf32(e.text).size()), caret = e.caret < 0 ? total : std::min(e.caret, total);
+                    host.lastPreedit = Preedit{e.text, caret, std::clamp(e.selected, 0, total - caret)};
+                }
+                if (screen && !overlay) screen->preedit(host.lastPreedit);
+                break;
+            }
+            case WindowEvent::Drop: dropped.push_back(e.text); break;
+            case WindowEvent::FocusLost: host.options.keys.shiftDown = false, host.options.keys.releaseAll(); break;
+            default: break;
+        }
+    }
+    if (!dropped.empty() && screen && !overlay) screen->filesDropped(dropped);
+    if (movedX != 0 || movedY != 0) {  // MouseHandler.handleAccumulatedMovement
+        if (screen && !overlay) {
+            const auto [x, y] = mouse();
+            screen->moved(x, y);
+            if (active && screen) {
+                const auto [dx, dy] = scaled(movedX, movedY);
+                screen->dragged(MousePress{x, y, active, {}, false}, dx, dy);
+            }
+        } else if (window.mouseGrabbed()) {
+            turnX = movedX, turnY = movedY;
+        }
+    }
+    movedX = movedY = 0;
+    settle();
+}
+
+}  // namespace mc

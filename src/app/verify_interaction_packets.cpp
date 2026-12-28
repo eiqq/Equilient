@@ -1,0 +1,163 @@
+// 서버·창 없이 실제 수신 경로와 가방 입력을 함께 검사한다.
+#include "../commands.h"
+#include "../container_screen.h"
+#include "../edit_screens.h"
+#include "../gen/packet_ids.h"
+#include "../item_tooltip.h"
+#include "../option_screens.h"
+
+#include <iostream>
+
+using namespace mc;
+namespace in = packets::play_in;
+namespace out = packets::play_out;
+
+int main() try {
+    Game g{"data", nullptr};
+    Interaction play(g);
+    auto& inv = play.inventory;
+    Options options;
+    Language language;
+    ScreenHost host{g, play, options};
+    host.language = &language;
+    std::vector<Packet> sent;
+    host.send = [&](int id, const Writer& w) { sent.push_back({id, w.data}); };
+    auto check = [](bool ok, const char* where) { if (!ok) throw std::runtime_error(where); };
+    auto entity = [&](int id, const char* name) -> Entity& {
+        return g.entities.add(id, g.registries.id("minecraft:entity_type", name));
+    };
+    inv.handle({in::LOGIN, {}});
+    g.playerId = g.entities.playerId = 1;
+    g.entities.context.inventory = &inv;
+    entity(1, "player");
+    g.gameMode = 1;
+    const auto stone = newItemStack("minecraft:stone");
+    Writer stack;
+    stack.varint(1).varint(g.registries.id("minecraft:item", stone.item)).varint(0).varint(0);
+    auto creative = creativeScreen(host);
+    creative->layout(500, 300);
+    inv.carried() = stone;
+    play.handle({in::SET_CURSOR_ITEM, {0}}, isCreativeScreen(creative.get()));
+    check(inv.carried().item == stone.item, "creative cursor");
+    auto drop = [&] {
+        const MousePress click{0, 0, 3};
+        creative->pressed(click);
+        creative->released(click);
+    };
+    for (int i = 0; i < 64; ++i) {
+        inv.carried() = stone;
+        drop();
+        check(inv.carried().empty() && sent.size() == std::size_t(i + 1) && sent.back().id == out::SET_CREATIVE_MODE_SLOT, "creative drop");
+    }
+    inv.carried() = stone;
+    drop();
+    check(sent.size() == 64 && !inv.carried().empty(), "drop throttling");
+    inv.tick();
+    drop();
+    check(sent.size() == 65 && inv.carried().empty(), "drop recovery");
+    creative.reset();
+    play.handle({in::SET_CURSOR_ITEM, stack.data});
+    check(!inv.carried().empty(), "normal cursor");
+
+    entity(2, "horse");
+    entity(3, "item");
+    auto mount = [&](int id) { play.handle({in::MOUNT_SCREEN_OPEN, Writer().varint(7).varint(0).i32(id).data}); };
+    mount(2);
+    check(inv.openedMount() && inv.containerId() == 7, "mount");
+    mount(3);
+    check(!inv.openedMount() && inv.containerId() == 7, "unsupported mount");
+    mount(4);
+    check(!inv.openedMount() && inv.containerId() == 7, "removed mount");
+    inv.close(host.send);
+    auto equip = [&](int id) {
+        Writer w;
+        w.varint(id).u8(128).raw(stack.data.data(), stack.data.size()).u8(5).raw(stack.data.data(), stack.data.size());
+        g.handle(State::Play, {in::SET_EQUIPMENT, w.data});
+    };
+    inv.select(3);
+    equip(1);
+    check(inv.item(0).empty() && inv.item(3).item == stone.item && inv.item(39).item == stone.item, "local equipment");
+    equip(3);
+    check(g.entities.find(3)->equipment.empty(), "nonliving equipment");
+    g.handle(State::Play, {in::ENTITY_EVENT, Writer().i32(1).u8(55).data});
+    check(inv.hand().empty() && inv.hand(1).item == stone.item, "hand swap");
+
+    sent.clear();
+    inv.sync(host.send);
+    sent.clear();
+    InteractionInput input;
+    input.slotSynced = true;
+    inv.select(2);
+    input.swap = 1;
+    play.tick(host.send, input);
+    check(sent.size() == 1 && sent.front().id == out::PLAYER_ACTION, "swap order");
+    inv.sync(host.send);
+    check(sent.size() == 2 && sent.back().id == out::SET_CARRIED_ITEM, "next tick selection");
+    entity(4, "command_block_minecart");
+    Commands commands;
+    std::unique_ptr<Screen> editor;
+    host.open = [&](std::unique_ptr<Screen> s) { editor = std::move(s); };
+    input = {};
+    input.use = 1;
+    input.hit.emplace();
+    input.hit->type = HitResult::Entity;
+    input.hit->entity = 4;
+    auto interact = [&](bool master) {
+        editor.reset();
+        input.gameMaster = master;
+        play.tick(host.send, input, [&](const InteractionEvent& e) {
+            if (e.kind == InteractionEvent::EditMinecart || e.kind == InteractionEvent::EditBlock)
+                edit::openEditor(host, e, commands);
+        });
+    };
+    inv.hand(1) = {};
+    interact(false);
+    check(!editor, "denied editor");
+    interact(true);
+    check(bool(editor), "command cart");
+
+    Writer dimension, biome, login, chunk;
+    dimension.utf("dimension_type").varint(1).utf("overworld").boolean(true).u8(Nbt::Compound)
+        .u8(Nbt::Int).u16(5).raw("min_y", 5).i32(0).u8(Nbt::Int).u16(6).raw("height", 6).i32(16).u8(0);
+    biome.utf("worldgen/biome").varint(1).utf("plains").boolean(true).u8(Nbt::Compound).u8(0);
+    g.registries.readRegistryData(Reader(dimension.data));
+    g.registries.readRegistryData(Reader(biome.data));
+    login.i32(1).boolean(false).varint(0).varint(1).varint(2).varint(2).u8(0).u8(0).u8(0).varint(0).utf("overworld").i64(0);
+    g.world.handle(in::LOGIN, Reader(login.data));
+    chunk.i32(0).i32(0).varint(0).varint(8).i64(0);
+    for (int i = 0; i < 7; ++i) chunk.varint(0);
+    g.world.handle(in::LEVEL_CHUNK_WITH_LIGHT, Reader(chunk.data));
+    input.hit->type = HitResult::Block;
+    input.hit->pos = {1, 1, 1};
+    for (auto* name : {"minecraft:command_block", "minecraft:structure_block", "minecraft:jigsaw",
+                       "minecraft:test_block", "minecraft:test_instance_block"}) {
+        g.world.setBlock(input.hit->pos, g.blocks.defaultState(name));
+        interact(false);
+        check(!editor, "denied block editor");
+        interact(true);
+        check(bool(editor), name);
+    }
+
+    g.handle(State::Configuration, {packets::configuration_in::UPDATE_ENABLED_FEATURES,
+        Writer().varint(1).utf("minecraft:minecart_improvements").data});
+    inv.hand() = stone;
+    input.attack = 1;
+    sent.clear();
+    play.tick(host.send, input);
+    check(sent.empty() && g.entities.context.newMinecarts, "disabled item actions");
+    inv.hand() = {};
+    input.attack = 0;
+    interact(true);
+    check(!editor && sent.size() == 1 && sent[0].id == out::USE_ITEM_ON, "disabled block");
+    const auto tip = itemTooltip(stone, false, &g.registries);
+    check(!tip.empty() && tip.back().text == "item.disabled", "disabled item tooltip");
+    const auto info = optionClientInformation(options, true);
+    Reader r(info.data);
+    r.utf(); r.u8(); r.varint(); r.boolean(); r.u8(); r.varint();
+    check(r.boolean(), "text filtering");
+    std::cout << "interaction packets OK\n";
+    return 0;
+} catch (const std::exception& ex) {
+    std::cerr << ex.what() << '\n';
+    return 1;
+}

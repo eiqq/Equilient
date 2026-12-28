@@ -1,0 +1,6 @@
+// 우리 클라이언트의 이름과 판. 바꾸려면 여기만 고친다 (client.rc 도 이것을 읽는다). 넓은 글자는 L"" APP_NAME
+#ifndef APP_NAME
+#define APP_NAME "Equilient"
+#endif
+#define APP_VERSION "0.1.0"
+#define APP_PAGE "https://github.com/eiqq/Equilient"

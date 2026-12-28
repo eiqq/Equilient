@@ -1,0 +1,31 @@
+#pragma once
+// 모델의 면을 그래픽 카드에 한 번만 올려 두고, 프레임마다 행렬만 보내 계산 셰이더로 정점을 편다.
+// 바닐라는 이 정점을 CPU 로 만든다. 값은 비트까지 같으므로 (MeshInstance::write 와 verify_mesh_bank 로 견준다) 팩의 셰이더는 차이를 볼 수 없다.
+#include "features.h"
+
+namespace mc {
+
+class MeshBank {
+public:
+    MeshBank(gpu::Device& device, const ShaderCompiler& compiler);
+    ~MeshBank();
+    MeshBank(const MeshBank&) = delete;
+
+    void begin();
+    int add(const MeshInstance& m, int vertexSize = 36);  // 펴 놓을 곳: 이번 프레임의 네 바이트 칸 번호. 이어서 넣은 것은 이어진 자리에 놓인다. 정점 모양은 MeshInstance::write 와 같다
+    void run();                                           // 렌더패스 밖에서. 넣은 것을 모두 편다
+    gpu::Slice written(int first, std::size_t bytes) const { return {out->handle, VkDeviceSize(first) * 4, bytes}; }  // run 다음에. 정점 버퍼로 쓸 곳
+
+private:
+    struct Chunk { std::uint32_t instance, from, count, to; };  // 면 64개까지. count 의 위쪽 절반은 정점 하나의 칸 수
+    gpu::Device& device;
+    gpu::ComputePtr program;
+    gpu::Arena store;
+    std::vector<std::pair<const QuadMesh*, gpu::Arena::Piece>> kept;
+    std::vector<std::uint32_t> instances;
+    std::vector<std::vector<Chunk>> chunks;  // 저장소의 장 번호마다
+    gpu::BufferPtr out;
+    int total = 0;  // 네 바이트 칸
+};
+
+}  // namespace mc

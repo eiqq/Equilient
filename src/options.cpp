@@ -1,0 +1,348 @@
+#include "options.h"
+#include "json.h"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <unordered_map>
+
+namespace mc {
+namespace {
+
+// 순서, 기본값, 범위와 프리셋은 Lobby.java가 실제 Options.save와 코덱에서 뽑는다.
+struct Field {
+    std::string name, initial, kind, caption;
+    std::vector<std::string> choices, presets;
+    std::size_t index = 0;
+    int mask = 0, sound = -1, key = -1, toggle = -1;
+    int Options::*integer = nullptr;
+    float Options::*real = nullptr;
+    double Options::*number = nullptr;
+    bool Options::*flag = nullptr;
+};
+
+std::vector<std::string> split(const std::string& s, char delimiter) {
+    std::vector<std::string> out;
+    for (std::size_t i = 0;;) {
+        auto j = s.find(delimiter, i);
+        out.emplace_back(s.substr(i, j - i));
+        if (j == std::string::npos) return out;
+        i = j + 1;
+    }
+}
+
+template<class F>
+void readTable(const char* name, F line) {
+    std::string path = std::string("data/lobby_") + name + ".tsv";
+    std::ifstream f(std::filesystem::u8path(path));
+    if (!f) throw std::runtime_error(path);
+    for (std::string s; std::getline(f, s);) if (!s.empty()) line(split(s, '\t'));
+}
+
+struct OptionTable {
+    std::vector<Field> fields;
+    std::unordered_map<std::string, std::size_t> ids;
+    Field& at(const std::string& name) { return fields.at(ids.at(name)); }
+    const Field* lookup(const std::string& name) const {
+        auto it = ids.find(name);
+        return it == ids.end() ? nullptr : &fields[it->second];
+    }
+    OptionTable() {
+        int part = 0, sound = 0;
+        const KeyBinds keys;
+        readTable("options", [&](const auto& row) {
+            Field f;
+            f.index = fields.size();
+            f.name = row.at(0);
+            f.initial = row.at(1);
+            if (f.name.compare(0, 4, "key_") == 0) f.key = keys.find(f.name.substr(4));
+            if (f.name.compare(0, 10, "modelPart_") == 0) f.mask = 1 << part++;
+            if (f.name.compare(0, 14, "soundCategory_") == 0) f.sound = sound++;
+            ids.emplace(f.name, f.index);
+            fields.push_back(std::move(f));
+        });
+        readTable("controls", [&](const auto& row) {
+            auto& f = at(row.at(0));
+            f.caption = row.at(1);
+            f.kind = row.at(2);
+            if (!row.at(3).empty()) f.choices = split(row[3], '|');
+            if (f.name.compare(0, 6, "toggle") == 0) f.toggle = keys.find(f.caption);
+        });
+        readTable("presets", [&](const auto& row) {
+            at(row.at(0)).presets.assign(row.begin() + 1, row.end());
+        });
+        // 자주 읽는 값만 구조체에 바로 둔다.
+#define INT(x) at(#x).integer = &Options::x
+        INT(renderDistance); INT(biomeBlendRadius); INT(mipmapLevels); INT(weatherRadius); INT(cloudRange); INT(prioritizeChunkUpdates);
+        INT(menuBackgroundBlurriness); INT(guiScale); INT(maxAnisotropyBit); INT(textureFiltering);
+        INT(simulationDistance); INT(debugGuiScale); INT(maxFps); INT(particles); INT(chatVisibility); INT(attackIndicator); INT(sprintWindow);
+#undef INT
+#define REAL(x) at(#x).real = &Options::x
+        REAL(gamma); REAL(glintStrength); REAL(glintSpeed); REAL(chunkSectionFadeInTime); REAL(entityDistanceScaling);
+        REAL(screenEffectScale); REAL(fovEffectScale); REAL(darknessEffectScale); REAL(damageTiltStrength);
+#undef REAL
+#define NUMBER(x) at(#x).number = &Options::x
+        NUMBER(panoramaScrollSpeed); NUMBER(mouseSensitivity); NUMBER(mouseWheelSensitivity);
+        NUMBER(chatOpacity); NUMBER(chatLineSpacing); NUMBER(textBackgroundOpacity); NUMBER(chatHeightFocused);
+        NUMBER(chatHeightUnfocused); NUMBER(chatDelay); NUMBER(chatScale); NUMBER(chatWidth); NUMBER(notificationDisplayTime);
+#undef NUMBER
+#define FLAG(x) at(#x).flag = &Options::x
+        FLAG(ao); FLAG(cutoutLeaves); FLAG(bobView); FLAG(entityShadows); FLAG(vignette);
+        FLAG(hideSplashTexts); FLAG(hideServerAddress); FLAG(skipMultiplayerWarning); FLAG(joinedFirstServer);
+        FLAG(enableVsync); FLAG(fullscreen); FLAG(exclusiveFullscreen); FLAG(forceUnicodeFont); FLAG(japaneseGlyphVariants);
+        FLAG(improvedTransparency); FLAG(reducedDebugInfo); FLAG(showSubtitles); FLAG(directionalAudio);
+        FLAG(autoJump); FLAG(rotateWithMinecart); FLAG(operatorItemsTab); FLAG(autoSuggestions);
+        FLAG(chatColors); FLAG(chatLinks); FLAG(chatLinksPrompt); FLAG(onlyShowSecureChat); FLAG(saveChatDrafts);
+        FLAG(invertXMouse); FLAG(invertYMouse); FLAG(highContrast); FLAG(highContrastBlockOutline);
+        FLAG(backgroundForChatOnly); FLAG(advancedItemTooltips); FLAG(pauseOnLostFocus); FLAG(allowServerListing);
+#undef FLAG
+        at("hideLightningFlashes").flag = &Options::hideLightningFlash;
+        at("discrete_mouse_scroll").flag = &Options::discreteMouseScroll;
+    }
+};
+
+const OptionTable& table() {
+    static const OptionTable t;
+    return t;
+}
+
+std::string quote(const std::string& input) {
+    // Gson은 JSON 안의 HTML 특수 문자도 이스케이프한다.
+    constexpr char hex[] = "0123456789abcdef";
+    std::string out = "\"";
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        auto c = static_cast<unsigned char>(input[i]);
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\t': out += "\\t"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\f': out += "\\f"; break;
+        default:
+            if (c < 32 || c == '<' || c == '>' || c == '&' || c == '=' || c == '\'') {
+                out += "\\u00";
+                out += hex[c >> 4];
+                out += hex[c & 15];
+            } else if (c == 0xe2 && (input.compare(i, 3, "\xe2\x80\xa8") == 0 || input.compare(i, 3, "\xe2\x80\xa9") == 0)) {
+                out += static_cast<unsigned char>(input[i + 2]) == 0xa8 ? "\\u2028" : "\\u2029";
+                i += 2;
+            } else out += char(c);
+        }
+    }
+    return out + '"';
+}
+
+std::string list(const std::vector<std::string>& packs) {
+    std::string out = "[";
+    for (const auto& s : packs) {
+        if (out.size() > 1) out += ',';
+        out += quote(s);
+    }
+    return out + ']';
+}
+
+std::string decimal(double d) {
+    char buf[64];
+    const bool scientific = (d != 0 && std::abs(d) < .001) || std::abs(d) >= 1e7;
+    auto r = std::to_chars(buf, buf + sizeof(buf), d, scientific ? std::chars_format::scientific : std::chars_format::fixed);
+    if (r.ec != std::errc{}) throw JsonError("옵션 숫자 변환 실패");
+    std::string s(buf, r.ptr);
+    if (scientific) {
+        auto i = s.find('e');
+        int exponent = std::stoi(s.substr(i + 1));
+        s.resize(i);
+        if (s.find('.') == std::string::npos) s += ".0";
+        return s + "E" + std::to_string(exponent);
+    }
+    if (s.find('.') == std::string::npos) s += ".0";
+    return s;
+}
+
+const char* boolean(bool b) { return b ? "true" : "false"; }
+
+std::string normalized(const Field& f, const std::string& s) {
+    if (f.kind.empty()) {
+        if (f.initial == "true" || f.initial == "false") return boolean(s == "true");
+        if (f.name == "overrideWidth" || f.name == "overrideHeight" || f.name == "glDebugVerbosity") {
+            int n;
+            const char* end = s.data() + s.size();
+            auto r = std::from_chars(s.data() + (!s.empty() && s.front() == '+'), end, n);
+            return r.ec == std::errc{} && r.ptr == end ? std::to_string(n) : f.initial;
+        }
+        return s;
+    }
+    const auto j = Json::parse(s.empty() ? "\"\"" : s, true);
+    if (f.kind == "unit") {
+        if (j.is(Json::Type::Bool) && f.name != "fovEffectScale") return j.boolean() ? "1.0" : "0.0";
+        double d = j.number();
+        if (!(d >= 0 && d <= 1)) return f.initial;
+        if (f.name == "fovEffectScale") d = std::sqrt(d) * std::sqrt(d);
+        if (f.name == "darknessEffectScale") d = std::sqrt(d * d);
+        return decimal(d);
+    }
+    if (f.initial == "true" || f.initial == "false") {
+        if (j.is(Json::Type::Number)) return boolean(j.number() != 0);
+        return boolean(j.boolean());
+    }
+    if (f.initial.front() == '"') {
+        if (f.name == "renderClouds" && j.is(Json::Type::Bool)) return quote(boolean(j.boolean()));
+        auto value = quote(j.string());
+        if (f.choices.empty() || std::find(f.choices.begin(), f.choices.end(), value) != f.choices.end()) return value;
+        return f.initial;
+    }
+    double d = j.number();
+    if (!std::isfinite(d) || d > (std::numeric_limits<int>::max)() || d < (std::numeric_limits<int>::min)()) return f.initial;
+    if (f.kind == "scale") {
+        if (d < (f.name == "guiScale" ? 0 : -1)) return f.initial;
+        return std::to_string(std::min(static_cast<int>(d), 2147483646));
+    }
+    if (f.kind == "cycle") {
+        int n = static_cast<int>(f.choices.size());
+        int i = static_cast<int>(d) % n;
+        return f.choices[i < 0 ? i + n : i];
+    }
+    if (f.name == "fov") {
+        double value = std::trunc(d * 40 + 70);
+        return value < 30 || value > 110 ? f.initial : decimal((value - 70) / 40);
+    }
+    if (d < std::stod(f.choices.front()) || d > std::stod(f.choices.back())) return f.initial;
+    if (f.name == "mouseWheelSensitivity") return f.choices.at(static_cast<int>(std::floor(std::log10(d) * 100)) + 200);
+    if (f.name == "chunkSectionFadeInTime") return decimal(std::trunc(d * 20) / 20);
+    if (f.name == "entityDistanceScaling") return decimal(std::trunc(d * 4) / 4);
+    if (f.name == "chatDelay" || f.name == "notificationDisplayTime") return decimal(std::trunc(d * 10) / 10);
+    if (f.name == "maxFps") return std::to_string(static_cast<int>(d) / 10 * 10);
+    return std::to_string(static_cast<int>(d));
+}
+
+float asFloat(const Field& field, const std::string& value) {
+    const double d = std::stod(value);
+    return static_cast<float>(field.name == "darknessEffectScale" ? d * d : d);
+}
+
+}  // namespace
+
+Options::Options() {
+    values.resize(table().fields.size());
+    for (const auto& f : table().fields) assign(f.name, f.initial);
+}
+
+void Options::assign(const std::string& name, const std::string& value) {
+    if (name == "fullscreenResolution") { fullscreenResolution = value; return; }
+    auto f = table().lookup(name);
+    if (!f) { unknown.push_back(name + ":" + value); return; }
+    if (f->key >= 0) { keys.bind(f->key, KeyBinds::parse(value)); return; }
+    if (name == "version") return;
+    try {
+        if (name == "resourcePacks" || name == "incompatibleResourcePacks") {
+            auto j = Json::parse(value);
+            std::vector<std::string> packs;
+            if (!j.is(Json::Type::Null)) for (const auto& pack : j.items()) packs.push_back(pack.string());
+            (name == "resourcePacks" ? resourcePacks : incompatibleResourcePacks) = std::move(packs);
+            return;
+        }
+        auto v = normalized(*f, value);
+        if (f->integer) this->*f->integer = std::stoi(v);
+        else if (f->real) this->*f->real = asFloat(*f, v);
+        else if (f->number) this->*f->number = std::stod(v);
+        else if (f->flag) this->*f->flag = v == "true";
+        else if (f->toggle >= 0) keys.setToggle(f->toggle, v == "true");
+        else if (f->mask) modelParts = v == "true" ? modelParts | f->mask : modelParts & ~f->mask;
+        else if (f->sound >= 0) soundVolumes.at(f->sound) = std::stod(v);
+        else if (name == "renderClouds") clouds = static_cast<Clouds>(std::find(f->choices.begin(), f->choices.end(), v) - f->choices.begin());
+        else if (name == "fov") fov = static_cast<float>(std::stod(v) * 40 + 70);
+        else if (name == "lang") lang = v;
+        else if (name == "lastServer") lastServer = v;
+        values[f->index] = std::move(v);
+    } catch (const JsonError&) {}  // 잘못된 항목 하나 때문에 뒤의 키 설정을 잃지 않는다.
+}
+
+std::string Options::get(const std::string& name) const {
+    if (name == "fullscreenResolution") return fullscreenResolution;
+    auto f = table().lookup(name);
+    if (!f) {
+        for (auto it = unknown.rbegin(); it != unknown.rend(); ++it)
+            if (it->compare(0, name.size() + 1, name + ":") == 0) return it->substr(name.size() + 1);
+        return {};
+    }
+    if (f->key >= 0) return KeyBinds::name(keys[f->key].key);
+    if (f->mask) return boolean((modelParts & f->mask) != 0);
+    if (f->sound >= 0) return decimal(soundVolumes.at(f->sound));
+    if (f->toggle >= 0) return boolean(keys[f->toggle].toggle);
+    if (f->flag) return boolean(this->*f->flag);
+    if (f->integer) return std::to_string(this->*f->integer);
+    if (f->number) return decimal(this->*f->number);
+    const auto& text = values[f->index];
+    if (f->real) {
+        // 렌더러가 쓰는 float로 반올림하기 전의 double까지 보존한다.
+        float n = this->*f->real;
+        if (n == asFloat(*f, text)) return text;
+        return decimal(name == "darknessEffectScale" ? std::sqrt(double(n)) : double(n));
+    }
+    if (name == "fov") return decimal((double(fov) - 70) / 40);
+    if (name == "renderClouds") return f->choices.at(static_cast<int>(clouds));
+    if (name == "version") return f->initial;
+    if (name == "lang") return lang;
+    if (name == "lastServer") return lastServer;
+    if (name == "resourcePacks") return list(resourcePacks);
+    if (name == "incompatibleResourcePacks") return list(incompatibleResourcePacks);
+    return text;
+}
+
+void Options::set(const std::string& name, const std::string& value) {
+    const Field* f = table().lookup(name);
+    if (f && !f->presets.empty()) {
+        auto before = get(name);
+        if (name == "graphicsPreset") {
+            if (value != before) applyPreset(value);
+        } else {
+            assign(name, value);
+            if (get(name) != before) assign("graphicsPreset", "\"custom\"");
+        }
+    } else assign(name, value);
+}
+
+void Options::applyPreset(const std::string& name, bool anisotropyIssues, const std::function<void(const std::string&)>& changed) {
+    const auto& names = table().lookup("graphicsPreset")->presets;
+    auto id = !name.empty() && name.front() == '"' ? name : quote(name);
+    if (id == "\"custom\"") { assign("graphicsPreset", id); return; }
+    auto it = std::find(names.begin(), names.end(), id);
+    if (it == names.end()) return;
+    const auto idx = std::size_t(it - names.begin());
+    for (const auto& f : table().fields) {
+        if (f.presets.empty()) continue;
+        const auto before = get(f.name);
+        assign(f.name, f.presets.at(idx));
+        if (anisotropyIssues && f.name == "textureFiltering" && textureFiltering == 2) textureFiltering = 1;
+        if (changed && f.name != "graphicsPreset" && before != get(f.name)) changed(f.name);
+    }
+}
+
+bool Options::load(const std::string& path) {
+    std::ifstream in(std::filesystem::u8path(path));
+    if (!in) return false;
+    Options next;
+    for (std::string line; std::getline(in, line);) {
+        const auto colon = line.find(':');
+        if (colon == std::string::npos) next.unknown.push_back(std::move(line));
+        else next.assign(line.substr(0, colon), line.substr(colon + 1));
+    }
+    if (in.bad()) return false;
+    *this = std::move(next);
+    return true;
+}
+
+bool Options::save(const std::string& path) const {
+    std::ofstream out(std::filesystem::u8path(path), std::ios::binary);
+    if (!out) return false;
+    for (const auto& f : table().fields) out << f.name << ':' << get(f.name) << "\r\n";
+    if (!fullscreenResolution.empty()) out << "fullscreenResolution:" << fullscreenResolution << "\r\n";
+    for (const auto& line : unknown) out << line << "\r\n";
+    out.close();
+    return !out.fail();
+}
+
+}  // namespace mc

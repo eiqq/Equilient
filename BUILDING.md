@@ -1,0 +1,35 @@
+# Building
+
+Equilient builds on 64-bit Windows. You need:
+
+- Minecraft: Java Edition 26.3, installed with the official launcher and started once
+- Visual Studio 2019 or newer, or its Build Tools, with "Desktop development with C++"
+- [JDK 25](https://adoptium.net/temurin/releases/?version=25)
+- [Python 3.10](https://www.python.org/downloads/) or newer
+
+Then, in the repository folder:
+
+```
+python dev/tools/setup.py
+python dev/tools/build.py client
+python dev/tools/dist.py build/client.exe
+```
+
+`setup.py` prepares the parts that are not in this repository, all of them from your own copy of the game. It takes the libraries and default assets out of the installation, then runs the game's own classes to write the tables in `data/`, such as block properties, menus and mob shapes.
+
+`build.py` compiles only what changed. `dist.py` packs the program, the tables and the libraries into a single file, `build/dist/Equilient.exe`.
+
+## Signing in from your own build
+
+Signing in needs an app ID that is registered with Microsoft and approved by Mojang. Forks cannot use the one in the official builds. Register your own, put it in `dev/client_id.txt` and run `dist.py` again.
+
+## Finding your way around
+
+| Folder | Contents |
+| :-- | :-- |
+| `src` | The client. Every `X.h` belongs to `X.cpp`, and `X_*.cpp` holds the rest of a large part |
+| `src/app` | Programs. `client.cpp` is the game, and every `verify_*.cpp` checks one part against vanilla |
+| `dev/tools` | Build scripts, and the Java programs that ask vanilla for the right answers |
+| `third_party` | Headers of the libraries |
+
+Most comments are in Korean.

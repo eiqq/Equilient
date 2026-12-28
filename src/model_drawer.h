@@ -1,0 +1,124 @@
+#pragma once
+// 아이템, 블록, 글자를 모델로 그리는 곳 (ItemStackRenderState, BlockModelRenderState, TextFeatureRenderer)과 디스플레이 엔티티 (DisplayRenderer)
+#include "block_entity_render.h"
+#include "camera.h"
+#include "entities.h"
+#include "skins.h"
+#include "textures.h"
+#include "transient_blocks.h"
+
+namespace mc {
+
+// 자리(행렬의 넷째 열)에 차례로 더한 값들. Mat4::translate 와 곱셈은 열 셋을 z, y, x 차례로 더한다
+struct PoseSteps {
+    float add[12][4];
+    int count = 0;
+    bool whole = true;  // 거짓이면 이 방법으로 되풀이할 수 없다
+    void op(const Mat4& m, float x, float y, float z);
+    void apply(float (&at)[4]) const;
+};
+
+class ModelDrawer {
+public:
+    struct Assets {
+        const Resources& resources;
+        const Registries& registries;
+        const Blocks& blocks;
+        const BlockModels& blockModels;
+        const ItemModels& itemModels;
+        const Atlases& atlases;
+        Textures& textures;
+        FontManager& fonts;
+        Font& font;
+        const Language& language;
+        std::filesystem::path data;  // 프로젝트의 data 폴더
+    };
+    ModelDrawer(gpu::Device& device, Assets assets);
+
+    const EntityModels& models;
+    Skins skins;
+    const BlockEntityRenderer blockEntities;  // 상자, 머리, 방패처럼 코드가 그리는 모델도 여기 있다
+    BlockEntityCallbacks callbacks;           // 그림 찾기, 보통 면, 글자. 엔티티와 블록 엔티티는 이것을 베껴 자기 것을 더한다. 그리는 곳은 aim 으로 정한다
+    void aim(Features& out) { target = &out; }
+
+    std::uint32_t edge = 0;  // 지금 그리는 물체의 발광 테두리 색 (ARGB). 0 이면 없다
+    MovingBlocks moving;    // 떨어지는 블록과 움직이는 피스톤
+    bool improved = false;  // 개선된 투명도로 그린다. 비치는 블록의 금은 다른 그림을 쓴다
+    std::uint32_t textBackground = 63u << 24;
+
+    // glint: 이번 프레임의 반짝임 무늬 행렬
+    void begin(double seconds, float glintSpeed);
+    void item(Features& out, const ItemStack& stack, const ItemRender& item, const EntityPose& pose, int light, int overlay = kNoOverlay);
+    void block(Features& out, int state, const EntityPose& pose, int light, int overlay = kNoOverlay, BlockDisplayContext context = BlockDisplayContext::Display);
+    void crack(Features& out, int state, std::int64_t seed, const Float3& origin, int stage);  // 부서지는 블록의 금 0~9. origin: 카메라 기준 블록 자리(흔들림 포함)
+    void outline(Features& out, const Float3& origin, const std::vector<Box>& shape, std::uint32_t argb, float width, bool afterTerrain);  // 조준한 블록의 테두리 (submitShapeOutline)
+    void text(Features& out, const PreparedText& text, const Mat4& pose, int light, TextMode mode, Features::Phase phase);
+    // origin: 카메라 기준 엔티티 자리
+    void display(Features& out, const Entity& e, const Camera& camera, const Float3& origin, float partial, int light, const ItemContext& context);
+    bool translucent(int state);              // 비치는 면이 있는 블록인가 (BlockStateModel.hasMaterialFlag)
+    Box bounds(const ItemRender& item) const;  // ItemStackRenderState.getModelBoundingBox
+    void upload();  // 렌더패스 밖에서, 글자를 다 다룬 뒤: 새로 붙은 글자를 올린다
+
+    Mat4 glint(float scale) const;
+    struct Still { long long reused = 0, made = 0, different = 0; } still;  // 다시 쓴 수, 새로 만든 수, 검사에서 달랐던 수
+
+private:
+    struct Page { gpu::TexturePtr texture; int revision = -1; };
+    // 가만히 있는 디스플레이가 지난번에 낸 모델 하나. 카메라가 움직이면 자리만 달라지므로 자리와 빛만 새로 넣어 또 낸다.
+    // steps: 자리에 차례로 더하던 값들. 합쳐 두면 반올림이 달라지므로 처음 셈한 차례 그대로 하나씩 더한다
+    struct Kept {
+        Features::Submit submit;
+        Features::Phase phase;
+        Features::Kind kind;
+        bool far = false;     // 먼 것부터 그리는 단계
+        Float3 center{};      // 거리를 재는 점
+        int own = 0;          // 스스로 내는 빛
+        bool shiny = false;   // 마법 부여 무늬는 프레임마다 흐른다
+        PoseSteps steps;
+        MeshInstance& mesh() { return submit.kept(); }
+    };
+    struct Recorder { std::vector<Kept> kept; PoseSteps steps; Mat4 pose; };
+    struct Look {  // 디스플레이 하나의 모습. 내용이 그대로인 동안 다시 셈하지 않는다
+        Uuid uuid{};
+        int contents = -1, tags = -1, frame = 0;
+        ItemRender item;
+        bool fixed = false;  // item 이 바깥 사정과 상관없이 정해졌다
+        int width = 0;       // 글자: 가장 긴 줄 (Display.TextDisplay.CachedInfo)
+        std::vector<std::pair<StyledText, int>> lines;
+        float yaw = 0, pitch = 0;
+        Quat turn;
+        Transform shape;
+        Mat4 matrix;         // shape 의 행렬
+        std::vector<Kept> kept;  // 비었으면 처음부터 만든다
+        bool steady = false;     // 지난 프레임에도 이 모습이었다
+        bool vain = false;       // 적어 봤지만 다시 쓸 수 없는 모델이었다
+    };
+    gpu::Device& device;
+    Assets a;
+    Features* target = nullptr;
+    std::vector<Page> pages;
+    std::unordered_map<int, Look> looks;  // 엔티티 번호
+    int frame = 0;
+    Recorder* record = nullptr;
+    std::unique_ptr<Features> scratch;  // 검사(MC_CHECK_STILL)에서 원래 길로도 만들어 볼 곳
+    void keep(const RenderType& type, const MeshInstance& m, Features::Phase phase, Features::Kind kind, bool far, const Float3& center, int own, const PoseSteps& steps);
+    void again(Features& out, Kept& k, const Float3& origin, int light) const;
+    void compare(std::vector<Kept>& kept, std::vector<Kept>& fresh);
+    std::vector<const ModelPart*> parts;
+    struct Flat { QuadMesh solid, clear; const gpu::Texture* texture = nullptr; };  // 불투명한 면과 비치는 면
+    std::unordered_map<const ItemGeometry*, Flat> flatItems;          // 처음 그릴 때 펴 둔다. 모델은 팩이 바뀔 때까지 그대로다
+    std::unordered_map<int, std::pair<QuadMesh, bool>> flatBlocks;    // 블록 상태 -> 면, 비치는 면이 있는가
+    double millis = 0;
+    int grass = -65281;  // 월드 밖에서의 풀 색 (GrassColor.getDefaultColor)
+
+    int tint(const TintSource& t) const;  // BlockTintSource.color: 월드 밖에서의 색
+    void faces(int state, const EntityPose& pose, int light, int overlay);  // 블록 모델의 보통 면
+    RenderType textType(int page, bool colored, TextMode mode);
+    void glow(Features& out, Features::Kind kind, const Mat4& pose, float distance, std::initializer_list<const QuadMesh*> meshes, const gpu::Texture* texture);
+};
+
+struct PoseSteps;
+EntityPose layerPose(EntityPose pose, const ItemLayer& layer, bool leftHand, PoseSteps* steps = nullptr);  // LayerRenderState.applyTransform
+EntityPose poseOf(const Mat4& matrix);                                         // 법선은 역행렬에서 구한다 (PoseStack.Pose.computeNormalMatrix)
+
+}  // namespace mc

@@ -1,0 +1,341 @@
+#include "chat_screen.h"
+#include "gen/packet_ids.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace mc {
+namespace {
+constexpr unsigned usageBackground = 0xd0000000;
+constexpr int limit = 10;
+StyledText literal(const std::string& text) { return {{{},utf32(text)}}; }
+int lineHeight(const HudInput::ChatOptions& c) { return std::max(1,int(9*(1+c.spacing))); }
+}
+ChatScreen::ChatScreen(ScreenHost& h, ChatSession& s, Hud& log, std::string text, bool inBed)
+    : WidgetScreen(h), session(s), hud(log), initialText(std::move(text)), sleeping(inBed) {
+    if (!s.draft.empty() && (initialText.empty() || (initialText == "/" && s.draft.front() == '/'))) {
+        initialText = s.draft;
+        draft = true;
+    }
+    chat.focused = true;
+    readOptions();
+}
+void ChatScreen::readOptions() {
+    const auto& o = host.options;
+    autoSuggestions = o.autoSuggestions;
+    saveDrafts = o.saveChatDrafts;
+    advancedTooltips = o.advancedItemTooltips;
+    chat.width = o.chatWidth;
+    chat.focusedHeight = o.chatHeightFocused;
+    chat.height = o.chatHeightUnfocused;
+    chat.scale = o.chatScale;
+    chat.spacing = o.chatLineSpacing;
+    chat.opacity = float(o.chatOpacity);
+    chat.colors = o.chatColors;
+    backgroundOpacity = float(o.textBackgroundOpacity);
+    setRestrictions(o.chatVisibility == 0 && host.game.chatAllowed,o.chatVisibility != 2);
+}
+void ChatScreen::layout(int w, int h) {
+    if (input) initialText = input->value();
+    clearWidgets();
+    Screen::layout(w,h);
+    historyPos = int(session.history.size());
+    input = &add<EditBox>({4,h-12,w-4,12},Component::translatable("chat.editBox"));
+    input->setMaxLength(256);
+    input->bordered = input->canLoseFocus = false;
+    input->setValue(initialText);
+    input->formatter = [this](const std::string& s,int at) {
+        if (!draft) return session.commands.format(s,at);
+        Style style;
+        style.color = 0xaaaaaa;
+        style.italic = true;
+        return StyledText{{style,utf32(s)}};
+    };
+    input->responder = [this](const std::string&){
+        allowSuggestions = true;
+        draft = false;
+        refresh();
+    };
+    allowSuggestions = false;
+    refresh();
+    if (sleeping) add<Button>({w/2-100,h-40,200,20},Component::translatable("multiplayer.stopSleeping"),[this]{ close(); });
+    setFocus(input);
+}
+void ChatScreen::setRestrictions(bool messages, bool commands) {
+    messagesAllowed = messages;
+    commandsAllowed = commands;
+    chat.restricted = !messages || !commands;
+    if (input) sync();
+}
+void ChatScreen::close() {
+    if (sleeping) {
+        if (host.send) host.send(packets::play_out::PLAYER_COMMAND,Writer().varint(host.game.playerId).varint(0).varint(0));
+        return;
+    }
+    exitReason = Exit::Closed;
+    WidgetScreen::close();
+}
+void ChatScreen::wokeUp() {
+    if (!sleeping || !host.open || !input) return;
+    if (draft || !input->length()) { host.open(nullptr); return; }
+    exitReason = Exit::Done;
+    auto next = std::make_unique<ChatScreen>(host,session,hud);
+    next->initialText = input->value();
+    next->draft = false;
+    next->chat = chat;
+    next->setRestrictions(messagesAllowed,commandsAllowed);
+    next->backgroundOpacity = backgroundOpacity;
+    next->autoSuggestions = autoSuggestions;
+    next->saveDrafts = saveDrafts;
+    next->advancedTooltips = advancedTooltips;
+    next->visibleLine = visibleLine;
+    next->itemTooltip = itemTooltip;
+    next->openRestrictions = openRestrictions;
+    next->acceptQueued = acceptQueued;
+    host.open(std::move(next));
+}
+void ChatScreen::closed() {
+    hud.resetChatScroll();
+    if (!input) return;
+    initialText = input->value();
+    if (exitReason == Exit::Done || (exitReason == Exit::Closed && !saveDrafts) || ChatSession::normalize(initialText).empty())
+        session.draft.clear();
+    else if (!draft) session.draft = initialText;
+}
+void ChatScreen::moveInHistory(int dir) {
+    int count = int(session.history.size()), next = std::clamp(historyPos+dir,0,count);
+    if (next == historyPos) return;
+    if (next == count) input->setValue(historyBuffer);
+    else {
+        if (historyPos == count) historyBuffer = input->value();
+        input->setValue(session.history[next]);
+        allowSuggestions = false;
+        choices.clear();
+    }
+    historyPos = next;
+}
+void ChatScreen::insertText(const std::string& text, bool replace) {
+    if (replace) input->setValue(text);
+    else input->insertText(text);
+}
+int ChatScreen::page() const { return int(std::floor(chat.focusedHeight*160+20))/lineHeight(chat); }
+void ChatScreen::tick() {
+    if (input && revision != session.commands.revision) sync();
+}
+void ChatScreen::refresh() {
+    if (!keepSuggestions) {
+        choices.clear();
+        input->suggestion.reset();
+    }
+    session.commands.update(host,input->value(),input->cursor(),false,!keepSuggestions);
+    sync();
+}
+void ChatScreen::sync() {
+    revision = session.commands.revision;
+    usage.clear();
+    usageX = usageWidth = 0;
+    const auto& result = session.commands.result;
+    if (result.pending || keepSuggestions || !host.font || !host.language) return;
+    auto addUsage = [&](const Component& c) {
+        usage.push_back(visualOrder(flatten(c,*host.language)));
+        usageWidth = std::max(usageWidth,host.font->width(usage.back()));
+    };
+    for (const auto& c : result.usage) addUsage(c);
+    auto denied = [&](const char* keyName) {
+        auto c = Component::translatable(keyName);
+        c.style.applyLegacy(u'c');
+        addUsage(c);
+    };
+    if (result.command && !commandsAllowed) denied("chat_screen.commands_not_allowed");
+    if (result.message && !messagesAllowed) denied("chat_screen.messages_not_allowed");
+    if (!usage.empty() && result.command) usageX = std::min(input->screenX(result.usageStart),width-usageWidth);
+    if (result.command && autoSuggestions && allowSuggestions) show();
+}
+void ChatScreen::show() {
+    const auto& r = session.commands.result;
+    if (r.pending || r.suggestions.empty() || !host.font) return;
+    original = utf16(input->value());
+    start = std::clamp(r.start,0,int(original.size()));
+    end = std::clamp(r.end,start,int(original.size()));
+    choices = r.suggestions;
+    int w = 0, h = std::min(limit,int(choices.size()))*12;
+    for (const auto& entry : choices) w = std::max(w,host.font->width(literal(entry.text)));
+    popup = {std::min(input->screenX(start),width-w)-1,height-15-h,w+1,h};
+    offset = lastX = lastY = 0;
+    cycling = false;
+    select(0);
+}
+std::string ChatScreen::applied() const {
+    return widgets::utf8(std::u16string_view(original).substr(0,start)) + choices[current].text +
+           widgets::utf8(std::u16string_view(original).substr(end));
+}
+void ChatScreen::select(int index) {
+    int n = int(choices.size());
+    current = (index+n)%n;
+    auto full = applied();
+    const auto& text = input->value();
+    if (full.compare(0,text.size(),text) == 0) input->suggestion = full.substr(text.size());
+    else input->suggestion.reset();
+}
+void ChatScreen::cycle(int step) {
+    select(current+step);
+    if (current < offset || current >= offset+limit)
+        offset = std::clamp(current < offset ? current : current+1-limit,0,std::max(0,int(choices.size())-limit));
+}
+void ChatScreen::complete() {
+    // Tab으로 여러 번 바꿀 때마다 첫 입력의 같은 범위를 교체한다.
+    keepSuggestions = true;
+    input->setValue(applied());
+    input->moveCursorTo(start+int(utf16(choices[current].text).size()));
+    select(current);
+    keepSuggestions = false;
+    cycling = true;
+}
+bool ChatScreen::key(const KeyPress& e) {
+    shift = e.mods.shift();
+    tick();
+    if (!choices.empty()) {
+        if (e.key == 82 || e.key == 81) { cycle(e.key == 82 ? -1 : 1); cycling = false; return true; }
+        if (e.key == 43) { if (cycling) cycle(shift ? -1 : 1); complete(); return true; }
+        if (e.key == 41) { choices.clear(); input->suggestion.reset(); return true; }
+    }
+    if (focused() == input && e.key == 43) { show(); return true; }
+    if (draft && e.code == 8) { input->setValue(""); return true; }
+    if (WidgetScreen::key(e)) return true;
+    if (e.key == 40 || e.key == 88) {
+        const auto& r = session.commands.result;
+        if ((r.command && !commandsAllowed) || (r.message && !messagesAllowed)) return true;
+        session.submit(input->value());
+        if (sleeping) { input->setValue(""); hud.resetChatScroll(); }
+        else { exitReason = Exit::Done; WidgetScreen::close(); }
+        return true;
+    }
+    switch (e.code) {
+    case 1073741899: hud.scrollChat(page()-1); break;
+    case 1073741902: hud.scrollChat(1-page()); break;
+    case 1073741905: moveInHistory(1); break;
+    case 1073741906: moveInHistory(-1); break;
+    default: return false;
+    }
+    return true;
+}
+bool ChatScreen::keyUp(const KeyPress& e) {
+    shift = e.mods.shift();
+    return WidgetScreen::keyUp(e);
+}
+bool ChatScreen::overPopup(int x, int y) const {
+    return !choices.empty() && x >= popup.x && x < popup.right() && y >= popup.y && y < popup.bottom();
+}
+bool ChatScreen::scrolled(double x, double y, double, double dy) {
+    dy = std::clamp(dy,-1.,1.);
+    if (overPopup(int(x),int(y))) offset = std::clamp(int(offset-dy),0,std::max(0,int(choices.size())-limit));
+    else hud.scrollChat(int(dy*(shift ? 1 : 7)));
+    return true;
+}
+ChatScreen::Hit ChatScreen::hit(int x, int y) const {
+    if (!host.font || !host.language || chat.scale <= 0) return {};
+    float scale = float(chat.scale), mx = float(x)/scale-4, my = float(y)/scale;
+    int bottom = int(std::floor(float(height-40)/scale)), step = lineHeight(chat);
+    int baseline = int(std::round(8*(1+chat.spacing)-4*chat.spacing));
+    if (mx < 0 || my >= float(bottom+10)) return {};
+    auto over = [&](int top) { return my >= float(top) && my < float(top+9); };
+    if (chat.queued > 0 && over(bottom+1)) {
+        auto text = Component::translatable("chat.queue",{Component::literal(std::to_string(chat.queued))});
+        return {nullptr,mx < float(widgets::width(host,text))};
+    }
+    int count = 0;
+    if (visibleLine) for (; count < page(); ++count) {
+        auto row = visibleLine(count);
+        if (!row) break;
+        if (!over(bottom-count*step-baseline)) continue;
+        StyledText prefix;
+        for (const auto& run : *row) {
+            prefix.push_back(run);
+            if (mx < float(host.font->width(prefix))) return {&run.style};
+        }
+        return {};
+    }
+    if (chat.restricted && over(bottom-count*step-baseline-1)) {
+        int w = widgets::width(host,Component::translatable("chat_screen.restricted"));
+        int maxWidth = int(std::ceil(float(int(std::floor(chat.width*280+40)))/scale));
+        return {nullptr,false,mx < float(std::min(w,maxWidth)),w > maxWidth};
+    }
+    return {};
+}
+bool ChatScreen::pressed(const MousePress& e) {
+    shift = e.mods.shift();
+    tick();
+    if (overPopup(int(e.x),int(e.y))) {
+        select(offset+(int(e.y)-popup.y)/12);
+        complete();
+        return true;
+    }
+    if (e.button == 1) {
+        auto target = hit(int(e.x),int(e.y));
+        if (!shift && target.queue) { if (acceptQueued) acceptQueued(); return true; }
+        if (!shift && target.restriction) { if (openRestrictions) openRestrictions(); return true; }
+        if (target.style && chatClick(host,*target.style,shift,[this](const std::string& text,bool replace){
+            insertText(text,replace);
+        },&session) >= 0) {
+            initialText = input->value();
+            return true;
+        }
+    }
+    return WidgetScreen::pressed(e);
+}
+void ChatScreen::drawSuggestions(GuiGraphics& g, int x, int y) {
+    if (choices.empty()) {
+        int top = height-27;
+        for (const auto& text : usage) {
+            g.fill(usageX-1,top,usageX+usageWidth+1,top+12,usageBackground);
+            g.text(text,usageX,top+2,0xffffffff);
+            top -= 12;
+        }
+        return;
+    }
+    bool motion = x != lastX || y != lastY;
+    lastX = x; lastY = y;
+    int n = int(choices.size()), rows = std::min(n,limit);
+    if (n > rows) {
+        for (int py : {popup.y-1,popup.bottom()}) g.fill(popup.x,py,popup.right(),py+1,usageBackground);
+        auto dots = [&](int py) { for (int px=popup.x; px<popup.right(); px+=2) g.fill(px,py,px+1,py+1,0xffffffff); };
+        if (offset) dots(popup.y-1);
+        if (offset+rows < n) dots(popup.bottom());
+    }
+    bool hover = false;
+    for (int i=0; i<rows; ++i) {
+        int top = popup.y+i*12, index = i+offset;
+        g.fill(popup.x,top,popup.right(),top+12,usageBackground);
+        if (x > popup.x && x < popup.right() && y > top && y < top+12) {
+            if (motion) select(index);
+            hover = true;
+        }
+        g.text(choices[index].text,popup.x+1,top+2,index == current ? 0xffffff00 : 0xffaaaaaa);
+    }
+    if (x >= popup.x && x < popup.right() && y >= popup.y && y < popup.bottom()) g.cursor = 11;
+    if (hover && choices[current].tooltip) g.deferTooltip({visualOrder(flatten(*choices[current].tooltip,g.language))},x,y);
+}
+void ChatScreen::drawEditor(GuiGraphics& g, int x, int y, float partial) {
+    tick();
+    drawWidgets(g,x,y,partial);
+    drawSuggestions(g,x,y);
+    input->drawPreedit(g);
+}
+void ChatScreen::draw(GuiGraphics& g, int x, int y, float partial) {
+    auto opacity = std::uint32_t(std::floor(std::clamp(backgroundOpacity,0.f,1.f)*255)) << 24;
+    g.fill(2,height-14,width-2,height-2,host.options.backgroundForChatOnly ? 0x80000000u : opacity);
+    chat.focused = true;
+    chat.mouseX = x; chat.mouseY = y;
+    view.chat = chat;
+    view.backgroundOpacity = backgroundOpacity;
+    hud.draw(g,view,Hud::Chat);
+    auto target = hit(x,y);
+    if (target.style) chatHover(g,*target.style,x,y,itemTooltip,advancedTooltips);
+    if (target.queue || target.restriction || (target.style && target.style->clickEvent)) g.cursor = 11;
+    if (target.queue || (target.restriction && target.clipped)) {
+        auto text = Component::translatable(target.queue ? "chat.queue.tooltip" : "chat_screen.restricted");
+        g.deferTooltip(g.font.split(flatten(text,g.language),std::max(200,width/2)),x,y);
+    }
+    drawEditor(g,x,y,partial);
+}
+}  // namespace mc

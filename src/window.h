@@ -1,0 +1,69 @@
+#pragma once
+// 창과 키보드·마우스·글자 입력 (SDL3, 바닐라와 같은 DLL. com.mojang.blaze3d.platform.Window, SDLEventHandler, TextInputManager)
+#include "gpu.h"
+#include "image.h"
+
+struct SDL_Window;
+
+namespace mc {
+
+struct WindowEvent {
+    enum Kind { KeyDown, KeyUp, Text, Compose, ButtonDown, ButtonUp, Move, Wheel, Drop, FocusGained, FocusLost, Quit } kind;
+    int key = 0;                           // 자판의 자리(SDL_Scancode) 또는 마우스 단추 (1 왼쪽, 2 가운데, 3 오른쪽)
+    int code = 0;                          // 글자(SDL_Keycode)
+    int mods = 0;                          // SDL_Keymod
+    bool repeat = false;
+    float x = 0, y = 0, dx = 0, dy = 0;    // 마우스 자리(창 좌표)와 움직인 거리. Wheel 이면 x 가로, y 세로
+    std::string text;                      // Text: 입력이 끝난 글자. Compose: 조합 중인 글자(비면 끝났다). Drop: 파일
+    int caret = 0, selected = 0;           // Compose 의 글자 수 단위
+};
+
+class Window {
+public:
+    // natives: SDL3.dll 이 있는 폴더. 다른 SDL 함수를 부르기 전에 먼저 만든다
+    // hidden: 창을 띄우지 않는다 (대본대로 움직이는 시험)
+    Window(const std::filesystem::path& natives, const std::string& title, int width, int height, bool hidden = false);
+    ~Window();
+    Window(const Window&) = delete;
+
+    static std::vector<const char*> vulkanExtensions();
+    VkSurfaceKHR createSurface(VkInstance instance);
+
+    std::vector<WindowEvent> poll();       // 쌓인 것을 온 차례대로
+    void moved(const WindowEvent& e) { mouseX = e.x, mouseY = e.y; }  // Move 를 처리할 때마다. 그때의 mouse() 가 된다
+    void pretend(WindowEvent e);           // 온 셈 친다 (대본). 창이 앞에 있는 셈도 된다
+    bool focused() const { return focus; }
+    std::pair<int, int> size() const;      // 픽셀
+    std::pair<int, int> points() const;    // 마우스 자리와 같은 단위
+
+    void grabMouse(bool on);               // 숨기고 움직인 거리만 받는다. 놓으면 가운데에 나타난다
+    bool mouseGrabbed() const { return grabbed; }
+    std::pair<float, float> mouse() const; // 지금 자리
+    const bool* keyboard(int& count) const;  // [SDL_Scancode] 눌려 있는가
+
+    void textInput(bool on);               // 글자와 한글 조합을 받는다
+    void textArea(int x, int y, int w, int h);  // 입력기의 창이 붙을 곳 (창 좌표)
+
+    int refreshRate() const;
+    void setTitle(const std::string& title);
+    struct Mode { int width, height, red, green, blue; float rate; std::string id() const; };  // id 는 options.txt 의 fullscreenResolution (VideoMode.write)
+    std::vector<Mode> modes() const;       // 지금 있는 모니터가 되는 것
+    void setFullscreen(bool on, bool exclusive = false, const std::string& mode = {});  // exclusive: 모니터를 독차지한다. mode: 그때의 해상도, 비면 지금 것
+    bool resting() const;                  // 최소화했거나, 독차지한 전체 화면에서 다른 창으로 갔다 (FramerateLimitTracker 의 WINDOW_ICONIFIED)
+    void quitShortcuts(bool on);           // Alt+F4 로 끌 수 있는가
+    void raise();                          // 앞으로 데려온다
+    void cursor(int shape);                // GuiGraphics::cursor
+    static std::string clipboard();
+    static void copy(const std::string& text);
+    static void browse(const std::string& url);
+
+private:
+    SDL_Window* window = nullptr;
+    std::vector<WindowEvent> pretended;
+    std::array<int, 4> area{};
+    bool grabbed = false, focus = true, hidden = false, typing = false, skip = true;  // skip: 다음에 온 자리는 기준으로만 삼는다 (ignoreFirstMove)
+    float mouseX = 0, mouseY = 0;
+    int shape = 0;
+};
+
+}  // namespace mc

@@ -1,0 +1,341 @@
+// 검사: 컴포넌트 읽기, 언어, 폰트, 줄 나누기, 글자 정점, 글자 페이지가 진짜 바닐라(dev/tools/Fonts.java)와 비트까지 같은가.
+// 사용: verify_fonts build/fonts/oracle dev/natives/freetype.dll      하나라도 다르면 종료 코드 1
+#include "../font.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <numeric>
+#include <thread>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+using namespace mc;
+
+constexpr std::uint64_t kSeed = 0xcbf29ce484222325;
+static std::uint64_t mix(std::uint64_t h, std::uint64_t v) { return (h ^ v) * 0x100000001b3; }
+template <class Bytes>
+static std::uint64_t hashOf(const Bytes& b) {
+    std::uint64_t h = kSeed;
+    for (const auto x : b) h = mix(h, std::uint8_t(x));
+    return h;
+}
+static std::uint64_t bits(float f) {
+    std::int32_t i;
+    std::memcpy(&i, &f, 4);
+    return std::uint64_t(std::int64_t(i));  // 자바의 int -> long 은 부호를 늘린다
+}
+
+struct Run {
+    int flags = 0, events = 0;
+    std::int64_t color = -1, shadow = -1;
+    std::string insertion, font;
+    std::u32string text;
+    bool operator==(const Run& o) const {
+        return flags == o.flags && events == o.events && color == o.color && shadow == o.shadow && insertion == o.insertion && font == o.font && text == o.text;
+    }
+};
+struct Face {
+    std::string texture, pipeline;
+    std::vector<std::uint8_t> vertices;
+    bool operator==(const Face& o) const { return texture == o.texture && pipeline == o.pipeline && vertices == o.vertices; }
+};
+struct Line {
+    bool wrapped = false;
+    std::vector<Run> runs;
+    int width = 0;
+    std::vector<Face> faces;
+    std::array<int, 5> bounds{};
+};
+
+static std::string show(const Face& f) {
+    std::string s = f.texture + " " + f.pipeline;
+    char b[128];
+    for (std::size_t at = 0, stride = f.vertices.size() / 4; at < f.vertices.size(); at += stride) {
+        float v[5];
+        std::memcpy(v, &f.vertices[at], 20);
+        std::snprintf(b, sizeof b, " (%.9g %.9g %.9g uv %.9g %.9g ", v[0], v[1], v[2], v[3], v[4]);
+        s += b;
+        for (std::size_t i = 20; i < stride; i++) std::snprintf(b, sizeof b, "%02x", f.vertices[at + i]), s += b;
+        s += ")";
+    }
+    return s;
+}
+static std::string show(const Run& r) {
+    std::string s = "[" + std::to_string(r.flags) + " 색 " + std::to_string(r.color) + " 그림자 " + std::to_string(r.shadow) + " 사건 " + std::to_string(r.events) + " " + r.insertion + " " + r.font + "]";
+    char b[16];
+    for (const char32_t c : r.text.substr(0, 24)) std::snprintf(b, sizeof b, " %X", unsigned(c)), s += b;
+    return s + " (" + std::to_string(r.text.size()) + ")";
+}
+
+struct Checker {
+    std::string pack;
+    double load = 0;
+    std::map<std::string, std::pair<int, int>> counts;  // 무엇 -> 전체, 같은 것
+    std::vector<std::string> problems;
+
+    void check(const char* what, bool same, const std::string& detail) {
+        auto& [total, good] = counts[what];
+        total++;
+        good += same;
+        if (!same && problems.size() < 12) problems.push_back(std::string(what) + ": " + detail);
+    }
+
+    // ---- 정답 읽기
+    std::vector<std::string> names;
+    const std::string& name(Reader& r) {
+        const std::size_t i = std::size_t(r.varint());
+        if (i == names.size()) names.push_back(r.utf());
+        return names.at(i);
+    }
+    std::vector<Face> readFaces(Reader& r, TextMode mode) {
+        std::vector<Face> out;
+        const std::size_t size = (mode == TextMode::Normal || mode == TextMode::PolygonOffset ? 28 : 24) * 4;
+        for (int n = r.varint(); n-- > 0;) {
+            Face f;
+            f.texture = name(r), f.pipeline = name(r);
+            for (int quads = r.varint(); quads-- > 0; out.push_back(f)) {
+                const std::uint8_t* p = r.take(size);
+                f.vertices.assign(p, p + size);
+            }
+        }
+        return out;
+    }
+    Line readLine(Reader& r, TextMode mode) {
+        Line l;
+        l.wrapped = r.boolean();
+        l.runs.resize(std::size_t(r.varint()));
+        for (Run& run : l.runs) {
+            run.flags = r.u8(), run.color = r.i64(), run.shadow = r.i64(), run.events = r.u8();
+            run.insertion = r.utf(), run.font = name(r);
+            for (int n = r.varint(); n-- > 0;) run.text += char32_t(r.varint());
+        }
+        l.width = r.i32();
+        l.faces = readFaces(r, mode);
+        if (r.boolean()) l.bounds = {1, r.i32(), r.i32(), r.i32(), r.i32()};
+        return l;
+    }
+
+    // ---- 우리 것
+    static Face face(const TextQuad& q, const FontManager& fonts, const Mat4& pose, int light, TextMode mode) {
+        Face f;
+        const GlyphPage* page = q.page >= 0 ? fonts.pages()[std::size_t(q.page)].get() : nullptr;
+        f.texture = page ? page->font + "/" + std::to_string(page->index) : q.source->kind == FontDescription::PlayerSprite ? "player" : q.source->id;
+        f.pipeline = "pipeline/" + textPipeline(mode, q.colored) + (textSorted(mode, q.colored) ? " 정렬" : "");
+        q.write(f.vertices, pose, light, mode);
+        return f;
+    }
+    static Run describe(const StyledRun& s) {
+        Run r;
+        for (const auto field : {&Style::bold, &Style::italic, &Style::underlined, &Style::strikethrough, &Style::obfuscated})
+            r.flags = r.flags * 3 + (s.style.*field ? *(s.style.*field) ? 2 : 1 : 0);
+        if (s.style.color) r.color = *s.style.color;
+        if (s.style.shadowColor) r.shadow = *s.style.shadowColor;
+        r.events = (s.style.clickEvent ? 1 : 0) + (s.style.hoverEvent ? 2 : 0);
+        r.insertion = s.style.insertion ? "+" + *s.style.insertion : "-";
+        const FontDescription* f = s.style.font.get();
+        r.font = !f ? "minecraft:default" : f->kind == FontDescription::Resource ? f->id : f->kind == FontDescription::AtlasSprite ? f->id + " " + f->sprite
+               : std::string("player ") + (f->hat ? "true " : "false ") + f->profile.string("name");
+        r.text = s.text;
+        return r;
+    }
+
+    void run(const std::filesystem::path& file, const std::filesystem::path& freetype) {
+        std::ifstream in(file, std::ios::binary);
+        const Bytes data{std::istreambuf_iterator<char>(in), {}};
+        Reader r(data);
+        pack = r.utf();
+        std::vector<std::shared_ptr<Pack>> stack;
+        for (int n = r.varint(); n-- > 0;) stack.push_back(Pack::open(std::filesystem::u8path(r.utf())));
+        const Resources resources(std::move(stack));
+        FontOptions options;
+        options.uniform = r.boolean(), options.japanese = r.boolean();
+        const auto start = std::chrono::steady_clock::now();
+        FontManager fonts(resources, freetype, options);
+        load = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        // Fonts.java 의 가짜 아틀라스와 같은 자리
+        fonts.sprites = [](const std::string& atlas, const std::string& sprite) -> std::optional<FontManager::Uv> {
+            if (atlas != "minecraft:blocks" && atlas != "minecraft:items") return std::nullopt;
+            const int i = sprite == "minecraft:block/stone" ? 1 : sprite == "minecraft:item/diamond" ? 2 : 0, x = i * 17 + i, y = (atlas == "minecraft:items" ? 20 : 0) + i;
+            return FontManager::Uv{float(x) / 100.0f, float(y) / 60.0f, float(x + 16) / 100.0f, float(y + 16) / 60.0f};
+        };
+        Font any(fonts), strict(fonts, true);
+        Language language;
+
+        for (int op; (op = r.u8()) != 0;) {
+            if (op == 1) {
+                const std::string code = r.utf();
+                language = Language::load(resources, code);
+                std::uint64_t sum = 0;
+                for (const auto& [k, v] : language.entries) sum += hashOf(k + '\0' + v);
+                const int count = r.i32();
+                check("언어", count == int(language.entries.size()) && std::uint64_t(r.i64()) == sum, code + " 바닐라 " + std::to_string(count) + "개, C++ " + std::to_string(language.entries.size()) + "개");
+            } else if (op == 2) {
+                std::vector<std::string> want(std::size_t(r.varint()));
+                for (std::string& s : want) s = r.utf();
+                const std::vector<std::string> got = fonts.fonts();
+                std::string difference;
+                for (const auto& s : want) if (!std::count(got.begin(), got.end(), s)) difference += " 없음 " + s;
+                for (const auto& s : got) if (!std::count(want.begin(), want.end(), s)) difference += " 남음 " + s;
+                check("폰트 목록", want == got, difference);
+            } else if (op == 3) {
+                const std::string id = r.utf();
+                fonts.metrics(id, 'a');  // 바닐라는 안 쓴 폰트도 첫 페이지를 만들어 둔다
+                const std::vector<char32_t> all = fonts.supported(id);
+                std::uint64_t h = kSeed;
+                for (const char32_t c : all) {
+                    h = mix(h, c);
+                    for (const bool filter : {false, true}) {
+                        const Glyph g = fonts.metrics(id, c, filter);
+                        h = mix(mix(mix(h, bits(g.advance)), bits(g.width(true))), bits(g.shadowOffset));
+                    }
+                }
+                const int count = r.i32();
+                check("폰트의 모든 글자 폭", count == int(all.size()) && std::uint64_t(r.i64()) == h, id + " 바닐라 " + std::to_string(count) + "자, C++ " + std::to_string(all.size()) + "자");
+            } else if (op == 4) {
+                text(r, any, strict, fonts, language);
+            } else if (op == 6) {
+                float v[4];
+                for (float& f : v) f = r.f32();
+                const auto color = std::uint32_t(r.i32());
+                const auto mode = TextMode(r.u8());
+                const int light = r.i32();
+                Mat4 pose;
+                for (float& f : pose.m) f = r.f32();
+                const std::vector<Face> want = readFaces(r, mode), got{face(any.background(v[0], v[1], v[2], v[3], color), fonts, pose, light, mode)};
+                check("텍스트 판", want == got, "\n    바닐라 " + show(want.at(0)) + "\n    C++    " + show(got[0]));
+            } else if (op == 5) {
+                std::map<std::string, const GlyphPage*> mine;
+                fonts.metrics("minecraft:missing", 'a');
+                for (const auto& p : fonts.pages()) mine[p->font + "/" + std::to_string(p->index)] = p.get();
+                const int n = r.varint();
+                check("페이지 수", n == int(mine.size()), "바닐라 " + std::to_string(n) + ", C++ " + std::to_string(mine.size()));
+                for (int i = 0; i < n; i++) {
+                    const std::string id = r.utf();
+                    const bool colored = r.boolean();
+                    const std::uint64_t h = std::uint64_t(r.i64());
+                    const auto p = mine.find(id);
+                    check("페이지 그림", p != mine.end() && p->second->colored == colored && hashOf(p->second->pixels) == h, id + (p == mine.end() ? " 없음" : ""));
+                }
+            }
+        }
+    }
+
+    void text(Reader& r, Font& any, Font& strict, FontManager& fonts, const Language& language) {
+        const bool nbt = r.u8() != 0;
+        std::string json;
+        Bytes bytes;
+        if (nbt) {
+            const std::size_t n = std::size_t(r.varint());
+            const std::uint8_t* p = r.take(n);
+            bytes.assign(p, p + n);
+        } else {
+            json = r.utf();
+        }
+        const int maxWidth = r.i32();
+        const float x = r.f32(), y = r.f32();
+        const auto color = std::uint32_t(r.i32());
+        const bool shadow = r.boolean();
+        const auto background = std::uint32_t(r.i32());
+        const auto mode = TextMode(r.u8());
+        const int light = r.i32();
+        Mat4 pose;
+        for (float& f : pose.m) f = r.f32();
+        Font& font = [&, seed = r.i64()]() -> Font& { Font& f = r.boolean() ? strict : any; return f.seed(seed), f; }();
+        const bool outline = r.boolean(), valid = r.boolean();
+
+        std::vector<Line> want;
+        if (valid) {
+            want.resize(std::size_t(r.varint()));
+            for (Line& l : want) l = readLine(r, mode);
+        }
+
+        std::string id = (nbt ? "NBT " : "JSON ") + (nbt ? std::string(bytes.begin(), bytes.begin() + std::min<std::ptrdiff_t>(90, std::ptrdiff_t(bytes.size()))) : json);
+        for (char& c : id) if (std::uint8_t(c) < 32) c = '.';
+        std::vector<Line> got;
+        bool parsed = true;
+        try {
+            const Component c = nbt ? Component::fromNbt([&] { Reader b(bytes); return Nbt::read(b); }()) : Component::fromJson(Json::parse(json));
+            std::vector<Font::Line> lines;
+            if (maxWidth < 0) lines.push_back({flatten(c, language), false});
+            else lines = font.splitLines(flatten(c, language), maxWidth);
+            for (const Font::Line& line : lines) {
+                Line& l = got.emplace_back();
+                l.wrapped = line.wrapped;
+                const StyledText t = visualOrder(line.parts);
+                for (const StyledRun& s : t) l.runs.push_back(describe(s));
+                l.width = font.width(t);
+                const PreparedText p = outline ? font.outline(t, x, y, color) : font.prepare(t, x, y, color, shadow, background, mode);
+                for (const TextQuad& q : p.quads) l.faces.push_back(face(q, fonts, pose, light, mode));
+                if (p.any) l.bounds = {1, p.left, p.top, p.width, p.height};
+            }
+        } catch (const std::exception& e) {
+            parsed = false;
+            json = e.what();
+        }
+        check("컴포넌트 읽기", parsed == valid, id + (valid ? " 바닐라는 받음: " + json : " 바닐라는 거절함"));
+        if (!valid || !parsed) return;
+        check("줄 수", want.size() == got.size(), id + " 바닐라 " + std::to_string(want.size()) + ", C++ " + std::to_string(got.size()));
+        for (std::size_t i = 0; i < std::min(want.size(), got.size()); i++) {
+            const Line &w = want[i], &g = got[i];
+            std::size_t bad = 0;
+            while (bad < std::min(w.runs.size(), g.runs.size()) && w.runs[bad] == g.runs[bad]) bad++;
+            check("줄의 글자와 스타일", w.runs == g.runs && w.wrapped == g.wrapped, id + " 줄 " + std::to_string(i) + " 묶음 " + std::to_string(bad) + "\n    바닐라 " + (bad < w.runs.size() ? show(w.runs[bad]) : "-") + "\n    C++    " + (bad < g.runs.size() ? show(g.runs[bad]) : "-"));
+            check("줄의 폭", w.width == g.width, id + " 바닐라 " + std::to_string(w.width) + ", C++ " + std::to_string(g.width));
+            check("줄의 테두리", w.bounds == g.bounds, id);
+            for (std::size_t q = 0; q < std::max(w.faces.size(), g.faces.size()); q++) {
+                const bool both = q < w.faces.size() && q < g.faces.size();
+                const bool same = both && w.faces[q] == g.faces[q];
+                check("면 (정점 넷, 페이지, 파이프라인)", same, same ? "" : id + " 줄 " + std::to_string(i) + " 면 " + std::to_string(q) + "\n    바닐라 " + (q < w.faces.size() ? show(w.faces[q]) : "-") + "\n    C++    " + (q < g.faces.size() ? show(g.faces[q]) : "-"));
+            }
+        }
+    }
+};
+
+int wmain(int argc, wchar_t** argv) try {
+    SetConsoleOutputCP(CP_UTF8);
+    if (argc != 3) return std::puts("사용: verify_fonts <oracle 폴더> <freetype.dll>"), 2;
+    std::vector<std::filesystem::path> files;
+    for (const auto& f : std::filesystem::directory_iterator(argv[1])) files.push_back(f.path());
+    std::sort(files.begin(), files.end());
+    std::vector<Checker> results(files.size());
+    // 폰트가 많은 팩은 혼자 메모리를 500MB 쯤 쓴다. 가장 큰 것을 따로 돌리고 나머지는 둘씩 돌린다
+    std::vector<std::size_t> order(files.size());
+    std::iota(order.begin(), order.end(), std::size_t(0));
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return std::filesystem::file_size(files[a]) > std::filesystem::file_size(files[b]); });
+    std::atomic<std::size_t> next{0};
+    const auto work = [&](std::size_t end) {
+        for (std::size_t n; (n = next++) < end;) try {
+            results[order[n]].run(files[order[n]], argv[2]);
+        } catch (const std::exception& e) {
+            results[order[n]].check("검사 진행", false, e.what());
+        }
+    };
+    work(std::min<std::size_t>(1, files.size()));
+    next = 1;
+    std::thread other([&] { work(files.size()); });
+    work(files.size());
+    other.join();
+
+    std::map<std::string, std::pair<int, int>> sums;
+    int bad = 0;
+    for (const Checker& c : results) {
+        int total = 0, same = 0;
+        for (const auto& [what, n] : c.counts) total += n.first, same += n.second, sums[what].first += n.first, sums[what].second += n.second;
+        bad += total - same;
+        std::printf("%-20s 비교 %7d개 중 %7d개 같음 (폰트 불러오기 %.0fms)\n", c.pack.c_str(), total, same, c.load * 1000);
+        for (const std::string& p : c.problems) std::printf("  다름  %s\n", p.c_str());
+    }
+    for (const auto& [what, n] : sums) std::printf("  %s: %d / %d\n", what.c_str(), n.second, n.first);
+    std::printf("%s: 팩 %zu개, 다른 것 %d개\n", bad || files.empty() ? "실패" : "통과", files.size(), bad);
+    return bad || files.empty() ? 1 : 0;
+} catch (const std::exception& e) {
+    std::printf("오류: %s\n", e.what());
+    return 2;
+}

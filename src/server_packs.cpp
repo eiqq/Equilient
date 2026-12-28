@@ -1,0 +1,210 @@
+#include "server_packs.h"
+
+#include "component.h"
+#include "gen/packet_ids.h"
+#include "json.h"
+
+#include <algorithm>
+#include <atomic>
+#include <fstream>
+
+namespace mc {
+namespace {
+
+std::string uuidText(const Uuid& id, bool dashed) {
+    std::string s;
+    for (std::size_t i = 0; i < id.size(); i++) {
+        if (dashed && (i == 4 || i == 6 || i == 8 || i == 10)) s += '-';
+        s += "0123456789abcdef"[id[i] >> 4];
+        s += "0123456789abcdef"[id[i] & 15];
+    }
+    return s;
+}
+
+std::shared_ptr<Pack> openPack(const std::filesystem::path& file) {
+    try {
+        auto pack = Pack::open(file);
+        auto raw = pack->read("pack.mcmeta");
+        if (!raw) return {};
+        // PackMetadataSection.FALLBACK_TYPE은 버전을 못 읽어도 설명만 있으면 받는다.
+        const Json meta = Json::parse(*raw);
+        Component::fromJson(meta.at("pack").at("description"));
+        if (const auto* overlays = meta.find("overlays")) {
+            for (const auto& row : overlays->at("entries").items()) {
+                const auto& dir = row.at("directory").string();
+                if (dir.empty() || dir.find_first_not_of("-_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.") != std::string::npos) return {};
+                const bool min = row.find("min_format") != nullptr, max = row.find("max_format") != nullptr;
+                if (min != max || (!min && !row.find("formats"))) return {};
+            }
+        }
+        if (const auto* flags = meta.find("features")) {
+            for (const auto& flag : flags->at("enabled").items()) {
+                const auto [ns, path] = splitId(flag.string());
+                if (!validNamespace(ns) || !validPath(path)) return {};
+            }
+        }
+        return pack;
+    } catch (const std::exception&) {
+        return {};  // 파일은 다 받았으므로 FAILED_RELOAD 대상
+    }
+}
+
+}  // namespace
+
+ServerPacks::Fetch ServerPacks::downloader(const Account& who, const std::filesystem::path& home) {
+    const std::string version(packets::kVersionName);
+    const std::vector<std::pair<std::string, std::string>> headers{
+        {"X-Minecraft-Username", who.name}, {"X-Minecraft-UUID", uuidText(who.id ? *who.id : offlineUuid(who.name), false)},
+        {"X-Minecraft-Version", version}, {"X-Minecraft-Version-ID", version},
+        {"X-Minecraft-Pack-Format", std::to_string(kPackFormatMajor) + "." + std::to_string(kPackFormatMinor)}};
+    return [headers, root = home / "downloads"](const Session::PackPush& p, const HttpProgress& report) {
+        namespace fs = std::filesystem;
+        constexpr std::size_t limit = 250u << 20;
+        const auto dir = root / uuidText(p.id, true);
+        auto cached = [&](const std::string& hash) {
+            std::ifstream in(dir / hash, std::ios::binary | std::ios::ate);
+            if (!in || std::size_t(in.tellg()) > limit) return false;
+            Bytes bytes(std::size_t(in.tellg()));
+            in.seekg(0);
+            return in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size())) && sha1Hex(bytes) == hash;
+        };
+        if (!p.hash.empty() && cached(p.hash)) return openPack(dir / p.hash);
+        const Bytes data = httpGet(p.url, headers, limit, report);
+        const auto hash = sha1Hex(data);
+        if (!p.hash.empty() && p.hash != hash) throw std::runtime_error("리소스팩의 SHA-1 이 다름");
+        fs::create_directories(dir);
+        const auto file = dir / hash;
+        if (p.hash.empty() && cached(hash)) return openPack(file);
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+        out.close();
+        if (!out) throw std::runtime_error("리소스팩 저장 실패");
+        return openPack(file);
+    };
+}
+
+struct ServerPacks::Entry {
+    Session::PackPush request;
+    std::shared_ptr<Pack> pack;
+    std::atomic<bool> removed{false}, done{false};
+    std::atomic<std::int64_t> bytes{-1}, total{-1};
+    std::int64_t shown = -2;
+    bool failed = false, active = false;
+};
+
+ServerPacks::~ServerPacks() {
+    for (const auto& e : batch) e->removed = true;
+}
+
+void ServerPacks::push(Session::PackPush p) {
+    pop(p.id);
+    send(p.id, Session::Accepted);
+    if (p.hash.size() != 40 || p.hash.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) p.hash.clear();
+    for (char& c : p.hash) if (c >= 'A' && c <= 'F') c = char(c + ('a' - 'A'));
+    auto e = std::make_shared<Entry>();
+    e->request = std::move(p);
+    wanted.push_back(std::move(e));
+    dirty = true, ready = false;
+}
+
+void ServerPacks::pop(const std::optional<Uuid>& id) {
+    // 같은 UUID를 다시 받아도 이전 작업은 자기 항목에만 쓴다.
+    wanted.erase(std::remove_if(wanted.begin(), wanted.end(), [&](const auto& e) {
+        if (id && *id != e->request.id) return false;
+        e->removed = true, dirty = true, ready = false;
+        return true;
+    }), wanted.end());
+    // 취소된 전송이 끝나기 전에도 이미 적용된 팩은 내릴 수 있다.
+    if (downloading.valid() && wanted != active && std::all_of(wanted.begin(), wanted.end(), [](const auto& e) { return e->active; })) ready = true;
+}
+
+void ServerPacks::poll() {
+    if (!dirty) return;
+    if (downloading.valid()) {
+        if (downloading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            if (progress) for (std::size_t i = 0; i < batch.size(); i++) {
+                const auto& e = batch[i];
+                if (!e->removed && !e->done) {
+                    const auto bytes = e->bytes.load();
+                    if (bytes != e->shown) progress(int(i + 1), int(batch.size()), e->shown = bytes, e->total);
+                    break;
+                }
+            }
+            return;
+        }
+        downloading.get();
+        int failed = 0;
+        for (const auto& e : batch) if (!e->removed && e->failed) failed++;
+        if (finished) finished(failed, int(batch.size()));
+        if (failed) {
+            wanted.erase(std::remove_if(wanted.begin(), wanted.end(), [&](const auto& e) {
+                if (e->active) return false;
+                send(e->request.id, e->failed ? Session::FailedDownload : Session::Discarded);
+                return true;
+            }), wanted.end());
+        } else {
+            for (const auto& e : batch) if (!e->removed) send(e->request.id, Session::Downloaded);
+        }
+        batch.clear();
+    }
+    for (const auto& e : wanted) if (!e->done) batch.push_back(e);
+    if (batch.empty()) {
+        dirty = false, ready = wanted != active;
+        return;
+    }
+    // DownloadQueue처럼 한 번에 한 묶음만 받는다. 접속을 닫을 때 WinHTTP를 기다리지 않는다.
+    downloading = background([all = batch, get = fetch] {
+        for (const auto& e : all) if (!e->removed) {
+            try {
+                e->pack = get(e->request, [&](std::int64_t bytes, std::int64_t total) {
+                    if (e->removed) throw std::runtime_error("취소된 팩");
+                    e->total = total, e->bytes = bytes;
+                });
+            } catch (const std::exception&) {
+                e->failed = true;
+            }
+            e->done = true;
+        }
+    });
+}
+
+void ServerPacks::apply(const std::function<void(const List&)>& load) {
+    if (!ready) return;
+    ready = false;
+    List next;
+    for (const auto& e : wanted) next.push_back(e->pack);
+    try {
+        if (std::find(next.begin(), next.end(), nullptr) != next.end()) throw std::runtime_error("잘못된 리소스팩");
+        load(next);
+    } catch (const std::exception&) {
+        // 새 팩만 실패시킨 뒤, 서버가 빼지 않은 이전 팩으로 장면을 복구한다.
+        std::vector<Uuid> failed;
+        wanted.erase(std::remove_if(wanted.begin(), wanted.end(), [&](const auto& e) {
+            if (e->active) return false;
+            failed.push_back(e->request.id);
+            return true;
+        }), wanted.end());
+        next.clear();
+        for (const auto& e : wanted) next.push_back(e->pack);
+        try {
+            load(next);
+        } catch (const std::exception&) {
+            wanted.clear();
+            load({});
+        }
+        for (const auto& id : failed) send(id, Session::FailedReload);
+    }
+    active = wanted;
+    for (const auto& e : active) {
+        e->active = true;
+        send(e->request.id, Session::Loaded);
+    }
+}
+
+ServerPacks::List ServerPacks::list() const {
+    List packs;
+    for (const auto& e : active) packs.push_back(e->pack);
+    return packs;
+}
+
+}  // namespace mc

@@ -1,0 +1,24 @@
+// exe 의 그림, 이름, 윈도우에 알리는 것 (진행 막대가 있는 창, 모니터마다 다른 배율)
+#include <winver.h>
+#include "../app_name.h"
+1 ICON "client.ico"
+1 24 "client.manifest"
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 26,3,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+{
+    BLOCK "StringFileInfo"
+    {
+        BLOCK "040904B0"
+        {
+            VALUE "FileDescription", APP_NAME
+            VALUE "ProductName", APP_NAME
+            VALUE "FileVersion", APP_VERSION
+            VALUE "ProductVersion", "Minecraft 26.3"
+            VALUE "LegalCopyright", "Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."
+        }
+    }
+    BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 }
+}

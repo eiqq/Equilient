@@ -1,0 +1,91 @@
+#pragma once
+#include <set>
+
+// 게임 위에 뜨는 화면(가방, 채팅, 메뉴)이 갖추는 것과, 화면이 바깥에 시키는 일. 바닐라 Screen, GuiEventListener, client.input
+#include "gui.h"
+#include "interaction.h"
+#include "options.h"
+
+namespace mc {
+
+// 키와 단추에 함께 눌려 있던 것 (SDL_Keymod)
+struct InputMods {
+    int bits = 0;
+    bool shift() const { return bits & 3; }
+    bool control() const { return bits & 192; }
+    bool alt() const { return bits & 768; }
+};
+struct KeyPress { int key = 0; int code = 0; InputMods mods; bool repeat = false; };  // key: SDL_Scancode (자리), code: SDL_Keycode (글자. 단축키는 이것으로 본다)
+struct MousePress { double x = 0, y = 0; int button = 0; InputMods mods; bool twice = false; };  // GUI 좌표. button: SDL (1 왼쪽, 2 가운데, 3 오른쪽)
+struct Preedit { std::string text; int caret = 0, selected = 0; };                                // 한글처럼 조합 중인 글자. caret, selected 는 코드 포인트
+
+class Screen;
+namespace containers { struct Hooks; }
+
+// 화면이 바깥에 시키는 일. 프로그램이 채운다
+struct ScreenHost {
+    Game& game;
+    Interaction& play;  // 가방(inventory)도 여기 있다
+    Options& options;
+    const Resources* resources = nullptr;  // 팩이 바뀌면 달라진다
+    Font* font = nullptr;
+    const Language* language = nullptr;
+    std::function<void(int packet, const Writer& body)> send;                      // play 단계의 보내는 패킷
+    std::function<void(std::unique_ptr<Screen>)> open;                              // 화면을 바꾼다. nullptr 이면 닫는다. 부른 화면은 지금 부른 함수가 끝난 뒤에 사라진다
+    std::function<void(const std::string& id, float volume, float pitch)> sound;    // 화면에서 나는 소리 (SimpleSoundInstance.forUI)
+    std::function<std::string()> clipboard;
+    std::function<void(const std::string&)> copy;
+    std::function<void(const std::string& url)> browse;                             // 묻지 않고 연다
+    std::function<void(const std::string& url)> link;                               // 글자 속 주소를 눌렀을 때: 설정에 따라 물어보고 연다 (menu_screens.h)
+    std::function<void(const Nbt& dialog)> dialog;                                  // 서버가 만든 대화 상자를 연다. 이름이거나 내용째 (dialog_screen.h)
+    std::function<std::int64_t()> millis;                                           // Util.getMillis
+    std::function<void()> disconnect;                                               // 서버에서 나간다
+    std::function<void(std::string_view)> soundSetting;
+    std::optional<Bytes> sentInformation;                                           // 이 접속에서 마지막으로 알린 CLIENT_INFORMATION (ClientPacketListener.remoteClientInformation)
+    std::set<std::string> files;                                                    // 이 클라이언트가 만든 파일. 글을 눌러 여는 것(open_file)은 이것만 된다. 서버가 보낸 글이 남의 파일을 열게 두지 않는다
+    std::function<void(GuiGraphics&)> subtitles;
+    std::shared_ptr<containers::Hooks> containerHooks;
+    std::optional<Preedit> lastPreedit;  // 입력란을 옮겨도 한글 조합은 이어진다
+    void transparentBackground(GuiGraphics& g) const {
+        g.fillGradient(0, 0, g.width(), g.height(), 0xc0101010, 0xd0101010);
+        if (subtitles) subtitles(g);
+    }
+};
+
+class Screen {
+public:
+    explicit Screen(ScreenHost& host) : host(host) {}
+    virtual ~Screen() = default;
+    Screen(const Screen&) = delete;
+
+    virtual void layout(int w, int h) { width = w, height = h; }  // 열릴 때와 창 크기나 GUI 배율이 바뀔 때 (Screen.init, resize)
+    virtual void tick() {}                                                                       // Game::tick 다음에
+    virtual void draw(GuiGraphics& g, int mouseX, int mouseY, float partial) = 0;                // 어두운 배경까지 스스로 그린다
+    virtual void closed() {}                                                                     // 다른 화면으로 바뀌거나 닫힐 때 (Screen.removed)
+    virtual bool inGameUi() const { return false; }
+    virtual bool showsActiveEffects() const { return false; }
+    virtual bool pauseMenu() const { return false; }
+    virtual bool allowGlobalShortcut() const { return true; }
+    enum class Portal { Close, Keep, Container };
+    virtual Portal inPortal() const { return Portal::Close; }                                    // 네더 차원문 안에서 닫힌다, 남는다, 서버에 알리고 닫힌다 (isAllowedInPortal)
+
+    // 참이면 이 화면이 처리했다
+    virtual void moved(double, double) {}
+    virtual bool pressed(const MousePress&) { return false; }
+    virtual bool released(const MousePress&) { return false; }
+    virtual bool dragged(const MousePress&, double, double) { return false; }  // 누른 채 움직인 거리
+    virtual bool scrolled(double, double, double, double) { return false; }     // x, y, 가로 휠, 세로 휠
+    virtual bool key(const KeyPress&) { return false; }                         // Esc 도 화면이 처리한다
+    virtual bool keyUp(const KeyPress&) { return false; }
+    virtual void filesDropped(const std::vector<std::string>&) {}                    // 창에 끌어다 놓은 파일들
+    virtual bool typed(std::uint32_t) { return false; }                         // 입력이 끝난 글자 (코드 포인트)
+    virtual void preedit(const std::optional<Preedit>&) {}                      // 조합이 끝나거나 취소되면 빈 값
+    virtual std::optional<GuiRect> textArea() const { return std::nullopt; }    // 글자를 받는 중이면 그 칸 (한글 입력기의 창이 붙을 곳). 없으면 글자 입력을 끈다
+
+    int width = 0, height = 0;
+
+protected:
+    ScreenHost& host;
+};
+
+}  // namespace mc

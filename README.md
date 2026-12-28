@@ -9,11 +9,12 @@
 </p>
 
 <p align="center">
-  <a href="#status">Status</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#download">Download</a> ·
   <a href="#compatibility">Compatibility</a> ·
   <a href="#performance">Performance</a> ·
   <a href="#accuracy">Accuracy</a> ·
-  <a href="#signing-in">Signing in</a> ·
+  <a href="#building">Building</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
@@ -25,11 +26,23 @@ Equilient is an unofficial rewrite of the vanilla Minecraft: Java Edition client
 
 The goal is easy to state. If you can tell Equilient from vanilla by anything other than the frame rate, that is a bug.
 
-## Status
+## Features
 
-In development. There is no public release yet, and the source code is not published here.
+- **Very high frame rates.** Up to 7 times as many frames per second as vanilla or Sodium, and ahead in [every scene](#performance) we measured.
+- **Looks exactly like vanilla.** Blocks, entities, menus and text are compared with the vanilla client [pixel by pixel](#accuracy).
+- **Every resource pack works.** Core shaders, post effects, custom fonts and item models behave as they do in vanilla, so even the most complex packs need no changes.
+- **Resource packs load fast.** With a 150 MB pack turned on, it still starts in 5.2 s. Vanilla takes 18.9 s.
+- **Starts in about a second.** The title screen is up after 1.0 s, where vanilla needs 10.3 s.
+- **Several accounts.** Sign in once with each of them and pick one when you play.
 
-Third-party clients need Mojang's approval before players can sign in with them. There will be no release until Equilient has it.
+## Download
+
+**[Equilient-26.3.exe](https://github.com/eiqq/Equilient/releases/latest/download/Equilient-26.3.exe)** for 64-bit Windows. Put it in an empty folder and run it. Everything it needs goes into a `.minecraft` folder next to it, so a copy of the folder is a second, separate client. When it starts, it asks GitHub once whether a newer version is out.
+
+> [!NOTE]
+> Mojang has to approve third-party apps before players can sign in with them. Equilient has applied, and signing in will work once it is approved.
+
+Windows may warn you the first time, because the file is not signed. Equilient is still in development, so please report what looks or behaves differently from vanilla.
 
 ## Compatibility
 
@@ -37,44 +50,72 @@ Third-party clients need Mojang's approval before players can sign in with them.
 | :-- | :-- |
 | Platform | 64-bit Windows with a Vulkan graphics card |
 | Multiplayer servers | Yes |
-| Resource packs | Yes, including core shaders, post effects, fonts and server packs |
-| Singleplayer and Realms | No |
-| Fabric, Forge and NeoForge mods | No |
+| Resource packs | 100% compatible with vanilla, including core shaders, post effects, fonts and server packs |
+| Singleplayer | No. To play on your own, run a server such as [Paper](https://papermc.io) or [Spigot](https://www.spigotmc.org) on your PC and join `localhost`. |
+| Realms | No |
+| Fabric, Forge and NeoForge mods | No. If you want a particular mod or feature, fork this repository and ask an AI to merge it in. |
 
 ## Performance
 
-Average frames per second at 2560×1440. Higher is better.
+Average frames per second at 2560×1440 and a render distance of 20 chunks. Higher is better.
 
+<!-- bench -->
 <table>
   <tr>
-    <th></th>
-    <th width="28%">Ocean</th>
-    <th width="28%">1,000 item displays</th>
-    <th width="28%">60 players in armor</th>
+    <th rowspan="2"></th>
+    <th colspan="3">2560×1440</th>
   </tr>
   <tr>
-    <td></td>
-    <td><img src="assets/ocean.jpg" alt="Looking down over an ocean with seagrass on the floor"></td>
-    <td><img src="assets/displays.jpg" alt="A wall of a thousand floating items and blocks"></td>
-    <td><img src="assets/players.jpg" alt="Rows of players in diamond armor holding swords"></td>
+    <th>Vanilla</th>
+    <th>Sodium</th>
+    <th>Equilient</th>
   </tr>
   <tr>
-    <td>Sodium 0.9.3-alpha.1</td>
-    <td align="center">1,162</td>
-    <td align="center">152</td>
-    <td align="center">620</td>
+    <td width="28%"><img src="assets/void.jpg" alt="Empty sky"><br>Void</td>
+    <td align="center">2,334</td>
+    <td align="center">2,361</td>
+    <td align="center"><b>3,152</b></td>
   </tr>
   <tr>
-    <td><b>Equilient</b></td>
-    <td align="center"><b>1,632</b></td>
-    <td align="center"><b>1,362</b></td>
-    <td align="center"><b>1,349</b></td>
+    <td width="28%"><img src="assets/ocean.jpg" alt="Looking down over an ocean"><br>Ocean</td>
+    <td align="center">549</td>
+    <td align="center">511</td>
+    <td align="center"><b>694</b></td>
+  </tr>
+  <tr>
+    <td width="28%"><img src="assets/forest.jpg" alt="A forest seen from above the trees"><br>Forest</td>
+    <td align="center">616</td>
+    <td align="center">539</td>
+    <td align="center"><b>749</b></td>
+  </tr>
+  <tr>
+    <td width="28%"><img src="assets/jungle.jpg" alt="A jungle seen from above the trees"><br>Jungle</td>
+    <td align="center">454</td>
+    <td align="center">468</td>
+    <td align="center"><b>657</b></td>
+  </tr>
+  <tr>
+    <td width="28%"><img src="assets/displays.jpg" alt="A wall of a thousand floating items and blocks"><br>1,000 item displays</td>
+    <td align="center">106</td>
+    <td align="center">113</td>
+    <td align="center"><b>797</b></td>
+  </tr>
+  <tr>
+    <td width="28%"><img src="assets/players.jpg" alt="Rows of players in armor holding swords"><br>60 players in armor</td>
+    <td align="center">439</td>
+    <td align="center">434</td>
+    <td align="center"><b>910</b></td>
   </tr>
 </table>
 
-Each number is the average over 15 seconds, measured in December 2026 on a laptop with a Core i7-11800H and an RTX 3060 at a render distance of 8. Both clients were limited to four CPU threads to stand in for a slower processor.
+| | Vanilla | Sodium | Equilient |
+| :-- | :-: | :-: | :-: |
+| Memory in use, forest at 2560×1440 | 4.1 GB | 3.8 GB | **1.2 GB** |
+| Launch to title screen | 10.3 s | | **1.0 s** |
+| The same with a 150 MB resource pack | 18.9 s | | **5.2 s** |
+<!-- /bench -->
 
-There is no public build, so nobody else has been able to reproduce these yet.
+Measured in December 2026 on a laptop with a Core i7-11800H and an RTX 3060. Sodium is 0.9.3-alpha.1. Vanilla and Sodium ran with the default Java settings of the official launcher. The clients took turns, every scene was measured once its terrain had finished loading, and the numbers are from the best run of each client.
 
 ## Accuracy
 
@@ -89,21 +130,33 @@ The suite currently has 171 input steps and 121 scenes.
 - Sign-in tokens are encrypted by Windows and stay on your PC. They are only ever sent to Microsoft, Xbox Live and Minecraft services.
 - You can keep several accounts and switch between them.
 
-Game files are downloaded from Mojang's servers, or reused from an official installation on the same PC. This project does not distribute them.
+Textures, sounds, fonts and language files are not part of Equilient. On first start it copies them from the official installation on your PC, or downloads them from Mojang's servers.
+
+## Building
+
+You need your own copy of Minecraft: Java Edition 26.3, Visual C++, JDK 25 and Python. The steps are in [BUILDING.md](BUILDING.md).
 
 ## FAQ
 
 **Is this a mod or a launcher?**
-Neither. It is a separate program that connects to the same servers.
+It is a launcher and the game in one file. It signs you in, keeps your accounts and fetches the game files, then runs its own client instead of starting Java. It is not a mod.
 
 **Can I use my mods?**
-No. Mods are written against the Java client, and there is no Java here. Resource packs work.
+No. Mods are written against the Java client, and there is no Java here. But **resource packs work 100%**, including the ones servers send you.
 
 **Will servers let me in?**
 Equilient has no cheats, and it joins the way any other player does. Some servers have rules about third-party clients, so check those first.
 
 **Will it cost anything?**
 No. Equilient is a non-commercial project. You do need to own Minecraft.
+
+## License
+
+Equilient's own code is under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Use it, change it and share it for any noncommercial purpose, as long as you keep this notice:
+
+> Required Notice: Copyright 2026 eiqq (https://github.com/eiqq/Equilient)
+
+Libraries keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Minecraft's code and assets belong to Mojang and Microsoft, and this license does not cover them.
 
 ## Legal
 

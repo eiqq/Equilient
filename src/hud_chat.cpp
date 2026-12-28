@@ -1,0 +1,261 @@
+#include "hud.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace mc {
+namespace {
+using Position = HudInput::Position;
+double dot(const Position& a, const Position& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+Position delta(const Position& a, const Position& b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+std::uint32_t alpha(float value) { return std::uint32_t(mth::floor(value * 255)) << 24; }
+int measure(GuiGraphics& g, const Component& text) { return g.font.width(visualOrder(flatten(text, g.language))); }
+int width(const HudInput::ChatOptions& c) { return mth::floor(c.width * 280 + 40); }
+int rowHeight(const HudInput::ChatOptions& c) { return int(9 * (1 + c.spacing)); }
+int pageSize(const HudInput::ChatOptions& c) {
+    return mth::floor((c.focused ? c.focusedHeight : c.height) * 160 + 20) / rowHeight(c);
+}
+std::u16string stripCodes(const std::u16string& text) {
+    std::u16string result;
+    constexpr std::u16string_view codes = u"0123456789abcdefklmnorABCDEFKLMNOR";
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == u'\u00a7' && i + 1 < text.size() && codes.find(text[i + 1]) != codes.npos) ++i;
+        else result.push_back(text[i]);
+    }
+    return result;
+}
+StyledText restrictedPrompt(GuiGraphics& g, int limit) {
+    auto c = Component::translatable("chat_screen.restricted");
+    c.style.applyLegacy(u'c');
+    c.style.underlined = true;
+    auto text = visualOrder(flatten(c, g.language));
+    if (g.font.width(text) <= limit) return text;
+    const StyledRun dots{{}, U"..."};
+    limit -= g.font.width({dots});
+    while (!text.empty() && g.font.width(text) > limit) {
+        if (!text.back().text.empty()) text.back().text.pop_back();
+        if (text.back().text.empty()) text.pop_back();
+    }
+    text.push_back(dots);
+    return text;
+}
+}  // namespace
+
+void Hud::addChat(Component text, std::optional<HudInput::Tag> tag, std::uint64_t id, ChatSource source) {
+    messages.push_back({std::move(text), std::move(tag), ticks, {}, id, source});
+    if (messages.size() > 100) messages.pop_front();
+}
+void Hud::chatVisibility(int value) {
+    if (visibility == value) return;
+    visibility = value;
+    resetChatScroll();
+    chatCount = 0;
+    for (auto& m : messages) m.lines.clear();
+}
+void Hud::replaceChat(std::uint64_t id, Component text, std::optional<HudInput::Tag> tag) {
+    for (Message& m : messages) if (id && m.id == id) m.text = std::move(text), m.tag = std::move(tag), m.lines.clear(), id = 0;
+}
+void Hud::scrollChat(int lines) {
+    chatScroll = std::clamp(chatScroll + std::clamp(lines, -100, 100), 0, 100);
+    if (!chatScroll) chatChanged = false;
+}
+void Hud::resetChatScroll() {
+    chatScroll = 0;
+    chatChanged = false;
+}
+const StyledText* Hud::visibleChatLine(int row) const {
+    int left = chatScroll + row;
+    for (auto m = messages.rbegin(); m != messages.rend(); ++m) {
+        if (left < int(m->lines.size())) return &m->lines[m->lines.size() - 1 - std::size_t(left)];
+        left -= int(m->lines.size());
+    }
+    return nullptr;
+}
+void Hud::clearChat() {
+    messages.clear();
+    chatCount = 0;
+    resetChatScroll();
+}
+void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
+    const auto& opts = in.chat;
+    if (opts.scale <= 0) return;
+    const int limit = mth::floor(width(opts) / opts.scale);
+    if (limit != chatWidth || chatFont != &g.font || chatLanguage != &g.language || opts.colors != chatColors) {
+        if (chatCount) resetChatScroll();
+        chatCount = 0;
+        chatWidth = limit;
+        chatFont = &g.font;
+        chatLanguage = &g.language;
+        chatColors = opts.colors;
+        for (auto& m : messages) m.lines.clear();
+    }
+    int count = 0;
+    for (auto& m : messages) {
+        if (visibility && (m.source == ChatSource::Player || (visibility == 2 && m.source == ChatSource::Server))) continue;
+        if (m.lines.empty()) {
+            auto parts = flatten(m.text, g.language);
+            if (!opts.colors) for (auto& p : parts) p.text = stripCodes(p.text);
+            for (auto& line : g.font.splitLines(std::move(parts), limit - (m.tag && m.tag->modified ? 15 : 0))) {
+                auto text = visualOrder(line.parts);
+                if (line.wrapped) text.insert(text.begin(), StyledRun{{}, U" "});
+                m.lines.push_back(std::move(text));
+            }
+            if (m.lines.empty()) m.lines.emplace_back();
+            if (chatCount && opts.focused && chatScroll > 0) {
+                chatChanged = true;
+                scrollChat(int(m.lines.size()));
+            }
+        }
+        count += int(m.lines.size());
+    }
+    chatCount = std::min(100, count);
+    chatScroll = std::clamp(chatScroll, 0, std::max(0, chatCount - pageSize(opts)));
+    if (!chatScroll) chatChanged = false;
+}
+
+void Hud::chat(GuiGraphics& g, const HudInput& in) {
+    g.nextStratum();
+    const auto& opts = in.chat;
+    if (opts.scale <= 0 || (messages.empty() && !opts.restricted)) return;
+    prepareChat(g, in);
+    if (!chatCount && !opts.restricted) return;
+    struct Line {
+        const Message* parent;
+        const StyledText* text;
+        bool last;
+        int bottom;
+        float opacity;
+    };
+    const float scale = float(opts.scale), textAlpha = opts.opacity * 0.9f + 0.1f;
+    const int maxWidth = int(std::ceil(float(width(opts)) / scale)), bottom = mth::floor(float(g.height() - 40) / scale);
+    const int height = rowHeight(opts), offset = int(std::round(8 * (1 + opts.spacing) - 4 * opts.spacing));
+    std::vector<Line> lines;
+    const int end = std::min(chatCount, chatScroll + pageSize(opts));
+    int index = 0;
+    for (auto m = messages.rbegin(); m != messages.rend() && index < end; ++m) {
+        const double a = opts.focused ? 1 : std::clamp((1 - (ticks - m->tick) / 200.0) * 10, 0.0, 1.0);
+        for (auto l = m->lines.rbegin(); l != m->lines.rend() && index < end; ++l, ++index) {
+            if (index < chatScroll || float(a * a) <= 1e-5f) continue;
+            lines.push_back({&*m, &*l, l == m->lines.rbegin(), bottom - (index - chatScroll) * height, float(a * a)});
+        }
+    }
+    std::reverse(lines.begin(), lines.end());
+    g.push();
+    g.scale(scale, scale);
+    g.translate(4, 0);
+    const auto pose = g.pose();
+    const float det = pose.m[0] * pose.m[5] - pose.m[4] * pose.m[1];
+    const float x = float(opts.mouseX) - pose.m[12], y = float(opts.mouseY) - pose.m[13];
+    const float mx = (x * pose.m[5] - y * pose.m[4]) / det, my = (y * pose.m[0] - x * pose.m[1]) / det;
+    auto over = [&](int l, int t, int r, int b) { return opts.focused && mx >= float(l) && mx < float(r) && my >= float(t) && my < float(b); };
+    const int above = bottom - (int(lines.size()) + 1) * height;
+    // 배경을 먼저 모아야 텍스트 겹침 층이 바닐라와 같다.
+    for (const auto& l : lines) g.fill(-4, l.bottom - height, maxWidth + 8, l.bottom, alpha(l.opacity * in.backgroundOpacity));
+    if (opts.queued > 0) g.fill(-2, bottom, maxWidth + 4, bottom + 9, alpha(in.backgroundOpacity));
+    if (opts.restricted) g.fill(-2, above, maxWidth + 8, above + height, alpha(in.backgroundOpacity));
+    bool hovered = false;
+    for (const auto& l : lines) {
+        const int top = l.bottom - offset;
+        const auto opacity = alpha(l.opacity * textAlpha);
+        if (opacity) g.text(*l.text, 0, top, opacity | 0xffffff);
+        if (opts.focused) hovered |= over(0, top, g.font.width(*l.text), top + 9);
+        const bool show = l.last && hovered;
+        if (l.last) hovered = false;
+        const auto& tag = l.parent->tag;
+        if (!tag) continue;
+        g.fill(-4, l.bottom - height, -2, l.bottom, opacity | (tag->color & 0xffffff));
+        if (!opts.focused) continue;
+        bool tooltip = over(-4, l.bottom - height, -2, l.bottom);
+        if (tag->modified) {
+            const int left = g.font.width(*l.text) + 4;
+            const bool onIcon = over(left, top - 1, left + 9, top + 9);
+            if (show || onIcon) g.sprite("icon/chat_modified", left, top - 1, 9, 9);
+            tooltip |= onIcon;
+        }
+        if (tooltip && tag->tooltip) g.deferTooltip(g.font.split(flatten(*tag->tooltip, g.language), 210), opts.mouseX, opts.mouseY);
+    }
+    if (opts.queued > 0) {
+        auto queue = Component::translatable("chat.queue", {Component::literal(std::to_string(opts.queued))});
+        g.text(queue, 0, bottom + 1, alpha(textAlpha * 0.5f) | 0xffffff);
+    }
+    if (opts.restricted) g.text(restrictedPrompt(g, maxWidth), 0, above + height - offset - 1, alpha(textAlpha) | 0xffffff);
+    if (opts.focused && chatCount && int(lines.size()) != chatCount) {
+        const int h = int(lines.size()) * height, scroll = chatScroll * h / chatCount - bottom, bar = h * h / (chatCount * height);
+        const std::uint32_t a = scroll > 0 ? 0xaa000000 : 0x60000000;
+        g.fill(maxWidth + 4, -scroll, maxWidth + 6, -scroll - bar, a | (chatChanged ? 13382451 : 3355562));
+        g.fill(maxWidth + 6, -scroll, maxWidth + 5, -scroll - bar, a | 13421772);
+    }
+    g.pop();
+}
+
+void Hud::onSound(Component text, Position position, float range, bool looping, std::int64_t millis) {
+    for (auto& sound : sounds) if (same(sound.text, text)) {
+        auto& list = sound.positions;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const auto& p) { return p.position == position; }), list.end());
+        list.push_back({position, millis});
+        return;
+    }
+    sounds.push_back({std::move(text), range, looping, {{position, millis}}});
+}
+
+void Hud::subtitles(GuiGraphics& g, const HudInput& in) {
+    struct Row { const Sound* sound; const Sound::Played* source; int width; };
+    std::vector<Row> rows;
+    int w = 0;
+    if (!sounds.empty()) in.moving();
+    for (auto& sound : sounds) {
+        auto& list = sound.positions;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const auto& p) {
+            return double(in.millis - p.time) > 3000 * in.notificationTime;
+        }), list.end());
+        const Sound::Played* best = nullptr;
+        double bestDistance = 0;
+        for (const auto& p : list) {
+            const auto v = delta(p.position, in.listener);
+            const double d = dot(v, v);
+            if (d >= double(sound.range) * sound.range) continue;
+            if (!best || p.time > best->time || (p.time == best->time && d > bestDistance)) {
+                best = &p;
+                bestDistance = d;
+            }
+        }
+        if (best) {
+            const int size = measure(g, sound.text);
+            w = std::max(size, w);
+            rows.push_back({&sound, best, size});
+        }
+    }
+    if (!rows.empty()) {
+        const int left = measure(g, Component::literal("<")), space = measure(g, Component::literal(" "));
+        const int right = measure(g, Component::literal(">")), half = (w + left + right + space * 2) / 2;
+        g.nextStratum();
+        int y = g.height() - 35;
+        for (const auto& row : rows) {
+            auto v = delta(row.source->position, in.listener);
+            const auto length = std::sqrt(dot(v, v));
+            for (auto& a : v) a = length < 1.0e-4 ? 0 : a / length;
+            const int delay = row.sound->looping ? 500 : 0;
+            const float age = float(std::max<std::int64_t>(0, in.millis - row.source->time - delay));
+            const float t = age / float((3000 - delay) * in.notificationTime);
+            const auto color = 0xff000000u | std::uint32_t(mth::floor(mth::clampedLerp(t, 255, 75))) * 0x10101;
+            g.push();
+            g.translate(float(g.width() - half - 2), float(y));
+            g.fill(-half - 1, -5, half + 1, 5, in.background(0.8f));
+            if (dot(in.forward, v) <= 0.5) {
+                const double side = dot(in.right, v);
+                if (side > 0) g.text(">", half - right, -4, color);
+                else if (side < 0) g.text("<", -half, -4, color);
+            }
+            g.text(row.sound->text, -row.width / 2, -4, color);
+            g.pop();
+            y -= 10;
+        }
+    }
+    sounds.erase(std::remove_if(sounds.begin(), sounds.end(), [](const auto& s) { return s.positions.empty(); }), sounds.end());
+}
+
+}  // namespace mc

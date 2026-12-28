@@ -1,0 +1,102 @@
+#pragma once
+// 서버 접속 하나: 연결하고, 받은 패킷을 부품들에 나눠 주고, 키로 논다 (ClientPacketListener, Minecraft.tick, Minecraft.handleKeybinds)
+#include "chat_screen.h"
+#include "chat_signing.h"
+#include "dialog_screen.h"
+#include "menu_screens.h"
+#include "player.h"
+#include "server_list.h"
+#include "session.h"
+#include "tutorial.h"
+#include "world_view.h"
+
+namespace mc {
+
+class Play {
+public:
+    struct Target {
+        ServerData server;
+        std::string host;
+        std::uint16_t port = 25565;
+        bool transferred = false, warned = false;  // 다른 서버가 넘겼다. warned: 앞 서버에서 이미 채팅 서명 알림을 봤다
+        Session::Cookies cookies;
+    };
+    Play(Shell& shell, Target target);
+    ~Play();
+
+    Target target;
+    WorldView view;
+    std::unique_ptr<Session> session;
+
+    bool joined() const { return view.game.environment.has_value(); }  // 세계의 정보를 받았다. 이제부터 이 화면을 보인다
+    Component status() const;                                           // 접속하는 동안 적을 글
+    // 접속 중에 물어볼 것(서버 팩, 대화 상자)을 띄울 곳. 들어가기 전에는 로비의 화면, 그 뒤에는 자기 화면
+    ScreenStack* stage = nullptr;
+
+    void receive(double seconds);  // 온 패킷을 이 시간 안에서 처리한다. 하나라도 있었으면 view.stale
+    void tick();
+    void frame();                  // 프레임마다: 팩과 창
+    bool settled() const;          // 월드가 다 보인다
+
+    std::function<void()> openOptions;   // 일시 정지 화면의 설정
+    struct Ending {
+        Component title, reason;
+        bool asked = false;
+        std::optional<ServerTarget> transfer;
+        std::string bugReport;
+        std::filesystem::path report;
+        std::unique_ptr<Screen> screen(ScreenHost& host, std::function<void()> back) const;
+    };
+    std::optional<Ending> ending;        // 끝났다. asked: 스스로 나왔다
+    void leave() { ending = Ending{{}, {}, true, {}}; }
+    void pause();
+    std::vector<std::shared_ptr<Pack>> serverPacks() const;
+
+private:
+    class Packs;
+    std::future<std::pair<bool, bool>> allowing;  // 계정의 설정: 글을 거른다, 채팅해도 된다
+    std::future<std::unique_ptr<Connection>> dialing;
+    std::unique_ptr<Connection> net;
+    std::unique_ptr<Packs> packs;
+    PlayerControl control;
+    ChatSession chat;
+    std::unique_ptr<signing::Chat> secure;  // 받은 말의 서명을 보고, 보낼 말에 서명한다
+    std::future<std::optional<signing::ProfileKeyPair>> certificate;  // 정품 계정의 채팅 열쇠. 메모리에만 둔다
+    int chatTick = 0;
+    std::shared_ptr<signing::ProfileKeys> profileKeys;
+    std::optional<signing::ProfileKeyPair> currentKey;
+    void updateKey(bool login);
+    signing::Time chatTime() const;
+    menus::MenuSession menus;
+    Tutorial tutorial{view.ui.host, view.toasts, menus, view.shell.save};
+    std::shared_ptr<DialogOptions> dialogs;
+    std::shared_ptr<menus::Terrain> loading;
+    std::unique_ptr<Screen> preservedChat;
+    int registries = -1;
+    bool ticking = false, immediateRespawn = false, hardcore = false;
+    std::int64_t unfocused = 0;
+    std::shared_ptr<std::atomic<bool>> cancelled = std::make_shared<std::atomic<bool>>(false);
+    const Screen* sleeping = nullptr;
+    double wheelX = 0, wheelY = 0;
+    struct SmoothTurn {
+        double target = 0, remaining = 0, last = 0;
+        double step(double delta, double time);
+    } turnX, turnY;
+    std::chrono::steady_clock::time_point lastTurn = std::chrono::steady_clock::now();
+
+    void wire();
+    void packet(State state, const Packet& p);
+    void show(State state, const Packet& p);       // 화면을 여닫는 패킷
+    void waitForWorld(menus::LoadReason reason);
+    void keybinds(InteractionInput& in);
+    void openChat(const std::string& text, bool inBed = false);
+    void spectate(const Entity* e);                // 그 엔티티의 눈에 맞는 후처리
+    std::string spectated;
+    bool spectating = true;
+    void wheel(float x, float y);
+    std::unique_ptr<Screen> instead();             // 화면을 닫았을 때 대신 뜰 것
+    void fail(const std::exception& e);
+    void packetError(const std::exception& e);
+};
+
+}  // namespace mc

@@ -1,0 +1,129 @@
+#pragma once
+// 지형: 구역을 메시로 만들고(다른 스레드), 보이는 구역만 골라 한꺼번에 그린다.
+// 무엇을 어떤 순서로 그리는지는 바닐라 SectionOcclusionGraph, LevelRenderer, SectionRenderDispatcher 를 따른다.
+// 그림이 같으면서 빠르게: 정점은 큰 버퍼에 모아 층마다 간접 그리기로 몰아 그리고, 카메라에 등을 돌린 면 묶음과 필요 없는 재정렬을 건너뛴다.
+#include "camera.h"
+#include "mesher.h"
+#include "render_context.h"
+
+#include <condition_variable>
+#include <mutex>
+#include <queue>
+#include <thread>
+
+namespace mc {
+
+class Gizmos;
+class ModelDrawer;
+
+class Terrain {
+public:
+    struct Options {
+        int renderDistance = 8;    // 청크
+        float fadeSeconds = 0.75f;  // 처음 나타날 때 서서히 (chunkSectionFadeInTime)
+        bool facingCull = true;    // 팩이 지형 셰이더로 정점을 옮기면 꺼야 한다
+    };
+    Terrain(RenderContext& context, const World& world, const Mesher& mesher, int atlasWidth, int atlasHeight, Options options);
+    ~Terrain();
+    Terrain(const Terrain&) = delete;
+
+    // 렌더패스 밖에서 프레임마다: 바뀐 구역을 다시 만들게 시키고, 다 된 것을 올리고, 보이는 것을 고른다. smartCull: 가려진 구역을 뺀다 (관전자가 블록 속이면 끈다)
+    void setFade(float seconds) { options.fadeSeconds = seconds; }
+    void update(World& world, const Camera& camera, double seconds, bool smartCull = true, int priority = 0);
+    void draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas, const gpu::SamplerInfo& sampler, const gpu::Texture& lightmap, const char* pipeline = nullptr) const;  // pipeline: 다른 셰이더로 (개선된 투명도)
+
+    void clear();                                 // 차원이 바뀌었다
+    bool busy() const { return pending != 0 || graphDirty; }  // 만드는 중인 구역이 있다
+    bool shown(int x, int y, int z) const;        // 이 블록 자리의 구역이 만들어져서 30% 넘게 나타났는가 (엔티티를 그릴지 정한다)
+    bool compiled(int x, int y, int z) const {    // 이 블록 자리의 구역을 그릴 준비가 됐나
+        const Cell* c = cellAt(x >> 4, y >> 4, z >> 4);
+        return c && c->state != Cell::Uncompiled;
+    }
+    std::function<void(SectionPos, std::int64_t startedNs)> rebuilt;  // 이 구역을 새로 만들어 올렸다. 만들기 시작한 때(steady_clock)
+    template<class F> void visitBlockEntities(F visit) const {
+        for (const auto i : visible) for (const auto p : cells[i].blockEntities) visit(p);
+    }
+    void debugOctree(Gizmos& gizmos, ModelDrawer& drawer, const Camera& camera) const;
+
+    struct Stats { int visible = 0, reached = 0, quads = 0, commands = 0; std::size_t bytes = 0; };
+    Stats stats() const { return last; }
+
+private:
+    struct Group { int facing = 6; std::uint32_t first = 0, count = 0; float plane = 0; };  // facing 6: 늘 그린다
+    struct Built {  // 만드는 스레드가 내놓는 것
+        std::size_t cell = 0;
+        std::uint32_t version = 0;
+        std::int64_t started = 0;
+        SectionMesh mesh;
+        std::vector<Group> groups[3];
+        bool flat = false;  // 반투명 면이 모두 한 평면이라 순서가 상관없다
+        std::exception_ptr error;
+    };
+    struct Job { double distance; std::size_t cell; std::uint32_t version; std::shared_ptr<const Region> region; bool operator<(const Job& o) const { return distance > o.distance; } };
+    struct Cell {
+        SectionPos at{INT_MIN, INT_MIN, INT_MIN};
+        enum State : std::uint8_t { Uncompiled, Empty, Compiled } state = Uncompiled;
+        bool dirty = true, flat = false, playerChanged = false;
+        std::uint32_t version = 0;
+        std::uint64_t openFaces = 0;
+        double since = 0;  // 처음 나타난 때. 0 이면 아직
+        gpu::Arena::Piece vertices[3], order;
+        std::vector<Group> groups[3];
+        std::vector<Float3> centers;
+        int side[3] = {2, 2, 2};  // 마지막으로 정렬했을 때 카메라가 어느 쪽이었나 (TranslucencyPointOfView)
+        std::vector<BlockPos> blockEntities;
+    };
+    struct Node { std::uint32_t seen = 0; std::uint8_t from = 0, went = 0; };
+    struct Batch { int page, order; int first, count; };  // order: 색인 버퍼. -1 이면 공용
+    struct Entry { int page, order; VkDrawIndexedIndirectCommand command; };
+    struct Instance { std::int32_t at[3]; float seen; };
+
+    RenderContext& gfx;
+    const Mesher& mesher;
+    Options options;
+    int atlasWidth, atlasHeight, grid, height, bottom;
+    std::vector<Cell> cells;
+    std::vector<Node> nodes;
+    std::uint32_t epoch = 0;
+    mutable std::uint32_t treeEpoch = 0;
+    mutable std::vector<std::array<int,8>> tree;  // F3에서만 필요하다. 음수는 구역, 양수는 자식 가지
+    gpu::Arena vertexArena, orderArena;
+    std::vector<std::size_t> reached, visible;  // 가까운 것부터
+    SectionPos center{INT_MIN, INT_MIN, INT_MIN};
+    std::array<int, 3> eighth{INT_MIN, INT_MIN, INT_MIN}, sortedAt{INT_MIN, INT_MIN, INT_MIN};
+    bool graphDirty = true, lastSmartCull = true;
+    double now = 0;
+    Stats last;
+    std::vector<Batch> batches[3];
+    // 프레임마다 다시 쓰는 메모리
+    std::vector<Instance> instances;
+    std::vector<Entry> entries;
+    std::vector<VkDrawIndexedIndirectCommand> all;
+    std::vector<Job> wanted;
+    gpu::Slice commands, sections, uniform, quadIndices;
+    gpu::PipelinePtr pipelines[3];
+
+    std::vector<std::thread> workers;
+    std::mutex lock;
+    std::condition_variable wake;
+    std::priority_queue<Job> jobs;
+    std::vector<Built> done;
+    bool stopping = false;
+    int pending = 0;
+
+    void work();
+    Built build(const Job& job);
+    static std::vector<Group> groupByFacing(std::vector<BlockVertex>& vertices);
+    std::size_t indexOf(int x, int y, int z) const;
+    Cell* cellAt(int x, int y, int z);
+    const Cell* cellAt(int x, int y, int z) const { return const_cast<Terrain*>(this)->cellAt(x, y, z); }
+    void reset(Cell& c);
+    void take(Built& b);
+    void moveTo(const SectionPos& center);
+    void flood(const World& world, const Camera& camera, bool smartCull);
+    void sort(Cell& c, const Camera& camera);
+    void resort(const Camera& camera);
+    void buildCommands(const Camera& camera);
+};
+
+}  // namespace mc

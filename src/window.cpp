@@ -1,0 +1,224 @@
+#include "window.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include <charconv>
+
+namespace mc {
+
+static std::runtime_error sdlError(const char* what) { return std::runtime_error(std::string(what) + ": " + SDL_GetError()); }
+
+Window::Window(const std::filesystem::path& natives, const std::string& title, int width, int height, bool hide) : hidden(hide) {
+    SetDllDirectoryW(std::filesystem::absolute(natives).c_str());  // SDL3.dll 은 처음 부를 때 여기서 찾는다
+    // RenderSystem.initBackendSystem
+    for (const auto& [name, value] : {std::pair{"SDL_NO_SIGNAL_HANDLERS", "1"}, {"SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0"}, {"SDL_QUIT_ON_LAST_WINDOW_CLOSE", "0"}, {"SDL_MOUSE_FOCUS_CLICKTHROUGH", "1"}, {"SDL_ENABLE_SCREEN_KEYBOARD", "0"}, {"SDL_IME_IMPLEMENTED_UI", "composition"}})
+        SDL_SetHint(name, value);
+    if (!SDL_Init(SDL_INIT_VIDEO)) throw sdlError("Could not start SDL");
+    window = SDL_CreateWindow(title.c_str(), width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden ? SDL_WINDOW_HIDDEN : SDL_WindowFlags(0)));
+    if (!window) throw sdlError("Could not create the window");
+    SDL_SetWindowMinimumSize(window, 320, 240);
+}
+
+Window::~Window() {
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+}
+
+std::vector<const char*> Window::vulkanExtensions() {
+    Uint32 n = 0;
+    const char* const* names = SDL_Vulkan_GetInstanceExtensions(&n);
+    if (!names) throw sdlError("Could not list the Vulkan extensions");
+    return {names, names + n};
+}
+
+VkSurfaceKHR Window::createSurface(VkInstance instance) {
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw sdlError("Could not create the Vulkan surface");
+    return surface;
+}
+
+void Window::pretend(WindowEvent e) {
+    pretended.push_back(std::move(e));
+}
+
+std::vector<WindowEvent> Window::poll() {
+    std::vector<WindowEvent> out;
+    out.swap(pretended);
+    float lastX = mouseX, lastY = mouseY;
+    for (SDL_Event e; SDL_PollEvent(&e);) {
+        switch (e.type) {
+            case SDL_EVENT_QUIT:
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED: out.push_back({WindowEvent::Quit}); break;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP: {
+                WindowEvent k{e.type == SDL_EVENT_KEY_DOWN ? WindowEvent::KeyDown : WindowEvent::KeyUp};
+                k.key = e.key.scancode, k.code = int(e.key.key), k.mods = e.key.mod, k.repeat = e.key.repeat;
+                out.push_back(std::move(k));
+                break;
+            }
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP: {
+                WindowEvent b{e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? WindowEvent::ButtonDown : WindowEvent::ButtonUp};
+                b.key = e.button.button, b.mods = SDL_GetModState();
+                out.push_back(std::move(b));
+                break;
+            }
+            case SDL_EVENT_MOUSE_MOTION: {
+                WindowEvent m{WindowEvent::Move};
+                m.x = e.motion.x, m.y = e.motion.y;
+                if (focus && !skip) m.dx = grabbed ? e.motion.xrel : e.motion.x - lastX, m.dy = grabbed ? e.motion.yrel : e.motion.y - lastY;
+                lastX = e.motion.x, lastY = e.motion.y, skip = false;
+                out.push_back(std::move(m));
+                break;
+            }
+            case SDL_EVENT_MOUSE_WHEEL: {
+                WindowEvent w{WindowEvent::Wheel};
+                w.x = e.wheel.x, w.y = e.wheel.y;
+                out.push_back(std::move(w));
+                break;
+            }
+            case SDL_EVENT_TEXT_INPUT:
+            case SDL_EVENT_DROP_FILE: {
+                WindowEvent t{e.type == SDL_EVENT_TEXT_INPUT ? WindowEvent::Text : WindowEvent::Drop};
+                const char* text = e.type == SDL_EVENT_TEXT_INPUT ? e.text.text : e.drop.data;
+                if (text) t.text = text, out.push_back(std::move(t));
+                break;
+            }
+            case SDL_EVENT_TEXT_EDITING: {
+                WindowEvent c{WindowEvent::Compose};
+                if (e.edit.text) c.text = e.edit.text;
+                c.caret = e.edit.start, c.selected = e.edit.length;
+                out.push_back(std::move(c));
+                break;
+            }
+            case SDL_EVENT_WINDOW_MOUSE_ENTER:
+            case SDL_EVENT_WINDOW_MOUSE_LEAVE: skip = true; break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED: focus = true, out.push_back({WindowEvent::FocusGained}); break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST: focus = false, out.push_back({WindowEvent::FocusLost}); break;
+            default: break;
+        }
+    }
+    return out;
+}
+
+void Window::grabMouse(bool on) {
+    if (grabbed == on) return;
+    grabbed = on, skip = skip || on;
+    const auto [w, h] = points();
+    mouseX = float(w / 2), mouseY = float(h / 2);
+    if (hidden) return;
+    SDL_SetWindowRelativeMouseMode(window, on);
+    SDL_WarpMouseInWindow(window, mouseX, mouseY);
+}
+
+std::pair<float, float> Window::mouse() const { return {mouseX, mouseY}; }
+
+const bool* Window::keyboard(int& count) const { return SDL_GetKeyboardState(&count); }
+
+void Window::textInput(bool on) {
+    if (typing == on) return;
+    typing = on;
+    if (hidden) return;
+    if (on) SDL_StartTextInput(window), SDL_ClearComposition(window);
+    else SDL_StopTextInput(window);
+}
+
+void Window::textArea(int x, int y, int w, int h) {
+    if (const std::array<int, 4> next{x, y, std::max(1, w), std::max(1, h)}; next != area) {
+        area = next;
+        const SDL_Rect r{area[0], area[1], area[2], area[3]};
+        SDL_SetTextInputArea(window, &r, -1);
+    }
+}
+
+int Window::refreshRate() const {
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    return mode ? int(std::lround(mode->refresh_rate)) : 0;
+}
+
+void Window::setTitle(const std::string& title) { SDL_SetWindowTitle(window, title.c_str()); }
+
+std::vector<Window::Mode> Window::modes() const {
+    std::vector<Mode> out;
+    int n = 0;
+    SDL_DisplayMode** all = SDL_GetFullscreenDisplayModes(SDL_GetDisplayForWindow(window), &n);
+    for (int i = 0; all && i < n; i++) {
+        const SDL_PixelFormatDetails* f = SDL_GetPixelFormatDetails(all[i]->format);
+        const Mode m{all[i]->w, all[i]->h, f ? f->Rbits : 8, f ? f->Gbits : 8, f ? f->Bbits : 8, all[i]->refresh_rate};
+        if (m.red >= 8 && m.green >= 8 && m.blue >= 8) out.push_back(m);
+    }
+    SDL_free(all);
+    return out;
+}
+
+std::string Window::Mode::id() const {
+    char number[32];
+    const auto end = std::to_chars(number, number + sizeof number, rate).ptr;
+    std::string shown(number, end);
+    if (shown.find('.') == shown.npos) shown += ".0";  // 자바의 Float.toString
+    std::string out = "{";
+    for (const auto& [name, value] : {std::pair{"width", width}, {"height", height}, {"red_bits", red}, {"green_bits", green}, {"blue_bits", blue}}) out += "\"" + std::string(name) + "\":" + std::to_string(value) + ",";
+    return out + "\"refresh_rate\":" + shown + "}";
+}
+
+void Window::setFullscreen(bool on, bool exclusive, const std::string& wanted) {
+    if (hidden) return;
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    SDL_DisplayMode found{};
+    bool alone = false;
+    if (const SDL_DisplayMode* now = SDL_GetDesktopDisplayMode(display); on && exclusive && now) {
+        found = *now;
+        for (const Mode& m : modes()) if (m.id() == wanted) found.w = m.width, found.h = m.height, found.refresh_rate = m.rate;
+        alone = SDL_GetClosestFullscreenDisplayMode(display, found.w, found.h, found.refresh_rate, true, &found);
+    }
+    SDL_SetWindowFullscreenMode(window, alone ? &found : nullptr);
+    SDL_SetWindowFullscreen(window, on);
+    SDL_SyncWindow(window);
+    SDL_SetWindowMouseGrab(window, alone);
+}
+
+bool Window::resting() const {
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    return (flags & SDL_WINDOW_MINIMIZED) != 0 || (!focus && (flags & SDL_WINDOW_FULLSCREEN) != 0 && SDL_GetWindowFullscreenMode(window) != nullptr);
+}
+
+void Window::quitShortcuts(bool on) { SDL_SetHint("SDL_WINDOWS_CLOSE_ON_ALT_F4", on ? "1" : "0"); }
+void Window::raise() { SDL_RaiseWindow(window); }
+
+void Window::cursor(int next) {
+    if (next == shape || hidden) return;
+    static SDL_Cursor* made[SDL_SYSTEM_CURSOR_COUNT]{};
+    SDL_Cursor*& c = made[shape = next];
+    if (!c) c = SDL_CreateSystemCursor(SDL_SystemCursor(next));
+    SDL_SetCursor(c);
+}
+
+std::string Window::clipboard() {
+    char* text = SDL_GetClipboardText();
+    std::string out = text ? text : "";
+    SDL_free(text);
+    return out;
+}
+void Window::copy(const std::string& text) {
+    if (!text.empty()) SDL_SetClipboardText(text.c_str());
+}
+void Window::browse(const std::string& url) { SDL_OpenURL(url.c_str()); }
+
+std::pair<int, int> Window::size() const {
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(window, &w, &h);
+    return {w, h};
+}
+
+std::pair<int, int> Window::points() const {
+    int w = 0, h = 0;
+    SDL_GetWindowSize(window, &w, &h);
+    return {w, h};
+}
+
+}  // namespace mc
