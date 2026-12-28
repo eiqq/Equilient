@@ -25,7 +25,7 @@ public:
     // EntityScene의 visible을 통과한 직후에만. view는 자기 몸의 자세에 쓴다.
     void entity(const Game& game, const Entity& e, float partial, const EntityView* view = nullptr);
     void level(const Game& game, ModelDrawer& drawer, const DebugScreen& debug, double seconds);
-    void line(const Double3& a, const Double3& b, std::uint32_t argb);
+    void line(const Double3& a, const Double3& b, std::uint32_t argb, float width = 3);  // Gizmos.line 의 기본 굵기
     void cuboid(const Box& box, std::uint32_t argb, bool filled = false, bool coloredEdges = false, float width = 2.5f);
     void quad(const Double3& a, const Double3& b, const Double3& c, const Double3& d, std::uint32_t argb);
     void label(ModelDrawer& drawer, const Double3& pos, const std::string& text, std::uint32_t argb = 0xffffffff, float scale = 0.32f, bool top = false);

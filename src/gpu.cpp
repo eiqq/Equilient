@@ -298,6 +298,8 @@ struct Device::Impl {
     int current = 0;
     bool inPass = false;
     std::recursive_mutex lock;
+    std::array<double, 3> lately{};  // 프레임 하나에 GPU 가 쓴 시간 (TimerQuery)
+    std::size_t took = 0;
     std::map<SamplerInfo, VkSampler> samplers;
     BufferPtr quads, lines;
     int quadCount = 0, lineCount = 0;
@@ -324,6 +326,7 @@ struct Device::Impl {
             if (f.marks.size() > 1) {
                 std::vector<std::uint64_t> at(f.marks.size());
                 if (vkGetQueryPoolResults(device, f.times, 0, std::uint32_t(at.size()), at.size() * 8, at.data(), 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
+                    lately[took++ % lately.size()] = double(at.back() - at.front()) * double(properties.limits.timestampPeriod) / 1e9;
                     for (std::size_t i = 1; i < at.size(); i++) spent[f.marks[i]] += double(at[i] - at[i - 1]) * double(properties.limits.timestampPeriod) / 1e6;
                     timed++;
                 }
@@ -521,10 +524,18 @@ Device::~Device() {
 VkInstance Device::instance() const { return d->instance; }
 Device::Info Device::info() const {
     const VkPhysicalDeviceProperties& p = d->properties;
-    const std::uint32_t v = p.driverVersion;
-    const bool nvidia = p.vendorID == 0x10de;
-    const std::string driver = nvidia ? std::to_string(v >> 22) + "." + std::to_string(v >> 14 & 255) : std::to_string(VK_VERSION_MAJOR(v)) + "." + std::to_string(VK_VERSION_MINOR(v)) + "." + std::to_string(VK_VERSION_PATCH(v));
-    return {p.deviceName, nvidia ? "NVIDIA" : p.vendorID == 0x1002 ? "AMD" : p.vendorID == 0x8086 ? "Intel" : std::to_string(p.vendorID), driver};
+    VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
+    vkGetPhysicalDeviceProperties2(d->physical, &all);
+    char vendor[16];
+    std::snprintf(vendor, sizeof vendor, "0x%x", p.vendorID);
+    static const std::map<std::uint32_t, const char*> known{{0x1002, "AMD"}, {0x1022, "AMD"}, {0x1010, "IMGTEC"}, {0x106b, "APPLE"}, {0x10de, "NVIDIA"}, {0x12d2, "NVIDIA"}, {0x13b5, "ARM"},
+        {0x1414, "MICROSOFT"}, {0x14e4, "BROADCOM"}, {0x168c, "QUALCOMM"}, {0x17cb, "QUALCOMM"}, {0x1969, "QUALCOMM"}, {0x5143, "QUALCOMM"}, {0x8086, "INTEL"}};
+    const auto name = known.find(p.vendorID);
+    static constexpr const char* types[]{"", "iGPU", "dGPU", "vGPU", "software"};
+    const std::uint32_t v = p.apiVersion;
+    return {p.deviceName, p.deviceType <= VK_PHYSICAL_DEVICE_TYPE_CPU ? types[p.deviceType] : "", name == known.end() ? vendor : name->second,
+            std::to_string(v >> 22 & 127) + "." + std::to_string(v >> 12 & 1023) + "." + std::to_string(v & 4095) + " " + driver.driverName + " " + driver.driverInfo};
 }
 int Device::maxTextureSide() const { return int(d->properties.limits.maxImageDimension2D); }
 std::int64_t Device::maxAllocation() const {
@@ -548,7 +559,7 @@ int Device::validationMessages() const { return d->messages; }
 VkCommandBuffer Device::commands() { return d->commands(); }
 
 void Device::mark(const char* name) {
-    if (!timing) return;
+    if (!timing && !watching) return;
     const VkCommandBuffer cmd = commands();
     Impl::Frame& f = d->frames[d->current];
     constexpr std::uint32_t kMost = 256;
@@ -562,6 +573,8 @@ void Device::mark(const char* name) {
     vkCmdWriteTimestamp2KHR(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.times, std::uint32_t(f.marks.size()));
     f.marks.push_back(name);
 }
+
+double Device::gpuSeconds() const { return (d->lately[0] + d->lately[1] + d->lately[2]) / 3; }
 
 void Device::gpuReport() {
     waitIdle();
@@ -1107,6 +1120,7 @@ void Swapchain::create(int w, int h, bool vsync) {
     if (!vsync)
         for (const auto m : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
             if (std::find(modes.begin(), modes.end(), m) != modes.end()) mode = m;
+    chosen = mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "fifo";
     VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = surface;
     info.minImageCount = std::max(3u, caps.minImageCount);

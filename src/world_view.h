@@ -27,6 +27,10 @@ struct Shell {  // 서버가 바뀌어도 그대로인 것
     std::function<void()> save, reload;         // 설정을 적는다, 켠 팩을 처음부터 다시 읽는다
     std::shared_ptr<Baked> baked;               // 지난번에 읽은 팩
     std::function<bool()> dropPacks;            // 사용자가 켠 팩을 모두 끄고 설정에 적는다. 켠 것이 없었으면 거짓
+    // F3 이 적는 것. 프레임마다 client.cpp 가 채운다
+    int frameLimit = 260;                       // 지금 걸린 상한 (FramerateLimitTracker)
+    const char* presentMode = "";
+    double frameSeconds = 0;
 };
 
 class WorldView {
@@ -97,6 +101,7 @@ private:
     int fps = 0, frames = 0;
     std::int64_t counted = 0;
     float sentRate = 0, receivedRate = 0;
+    struct { int id = -1; Double3 at{}; double speed = 0; } known;  // Entity.getKnownSpeed
     void inspect(float partial);                      // F3 화면에 넣을 값을 모은다
     void above(GuiGraphics& g, float ticks);          // 화면 위: 로고, 알림, F3
     struct { bool tab = false, hidden = false; std::int64_t until = 0; } last;

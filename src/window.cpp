@@ -136,9 +136,13 @@ void Window::textArea(int x, int y, int w, int h) {
     }
 }
 
-int Window::refreshRate() const {
-    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
-    return mode ? int(std::lround(mode->refresh_rate)) : 0;
+std::string Window::refreshRate() const {
+    const SDL_DisplayMode* mode = SDL_GetWindowFullscreenMode(window);
+    if (!mode) mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    if (!mode) return "0";
+    char label[24];
+    std::snprintf(label, sizeof label, mode->refresh_rate == std::rint(mode->refresh_rate) ? "%.0f" : "%.2f", double(mode->refresh_rate));
+    return label;
 }
 
 void Window::setTitle(const std::string& title) { SDL_SetWindowTitle(window, title.c_str()); }

@@ -47,8 +47,12 @@ public:
     }
     void debugOctree(Gizmos& gizmos, ModelDrawer& drawer, const Camera& camera) const;
 
-    struct Stats { int visible = 0, reached = 0, quads = 0, commands = 0; std::size_t bytes = 0; };
-    Stats stats() const { return last; }
+    void debugCulling(Gizmos& gizmos, bool paths, bool faces) const;  // ChunkCullingDebugRenderer
+    void trace(bool on) { graphDirty = graphDirty || (on && !tracing), tracing = on; }  // 위의 것을 그리려고 퍼진 길을 적어 둔다
+
+    struct Stats { int visible = 0, reached = 0, quads = 0, commands = 0; std::size_t bytes = 0; int waiting = 0, idle = 0; };  // waiting, idle: 줄 선 일과 노는 작업자
+    Stats stats();
+    int drawn(const Camera& camera) const;        // F3 의 C: 앞의 수 (LevelExtractor.countRenderedSections)
 
 private:
     struct Group { int facing = 6; std::uint32_t first = 0, count = 0; float plane = 0; };  // facing 6: 늘 그린다
@@ -90,7 +94,7 @@ private:
         std::uint32_t sortAsked = 0, sortTaken = 0;
         std::vector<BlockPos> blockEntities;
     };
-    struct Node { std::uint32_t seen = 0; std::uint8_t from = 0, went = 0; };
+    struct Node { std::uint32_t seen = 0; std::uint8_t from = 0, went = 0; std::uint16_t step = 0; };
     // 카메라에서 뚫린 면을 따라 퍼뜨려 보이는 구역을 찾는 일 (SectionOcclusionGraph). 시야가 멀면 수십 ms 가 걸리므로 뒤에서 하고,
     // 그리는 스레드는 그동안 지난번 답을 쓴다 (바닐라도 그렇다). 아래의 것은 시킬 때와 받을 때만 그리는 스레드가 만진다
     struct Flood {
@@ -141,7 +145,10 @@ private:
     std::vector<Built> done;
     std::deque<Built> ready;   // 다 됐지만 아직 올리지 않은 것. 한 프레임에 몰아 올리지 않는다
     bool stopping = false;
-    int pending = 0;
+    int pending = 0, working = 0;
+    bool tracing = false;
+    std::vector<Node> traced;  // 지난번에 퍼진 길. 자리는 cells 와 같다
+    std::uint32_t tracedEpoch = 0;
 
     Flood flood;
     std::thread flooder;

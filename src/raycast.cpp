@@ -509,6 +509,15 @@ bool withinAttackReach(const Game& game, const ItemStack& weapon, Double3 hit) {
     return d >= range.min - range.margin && d <= range.max + range.margin;
 }
 
+HitResult looking(const Game& game, const Entity& source, std::string_view held, double range, RayFluid fluid) {
+    const bool own = source.id == game.playerId && source.vehicle < 0;  // LocalPlayer.getViewXRot: 내가 걸을 때는 늘 지금의 고개다
+    const bool head = source.id != game.playerId && facts(source).living;
+    const auto from = eyePosition(source, 0);
+    RayContext context{source.id == game.playerId ? held : std::string_view{}, source.pos[1]};
+    if (const auto item = source.equipment.find("mainhand"); item != source.equipment.end()) context.held = item->second.item;
+    return clip(game, from, along(from, viewVector(own ? source.yRot : head ? source.oldHeadYRot : source.oldYRot, own ? source.xRot : source.oldXRot), range), RayBlock::Outline, fluid, &context);
+}
+
 HitResult pick(const Game& game, const ItemStack& active, float partial) {
     const Entity* me = game.entities.find(game.playerId);
     if (!me) return {};

@@ -114,7 +114,7 @@ public:
 
     VkInstance instance() const;
     std::string name() const;
-    struct Info { std::string name, vendor, driver; };
+    struct Info { std::string name, type, vendor, driver; };  // F3 에 적는 그대로 (VulkanPhysicalDevice)
     Info info() const;  // F3 화면
     int maxTextureSide() const;            // 만들 수 있는 가장 긴 변
     std::int64_t maxAllocation() const;    // 한 번에 잡을 수 있는 메모리
@@ -146,8 +146,9 @@ public:
     Slice quadIndices(int quads);
     Slice lineIndices(int lines);
 
-    // GPU 시간 재기: timing 을 켜면 mark 를 부른 자리마다 그때까지의 일에 든 시간을 이름에 더한다. gpuReport 가 프레임 평균(ms)을 적고 비운다
-    bool timing = false;
+    // GPU 시간 재기: watching 이면 프레임마다 처음부터 끝까지 든 시간만(F3 의 사용률), timing 을 켜면 mark 를 부른 자리마다 그때까지의 일에 든 시간을 이름에 더한다. gpuReport 가 프레임 평균(ms)을 적고 비운다
+    bool timing = false, watching = false;
+    double gpuSeconds() const;  // 지난 세 프레임의 평균
     void mark(const char* name);
     void gpuReport();
 
@@ -201,6 +202,7 @@ public:
     ~Swapchain();
     Swapchain(const Swapchain&) = delete;
     void present(const Texture& image, int windowWidth, int windowHeight, bool vsync);  // 제출까지 한다. 창 크기가 바뀌면 알아서 다시 만든다
+    const char* mode() const { return chosen; }
 
 private:
     Device& device;
@@ -214,6 +216,7 @@ private:
     std::size_t born = 0;  // 지금 것을 만든 때의 frame
     int width = 0, height = 0;
     bool fifo = false;
+    const char* chosen = "";
     std::atomic<bool> stale{false};  // 창이 바뀌어 다시 만들어야 한다
 
     void create(int w, int h, bool vsync);

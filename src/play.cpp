@@ -130,7 +130,7 @@ Play::~Play() {
 
 void Play::wire() {
     ScreenHost& h = view.ui.host;
-    h.send = [this](int id, const Writer& body) { if (session && session->state == State::Play && joined()) net->send(id, body), view.sent++; };
+    h.send = [this](int id, const Writer& body) { if (session && session->state == State::Play && joined()) net->send(id, body); };
     h.disconnect = [this] { leave(); };
     h.link = [this](const std::string& url) {
         const Options& o = view.shell.options;
@@ -341,7 +341,6 @@ void Play::receive(double seconds) try {
 void Play::packet(State state, const Packet& p) {
     Game& game = view.game;
     const bool configuring = state == State::Configuration;
-    view.received++;
     chunkCame = state == State::Play && p.id == in_::LEVEL_CHUNK_WITH_LIGHT;
     if (state != State::Login && p.id == (configuring ? int(config::CUSTOM_PAYLOAD) : int(in_::CUSTOM_PAYLOAD))) {
         Reader r(p.body);
@@ -717,7 +716,7 @@ void Play::tick() try {
         if (session->state == State::Play && session->playerLoaded) {
             // 삼지창을 놓는 것과 때리는 것은 내 몸의 속도도 바꾼다
             view.play.tick([&](int id, const Writer& body) {
-                net->send(id, body), view.sent++;
+                net->send(id, body);
                 if (id != int(out_::ATTACK)) return;
                 if (Entity* target = game.entities.find(Reader(body.data).varint())) {
                     if (control.struck(*target, view.play.attackTicks()) && view.scene)
@@ -757,6 +756,7 @@ void Play::tick() try {
             control.moved = [this, effects](const PlayerPhysics& p) { view.eyes.moved(p); if (effects) effects->playerTick(p); };
             control.tick(*net, moves, view.play);
             game.playerPhysics = &control.body();
+            if (view.scene) view.scene->renderer.obstacles = [this] { return control.obstacles(); };
             game.see(seen);
         }
         constexpr int movementKeys = PlayerPhysics::Forward | PlayerPhysics::Backward | PlayerPhysics::Left | PlayerPhysics::Right | PlayerPhysics::Jump;
@@ -785,6 +785,7 @@ double Play::SmoothTurn::step(double delta, double time) {
 
 void Play::frame() try {
     if (!session || ending) return;
+    view.sent += std::exchange(net->outgoing, 0), view.received += std::exchange(net->incoming, 0);
     packs->poll();
     Game& game = view.game;
     const bool newWorld = game.environment && registries != game.registryEpoch;

@@ -200,13 +200,13 @@ void Gizmos::activate() {
     opaque = dots = faintLines = quads[0] = quads[1] = nullptr;
 }
 
-void Gizmos::line(const Double3& a, const Double3& b, std::uint32_t argb) {
+void Gizmos::line(const Double3& a, const Double3& b, std::uint32_t argb, float width) {
     activate();
     if (!opaque) {
         static const auto solid = pipeline("lines", 24);
         opaque = &lines.submit(Features::Solid, Features::ShapeOutline).vertices(solid);
     }
-    Pen{*opaque, eye, viewMatrix}.line(a, b, {rgba(argb), 2.5f});
+    Pen{*opaque, eye, viewMatrix}.line(a, b, {rgba(argb), width});
 }
 
 void Gizmos::quad(const Double3& a, const Double3& b, const Double3& c, const Double3& d, std::uint32_t argb) {

@@ -75,6 +75,7 @@ bool Session::poll(int timeoutMs) {
     }
     Packet packet;
     if (!net.receive(packet, timeoutMs)) return false;
+    net.incoming += !bundling;
     if (state == State::Play && packet.id == play_in::BUNDLE_DELIMITER) {
         bundling = !bundling;
         std::vector<Packet> all;

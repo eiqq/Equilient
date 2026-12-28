@@ -381,6 +381,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
 
     const bool insideBlock = game.spectator() && game.blocks[world.block(bx, by, bz)].is(BlockFacts::SolidRender);
     { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates, !options.improvedTransparency); }
+    if (debug && debug->enabled(DebugScreen::Id::ChunkRenderStats)) drawnSections = terrain->drawn(camera);
 
     const int skyDarken = int(15.0f - env.number("gameplay/sky_light_level", 1));
     features.clear();
@@ -406,9 +407,12 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     if (debug) {
         using Id = DebugScreen::Id;
         if (debug->enabled(Id::ChunkSectionOctree)) terrain->debugOctree(gizmos, assets->drawer, camera);
+        const bool paths = debug->enabled(Id::ChunkSectionPaths), faces = debug->enabled(Id::ChunkSectionVisibility);
+        terrain->trace(paths || faces);
+        if (paths || faces) terrain->debugCulling(gizmos, paths, faces);
         gizmos.level(game, assets->drawer, *debug, seconds);
         if (debug->enabled(Id::VisualizeCollisionBoxes) || debug->enabled(Id::VisualizeEntitySupportingBlocks) || debug->enabled(Id::VisualizeSolidFaces))
-            debugShapes(gizmos, game, camera, *debug, partial);
+            debugShapes(gizmos, game, camera, *debug, obstacles);
     }
     assets->entities.gizmos = hitboxes ? &gizmos : nullptr;
     assets->entities.lineWidth = std::max(2.5f, width / 1920 * 2.5f), assets->entities.fov = seen.fov, assets->entities.aspect = width / height;

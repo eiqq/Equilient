@@ -133,6 +133,12 @@ PhysicsBox PlayerControl::border() const {
     return {{west, -1e30, north}, {east, 1e30, south}};
 }
 
+std::vector<Box> PlayerControl::obstacles() const {
+    std::vector<Box> out;
+    for (const PhysicsBox& b : physics.around(*this, 6)) out.push_back({{b.min.x, b.min.y, b.min.z}, {b.max.x, b.max.y, b.max.z}});
+    return out;
+}
+
 std::vector<PhysicsBox> PlayerControl::entities(const PhysicsBox& near) const {  // Entity.canBeCollidedWith
     std::vector<PhysicsBox> found;
     const Entity* me = game.entities.find(game.playerId);

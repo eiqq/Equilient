@@ -121,6 +121,7 @@ Connection::~Connection() {
 }
 
 void Connection::send(int id, const Writer& body) {
+    outgoing++;
     Writer packet;
     packet.varint(id).raw(body.data.data(), body.data.size());
     Writer content;

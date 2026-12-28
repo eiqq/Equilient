@@ -131,6 +131,7 @@ public:
     void tick();
     Layers extract(const Camera&, float partial);
     std::size_t count() const;
+    std::vector<std::pair<std::string, int>> groups() const;  // ParticleEngine.countParticles
     void visit(const std::function<void(const Snapshot&)>& each) const;
     std::optional<Snapshot> lastRemoved() const;
 

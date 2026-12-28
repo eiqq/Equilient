@@ -54,9 +54,11 @@ void Terrain::work() {
             if (stopping) return;
             job = jobs.top();
             jobs.pop();
+            working++;
         }
         Built b = build(job);
         std::lock_guard guard(lock);
+        working--;
         done.push_back(std::move(b));
     }
 }
@@ -232,6 +234,8 @@ void Terrain::takeFlood(const World& world) {
     flooding = false;
     if (flood.turn != floodTurn) return;  // 차원이 바뀌었다
     epoch++;
+    if (tracing) traced = flood.nodes, tracedEpoch = flood.epoch;
+    else traced.clear();
     for (const SectionPos& p : flood.emptied)  // 그사이 움직였으면 범위를 벗어난 것이 있다 (cellAt 이 거른다)
         if (Cell* c = cellAt(p.x, p.y, p.z); c && c->state != Cell::Empty && world.loaded(p.x, p.z) && world.empty(p)) {
             const double since = c->since;
@@ -256,8 +260,8 @@ void Terrain::spread(Flood& f) const {
     f.nodes.resize(cells.size());
     f.queue.clear(), f.reached.clear(), f.emptied.clear();
     const auto inside = [&](int x, int y, int z) { return y >= bottom && y < bottom + height && std::abs(x - middleSection.x) <= radius && std::abs(z - middleSection.z) <= radius; };
-    const auto visit = [&](const SectionPos& s, int from, std::uint8_t went) {
-        f.nodes[indexOf(s.x, s.y, s.z)] = {f.epoch, std::uint8_t(from < 0 ? 0 : 1 << from), went};
+    const auto visit = [&](const SectionPos& s, int from, std::uint8_t went, int step = 0) {
+        f.nodes[indexOf(s.x, s.y, s.z)] = {f.epoch, std::uint8_t(from < 0 ? 0 : 1 << from), went, std::uint16_t(step)};
         f.queue.push_back(s);
     };
     if (inside(middleSection.x, middleSection.y, middleSection.z)) visit(middleSection, -1, 0);
@@ -326,7 +330,7 @@ void Terrain::spread(Flood& f) const {
             }
             const std::size_t next = indexOf(x, y, z);
             if (f.nodes[next].seen == f.epoch) f.nodes[next].from |= std::uint8_t(1 << d);
-            else visit({x, y, z}, d, std::uint8_t(node.went | 1 << d));
+            else visit({x, y, z}, d, std::uint8_t(node.went | 1 << d), node.step + 1);
         }
     }
     // 격자에서는 이 거리가 곧 앞뒤 순서다 (시선을 따라가면 늘 커진다)
@@ -518,6 +522,62 @@ bool Terrain::shown(int x, int y, int z) const {
     const Cell* c = cellAt(x >> 4, y >> 4, z >> 4);
     if (!c || c->state == Cell::Uncompiled) return false;
     return options.fadeSeconds <= 0 || (now - c->since) / options.fadeSeconds >= 0.3;
+}
+
+Terrain::Stats Terrain::stats() {
+    std::lock_guard guard(lock);
+    last.waiting = int(jobs.size()), last.idle = int(workers.size()) - working;
+    return last;
+}
+
+int Terrain::drawn(const Camera& camera) const {
+    // 바닐라는 고개를 돌릴 때 빈 곳이 보이지 않게, 카메라가 든 8칸짜리 상자가 다 보일 만큼 뒤에서 본 것을 센다 (Frustum.offsetToFullyIncludeCameraCube)
+    const Float3 ahead = camera.rotation.rotate({0, 0, -1});
+    Double3 eye = camera.position, low, high;
+    for (std::size_t a = 0; a < 3; a++) low[a] = std::floor(eye[a] / 8) * 8, high[a] = std::ceil(eye[a] / 8) * 8;
+    const auto at = [&](const Double3& p) { return Float3{float(p[0] - eye[0]), float(p[1] - eye[1]), float(p[2] - eye[2])}; };
+    for (int i = 0; i < 64; i++) {
+        const Float3 l = at(low), h = at(high);
+        if (camera.sees(h[0], h[1], h[2], l[0], l[1], l[2])) break;  // 거꾸로 넣으면 다 들어왔는지를 본다
+        for (std::size_t a = 0; a < 3; a++) eye[a] -= double(ahead[a] * 4);
+    }
+    int n = 0;
+    for (const std::size_t i : reached) {
+        const Cell& c = cells[i];
+        if (!(c.vertices[0] || c.vertices[1] || c.vertices[2])) continue;
+        const Float3 o = cornerOf(c.at, eye);
+        n += camera.sees(o[0], o[1], o[2], o[0] + 16, o[1] + 16, o[2] + 16);
+    }
+    return n;
+}
+
+static std::uint32_t hue(float h) {  // Mth.hsvToRgb(h, 0.9, 0.9)
+    const int i = int(h * 6) % 6;
+    const float f = h * 6 - float(i), v = 0.9f, s = 0.9f, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+    const float rgb[6][3]{{v, t, p}, {q, v, p}, {p, v, t}, {p, q, v}, {t, p, v}, {v, p, q}};
+    std::uint32_t out = 0xff000000u;
+    for (int k = 0; k < 3; k++) out |= std::uint32_t(std::clamp(int(rgb[i][k] * 255), 0, 255)) << (16 - 8 * k);
+    return out;
+}
+
+void Terrain::debugCulling(Gizmos& gizmos, bool paths, bool faces) const {
+    for (const std::size_t i : visible) {
+        const Cell& c = cells[i];
+        if (i >= traced.size() || traced[i].seen != tracedEpoch) continue;
+        const auto at = [&](int d, int far) { return Double3{c.at.x * 16.0 + 8 + kSteps[d][0] * far, c.at.y * 16.0 + 8 + kSteps[d][1] * far, c.at.z * 16.0 + 8 + kSteps[d][2] * far}; };
+        if (paths) {
+            const std::uint32_t color = traced[i].step ? hue(float(traced[i].step) / 50) : 0xff000000u;
+            for (int d = 0; d < 6; d++) if (traced[i].from >> d & 1) gizmos.line(at(d, 0), at(d, -16), color);
+        }
+        if (!faces || !(c.vertices[0] || c.vertices[1] || c.vertices[2])) continue;
+        bool blocked = false;
+        for (int a = 0; a < 6; a++)
+            for (int b = 0; b < 6; b++)
+                if (!(c.openFaces >> (a + b * 6) & 1)) blocked = true, gizmos.line(at(a, 8), at(b, 8), 0xffff0000u);
+        if (!blocked) continue;
+        const double x = c.at.x * 16.0, y = c.at.y * 16.0, z = c.at.z * 16.0;
+        gizmos.cuboid(Box{{x + .5, y + .5, z + .5}, {x + 15.5, y + 15.5, z + 15.5}}, 0x33e6e600u, true);
+    }
 }
 
 void Terrain::debugOctree(Gizmos& gizmos, ModelDrawer& drawer, const Camera& camera) const {

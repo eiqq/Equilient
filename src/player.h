@@ -20,6 +20,7 @@ public:
     bool autoJump = false;                             // 설정
     int sprintWindow = 7;
     std::function<void(const PlayerPhysics&)> moved;   // 움직임을 셈한 직후, 내 엔티티로 옮기기 전 (발소리와 입자)
+    std::vector<Box> obstacles() const;                // F3 의 충돌 상자: 6칸 안에서 부딪히는 것
     std::vector<std::pair<int, Bytes>> riding;         // 이번 틱에 탈것이 보낼 것 (MotionContext::send). 바닐라의 차례에 맞춰 tick 이 보낸다
 
 private:

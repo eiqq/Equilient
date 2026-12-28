@@ -212,6 +212,10 @@ void WorldView::tick() {
     ui.tick();
     debug.tick(ui.host), apply(debugKeys.tick(ui.host));
     if (recording || dumping.valid()) debugTick();
+    if (const Entity* e = game.cameraEntity()) {  // Entity.computeSpeed: 틱을 시작할 때의 자리를 지난 틱의 것과 견준다
+        const Double3 from = known.id == e->id ? known.at : e->old, by{e->old[0] - from[0], e->old[1] - from[1], e->old[2] - from[2]};
+        known = {e->id, e->old, std::sqrt(by[0] * by[0] + by[1] * by[1] + by[2] * by[2])};
+    }
     stale = true;
 }
 

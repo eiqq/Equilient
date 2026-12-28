@@ -102,6 +102,7 @@ public:
         x = supportX, y = supportY, z = supportZ;
         return true;
     }
+    std::vector<PhysicsBox> around(const PhysicsWorld& world, double reach) const;  // 이만큼 안에서 부딪히는 상자 (CollisionGetter.getCollisions)
     std::vector<PhysicsEvent> tick(const PhysicsWorld& world, std::uint8_t keys);
 
     std::uint8_t sentKeys() const { return lastInput; }

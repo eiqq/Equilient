@@ -221,6 +221,7 @@ struct ParticleEngine::Impl {
     std::vector<std::array<double,2>> patterns[2];
     int black=0,spores=0,rainSoundTime=0;
     std::vector<P> groups[Groups];
+    bool used[Groups]{};  // 바닐라는 처음 쓸 때 묶음을 만들고, 비어도 둔다
     std::deque<P> pending;
     std::vector<Tracker> trackers;
     std::optional<Snapshot> removed;
@@ -569,6 +570,7 @@ void ParticleEngine::pickup(int item,int target) {
 
 void ParticleEngine::clear() {
     for (auto& g:impl->groups) g.clear();
+    for (bool& u:impl->used) u=false;
     impl->pending.clear();
     impl->explosions.clear();
     impl->trackers.clear();
@@ -598,6 +600,7 @@ void ParticleEngine::tick() {
     // 새 입자의 첫 화면은 나이가 0인 채로 그린다.
     for (auto& p:e.pending) {
         auto& group=e.groups[p.group];
+        e.used[p.group]=true;
         const int n=int(group.size());
         const float freeSpace=float(16384-n)/4096;
         if (n>=16384 || (n>=12288 && e.engineRandom.nextFloat()>=freeSpace*freeSpace)) {
@@ -605,6 +608,13 @@ void ParticleEngine::tick() {
         } else group.push_back(std::move(p));
     }
     e.pending.clear();
+}
+
+std::vector<std::pair<std::string, int>> ParticleEngine::groups() const {
+    static constexpr const char* names[Impl::Groups]{"SQ","IP","EG","NR"};
+    std::vector<std::pair<std::string, int>> out;
+    for (int i=0;i<Impl::Groups;++i) if (impl->used[i]) out.emplace_back(names[i],int(impl->groups[i].size()));
+    return out;
 }
 
 std::size_t ParticleEngine::count() const {

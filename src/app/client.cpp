@@ -463,6 +463,7 @@ int wmain(int argc, wchar_t** argv) try {
         last = seconds();
         std::printf("초당 %.1f · 프레임 %zu개, 한 프레임의 CPU 평균 %.2f ms, 가운데 %.2f, 느린 1%% %.2f, 가장 느린 %.2f · 메모리 %zu MB · 구역 %d 면 %dk 엔티티 %zu · 지형 %s\n", fps, times.size(), sum / double(times.size()), double(times[times.size() / 2]),
                     double(times[times.size() * 99 / 100]), double(times.back()), m.PrivateUsage >> 20, s.visible, s.quads / 1000, now().game.entities.size(), now().scene && now().scene->renderer.busy() ? "만드는 중" : "완성");
+        if (const auto& all = now().game.entities; all.size() <= 8) all.each([](const Entity& e) { std::printf("   엔티티 %d %s %.2f %.2f %.2f\n", e.id, entityType(e.type).name.c_str(), e.pos[0], e.pos[1], e.pos[2]); });
         profileReport(int(times.size()));
         device.gpuReport(), device.timing = true;
         std::fflush(stdout);
@@ -471,7 +472,7 @@ int wmain(int argc, wchar_t** argv) try {
 
     if (std::thread::hardware_concurrency() > 4) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);  // Minecraft.run: 지형을 만드는 스레드가 이 스레드를 밀어내지 않게
     gpu::TexturePtr color, depth;
-    double reported = 0, begun = -1, due = 0, touched = 0;
+    double reported = 0, begun = -1, due = 0, touched = 0, last = 0;
     std::string titled;
     std::size_t step = 0;
     std::unique_ptr<Sampler> sampler;  // 대본의 sample: 다음 stats 까지 어디서 시간을 쓰는지 적는다
@@ -519,6 +520,11 @@ int wmain(int argc, wchar_t** argv) try {
                 e.dx = float(std::stod(s.first) / 0.15 / PlayerControl::mouseScale(options.mouseSensitivity)), e.dy = float(std::stod(s.second) / 0.15 / PlayerControl::mouseScale(options.mouseSensitivity));
                 window.pretend(std::move(e));
             } else if (s.what == "shot") shot = true, shotName = s.first;
+            else if (s.what == "debug") {  // F3 의 항목 하나(all 이면 모두)를 늘 켜거나 끈다: debug chunk_borders on
+                for (int i = 0; i < int(DebugScreen::Id::Count); i++)
+                    if (const auto id = DebugScreen::Id(i); s.first == "all" || DebugScreen::name(id) == "minecraft:" + s.first || DebugScreen::name(id) == s.first)
+                        now().debug.setStatus(id, s.second == "on" ? DebugScreen::Status::AlwaysOn : DebugScreen::Status::Never);
+            }
             else if (s.what == "stats") sampler.reset(), report();
             else if (s.what == "heap") heapCensus(s.first.c_str());
             else if (s.what == "spin") spin = std::stod(s.first), spinRate = std::stod(s.second), spun = seconds();
@@ -636,6 +642,7 @@ int wmain(int argc, wchar_t** argv) try {
             now().stale = true;
         }
         const double shown = seconds();
+        shell.frameSeconds = shown - std::exchange(last, shown);
         now().render(color, depth, now().game.sight.timing.frame(shell.millis()), shown);
         if (shot) {
             shot = false;
@@ -688,19 +695,15 @@ int wmain(int argc, wchar_t** argv) try {
         }
         if (scripted) times.push_back(float(cpuMillis() - cpu));
         const bool free = !capped;
+        device.mark("화면 글자");
         { PROFILE("내보내기"); screen.present(*color, w, h, !free && !scripted && options.enableVsync); }
+        shell.presentMode = screen.mode();
 
         // ---- 프레임 상한 (FramerateLimitTracker). 창이 없는 시험은 초당 60장까지 ----
         const double idle = seconds() - touched;
-        int limit = free ? 0 : scripted ? 60 : options.maxFps >= 260 ? 0 : options.maxFps;
-        if (!free && !scripted) {
-            auto atMost = [&](int fps) { limit = limit ? std::min(limit, fps) : fps; };
-            if (!play) atMost(60);
-            if (options.get("inactivityFpsLimit") == "\"afk\"") {
-                if (idle > 600) atMost(10);
-                else if (idle > 60) atMost(30);
-            }
-        }
+        const bool afk = options.get("inactivityFpsLimit") == "\"afk\"";
+        shell.frameLimit = window.resting() || (afk && idle > 600) ? 10 : afk && idle > 60 ? std::min(options.maxFps, 30) : play ? options.maxFps : 60;
+        const int limit = free ? 0 : scripted ? 60 : shell.frameLimit >= 260 ? 0 : shell.frameLimit;
         if (limit) {
             due = std::max(due + 1.0 / limit, seconds());
             const double wait = due - seconds();

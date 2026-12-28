@@ -49,6 +49,7 @@ public:
     void setCompression(int bytes) { threshold = bytes; }
     std::int64_t takeReceivedBytes() { return receivedBytes.exchange(0); }
     bool timedOut() const { return std::chrono::steady_clock::now() - heard.load() > std::chrono::seconds(30); }
+    int outgoing = 0, incoming = 0;     // 오간 패킷의 수. 묶음은 하나로 센다. F3 이 가져가며 비운다
     void encrypt(const Bytes& secret);  // 이다음에 오가는 것부터 모두 암호로 (Connection.setEncryptionKey)
 
 private:

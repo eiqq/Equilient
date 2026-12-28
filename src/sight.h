@@ -26,6 +26,8 @@ public:
         bool tick();
         Result frame(std::int64_t ms);  // 틱 처리 후 한 번. delta는 안개, realtime은 GUI용
         bool running() const { return normal; }
+        bool isFrozen() const { return frozen; }
+        bool stepping() const { return steps > 0; }
     private:
         std::int64_t last, lastUi;
         float target = 50, residual = 0, deltaTicks = 0;

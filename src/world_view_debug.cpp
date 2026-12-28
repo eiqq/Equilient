@@ -265,22 +265,33 @@ void WorldView::inspect(float partial) {
     in.options = &o, in.language = ui.host.language;
     in.level = in.connected = in.chunk = game.environment.has_value(), in.player = game.entities.find(game.playerId) != nullptr, in.camera = game.cameraEntity() != nullptr;
     in.serverBrand = brand, in.clientBrand = Session::brand;
-    in.fps = fps, in.fpsLimit = o.maxFps, in.presentMode = o.enableVsync ? "FIFO" : "IMMEDIATE", in.refreshRate = std::to_string(shell.window.refreshRate());
+    in.fps = fps, in.fpsLimit = shell.frameLimit, in.presentMode = shell.presentMode, in.refreshRate = shell.window.refreshRate();
+    shell.device.watching = debug.enabled(Id::GpuUtilization);
+    in.gpuUtilization = shell.device.watching && shell.frameSeconds > 0 ? shell.device.gpuSeconds() * 100 / shell.frameSeconds : 0;
     in.tx = sentRate, in.rx = receivedRate;
-    in.frozen = !game.running();
+    in.frozen = game.sight.timing.isFrozen(), in.stepping = game.sight.timing.stepping();
     static std::int64_t measured = -1000;
-    if (const std::int64_t now = shell.millis(); now - measured >= 1000) {
-        measured = now;
+    if (const std::int64_t now = shell.millis(); now - measured >= 500) {  // 자바의 힙 대신 이 프로그램이 쓰는 메모리와 PC 의 메모리를 적는다
         PROCESS_MEMORY_COUNTERS_EX m{};
         GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m);
         MEMORYSTATUSEX all{};
         all.dwLength = sizeof all;
         GlobalMemoryStatusEx(&all);
-        in.heap = {0, std::int64_t(m.WorkingSetSize), std::int64_t(m.PrivateUsage), std::int64_t(all.ullTotalPhys)};
+        const std::int64_t used = std::int64_t(m.WorkingSetSize);
+        if (in.heap.used && used >= in.heap.used) in.allocationRate = (used - in.heap.used) * 1000 / (now - measured);  // AllocationRateCalculator. 줄었으면 바닐라가 청소한 때처럼 넘긴다
+        in.heap = {0, used, std::int64_t(m.PrivateUsage), std::int64_t(all.ullTotalPhys)};
+        measured = now;
+        if (!in.nonHeap.used && debug.enabled(Id::DetailedMemory)) {  // 힙이 아닌 것: 메모리에 올린 exe 와 DLL
+            HMODULE modules[1024];
+            DWORD bytes = 0;
+            if (EnumProcessModules(GetCurrentProcess(), modules, sizeof modules, &bytes))
+                for (DWORD i = 0; i < std::min<DWORD>(bytes / sizeof(HMODULE), 1024); i++)
+                    if (MODULEINFO one{}; GetModuleInformation(GetCurrentProcess(), modules[i], &one, sizeof one)) in.nonHeap.used = in.nonHeap.committed += one.SizeOfImage;
+        }
         static const std::string cpu = cpuName();
         in.cpu = cpu, in.javaVersion = "C++17 (MSVC " + std::to_string(_MSC_VER) + ")";
         const auto& gpu = shell.device.info();
-        in.gpu = gpu.name, in.vendor = gpu.vendor, in.driver = gpu.driver, in.backend = "Vulkan";
+        in.gpu = gpu.name, in.gpuType = gpu.type, in.vendor = gpu.vendor, in.driver = gpu.driver, in.backend = "Vulkan";
     }
     std::tie(in.pixelWidth, in.pixelHeight) = shell.window.size();
     std::tie(in.windowWidth, in.windowHeight) = shell.window.points();
@@ -289,11 +300,20 @@ void WorldView::inspect(float partial) {
     const Terrain::Stats t = scene->renderer.terrainStats();
     in.viewDistance = w.effectiveDistance(o.renderDistance);
     const int sectionWidth = in.viewDistance * 2 + 1;
-    in.renderedSections = t.visible, in.totalSections = sectionWidth * sectionWidth * w.sectionCount();
+    in.queueSize = t.waiting, in.freeBuffers = t.idle;
+    in.renderedSections = scene->renderer.drawnSections, in.totalSections = sectionWidth * sectionWidth * w.sectionCount();
     in.chunkCapacity = w.chunkCapacity(), in.loadedChunks = w.loadedChunks();
     in.multiDrawIndirect = true;
     in.entities = int(game.entities.size()), in.renderedEntities = scene->renderer.parts().entities.drawn, in.simulationDistance = game.simulationDistance;
-    in.particles.assign(1, {"SINGLE_QUADS", int(scene->particles.count())});
+    in.particles = scene->particles.groups();
+    in.tickingChunks = in.loadedChunks;
+    if (debug.enabled(Id::ChunkSourceStats)) {  // 엔티티가 하나라도 있는 구역
+        static std::vector<std::array<int, 3>> sections;
+        sections.clear();
+        game.entities.each([](const Entity& e) { sections.push_back({mth::floor(e.pos[0]) >> 4, mth::floor(e.pos[1]) >> 4, mth::floor(e.pos[2]) >> 4}); });
+        std::sort(sections.begin(), sections.end());
+        in.entitySections = int(std::unique(sections.begin(), sections.end()) - sections.begin());
+    }
     if (debug.enabled(Id::SoundCache) || debug.enabled(Id::SoundMood)) {
         const auto stats = scene->sound.stats();
         const auto limits = scene->sound.limits();
@@ -309,7 +329,7 @@ void WorldView::inspect(float partial) {
     in.dimension = w.dimension().name;
     const int x = mth::floor(at[0]), y = mth::floor(at[1]), z = mth::floor(at[2]);
     in.chunk = w.loaded(x >> 4, z >> 4);
-    in.biome = game.registries.name("minecraft:worldgen/biome", w.biome(x, y, z));
+    in.biome = y >= w.dimension().minY && y < w.dimension().minY + w.dimension().height ? game.registries.name("minecraft:worldgen/biome", w.biome(x, y, z)) : "";
     in.day.reset();
     if (debug.enabled(Id::DayCount)) {
         const auto& reg = game.registries;
@@ -324,10 +344,6 @@ void WorldView::inspect(float partial) {
         in.surfaceHeight = w.heightAt(World::Surface, x, z) - 1;
         in.motionNoLeavesHeight = w.heightAt(World::NoLeaves, x, z) - 1;
     }
-    // 20칸 앞까지 본다 (Minecraft.extractDebugHit)
-    const Camera eye = game.camera(1);
-    const Float3 f = eye.rotation.rotate({0, 0, -1});
-    const Double3 to{eye.position[0] + double(f[0]) * 20, eye.position[1] + double(f[1]) * 20, eye.position[2] + double(f[2]) * 20};
     auto fill = [&](DebugScreen::Input::Target& t, const HitResult& hit, bool fluid) {
         t.id.clear(), t.properties.clear(), t.tags.clear();
         if (hit.type != HitResult::Block) return;
@@ -335,7 +351,7 @@ void WorldView::inspect(float partial) {
         const int state = w.block(t.x, t.y, t.z);
         if (fluid) {
             const BlockFacts& b = game.blocks[state];
-            if (b.fluid == Fluid::None) return;
+            if (b.fluid == Fluid::None) return void(t.id = "minecraft:empty");
             const bool source = b.is(BlockFacts::FluidSource);
             if (b.fluid == Fluid::Water) t.id = source ? "minecraft:water" : "minecraft:flowing_water";
             else t.id = source ? "minecraft:lava" : "minecraft:flowing_lava";
@@ -353,8 +369,8 @@ void WorldView::inspect(float partial) {
         }
         t.tags = game.registries.tagsOf("minecraft:block", game.blocks[state].block);
     };
-    fill(in.block, clip(game, eye.position, to), false);
-    fill(in.fluid, clip(game, eye.position, to, RayBlock::Outline, RayFluid::Any), true);
+    fill(in.block, looking(game, *watching, play.inventory.hand().item, 20, RayFluid::None), false);
+    fill(in.fluid, looking(game, *watching, play.inventory.hand().item, 20, RayFluid::Any), true);
     in.entity.id.clear(), in.entity.tags.clear();
     if (const HitResult aim = play.target(); aim.type == HitResult::Entity)
         if (const Entity* e = game.entities.find(aim.entity)) in.entity.id = entityType(e->type).name, in.entity.tags = game.registries.tagsOf("minecraft:entity_type", e->type);

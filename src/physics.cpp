@@ -954,6 +954,11 @@ void PlayerPhysics::displace(const PhysicsWorld& world, PhysicsVec delta, bool p
     if (piston) step.effects(from);
 }
 
+std::vector<PhysicsBox> PlayerPhysics::around(const PhysicsWorld& world, double reach) const {
+    PlayerPhysics copy = *this;  // PhysicsTick 은 몸을 고치기도 한다
+    return PhysicsTick(copy, world).collisions(inflate(bounds(), reach, reach, reach), false);
+}
+
 bool PlayerPhysics::climbing(const PhysicsWorld& world) {
     return PhysicsTick(*this,world).climbing();
 }
