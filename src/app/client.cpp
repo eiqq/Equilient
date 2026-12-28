@@ -7,7 +7,7 @@
 //   --do - 이면 표준 입력에서 한 줄씩 "할 일 ..." 을 바로 한다 (dev/tools/twin.py)
 //   down·up 키, tap 키, mouse x y(GUI 좌표), click x y, type 글자, turn 가로 세로, shot 파일, stats, sample 파일, heap 파일, quit
 #include "../account.h"
-#include "../account_screen.h"
+#include "../launcher_screen.h"
 #include "../app_name.h"
 #include "../install.h"
 #include "../lobby_screens.h"
@@ -118,11 +118,6 @@ std::shared_ptr<Pack> userPack(const std::vector<fs::path>& folders, const std::
 
 }  // namespace
 
-static bool newer(const std::string& tag, const char* mine) {  // v0.2.0 과 0.1.0
-    int a[3]{}, b[3]{};
-    return std::sscanf(tag.c_str(), "v%d.%d.%d", a, a + 1, a + 2) == 3 && std::sscanf(mine, "%d.%d.%d", b, b + 1, b + 2) == 3 && std::lexicographical_compare(b, b + 3, a, a + 3);
-}
-
 int wmain(int argc, wchar_t** argv) try {
     // 창만 뜨는 프로그램이다. 콘솔에서 켰으면 그 콘솔에 적는다
     watched = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN;
@@ -184,15 +179,21 @@ int wmain(int argc, wchar_t** argv) try {
     // 나눠 주는 판은 게임을 산 계정으로만 된다. 오프라인 모드 서버여도 그렇다 (모장의 승인 조건). 런처가 넘겨준 계정도 모장에 물어보고 쓴다. 이름만으로 되는 것은 개발 판뿐이다
     std::future<login::Player> given;
     if (installed && !account.token.empty()) given = std::async(std::launch::async, [token = account.token] { return login::owner(login::send, token); });
+    // 런처 화면부터 뜬다. 인스턴스를 고르기 전에는 어느 인스턴스의 것도 읽지 않는다. 공식 런처가 켰거나 폴더나 주소를 정해 주었으면 건너뛴다
+    bool plain = installed && !named && home.empty() && address.empty();  // 아직 아무 인스턴스도 입지 않았다
     if (home.empty()) home = installed ? installed->home : fs::absolute("run");
-    for (const char* folder : {"logs", "crash-reports", "resourcepacks"}) fs::create_directories(home / folder);
-    if (!watched) {
+    fs::path logged;
+    const auto openLogs = [&] {
+        for (const char* folder : {"logs", "crash-reports", "resourcepacks"}) fs::create_directories(home / folder);
+        if (watched || logged == home) return;
         FILE* f = nullptr;
         std::error_code none;
+        logged = home;
         fs::rename(home / "logs/latest.log", home / "logs/previous.log", none);
         _wfreopen_s(&f, (home / "logs/latest.log").c_str(), L"w", stdout), _wfreopen_s(&f, (home / "logs/latest.log").c_str(), L"a", stderr);
         wcscpy_s(crashFile, (home / "crash-reports/crash-native.txt").c_str());
-    }
+    };
+    openLogs();
     if (installed) Skins::folder = installed->assets / "skins", Session::brand = APP_BRAND;
     if (installed && installed->first && !scripted) install::offerShortcut(exe);
     if (!official.empty())
@@ -202,11 +203,19 @@ int wmain(int argc, wchar_t** argv) try {
     const auto start = Clock::now();
     auto seconds = [&] { return std::chrono::duration<double>(Clock::now() - start).count(); };
     Options options;
-    options.load((home / "options.txt").u8string());
+    const auto loadOptions = [&] {
+        options = Options();
+        if (plain) {  // 런처에서는 음악을 틀지 않는다
+            options.soundVolumes[int(SoundSource::MASTER)] = 0.5, options.soundVolumes[int(SoundSource::MUSIC)] = 0;
+            return;
+        }
+        options.load((home / "options.txt").u8string());
+        if (distance) options.renderDistance = distance;
+    };
+    loadOptions();
     if (const int w = std::atoi(options.get("overrideWidth").c_str()), h = std::atoi(options.get("overrideHeight").c_str()); w > 0 && h > 0 && !sized) width = w, height = h;
-    if (distance) options.renderDistance = distance;
     const bool testing = scripted;
-    auto saveOptions = [&] { if (!testing) options.save((home / "options.txt").u8string()); };
+    auto saveOptions = [&] { if (!testing && !plain) options.save((home / "options.txt").u8string()); };
 
     const auto jar = Pack::open(installed ? installed->jar : fs::u8path(firstLine("dev/client.txt")));
     const std::string assets = installed ? installed->assets.u8string() + "\t" + installed->index : firstLine("dev/assets.txt");
@@ -222,7 +231,7 @@ int wmain(int argc, wchar_t** argv) try {
     window.quitShortcuts(options.get("quitShortcuts") != "false");
 
     // Options.loadSelectedResourcePacks: 없어진 팩과, 이제 맞지 않는데 쓰겠다고 하지 않은 팩은 목록에서 뺀다
-    for (auto it = options.resourcePacks.begin(); it != options.resourcePacks.end();) {
+    const auto prunePacks = [&] { for (auto it = options.resourcePacks.begin(); it != options.resourcePacks.end();) {
         auto& old = options.incompatibleResourcePacks;
         bool keep = *it == "vanilla" || *it == "programmer_art" || *it == "high_contrast", fits = keep;
         try {
@@ -236,7 +245,8 @@ int wmain(int argc, wchar_t** argv) try {
         if (fits) old.erase(std::remove(old.begin(), old.end(), *it), old.end());
         if (!keep) std::printf("팩을 목록에서 뺌: %s\n", it->c_str());
         it = keep ? it + 1 : options.resourcePacks.erase(it);
-    }
+    } };
+    prunePacks();
 
     std::function<void()> choosePacks;
     bool reload = false;
@@ -272,26 +282,27 @@ int wmain(int argc, wchar_t** argv) try {
         refused = why ? why->why : login::Why::Service, named = false;
     }
     // 우리가 로그인하는 계정들. 런처가 계정을 주었거나 개발 판이면 없다
-    const auto accounts = installed && !named ? std::make_shared<Accounts>(home / "accounts.json") : nullptr;
+    const auto accounts = installed && !named ? std::make_shared<Accounts>(installed->home / "accounts.json") : nullptr;
+    const auto instances = accounts ? std::make_shared<Instances>(installed->home, "26.3") : nullptr;
+    std::shared_ptr<void> owned;                             // 지금 입은 인스턴스를 켜 두었다는 표시
+    std::optional<fs::path> entering;                        // 런처 화면에서 고른 인스턴스. 단추를 누른 화면이 사라지므로 본 순환에서 갈아입는다
+    struct { bool asked = false; std::optional<login::Why> why; } leaving;  // 런처 화면으로 돌아간다
+    const auto settings = std::make_shared<LauncherSettings>();
+    if (installed) settings->load(installed->home / "launcher.json");
     std::unique_ptr<login::SignIn> renewing;                 // 하루가 지난 토큰을 뒤에서 다시 받는 중
     std::optional<ServerData> postponed;                         // 그동안 들어가기를 미룬 서버
     const auto blocked = std::make_shared<std::optional<Component>>();   // 이 계정이 멀티플레이를 할 수 없는 까닭
     std::future<std::optional<Component>> restriction;
     struct Saving { fs::path file; std::future<std::string> done; };     // F2 로 찍어 뒤에서 적는 중인 사진. 답은 안 된 까닭, 되었으면 빈 것
     std::vector<Saving> savings;
-    // 새 판이 나왔는지 GitHub 에 한 번 묻는다. 못 물으면 조용히 넘어가고, 묻는 중에 꺼도 기다리지 않는다
-    struct News { std::atomic<bool> ready{false}; std::string tag; };
-    const auto news = std::make_shared<News>();
-    const auto update = std::make_shared<std::string>();
-    if (installed && !scripted) std::thread([news] {
-        try {
-            const HttpReply r = httpAsk("GET", "https://api.github.com/repos/eiqq/Equilient/releases/latest", {{"User-Agent", APP_NAME}});
-            news->tag = r.status == 200 ? Json::parse(r.body).string("tag_name", {}) : std::string();
-            news->ready = newer(news->tag, APP_VERSION);
-        } catch (const std::exception&) {}
-    }).detach();
+    const auto updater = std::make_shared<update::Updater>(exe, "https://api.github.com/repos/eiqq/Equilient/releases/latest", APP_NAME "-26.3.exe");
+    const auto update = std::make_shared<std::string>();         // 새 판이 있으면 그 번호. 타이틀에 알린다
+    if (installed && !scripted) {
+        std::thread([exe] { Sleep(3000), update::sweep(exe); }).detach();  // 갈아 끼우고 다시 켰으면 옛 exe 가 꺼지기를 기다렸다 지운다
+        if (settings->checkUpdates) updater->check();
+    }
     auto servers = std::make_shared<ServerList>();
-    servers->load(home / "servers.dat");
+    if (!plain) servers->load(home / "servers.dat");
     bool quit = false, shot = false;
     std::string shotName;
     auto now = [&]() -> WorldView& { return play ? play->view : *lobby; };
@@ -382,20 +393,41 @@ int wmain(int argc, wchar_t** argv) try {
         blocked->reset();
         if (p->fresh()) judge();
     };
-    const auto openAccounts = [&](std::optional<login::Why> failed) {
-        lobby->ui.open(accountScreen(lobby->ui.host, {accounts, installed->client, [&] {
-            useAccount(), window.raise();
-            lobby->ui.open(titleScreen(lobby->ui.host, lobbyHooks()));
-        }, [&] { quit = true; }, [&, turned = std::make_shared<std::pair<float, double>>(0.f, seconds())](GuiGraphics& g) {
+    const auto openLauncher = [&](std::optional<login::Why> failed) {
+        LauncherHooks h{accounts, instances, settings, updater, installed->client, window.displayScale()};
+        h.play = [&](const Instance& i) { entering = i.home; };
+        h.folder = [](const fs::path& at) { ShellExecuteW(nullptr, L"open", at.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+        h.saveSettings = [&] { settings->save(installed->home / "launcher.json"); };
+        h.restart = [&] {  // 갈아 끼운 exe 로
+            std::wstring line = L"\"" + exe.wstring() + L"\"";
+            if (scripted) line += L" --lobby --do \"3 quit\"";  // 시험이면 새것도 창 없이 떴다가 꺼진다
+            STARTUPINFOW how{sizeof how};
+            PROCESS_INFORMATION child{};
+            if (CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, exe.parent_path().c_str(), &how, &child)) AllowSetForegroundWindow(child.dwProcessId), CloseHandle(child.hThread), CloseHandle(child.hProcess);
+            quit = true;
+        };
+        h.quit = [&] { quit = true; }, h.raise = [&] { window.raise(); };
+        h.background = [&, turned = std::make_shared<std::pair<float, double>>(0.f, seconds())](GuiGraphics& g) {
             const double t = seconds();
             turned->first = mth::wrapDegrees(turned->first + float((t - turned->second) * 20 * options.panoramaScrollSpeed) * .1f), turned->second = t;
             if (lobby->scene) lobby->scene->pictures.panorama(g, -turned->first);
             g.blit("minecraft:textures/gui/title/background/panorama_overlay.png", 0, 0, g.width(), g.height(), 0, 1, 0, 1);
-        }, failed}));
+        };
+        h.failed = failed;
+        lobby->ui.open(launcherScreen(lobby->ui.host, std::move(h)));
+    };
+    // 이 인스턴스의 폴더, 설정, 팩으로 갈아입는다. 빈 것이면 모두 벗고 런처의 차림으로
+    const auto wear = [&](const std::optional<fs::path>& at) {
+        owned.reset(), plain = !at, home = shell.home = at.value_or(installed->home);
+        if (at) openLogs();
+        loadOptions(), prunePacks(), choosePacks();
+        servers = std::make_shared<ServerList>();
+        if (at) servers->load(home / "servers.dat"), owned = Instances::hold(home), instances->touch(home);
+        fullscreen(), window.quitShortcuts(options.get("quitShortcuts") != "false");
     };
     lobbyHooks = [&] {
         LobbyHooks h;
-        if (accounts) h.accounts = [&] { openAccounts(std::nullopt); };
+        if (accounts) h.launcher = [&] { leaving = {true, std::nullopt}; };
         h.options = optionHooks([&] { lobby->ui.open(titleScreen(lobby->ui.host, lobbyHooks())); }, false);
         h.join = [&](ServerData s) {
             if (accounts && !renewing && accounts->active() && !accounts->active()->fresh()) useAccount();
@@ -437,9 +469,13 @@ int wmain(int argc, wchar_t** argv) try {
     openLobby();
     if (accounts) useAccount();
     else if (installed) judge();
-    if (accounts && (refused || !accounts->active() || accounts->active()->refresh.empty())) {
-        openAccounts(refused);
+    if (plain) {
+        if (scripted && !atLobby) return std::puts("대본에는 주소나 --lobby 가 필요함"), 2;
+        openLauncher(std::nullopt);
+    } else if (accounts && (refused || !accounts->active() || accounts->active()->refresh.empty())) {
+        leaving = {true, refused};
     } else if (address.empty()) {
+        if (instances) owned = Instances::hold(home), instances->touch(home);
         if (!scripted || atLobby) lobby->ui.open(titleScreen(lobby->ui.host, lobbyHooks()));
         else return std::puts("대본에는 주소나 --lobby 가 필요함"), 2;
     } else {
@@ -566,9 +602,19 @@ int wmain(int argc, wchar_t** argv) try {
             *blocked = restriction.get();
             if (*blocked && lobby) lobby->ui.refresh();
         }
-        if (news->ready && update->empty()) {
-            *update = news->tag;
-            if (lobby) lobby->ui.refresh();
+        if (updater->state() == update::Updater::Available && update->empty()) {
+            *update = "new";
+            if (lobby && !plain) lobby->ui.refresh();
+        }
+        if (entering && lobby) {  // Play. 팩이 없으면 바로, 있으면 바닐라의 불러오는 화면을 거쳐
+            useAccount(), wear(std::exchange(entering, std::nullopt));
+            if (shell.packs.size() <= vanilla.size()) openLobby();
+            else reload = true;
+            lobby->ui.open(titleScreen(lobby->ui.host, lobbyHooks()));
+        }
+        if (leaving.asked && lobby && !next) {
+            const auto why = leaving.why;
+            leaving = {}, wear(std::nullopt), openLobby(), openLauncher(why);
         }
         if (renewing && renewing->done()) {
             const auto done = std::move(renewing);
@@ -577,7 +623,7 @@ int wmain(int argc, wchar_t** argv) try {
                 useAccount();
             } else if (lobby && (postponed || done->why() == login::Why::Expired)) {  // 비밀번호를 바꿨거나 오래 켜지 않았거나, 들어가려는데 확인하지 못했다
                 postponed.reset();
-                openAccounts(done->why());
+                leaving = {true, done->why()};
             }
             if (postponed && lobby) {
                 const ServerData server = *std::exchange(postponed, std::nullopt);

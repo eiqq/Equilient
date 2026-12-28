@@ -59,6 +59,7 @@ public:
     Screen(const Screen&) = delete;
 
     virtual void layout(int w, int h) { width = w, height = h; }  // 열릴 때와 창 크기나 GUI 배율이 바뀔 때 (Screen.init, resize)
+    virtual int scale(int, int) const { return 0; }                                              // 창의 크기(픽셀)를 받아 이 화면만의 배율을 준다. 0 이면 설정대로
     virtual void tick() {}                                                                       // Game::tick 다음에
     virtual void draw(GuiGraphics& g, int mouseX, int mouseY, float partial) = 0;                // 어두운 배경까지 스스로 그린다
     virtual void closed() {}                                                                     // 다른 화면으로 바뀌거나 닫힐 때 (Screen.removed)

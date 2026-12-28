@@ -9,6 +9,7 @@ namespace mc {
 
 struct Options {
     int renderDistance = 12, biomeBlendRadius = 2, mipmapLevels = 4, weatherRadius = 10, cloudRange = 128, menuBackgroundBlurriness = 5, guiScale = 0;
+    int screenScale = 0;  // 떠 있는 화면이 정한 배율 (Screen::scale). 0 이면 guiScale 대로. 적어 두지 않는다
     int maxAnisotropyBit = 2, textureFiltering = 0;  // 0 없음, 1 RGSS, 2 이방성
     int prioritizeChunkUpdates = 0;
     float fov = 70, gamma = 0.5f, glintStrength = 0.75f, glintSpeed = 0.5f, chunkSectionFadeInTime = 0.75f, entityDistanceScaling = 1;

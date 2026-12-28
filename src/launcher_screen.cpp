@@ -1,0 +1,356 @@
+#include "launcher_screen.h"
+#include "app_name.h"
+#include "json.h"
+
+#include <cmath>
+#include <ctime>
+#include <fstream>
+#include <future>
+#include <iterator>
+
+namespace mc {
+namespace {
+
+// 바닐라에 없는 화면이라 옮긴 말도 없다. 게임의 언어와 상관없이 영어로 적는다 (제작자)
+Component say(const char* text) { return Component::literal(text); }
+
+Component reason(login::Why why) {
+    using login::Why;
+    switch (why) {
+        case Why::Network: return say("Could not reach the Internet.");
+        case Why::Expired: return say("Your sign-in has expired. Please sign in again.");
+        case Why::NoXbox: return say("This account has no Xbox profile. Sign in once at minecraft.net to create it.");
+        case Why::Country: return say("Xbox Live is not available in your country.");
+        case Why::Adult: return say("This account needs adult verification at xbox.com.");
+        case Why::Child: return say("This is a child account. An adult has to add it to a Microsoft family group.");
+        case Why::Banned: return say("This account is banned from Xbox.");
+        case Why::NotApproved: return say("Mojang has not approved sign-in for this client yet.");
+        case Why::NotOwned: return say("This account does not own Minecraft: Java Edition.");
+        case Why::NoName: return say("This account has no player name yet. Choose one at minecraft.net first.");
+        default: return say("The sign-in service failed. Please try again later.");
+    }
+}
+
+class LauncherScreen final : public WidgetScreen {
+    LauncherHooks hooks;
+    std::unique_ptr<login::SignIn> signing;
+    bool browsing = false;
+    enum class Mode { Main, Create, Copy, Edit, Delete, Settings } mode = Mode::Main;
+    SelectionList *list = nullptr, *people = nullptr;
+    Button *remove = nullptr, *forget = nullptr, *renew = nullptr;
+    update::Updater::State offer = update::Updater::Idle;  // 단추에 적어 둔 새 판 확인의 상태
+    int percent = 0;
+    EditBox* name = nullptr;
+    std::filesystem::path picked;      // 고른 인스턴스의 폴더. 이름을 바꾸면 목록의 차례가 달라진다
+    std::vector<bool> running;
+    std::vector<Component> heads;
+    std::vector<StyledText> hint, status, notice;  // 가운데의 글, 단추 위의 글, 맨 아래의 안내
+    int hintX = 0, hintY = 0, statusY = 0;
+    GuiRect gear{};
+    std::uint32_t statusColor = 0xffffffff;
+    std::string typed, failed, done;   // 적던 이름, 안 된 까닭, 된 일
+    std::future<std::size_t> copying;  // 큰 리소스팩까지 베끼면 몇 초 걸린다
+    int ticks = 0;
+
+    std::vector<Instance>& all() const { return hooks.instances->list; }
+    int scale(int w, int h) const override {  // 고정 배율. 마인크래프트의 자동 배율은 창이 커지면 단추도 따라 커져 휴대 전화 화면 같아진다
+        const int most = std::max(1, std::min(w / 320, h / 240));
+        return std::clamp(hooks.settings->scale ? hooks.settings->scale : int(std::lround(2 * hooks.display)), 1, most);
+    }
+    int index() const {
+        const std::size_t i = hooks.instances->indexOf(picked);
+        return i < all().size() ? int(i) : 0;
+    }
+    Instance& one() const { return all()[std::size_t(index())]; }
+    std::vector<StyledText> split(const Component& text, int w) const { return host.font->split(flatten(text, *host.language), w); }
+
+    void show(Mode next) {
+        mode = next, failed.clear(), done.clear(), hooks.failed.reset();
+        typed = next == Mode::Edit ? one().name : next == Mode::Copy ? hooks.instances->fresh(one().name) : hooks.instances->suggestion();
+        layout(width, height);
+    }
+    void refresh() {
+        running.clear();
+        for (const Instance& i : all()) running.push_back(i.running());
+    }
+    void signIn() {
+        if (hooks.client.empty()) return;
+        hooks.failed.reset(), done.clear(), failed.clear(), browsing = true;
+        try {
+            signing = std::make_unique<login::SignIn>(hooks.client, host.browse);
+        } catch (const login::Error& e) {
+            hooks.failed = e.why;
+        }
+        layout(width, height);
+    }
+    void play() {
+        const login::Player* who = hooks.accounts->active();
+        if (signing) return;
+        if (!who || who->refresh.empty()) return signIn();  // 계정이 없거나, 다른 PC 에서 베껴 와 다시 로그인해야 한다
+        hooks.play(one());
+    }
+    Component renewal() const {
+        using U = update::Updater;
+        switch (offer) {
+            case U::Checking: return say("Checking...");
+            case U::Available: return say("Update");
+            case U::Downloading: return Component::literal("Downloading " + std::to_string(percent) + "%");
+            case U::Done: return say("Restarting...");
+            case U::Failed: return say("Try again");
+            default: return say("Check for updates");
+        }
+    }
+    void renewButton() {  // 글자만 바꾼다. 화면을 다시 짜면 목록을 끌던 손이 끊긴다
+        using U = update::Updater;
+        renew->message = renewal();
+        renew->active = !signing && offer != U::Checking && offer != U::Downloading && offer != U::Done;
+    }
+    void finish() {  // 이름을 정했거나 지우겠다고 했다
+        const Mode was = std::exchange(mode, Mode::Main);
+        const std::string wanted = name ? name->value() : std::string();
+        try {
+            if (was == Mode::Create) picked = all()[hooks.instances->create(wanted)].home;
+            else if (was == Mode::Edit) hooks.instances->rename(std::size_t(index()), wanted);
+            else if (was == Mode::Delete) hooks.instances->remove(std::size_t(index()));
+            else if (was == Mode::Copy) {
+                auto work = std::make_shared<Instances>(*hooks.instances);  // 베끼는 동안 화면은 옛 목록을 그린다
+                copying = std::async(std::launch::async, [work, at = std::size_t(index()), wanted] { return work->copy(at, wanted); });
+            }
+        } catch (const std::exception& e) {
+            failed = e.what();
+        }
+        layout(width, height);
+    }
+
+    void settings(int low) {
+        const int x = width / 2;
+        hint = split(say("Launcher settings"), width - 20), hintX = x, hintY = height / 2 - 46;
+        std::vector<Component> sizes{say("Automatic")};
+        for (int i = 1; i <= 6; i++) sizes.push_back(Component::literal(std::to_string(i) + "x"));
+        add<CycleButton>({x - 100, height / 2 - 28, 200, 20}, say("Size"), std::move(sizes), std::clamp(hooks.settings->scale, 0, 6), [this](int i) { hooks.settings->scale = i, hooks.saveSettings(); });
+        add<CycleButton>({x - 100, height / 2 - 4, 200, 20}, say("Check for updates at start"), std::vector<Component>{say("OFF"), say("ON")}, hooks.settings->checkUpdates, [this](int i) { hooks.settings->checkUpdates = i != 0, hooks.saveSettings(); });
+        setFocus(&add<Button>({x - 100, low, 200, 20}, say("Done"), [this] { show(Mode::Main); }));
+    }
+
+    void dialog(int low) {  // 이름을 적거나 지울지 묻는다
+        const int x = width / 2;
+        const bool asking = mode == Mode::Delete;
+        hintX = x, hintY = height / 2 - 24;
+        if (asking) hint = split(Component::literal("Delete \"" + one().name + "\"? Its settings, server list, resource packs and screenshots will go to the Recycle Bin."), std::min(width - 40, 300));
+        else {
+            hint = split(say(mode == Mode::Create ? "Name of the new instance" : mode == Mode::Copy ? "Name of the copy" : "Name"), width - 20);
+            name = &add<EditBox>({x - 100, height / 2 - 10, 200, 20}, say("Name"));
+            name->setMaxLength(60), name->setValue(typed), name->moveCursorTo(0), name->moveCursorTo(name->length(), true);
+            if (mode == Mode::Edit) add<Button>({x - 100, height / 2 + 16, 200, 20}, say("Open folder"), [this] { hooks.folder(one().home); });
+        }
+        add<Button>({x - 154, low, 150, 20}, say(asking ? "Delete" : mode == Mode::Create ? "Create" : mode == Mode::Copy ? "Copy" : "Save"), [this] { finish(); });
+        Button& cancel = add<Button>({x + 4, low, 150, 20}, say("Cancel"), [this] { show(Mode::Main); });
+        setFocus(asking ? static_cast<Widget*>(&cancel) : name);
+    }
+
+public:
+    LauncherScreen(ScreenHost& h, LauncherHooks init) : WidgetScreen(h), hooks(std::move(init)) {  // 마지막에 켰던 것을 골라 둔다
+        hooks.instances->load();
+        picked = std::max_element(all().begin(), all().end(), [](const Instance& a, const Instance& b) { return a.played < b.played; })->home;
+    }
+
+    void layout(int w, int h) override {
+        Screen::layout(w, h);
+        const double scrolled = list ? list->scroll : 0, scrolledPeople = people ? people->scroll : 0;
+        if (name) typed = name->value();
+        clearWidgets(), list = people = nullptr, remove = forget = renew = nullptr, name = nullptr, hint.clear(), status.clear(), escapeCloses = false;
+        // 모장의 사용 지침이 바라는 문구 (minecraft.net/usage-guidelines)
+        notice = split(say("NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."), w - 20);
+        const int low = h - 32 - 9 * int(notice.size()), high = low - 24;
+        if (copying.valid()) return hint = split(say("Copying the instance..."), w - 20), hintX = w / 2, hintY = h / 2, void();
+        if (mode == Mode::Settings) return settings(low);
+        if (mode != Mode::Main) return dialog(low);
+
+        const auto& known = hooks.accounts->list;
+        const login::Player* who = hooks.accounts->active();
+        const bool wide = w >= 560;  // 넓으면 단추를 한 줄로, 목록도 한 줄에 하나씩
+        const int total = std::min(w - 16, 720), x = (w - total) / 2, side = std::clamp(total / 3, 108, 170), main = total - side - 8, right = x + main + 8, top = 54, first = wide ? low : high, each = wide ? 20 : 26;
+        const auto tell = [&](std::vector<StyledText> text, std::uint32_t color) { status = std::move(text), statusColor = color, statusY = first - 3 - 9 * int(status.size()); };
+        if (signing) tell(split(browsing ? say("Sign in with your Microsoft account in the browser that just opened.") : say("Checking your account..."), total), 0xffffffff);
+        else if (hooks.failed) tell(split(reason(*hooks.failed), total), 0xffff5555);
+        else if (!failed.empty()) tell(split(Component::literal(failed), total), 0xffff5555);
+        else if (!done.empty()) tell(split(Component::literal(done), total), 0xff55ff55);
+        const int tall = (status.empty() ? first - 6 : statusY - 6) - top;
+        const auto rowWidth = [&](int box, int rows, int row) { return box - (rows * row + 4 > tall ? 28 : 8); };  // 넘치면 막대가 설 자리를 비운다
+
+        refresh();
+        list = &add<SelectionList>({x, top, main, tall}, int(all().size()), each, rowWidth(main, int(all().size()), each));
+        list->inWorld = false;
+        list->drawRow = [this, wide](GuiGraphics& g, int i, GuiRect r, int, int, float) {
+            const Instance& it = all()[std::size_t(i)];
+            const int up = wide ? 1 : 4;
+            g.blit("minecraft:textures/block/grass_block_side.png", r.x + 5, r.y + up, r.x + 21, r.y + up + 16, 0, 1, 0, 1);
+            g.text(Component::literal(it.name), r.x + 27, r.y + (wide ? 5 : 3), 0xffffffff);
+            char when[48] = "Never played";
+            if (const std::time_t t = std::time_t(it.played); t) {
+                std::tm local{};
+                localtime_s(&local, &t);
+                std::strftime(when, sizeof when, "Last played %Y-%m-%d %H:%M", &local);
+            }
+            const bool on = std::size_t(i) < running.size() && running[std::size_t(i)];
+            const Component note = say(on ? "Running" : when);
+            g.text(note, wide ? r.right() - 6 - widgets::width(host, note) : r.x + 27, r.y + (wide ? 5 : 13), on ? 0xff55ff55 : 0xff808080);
+        };
+        list->onClick = [this](int i, const MousePress& e) {
+            picked = all()[std::size_t(i)].home;
+            if (e.twice) play();
+            return true;
+        };
+        people = &add<SelectionList>({right, top, side, tall}, int(known.size()), 24, rowWidth(side, int(known.size()), 24));
+        people->inWorld = false;
+        heads.clear();
+        for (const login::Player& p : known) heads.push_back(Component::head(p.id));
+        people->drawRow = [this](GuiGraphics& g, int i, GuiRect r, int, int, float) {
+            const login::Player& p = hooks.accounts->list[std::size_t(i)];
+            const bool stale = p.refresh.empty();
+            g.push(), g.translate(float(r.x + 4), float(r.y + 6)), g.scale(2, 2);  // 머리는 글자처럼 줄보다 한 칸 위에 그려진다
+            g.text(heads[std::size_t(i)], 0, 0, 0xffffffff, false);
+            g.pop();
+            g.text(Component::literal(p.name), r.x + 25, r.y + (stale ? 3 : 8), 0xffffffff);
+            if (stale) g.text(say("Sign in again"), r.x + 25, r.y + 13, 0xffffff55);
+        };
+        people->active = !signing;
+        if (known.empty()) hint = split(hooks.client.empty() ? say("This build has no sign-in app ID yet.") : say("Add a Microsoft account that owns Minecraft: Java Edition."), side - 12), hintX = right + side / 2, hintY = top + (tall - 9 * int(hint.size())) / 2;
+
+        // 왼쪽: 고른 인스턴스로 할 일
+        const int small = wide ? 58 : (main - 12) / 4, from = wide ? x + main - 4 * small - 12 : x;
+        Button& start = add<Button>({x, first, wide ? from - x - 4 : main, 20}, say("Play"), [this] { play(); });
+        start.active = !signing && !known.empty();
+        const auto button = [&](int column, const char* text, Mode to) -> Button& { return add<Button>({from + column * (small + 4), low, small, 20}, say(text), [this, to] { show(to); }); };
+        button(0, "New", Mode::Create), button(1, "Edit", Mode::Edit), button(2, "Copy", Mode::Copy);
+        remove = &button(3, "Delete", Mode::Delete);
+        // 오른쪽: 계정. 한 번 넣으면 모든 인스턴스가 함께 쓴다
+        const int half = wide ? 58 : (side - 4) / 2;
+        const GuiRect place{right, first, wide ? side - half - 4 : side, 20};
+        Button& enter = signing ? add<Button>(place, say("Cancel"), [this] { signing.reset(), layout(width, height); }) : add<Button>(place, say("Add account"), [this] { signIn(); });
+        enter.active = !hooks.client.empty();
+        forget = &add<Button>({wide ? right + side - half : right, low, half, 20}, say("Remove"), [this] {
+            done.clear(), hooks.failed.reset();
+            hooks.accounts->remove(std::size_t(people->selected));
+            layout(width, height);
+        });
+        add<Button>(wide ? GuiRect{w - 62, 4, 58, 20} : GuiRect{right + half + 4, low, side - half - 4, 20}, say("Quit"), hooks.quit);
+
+        renew = &add<Button>({4, 4, 108, 20}, renewal(), [this] {
+            const bool take = offer == update::Updater::Available || offer == update::Updater::Failed;
+            take ? hooks.updater->install() : hooks.updater->check();
+        });
+        renewButton();
+        gear = {wide ? w - 86 : w - 24, 4, 20, 20};
+        add<Button>(gear, Component{}, [this] { show(Mode::Settings); }).tooltip = say("Settings");
+
+        list->onSelect = [this](int i) {
+            if (i < 0) return;
+            picked = all()[std::size_t(i)].home;
+            remove->active = !all()[std::size_t(i)].first && !running[std::size_t(i)];  // 첫 번째 것에는 게임 파일이 들어 있다
+        };
+        list->setScroll(scrolled), list->select(index()), list->onSelect(list->selected);
+        people->setScroll(scrolledPeople), people->select(who ? int(who - known.data()) : -1);
+        forget->active = who && !signing;
+        people->onSelect = [this](int i) {
+            const std::size_t before = hooks.accounts->list.size();
+            if (i >= 0) hooks.accounts->choose(std::size_t(i));
+            forget->active = i >= 0;
+            if (hooks.accounts->list.size() != before) layout(width, height);  // 다른 창에서 넣거나 뺀 것이 있었다
+        };
+        setFocus(start.active ? &start : &enter);  // Enter 로 바로 시작한다
+        escapeCloses = signing != nullptr;
+    }
+
+    void draw(GuiGraphics& g, int mx, int my, float partial) override {
+        g.nextStratum();
+        hooks.background(g);
+        if (host.options.menuBackgroundBlurriness >= 1) g.blurBeforeThisStratum();
+        g.blit("minecraft:textures/gui/menu_background.png", 0, 0, width, height, 0, float(width) / 32, 0, float(height) / 32);
+        g.nextStratum();
+        g.push(), g.translate(float(width) / 2, 8), g.scale(2, 2);  // 우리 화면이므로 모장의 로고를 쓰지 않는다
+        g.centeredText(Component::literal(APP_NAME), 0, 0, 0xffffffff);
+        g.pop();
+        g.centeredText(say("Unofficial client for Minecraft 26.3"), width / 2, 27, 0xffa0a0a0);
+        if (list) g.text(say("Instances"), list->box.x + 2, list->box.y - 12, 0xffffffff), g.text(say("Accounts"), people->box.x + 2, people->box.y - 12, 0xffffffff);
+        drawWidgets(g, mx, my, partial);
+        const auto lines = [&](const std::vector<StyledText>& texts, int x, int y, std::uint32_t color) { for (std::size_t i = 0; i < texts.size(); i++) g.centeredText(texts[i], x, y + 9 * int(i), color); };
+        if (list) {
+            static const char* cog[]{"....###....", ".##.###.##.", ".#########.", "..#######..", "####...####", "####...####", "####...####", "..#######..", ".#########.", ".##.###.##.", "....###...."};  // 바닐라에는 톱니바퀴 그림이 없다
+            for (int y = 0; y < 11; y++) for (int x = 0; x < 11; x++) if (cog[y][x] == '#') g.fill(gear.x + 5 + x, gear.y + 5 + y, gear.x + 6 + x, gear.y + 6 + y, 0xffe0e0e0);
+            using U = update::Updater;
+            if (offer == U::Available) {  // 스플래시처럼 살짝 커졌다 작아진다
+                const float beat = 1 + .06f * std::sin(float(host.millis() % 1000) / 1000 * 6.2831853f);
+                g.push(), g.translate(38, 31), g.scale(beat, beat);
+                g.centeredText(say("New update!"), 0, -4, 0xffffff00);
+                g.pop();
+            } else if (offer == U::Current) g.text(say("Up to date"), 6, 27, 0xff808080);
+            else if (offer == U::Offline) g.text(say("Could not check"), 6, 27, 0xff808080);
+            else if (offer == U::Failed) g.text(say("The update failed"), 6, 27, 0xffff5555);
+        }
+        lines(hint, hintX, hintY, 0xffe0e0e0);
+        lines(status, width / 2, statusY, statusColor);
+        lines(notice, width / 2, height - 4 - 9 * int(notice.size()), 0xff808080);
+    }
+
+    void tick() override {
+        if (const auto now = hooks.updater->state(); now != offer || percent != hooks.updater->percent()) {
+            offer = now, percent = hooks.updater->percent();
+            if (renew) renewButton();
+            if (offer == update::Updater::Done) return hooks.restart();
+        }
+        if (signing) {
+            if (signing->done()) {
+                const auto end = std::move(signing);
+                if (end->player()) hooks.accounts->remember(*end->player()), done = end->player()->name + " was added.", hooks.raise();
+                else if (end->why() != login::Why::Cancelled) hooks.failed = end->why();
+                layout(width, height);
+            } else if (browsing != signing->browsing()) {
+                browsing = signing->browsing();
+                layout(width, height);
+            }
+            return;
+        }
+        if (copying.valid()) {
+            if (copying.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+            try {
+                const std::size_t made = copying.get();
+                hooks.instances->load(), picked = all()[made].home;
+            } catch (const std::exception& e) {
+                hooks.instances->load(), failed = e.what();
+            }
+            return layout(width, height);
+        }
+        if (!list || ++ticks % 20) return;  // 다른 창에서 켜거나 껐나
+        const auto before = running;
+        refresh();
+        if (running != before) list->onSelect(list->selected);
+    }
+    void close() override {
+        if (signing) signing.reset(), layout(width, height);
+    }
+    bool key(const KeyPress& e) override {
+        const bool enter = e.key == 40 || e.key == 88;
+        if (enter && list && (list == focused() || people == focused())) return play(), true;
+        if (enter && name && name == focused()) return finish(), true;
+        if (mode != Mode::Main && e.key == 41) return show(Mode::Main), true;
+        return WidgetScreen::key(e);
+    }
+};
+
+}  // namespace
+
+void LauncherSettings::load(const std::filesystem::path& file) {
+    try {
+        std::ifstream in(file, std::ios::binary);
+        const Json j = Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
+        scale = std::clamp(j.integer("scale", 0), 0, 6), checkUpdates = j.boolean("checkUpdates", true);
+    } catch (const std::exception&) {}  // 아직 없거나 망가졌으면 기본값
+}
+void LauncherSettings::save(const std::filesystem::path& file) const {
+    std::ofstream(file, std::ios::binary) << "{\"scale\": " << scale << ", \"checkUpdates\": " << (checkUpdates ? "true" : "false") << "}\n";
+}
+
+std::unique_ptr<Screen> launcherScreen(ScreenHost& h, LauncherHooks hooks) { return std::make_unique<LauncherScreen>(h, std::move(hooks)); }
+
+}  // namespace mc

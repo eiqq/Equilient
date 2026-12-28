@@ -79,6 +79,13 @@ Accounts::Accounts(std::filesystem::path path) : file(std::move(path)) {
     } catch (const std::exception&) {}  // 망가진 파일이면 읽은 데까지. 다시 로그인하면 새로 적는다
 }
 
+void Accounts::reread() {
+    const login::Player* mine = active();
+    std::vector<login::Player> now = Accounts(file).list;
+    if (mine && std::none_of(now.begin(), now.end(), [&](const login::Player& p) { return p.id == current; })) now.push_back(*mine);  // 지금 쓰는 것은 다른 창이 지웠어도 끌 때까지 쓴다
+    list = std::move(now);
+}
+
 login::Player* Accounts::active() {
     const auto it = std::find_if(list.begin(), list.end(), [&](const login::Player& p) { return p.id == current; });
     return it == list.end() ? nullptr : &*it;
@@ -87,10 +94,12 @@ login::Player* Accounts::active() {
 void Accounts::choose(std::size_t index) {
     if (index >= list.size() || list[index].id == current) return;
     current = list[index].id;
+    reread();
     save();
 }
 
 void Accounts::remember(login::Player player) {
+    reread();
     current = player.id;
     if (login::Player* known = active()) *known = std::move(player);
     else list.push_back(std::move(player));
@@ -99,9 +108,11 @@ void Accounts::remember(login::Player player) {
 
 void Accounts::remove(std::size_t index) {
     if (index >= list.size()) return;
-    const bool used = list[index].id == current;
-    list.erase(list.begin() + std::ptrdiff_t(index));
-    if (used) current = list.empty() ? Uuid{} : list[std::min(index, list.size() - 1)].id;
+    const Uuid gone = list[index].id;
+    reread();
+    const auto it = std::find_if(list.begin(), list.end(), [&](const login::Player& p) { return p.id == gone; });
+    if (it != list.end()) index = std::size_t(it - list.begin()), list.erase(it);
+    if (gone == current) current = list.empty() ? Uuid{} : list[std::min(index, list.size() - 1)].id;
     save();
 }
 

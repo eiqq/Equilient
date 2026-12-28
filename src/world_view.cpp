@@ -238,6 +238,7 @@ void WorldView::above(GuiGraphics& g, float ticks) {  // Gui.extractRenderState
 void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds) {
     debug.beginFrame(seconds);
     texturesMoved = false;
+    shell.options.screenScale = ui.now() ? ui.now()->scale(color->width, color->height) : 0;
     const int scale = Renderer::guiScale(color->width, color->height, shell.options);
     ui.layout((color->width + scale - 1) / scale, (color->height + scale - 1) / scale);
     if (!scene) return shell.device.clear(*color, 0, 0, 0, 1);

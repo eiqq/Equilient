@@ -136,6 +136,11 @@ void Window::textArea(int x, int y, int w, int h) {
     }
 }
 
+float Window::displayScale() const {
+    const float s = SDL_GetWindowDisplayScale(window);
+    return s > 0 ? s : 1;
+}
+
 std::string Window::refreshRate() const {
     const SDL_DisplayMode* mode = SDL_GetWindowFullscreenMode(window);
     if (!mode) mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));

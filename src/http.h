@@ -15,5 +15,6 @@ HttpReply httpAsk(const std::string& method, const std::string& url, const std::
 HttpReply httpPost(const std::string& url, const std::string& json);  // 닿지 못하면 예외. 다른 스레드에서 부른다
 HttpReply httpSend(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body);  // 상태가 무엇이든 돌려준다
 std::string sha1Hex(const Bytes& data);
+std::string sha256Hex(const Bytes& data);
 
 }  // namespace mc

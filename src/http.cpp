@@ -103,12 +103,14 @@ HttpReply httpSend(const std::string& method, const std::string& url, const std:
     return {status, std::string(out.begin(), out.end())};
 }
 
-std::string sha1Hex(const Bytes& data) {
-    std::uint8_t hash[20];
-    if (BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, const_cast<PUCHAR>(data.data()), ULONG(data.size()), hash, sizeof hash) != 0) throw std::runtime_error("SHA-1 실패");
+template <std::size_t N> static std::string hashed(BCRYPT_ALG_HANDLE kind, const Bytes& data) {
+    std::uint8_t hash[N];
+    if (BCryptHash(kind, nullptr, 0, const_cast<PUCHAR>(data.data()), ULONG(data.size()), hash, sizeof hash) != 0) throw std::runtime_error("Could not hash a file");
     std::string out;
     for (const std::uint8_t b : hash) out += "0123456789abcdef"[b >> 4], out += "0123456789abcdef"[b & 15];
     return out;
 }
+std::string sha1Hex(const Bytes& data) { return hashed<20>(BCRYPT_SHA1_ALG_HANDLE, data); }
+std::string sha256Hex(const Bytes& data) { return hashed<32>(BCRYPT_SHA256_ALG_HANDLE, data); }
 
 }  // namespace mc

@@ -125,6 +125,7 @@ FirstPerson* Renderer::play(const Interaction& i, ThirdPerson* third, Maps* mapI
 }
 
 int Renderer::guiScale(int width, int height, const Options& o) {
+    if (o.screenScale) return o.screenScale;
     int scale = 1;  // guiScale 0 은 자동
     while (scale != o.guiScale && scale < width && scale < height && width / (scale + 1) >= 320 && height / (scale + 1) >= 240) scale++;
     return scale + (o.forceUnicodeFont && scale % 2 != 0);

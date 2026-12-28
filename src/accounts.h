@@ -19,6 +19,7 @@ private:
     std::filesystem::path file;
     Uuid current{};
     void save() const;
+    void reread();                   // 다른 창에서 그사이 넣거나 뺀 것을 먼저 받아들인다
 };
 
 }  // namespace mc

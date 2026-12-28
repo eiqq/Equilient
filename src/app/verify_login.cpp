@@ -143,6 +143,11 @@ int main(int argc, char** argv) {
         check(b.list.size() == 3 && b.list[1].name == "Second", "같은 계정은 갈아 끼운다");
         b.remove(1);
         check(b.list.size() == 2 && b.active() && b.active()->name == "Three", "쓰던 것을 지우면 다음 것");
+        Accounts other(file);  // 인스턴스를 두 창에서 켜 두었을 때
+        other.remember(player("Four", 4)), b.choose(0);
+        check(b.list.size() == 3 && b.active()->name == "One" && Accounts(file).list.size() == 3, "다른 창에서 넣은 계정이 남는다");
+        other.remove(2), b.remember(player("One", 1));
+        check(b.list.size() == 2 && Accounts(file).list.size() == 2 && Accounts(file).active()->name == "One", "다른 창에서 뺀 계정이 되살아나지 않는다");
         std::string broken = text;
         for (std::size_t at = 0; (at = broken.find("\"secret\": \"", at)) != broken.npos; at += 60) broken.replace(at + 45, 8, "AAAAAAAA");  // 잠근 열쇠의 번호
         std::ofstream(file, std::ios::binary) << broken;

@@ -44,6 +44,7 @@ public:
     void textInput(bool on);               // 글자와 한글 조합을 받는다
     void textArea(int x, int y, int w, int h);  // 입력기의 창이 붙을 곳 (창 좌표)
 
+    float displayScale() const;            // 윈도우의 화면 배율 (150% 면 1.5)
     std::string refreshRate() const;       // VideoMode.refreshRateLabel
     void setTitle(const std::string& title);
     struct Mode { int width, height, red, green, blue; float rate; std::string id() const; };  // id 는 options.txt 의 fullscreenResolution (VideoMode.write)
