@@ -5,7 +5,7 @@
 <h1 align="center">Equilient</h1>
 
 <p align="center">
-  A native multiplayer client for Minecraft: Java Edition, written in C++ and Vulkan.
+  The vanilla Minecraft: Java Edition client, rewritten in C++ for multiplayer.
 </p>
 
 <p align="center">
@@ -21,9 +21,9 @@
   <img src="assets/valley.jpg" alt="A valley at sunset on a 26.3 server, rendered by Equilient">
 </p>
 
-Equilient joins ordinary Minecraft: Java Edition 26.3 servers. It loads the same resource packs, moves by the same rules and talks to servers the way the official client does. The part it leaves out is Java: the client itself is one 16 MB executable.
+Equilient is an unofficial rewrite of the vanilla Minecraft: Java Edition client in C++, with a Vulkan renderer. It joins ordinary 26.3 servers, loads the same resource packs and moves by the same rules. The part it leaves out is Java: the client itself is one 16 MB executable.
 
-The goal is easy to state. If you can tell Equilient from the official client by anything other than the frame rate, that is a bug.
+The goal is easy to state. If you can tell Equilient from vanilla by anything other than the frame rate, that is a bug.
 
 ## Status
 
@@ -43,23 +43,42 @@ Third-party clients need Mojang's approval before players can sign in with them.
 
 ## Performance
 
-Average frames per second. Higher is better.
+Average frames per second at 2560×1440. Higher is better.
 
-| Scene | Minecraft 26.3 | Sodium 0.9.3-alpha.1 | Equilient |
-| :-- | --: | --: | --: |
-| Forest | 2,324 | 2,177 | **3,727** |
-| 1,000 item displays | 127 | 162 | **2,019** |
-| 60 players in armor | 485 | 641 | **1,614** |
+<table>
+  <tr>
+    <th></th>
+    <th width="28%">Ocean</th>
+    <th width="28%">1,000 item displays</th>
+    <th width="28%">60 players in armor</th>
+  </tr>
+  <tr>
+    <td></td>
+    <td><img src="assets/ocean.jpg" alt="Looking down over an ocean with seagrass on the floor"></td>
+    <td><img src="assets/displays.jpg" alt="A wall of a thousand floating items and blocks"></td>
+    <td><img src="assets/players.jpg" alt="Rows of players in diamond armor holding swords"></td>
+  </tr>
+  <tr>
+    <td>Sodium 0.9.3-alpha.1</td>
+    <td align="center">1,162</td>
+    <td align="center">152</td>
+    <td align="center">620</td>
+  </tr>
+  <tr>
+    <td><b>Equilient</b></td>
+    <td align="center"><b>1,632</b></td>
+    <td align="center"><b>1,362</b></td>
+    <td align="center"><b>1,349</b></td>
+  </tr>
+</table>
 
-Measured in December 2026 on a laptop with a Core i7-11800H and an RTX 3060, at 854×480 with a render distance of 12. Every client was limited to four CPU threads to stand in for a slower machine. The window is small on purpose, so that the numbers show the load on the CPU rather than the graphics card.
-
-At 2560×1440 Equilient is 1.4 times as fast as Sodium in the forest, 9 times with the item displays and 2.2 times with the players.
+Each number is the average over 15 seconds, measured in December 2026 on a laptop with a Core i7-11800H and an RTX 3060 at a render distance of 8. Both clients were limited to four CPU threads to stand in for a slower processor.
 
 There is no public build, so nobody else has been able to reproduce these yet.
 
 ## Accuracy
 
-Equilient is tested against the official client itself. Both are placed in the same frozen world and given the same input. Then the packets they send are compared byte by byte, and the frames they draw are compared pixel by pixel.
+Equilient is tested against the vanilla client itself. Both are placed in the same frozen world and given the same input. Then the packets they send are compared byte by byte, and the frames they draw are compared pixel by pixel.
 
 The suite currently has 171 input steps and 121 scenes.
 
