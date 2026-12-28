@@ -33,9 +33,8 @@ Third-party clients need Mojang's approval before players can sign in with them.
 
 ## Compatibility
 
-| | |
-| :-- | :-- |
 | Game version | 26.3 |
+| :-- | :-- |
 | Platform | 64-bit Windows with a Vulkan graphics card |
 | Multiplayer servers | Yes |
 | Resource packs | Yes, including core shaders, post effects, fonts and server packs |
