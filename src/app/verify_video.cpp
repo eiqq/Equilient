@@ -38,9 +38,16 @@ int main(int argc, char** argv) {
         VideoPlayer p(window, "third_party/webview2/WebView2Loader.dll", std::filesystem::absolute("build/video/browser"));
         p.place(100, 100, 640, 360, true);
         ULONGLONG t = GetTickCount64();
-        p.play(argc > 1 ? argv[1] : "dQw4w9WgXcQ", 43, 0);
+        p.play(argc > 1 ? argv[1] : "dQw4w9WgXcQ", 43, 3);
         check(until(p, {State::Playing, State::Failed}, 25000) && p.state() == State::Playing, "재생된다");
         std::printf("     %llu ms\n", GetTickCount64() - t);
+        const auto hears = [&](int percent) {
+            for (t = GetTickCount64(); p.heard() != percent && GetTickCount64() - t < 4000;) until(p, {}, 50);
+            return p.heard() == percent;
+        };
+        check(hears(3), "처음 정한 음량으로 나온다");
+        p.setVolume(1);
+        check(hears(1), "재생하는 중에 바꿔도 바로 먹는다");
         p.play("aaaaaaaaaaa", 0, 0);
         check(until(p, {State::Playing, State::Failed}, 20000) && p.state() == State::Failed, "없는 영상은 실패로 알린다");
         p.stop();

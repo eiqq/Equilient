@@ -328,6 +328,7 @@ void WorldView::playVideo() {
         player->link = [this](const std::string& url) { if (ui.host.link) ui.host.link(url); };
     }
     if (videoId != wanted->id) player->play(videoId = wanted->id, wanted->start, shell.options.videoVolume);
+    player->setVolume(shell.options.videoVolume);
     const auto [w, h] = shell.window.size();
     const int scale = Renderer::guiScale(w, h, shell.options);
     const bool seen = (!ui.now() || dynamic_cast<ChatScreen*>(ui.now())) && !shell.window.resting() && !hud.hidden;

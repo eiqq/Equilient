@@ -31,7 +31,12 @@ function onYouTubeIframeAPIReady() {
   player = new YT.Player('p', {width: '100%', height: '100%', videoId: q.get('v'), host: 'https://www.youtube-nocookie.com', playerVars: {autoplay: 1, playsinline: 1, rel: 0, start: +q.get('start')},
     events: {onReady: e => { e.target.setVolume(+q.get('volume')); e.target.playVideo(); }, onStateChange: e => say('state ' + e.data), onError: e => say('error ' + e.data)}});
 }
-chrome.webview.addEventListener('message', e => { if (player && player.playVideo) e.data == 'show' ? player.playVideo() : player.pauseVideo(); });
+chrome.webview.addEventListener('message', e => {
+  if (!player || !player.setVolume) return;
+  if (e.data == 'show') player.playVideo();
+  else if (e.data == 'hide') player.pauseVideo();
+  else player.setVolume(+e.data), setTimeout(() => say('volume ' + player.getVolume()), 200);
+});
 </script><script src="https://www.youtube.com/iframe_api" onerror="say('error load')"></script>
 )page";
 
@@ -60,6 +65,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
     RECT at{};
     bool shown = false;
     State state = State::Closed;
+    int volume = 0, heard = -1;
     int turn = 0;  // 닫은 뒤에 늦게 온 답을 버린다
 
     void open() {
@@ -108,7 +114,8 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             const auto self = weak.lock();
             if (!self || FAILED(e->TryGetWebMessageAsString(&message.s))) return S_OK;
             const std::string s = message.get();
-            if (s == "state 1") self->state = State::Playing;
+            if (s == "state 1") self->state = State::Playing, self->say(self->volume);  // 켜지는 동안 바꾼 음량까지
+            else if (s.compare(0, 7, "volume ") == 0) self->heard = std::atoi(s.c_str() + 7);
             else if (s == "state 0") self->state = State::Ended;
             else if (s.compare(0, 6, "error ") == 0) std::fprintf(stderr, "영상을 띄우지 못함: %s\n", s.c_str()), self->state = State::Failed;
             return S_OK;
@@ -132,8 +139,10 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
         return S_OK;
     }
 
+    void say(int percent) { if (view) view->PostWebMessageAsString(std::to_wstring(percent).c_str()); }
+
     void close() {
-        turn++;
+        turn++, heard = -1;
         view.Reset();
         if (controller) controller->Close();
         controller.Reset();
@@ -148,7 +157,7 @@ VideoPlayer::~VideoPlayer() { d->close(), d->link = nullptr; }
 
 void VideoPlayer::play(const std::string& id, int start, int volume) {
     d->close();
-    d->state = State::Opening;
+    d->state = State::Opening, d->volume = volume;
     d->address = L"https://" + std::wstring(kHost) + L"/player.html?v=" + std::wstring(id.begin(), id.end()) + L"&start=" + std::to_wstring(start) + L"&volume=" + std::to_wstring(volume);
     d->open();
 }
@@ -160,6 +169,8 @@ void VideoPlayer::place(int x, int y, int w, int h, bool visible) {
     d->at = r, d->shown = visible;
 }
 
+void VideoPlayer::setVolume(int percent) { if (std::exchange(d->volume, percent) != percent) d->say(percent); }
+int VideoPlayer::heard() const { return d->heard; }
 void VideoPlayer::stop() { if (d->state != State::Closed) d->close(); }
 VideoPlayer::State VideoPlayer::state() const { return d->state; }
 

@@ -18,6 +18,8 @@ public:
     enum class State { Closed, Opening, Playing, Ended, Failed };
     void play(const std::string& id, int start, int volume);  // 유튜브의 영상 번호, 시작할 초, 0-100
     void place(int x, int y, int w, int h, bool visible);  // 창 안의 픽셀. 안 보이면 멈춘다
+    void setVolume(int percent);                   // 재생하는 중에도. 같은 값이면 아무 일도 하지 않는다
+    int heard() const;                             // 플레이어가 그렇게 했다고 답한 음량. 아직이면 -1
     void stop();
     State state() const;
     std::function<void(const std::string& url)> link;  // 플레이어가 다른 페이지를 열려고 할 때
