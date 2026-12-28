@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <unordered_set>
 
 namespace mc {
 void tickWitherHeads(Entity&, const Entities&);
@@ -563,12 +564,16 @@ void Entities::tick(bool running, int simulationDistance) {
     for (int id : removed) remove(id);
 }
 
+void Entities::unlink(const Entity& e) {
+    for (const int p : e.passengers)
+        if (Entity* rider = find(p)) rider->vehicle = -1;
+    if (Entity* v = e.vehicle >= 0 ? find(e.vehicle) : nullptr) v->passengers.erase(std::remove(v->passengers.begin(), v->passengers.end(), e.id), v->passengers.end());
+}
+
 void Entities::remove(int id) {
     Entity* e = find(id);
     if (!e) return;
-    for (const int p : e->passengers)
-        if (Entity* rider = find(p)) rider->vehicle = -1;
-    if (Entity* v = e->vehicle >= 0 ? find(e->vehicle) : nullptr) v->passengers.erase(std::remove(v->passengers.begin(), v->passengers.end(), id), v->passengers.end());
+    unlink(*e);
     order.erase(std::remove(order.begin(), order.end(), e), order.end());
     all.erase(id);
 }
@@ -597,13 +602,18 @@ bool Entities::handle(int packet, Reader r) {
             }
             return true;
         }
-        case in::REMOVE_ENTITIES:
-            for (const int id : packet::RemoveEntities::read(r, registries).ids) {
+        case in::REMOVE_ENTITIES: {
+            const auto ids = packet::RemoveEntities::read(r, registries).ids;
+            std::unordered_set<const Entity*> gone;  // 수천 개가 한꺼번에 사라져도 order 는 한 번만 훑는다
+            for (const int id : ids) {
                 for (const Entity* v = find(playerId); v && v->vehicle >= 0; v = find(v->vehicle))
                     if (v->vehicle == id) { removedVehicle = id; break; }
-                remove(id);
+                if (const Entity* e = find(id)) unlink(*e), gone.insert(e);
             }
+            order.erase(std::remove_if(order.begin(), order.end(), [&](const Entity* e) { return gone.count(e) != 0; }), order.end());
+            for (const int id : ids) all.erase(id);
             return true;
+        }
         case in::SET_ENTITY_DATA: {
             auto p = packet::SetEntityData::read(r, registries);
             if (Entity* e = find(p.id)) setData(*e, std::move(p.values));

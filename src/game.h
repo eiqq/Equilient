@@ -57,7 +57,8 @@ public:
     Uuid myUuid{};
     std::vector<std::string> postEffects;    // 서버가 나에게 건 것
     std::map<Uuid, packet::PlayerInfo> players;
-    int playersRevision = 0;                 // 접속자 목록이 바뀔 때마다 커진다
+    int playersChanges = 0;                  // 접속자 목록의 무엇이든(핑, 보이는 이름) 바뀔 때마다 커진다
+    int playersRevision = 0;                 // 접속자가 들고 나거나 프로필, 게임 모드가 바뀔 때마다 커진다
     bool spectator() const { return gameMode == 3; }
     bool flying = false, mayFly = false;
     float flySpeed = 0.05f, health = 20;

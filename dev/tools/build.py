@@ -1,10 +1,11 @@
 # build.sh 의 몸통. 프로그램이 실제로 끌어 쓰는 소스만, 바뀐 것만 다시 컴파일한다.
 # /MT: 다른 PC 에 VC++ 런타임이 없어도 exe 하나로 켜지게.
+# /DNDEBUG: 라이브러리의 assert 는 이 PC 의 폴더 이름을 exe 에 적어 넣는다. 끈다
 # 규칙: 소스가 포함한 헤더 X.h 옆에 X.cpp(와 X_*.cpp)가 있으면 그것도 함께 컴파일해 링크한다.
 import concurrent.futures, contextlib, functools, msvcrt, os, pathlib, re, subprocess, sys, time
 root = pathlib.Path(__file__).resolve().parents[2]; os.chdir(root)
 from msvc import KIT, V, VC, env
-FLAGS = ('/nologo /std:c++17 /O2 /EHsc /MT /W4 /permissive- /utf-8 /DVK_NO_PROTOTYPES /external:I third_party/vulkan /external:I third_party/SDL3/include '
+FLAGS = ('/nologo /std:c++17 /O2 /DNDEBUG /EHsc /MT /W4 /permissive- /utf-8 /DVK_NO_PROTOTYPES /external:I third_party/vulkan /external:I third_party/SDL3/include '
          '/external:W0 /experimental:external').split()
 out = pathlib.Path(os.environ.get('OUT', 'build')); obj = out / 'obj'; (obj / 'app').mkdir(parents=True, exist_ok=True)
 S, VOLK, VMA = pathlib.Path('src'), pathlib.Path('third_party/volk/volk.c'), pathlib.Path('src/vma_impl.cpp')

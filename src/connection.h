@@ -4,7 +4,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <future>
+#include <memory>
+#include <mutex>
 #include <thread>
 
 namespace mc {
@@ -20,6 +25,8 @@ template<class F> auto background(F work) {
 struct Packet {
     int id = 0;
     Bytes body;
+    std::chrono::steady_clock::time_point at{};  // 다 받은 때
+    std::shared_ptr<void> ready;                 // 받는 스레드가 미리 풀어 둔 것 (startReading 의 prepare)
 };
 
 struct ConnectionClosed : std::runtime_error {
@@ -37,21 +44,32 @@ public:
 
     void send(int id, const Writer& body = {});
     bool receive(Packet& out, int timeoutMs);  // 시간 안에 온 것이 없으면 false, 끊기면 ConnectionClosed
+    // 로그인이 끝나면(압축과 암호가 더는 바뀌지 않을 때) 부른다. 그때부터 받기, 암호와 압축 풀기, prepare 를 따로 도는 스레드가 한다 (바닐라의 Netty 스레드)
+    void startReading(std::function<void(Packet&)> prepare);
     void setCompression(int bytes) { threshold = bytes; }
-    std::int64_t takeReceivedBytes() { const auto n = receivedBytes; receivedBytes = 0; return n; }
-    bool timedOut() const { return std::chrono::steady_clock::now() - heard > std::chrono::seconds(30); }
+    std::int64_t takeReceivedBytes() { return receivedBytes.exchange(0); }
+    bool timedOut() const { return std::chrono::steady_clock::now() - heard.load() > std::chrono::seconds(30); }
     void encrypt(const Bytes& secret);  // 이다음에 오가는 것부터 모두 암호로 (Connection.setEncryptionKey)
 
 private:
     std::uintptr_t sock;
-    std::chrono::steady_clock::time_point heard{};
+    std::atomic<std::chrono::steady_clock::time_point> heard{};
     int threshold = -1;  // 음수면 압축 안 함
     Bytes in;            // 받았지만 아직 자르지 않은 바이트 (암호는 풀려 있다)
     std::unique_ptr<StreamCipher> sealing, opening;
     std::size_t at = 0;
-    std::int64_t receivedBytes = 0;
+    std::atomic<std::int64_t> receivedBytes = 0;
+
+    std::thread reader;
+    std::mutex lock;  // 아래의 것을 지킨다
+    std::condition_variable arrived, room;
+    std::deque<Packet> queue;
+    std::size_t waiting = 0;  // 줄에 선 바이트
+    std::exception_ptr failure;
+    bool closing = false;
 
     bool parse(Packet& out);
+    bool read(Packet& out, int timeoutMs);
 };
 
 }  // namespace mc

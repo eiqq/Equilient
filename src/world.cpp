@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <utility>
 
@@ -606,7 +607,11 @@ bool World::handle(int packet, Reader r) {
     switch (packet) {
         case in::LOGIN: enter(r, true); return true;
         case in::RESPAWN: enter(r, false); return true;
-        case in::LEVEL_CHUNK_WITH_LIGHT: readChunk(r); return true;
+        case in::LEVEL_CHUNK_WITH_LIGHT: {
+            const auto ready = std::static_pointer_cast<Decoded>(std::exchange(prepared, nullptr));
+            place(ready && ready->shape == shape ? std::move(*ready) : decode(r, shape));  // 다른 차원의 높이로 풀어 두었으면 다시 푼다
+            return true;
+        }
         case in::LIGHT_UPDATE: {
             const int x = r.varint(), z = r.varint();
             lightQueue.push_back({LightTask::Update, x, z, readLight(r)});
@@ -645,7 +650,7 @@ bool World::handle(int packet, Reader r) {
                 const int size = r.varint();
                 Reader body(r.take(std::size_t(size)), std::size_t(size));
                 if (Chunk* c = chunk(changed.back().first, changed.back().second))
-                    for (std::size_t i = 0; i < c->sections.size(); i++) readBiomes(own(*c, i), body);
+                    for (std::size_t i = 0; i < c->sections.size(); i++) readBiomes(own(*c, i), body, shape.biomes);
             }
             for (const auto& [x, z] : changed)
                 for (int y = minSection(); y < minSection() + sectionCount(); y++)
@@ -696,6 +701,8 @@ void World::enter(Reader& r, bool login) {
     plains = registries.id("minecraft:worldgen/biome", "plains");
     mobSpawner = registries.id("minecraft:block_entity_type", "mob_spawner"), trialSpawner = registries.id("minecraft:block_entity_type", "trial_spawner");
     pistonType = registries.id("minecraft:block_entity_type", "piston");
+    globals.clear(), globalTypes.clear();
+    for (const char* t : {"beacon", "structure_block", "test_instance_block"}) globalTypes.insert(registries.id("minecraft:block_entity_type", t));
     pistons.clear();
     viewCenterX = viewCenterZ = 0;
     chunks.clear();
@@ -705,6 +712,8 @@ void World::enter(Reader& r, bool login) {
     lightQueue.clear();
     lightQueueAt = 0;
     light = std::make_unique<LevelLight>(*this, dim.skyLight);
+    std::lock_guard guard(shapeLock);
+    shape = {dim.minY, dim.height, registries.size("minecraft:worldgen/biome")};
 }
 
 void World::setRadius(int serverRadius) {
@@ -717,8 +726,11 @@ void World::setRadius(int serverRadius) {
     chunks.clear();
     chunks.resize(std::size_t(viewRange) * std::size_t(viewRange));
     chunkCount = 0;
-    for (auto& c : old)
-        if (c && inRange(c->x, c->z)) chunks[slot(c->x, c->z)] = std::move(c), ++chunkCount;
+    for (auto& c : old) {
+        if (!c) continue;
+        if (inRange(c->x, c->z)) chunks[slot(c->x, c->z)] = std::move(c), ++chunkCount;
+        else forgetGlobals(*c);
+    }
 }
 
 bool World::inRange(int x, int z) const { return std::abs(x - viewCenterX) <= chunkRadius && std::abs(z - viewCenterZ) <= chunkRadius; }
@@ -741,8 +753,8 @@ Section& World::own(Chunk& c, std::size_t index) {
     return *s;
 }
 
-void World::readBiomes(Section& s, Reader& r) const {
-    const int bits = r.u8(), count = registries.size("minecraft:worldgen/biome");
+void World::readBiomes(Section& s, Reader& r, int count) {
+    const int bits = r.u8();
     const auto known = [&](int biome) {
         if (biome < 0 || biome >= count) throw ProtocolError("모르는 바이옴");
         return std::uint16_t(biome);
@@ -760,7 +772,7 @@ void World::readBiomes(Section& s, Reader& r) const {
     });
 }
 
-World::LightData World::readLight(Reader& r) const {
+World::LightData World::readLight(Reader& r) {
     LightData out;
     const auto mask = [&](std::vector<std::uint8_t>& to) {
         const std::size_t n = std::size_t(r.varint());
@@ -779,64 +791,77 @@ World::LightData World::readLight(Reader& r) const {
     return out;
 }
 
-void World::readChunk(Reader r) {
-    const int x = r.i32(), z = r.i32();
-    const int bits = bitsFor(dim.height + 1), perLong = 64 / bits;
-    const std::uint8_t* packedHeights[4]{};
+std::shared_ptr<void> World::prepare(Reader r) const {
+    Shape s;
+    {
+        std::lock_guard guard(shapeLock);
+        s = shape;
+    }
+    return s.height ? std::make_shared<Decoded>(decode(r, s)) : nullptr;
+}
+
+World::Decoded World::decode(Reader r, const Shape& s) const {
+    Decoded out{s, std::make_unique<Chunk>()};
+    Chunk& c = *out.chunk;
+    c.x = r.i32(), c.z = r.i32();
+    const int bits = bitsFor(s.height + 1), perLong = 64 / bits;
     for (int maps = r.varint(); maps-- > 0;) {
-        const int type = r.varint(), n = r.varint();
-        const auto* values = r.take(std::size_t(n) * 8);
-        if (n != (256 + perLong - 1) / perLong) continue;
-        if (type == 1) packedHeights[Surface] = values;
-        if (type == 3) packedHeights[OceanFloor] = values;
-        if (type == 4) packedHeights[Motion] = values;
-        if (type == 5) packedHeights[NoLeaves] = values;
+        const int type = r.varint(), n = r.varint(), h = type == 1 ? Surface : type == 3 ? OceanFloor : type == 4 ? Motion : type == 5 ? NoLeaves : -1;
+        const auto* packed = r.take(std::size_t(n) * 8);
+        if (n != (256 + perLong - 1) / perLong || h < 0) continue;
+        out.hasHeights[h] = true;
+        Reader values(packed, std::size_t(n) * 8);
+        for (int i = 0; i < 256;) {
+            auto word = std::uint64_t(values.i64());
+            for (int j = 0; j < perLong && i < 256; ++j, ++i, word >>= bits) c.heights[h][std::size_t(i)] = std::uint16_t(word & ((1u << bits) - 1));
+        }
     }
     const int size = r.varint();
     Reader body(r.take(std::size_t(size)), std::size_t(size));
-    if (inRange(x, z)) {
-        std::vector<std::shared_ptr<Section>> sections;  // 다 읽은 뒤에 놓는다. 읽다 실패해도 월드가 반쯤 바뀌지 않는다
-        for (int i = 0; i < sectionCount(); i++) {
-            auto s = std::make_shared<Section>();
-            s->nonEmpty = std::int16_t(body.u16());
-            s->fluids = std::int16_t(body.u16());
-            s->blocks.read(body, blocks.size());
-            readBiomes(*s, body);
-            sections.push_back(std::move(s));
-        }
-        auto& at = chunks[slot(x, z)];
-        if (at && (at->x != x || at->z != z)) unload(*at), at.reset(), --chunkCount;
-        if (!at) {
-            at = std::make_unique<Chunk>();
-            ++chunkCount;
-            at->x = x, at->z = z;
-        }
-        Chunk& c = *at;
-        c.entities.clear();
-        c.sections = std::move(sections);
-        for (int h = 0; h < 4; ++h) if (packedHeights[h]) {
-            Reader values(packedHeights[h], std::size_t((256 + perLong - 1) / perLong) * 8);
-            for (int i = 0; i < 256;) {
-                auto word = std::uint64_t(values.i64());
-                for (int j = 0; j < perLong && i < 256; ++j, ++i, word >>= bits)
-                    c.heights[h][i] = std::uint16_t(word & ((1u << bits) - 1));
-            }
-        }
-        setSkySources(c);
-        for (int n = r.varint(); n-- > 0;) {
-            const int xz = r.u8(), y = std::int16_t(r.u16()), type = r.varint();
-            Nbt data = Nbt::read(r);
-            BlockEntity e;
-            e.pos = {x * 16 + (xz >> 4), y, z * 16 + (xz & 15)};
-            e.type = blocks.type(blockIn(c, e.pos.x, y, e.pos.z)).blockEntity;  // 종류는 블록이 정하고, 같을 때만 내용을 받는다
-            if (e.type < 0) continue;
-            if (e.type == type && data) load(e, std::move(data));
-            c.entities.insert_or_assign(entityKey(e.pos), std::move(e));
-        }
-    } else {
-        for (int n = r.varint(); n-- > 0;) r.u8(), r.u16(), r.varint(), Nbt::read(r);
+    for (int i = 0; i < s.height >> 4; i++) {
+        auto section = std::make_shared<Section>();
+        section->nonEmpty = std::int16_t(body.u16());
+        section->fluids = std::int16_t(body.u16());
+        section->blocks.read(body, blocks.size());
+        readBiomes(*section, body, s.biomes);
+        c.solid.push_back(!section->onlyAir());
+        c.sections.push_back(std::move(section));
     }
-    lightQueue.push_back({LightTask::Chunk, x, z, readLight(r)});
+    setSkySources(c, s.minY);
+    for (int n = r.varint(); n-- > 0;) {
+        const int xz = r.u8(), y = std::int16_t(r.u16()), type = r.varint(), at = (y - s.minY) >> 4;
+        Nbt data = Nbt::read(r);
+        BlockEntity e;
+        e.pos = {c.x * 16 + (xz >> 4), y, c.z * 16 + (xz & 15)};
+        const int state = at >= 0 && at < int(c.sections.size()) && c.solid[std::size_t(at)] ? c.sections[std::size_t(at)]->blocks.get(cellIndex(e.pos.x, y, e.pos.z)) : 0;
+        e.type = blocks.type(state).blockEntity;  // 종류는 블록이 정하고, 같을 때만 내용을 받는다
+        if (e.type < 0) continue;
+        if (e.type == type && data) e.data = std::move(data);
+        out.entities.push_back(std::move(e));
+    }
+    out.light = readLight(r);
+    return out;
+}
+
+void World::place(Decoded d) {
+    const int x = d.chunk->x, z = d.chunk->z;
+    if (inRange(x, z)) {
+        auto& at = chunks[slot(x, z)];
+        if (!at) ++chunkCount;
+        else if (at->x != x || at->z != z) unload(*at);
+        else {
+            forgetGlobals(*at);
+            for (int h = 0; h < 4; h++)
+                if (!d.hasHeights[h]) d.chunk->heights[h] = at->heights[h];
+        }
+        at = std::move(d.chunk);
+        for (BlockEntity& e : d.entities) {
+            if (e.data) load(e, std::move(e.data));
+            if (globalTypes.count(e.type)) globals.insert(packed(e.pos));
+            at->entities.insert_or_assign(entityKey(e.pos), std::move(e));
+        }
+    }
+    lightQueue.push_back({LightTask::Chunk, x, z, std::move(d.light)});
 }
 
 void World::load(BlockEntity& e, Nbt data) {
@@ -847,7 +872,19 @@ void World::load(BlockEntity& e, Nbt data) {
     e.revision = ++count;
 }
 
+void World::forgetGlobals(const Chunk& c) {
+    if (globals.empty()) return;
+    for (const auto& [key, e] : c.entities) globals.erase(packed(e.pos));
+}
+
+std::vector<BlockPos> World::globalBlockEntities() const {
+    std::vector<BlockPos> out;
+    for (const std::int64_t p : globals) out.push_back(unpacked(p));
+    return out;
+}
+
 void World::unload(Chunk& c) {
+    forgetGlobals(c);
     c.entities.clear();
     light->each([&](LightEngine& e) { e.setEnabled(c.x, c.z, false); });
 }
@@ -855,7 +892,12 @@ void World::unload(Chunk& c) {
 void World::update() {
     if (!light) return;
     const std::size_t waiting = lightQueue.size() - lightQueueAt;
-    for (std::size_t n = waiting < 1000 ? std::min(waiting, std::max<std::size_t>(10, waiting / 10)) : waiting; n-- > 0;) apply(lightQueue[lightQueueAt++]);
+    // 1,000개가 넘으면(멀리 순간이동했을 때) 바닐라는 한 프레임에 모두 해서 그동안 멈춘다. 우리는 4 ms 까지만 하고 나머지는 다음 프레임에
+    const auto begun = std::chrono::steady_clock::now();
+    for (std::size_t n = waiting < 1000 ? std::min(waiting, std::max<std::size_t>(10, waiting / 10)) : waiting; n-- > 0;) {
+        apply(lightQueue[lightQueueAt++]);
+        if (waiting >= 1000 && std::chrono::steady_clock::now() - begun > std::chrono::milliseconds(4)) break;
+    }
     if (lightQueueAt == lightQueue.size() || lightQueueAt > 4096) lightQueue.erase(lightQueue.begin(), lightQueue.begin() + std::ptrdiff_t(lightQueueAt)), lightQueueAt = 0;
     light->each([](LightEngine& e) { e.run(); });
 }
@@ -943,6 +985,7 @@ bool World::setBlock(BlockPos p, int state, bool playerChanged) {
     s.blocks.set(cell, state);
     s.nonEmpty += int(!now.is(BlockFacts::Air)) - int(!old.is(BlockFacts::Air));
     s.fluids += int(now.fluid != Fluid::None) - int(old.fluid != Fluid::None);
+    c->solid[std::size_t(index)] = !s.onlyAir();
     updateHeights(*c, p.x, p.y, p.z, state);
     if (wasEmpty != s.onlyAir()) light->each([&](LightEngine& e) { e.updateSection({p.x >> 4, p.y >> 4, p.z >> 4}, s.onlyAir()); });
     if (now.lightDampening != old.lightDampening || now.lightEmission != old.lightEmission || (now.flags | old.flags) & BlockFacts::UsesLightShape) {  // hasDifferentLightProperties
@@ -955,6 +998,8 @@ bool World::setBlock(BlockPos p, int state, bool playerChanged) {
         c->entities.erase(key);
     if (nowType.blockEntity >= 0)
         if (const auto [e, fresh] = c->entities.try_emplace(key); fresh || e->second.type != nowType.blockEntity) e->second = {p, nowType.blockEntity, {}};
+    if (const auto e = c->entities.find(key); e != c->entities.end() && globalTypes.count(e->second.type)) globals.insert(packed(p));
+    else globals.erase(packed(p));
     // 마지막 블록을 동굴 공기로 바꾸면 구역이 "공기뿐"이 되어 다시 읽은 값이 달라지고, 바닐라는 그때 다시 그리지 않는다
     if (blockIn(*c, p.x, p.y, p.z) == state) markBlock(p, playerChanged);
     return true;
@@ -963,7 +1008,7 @@ bool World::setBlock(BlockPos p, int state, bool playerChanged) {
 bool World::empty(SectionPos s) const {
     const Chunk* c = chunk(s.x, s.z);
     const int i = s.y - minSection();
-    return !c || i < 0 || i >= sectionCount() || c->sections[std::size_t(i)]->onlyAir();
+    return !c || i < 0 || i >= sectionCount() || !c->solid[std::size_t(i)];
 }
 
 const BlockEntity* World::blockEntity(BlockPos p) const {
@@ -985,12 +1030,12 @@ bool World::skyBlocked(int above, int below) const {  // ChunkSkyLightSources.is
     return b.lightDampening != 0 || blocks.facesOcclude(blocks[above].lightFace(kDown), b.lightFace(kUp));
 }
 
-void World::setSkySources(Chunk& c) const {
-    int top = sectionCount() - 1;
+void World::setSkySources(Chunk& c, int minY) const {
+    int top = int(c.sections.size()) - 1;
     while (top >= 0 && c.sections[std::size_t(top)]->onlyAir()) top--;
     for (int i = 0; i < 256; i++) {
-        int edge = dim.minY - 1, above = 0;
-        for (int s = top; s >= 0 && edge < dim.minY; s--) {
+        int edge = minY - 1, above = 0;
+        for (int s = top; s >= 0 && edge < minY; s--) {
             const Section& section = *c.sections[std::size_t(s)];
             if (section.onlyAir()) {
                 above = 0;
@@ -999,7 +1044,7 @@ void World::setSkySources(Chunk& c) const {
             for (int y = 15; y >= 0; y--) {
                 const int below = section.blocks.get(y << 8 | i);
                 if (skyBlocked(above, below)) {
-                    edge = dim.minY + s * 16 + y + 1;
+                    edge = minY + s * 16 + y + 1;
                     break;
                 }
                 above = below;

@@ -28,6 +28,8 @@ public:
     std::map<std::string, Team> teams;
     std::map<std::string, Objective> objectives;
     std::map<std::string, std::map<std::string, Score>> scores;  // [목표][주인]
+    int changes = ++made;                                        // 무엇이든 바뀔 때마다 달라진다
+    static inline int made = 0;
     int revision = 0;                                            // 이름표에 보이는 것(팀, 이름 아래 점수)이 바뀔 때마다 커진다. 옆 점수판은 세지 않는다
     std::array<std::string, 19> slots;                           // 0 접속자 목록, 1 옆, 2 이름 아래, 3+팀 색
 

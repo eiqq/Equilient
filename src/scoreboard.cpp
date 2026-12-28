@@ -44,6 +44,7 @@ std::optional<Component> Scoreboard::belowName(const std::string& member) const 
 
 bool Scoreboard::handle(int id, Reader r, const Registries& reg) {
     namespace in = packets::play_in;
+    if (id == in::SET_OBJECTIVE || id == in::SET_DISPLAY_OBJECTIVE || id == in::SET_SCORE || id == in::RESET_SCORE || id == in::SET_PLAYER_TEAM) changes = ++made;
     switch (id) {
         case in::SET_OBJECTIVE: {
             auto p = packet::SetObjective::read(r, reg);

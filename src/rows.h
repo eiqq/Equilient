@@ -49,7 +49,7 @@ public:
     friend Rows& getline(Rows& t, std::string& out, char stop = '\n') {
         if (!t.good || t.at == t.end) return t.good = false, t;
         const char* to = std::find(t.at, t.end, stop);
-        out.assign(t.at, to);
+        out.assign(t.at, to - (stop == '\n' && to != t.at && to[-1] == '\r'));  // 줄 끝이 CRLF 인 표도 있다
         t.at = to + (to != t.end);
         return t;
     }

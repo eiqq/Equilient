@@ -1,4 +1,5 @@
 #include "gpu.h"
+#include "profile.h"
 
 #include "gen/pipelines.h"
 
@@ -22,7 +23,10 @@
 #include <shared_mutex>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
+
+extern "C" __declspec(dllimport) int __stdcall SetThreadPriority(void*, int);
 
 namespace mc::gpu {
 namespace {
@@ -210,7 +214,10 @@ public:
     std::uint64_t post(std::function<void()> job) {
         std::unique_lock guard(lock);
         rethrow();
-        if (!thread.joinable()) thread = std::thread([this] { run(); });
+        if (!thread.joinable()) {
+            thread = std::thread([this] { run(); });
+            if (std::thread::hardware_concurrency() > 4) SetThreadPriority(thread.native_handle(), 2);  // 그리는 스레드가 이 스레드를 기다리므로 같이 올린다 (THREAD_PRIORITY_HIGHEST)
+        }
         jobs.push_back(std::move(job));
         const std::uint64_t ticket = ++given;
         guard.unlock();
@@ -308,8 +315,7 @@ struct Device::Impl {
 
     void finish(Frame& f) {
         if (f.pending) {
-            sender.wait(f.ticket);
-            check(vkWaitForFences(device, 1, &f.fence, VK_TRUE, UINT64_MAX), "GPU 기다리기");
+            { PROFILE(" GPU 기다리기"); sender.wait(f.ticket), check(vkWaitForFences(device, 1, &f.fence, VK_TRUE, UINT64_MAX), "GPU 기다리기"); }
             check(vkResetFences(device, 1, &f.fence), "펜스 되감기");
             f.pending = false;
             if (f.marks.size() > 1) {
@@ -327,6 +333,23 @@ struct Device::Impl {
             garbage.swap(f.garbage);
         }
         for (auto& g : garbage) g();
+    }
+
+    // 버퍼의 뷰(구름의 면 목록)는 한 번만 만들고 버퍼와 함께 지운다. 그릴 때마다 만들면, 내보내는 스레드가 다음 화면 버퍼를 기다리며
+    // 드라이버의 자물쇠를 쥐고 있는 동안 그리는 스레드가 여기서 같이 멈춘다 (창을 숨기고 잴 때 프레임마다 4.5 ms 였다)
+    std::map<std::tuple<VkBuffer, VkDeviceSize, VkDeviceSize, VkFormat>, VkBufferView> views;
+    VkBufferView bufferView(const Slice& s, VkFormat format) {
+        const auto [it, fresh] = views.try_emplace({s.buffer, s.offset, s.length, format});
+        if (fresh) {
+            VkBufferViewCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
+            info.buffer = s.buffer, info.format = format, info.offset = s.offset, info.range = s.length;
+            check(vkCreateBufferView(device, &info, nullptr, &it->second), "버퍼 뷰 만들기");
+        }
+        return it->second;
+    }
+    void destroy(VkBuffer buffer, VmaAllocation memory) {
+        for (auto it = views.lower_bound({buffer, 0, 0, VK_FORMAT_UNDEFINED}); it != views.end() && std::get<0>(it->first) == buffer; it = views.erase(it)) vkDestroyBufferView(device, it->second, nullptr);
+        vmaDestroyBuffer(vma, buffer, memory);
     }
 
     // GPU 가 다 쓴 뒤에 지운다
@@ -535,7 +558,7 @@ BufferPtr Device::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool
                              cpuVisible ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT : 0);
     Impl* impl = d.get();
     return BufferPtr(new Buffer(b), [impl](Buffer* p) {
-        impl->retire([impl, handle = p->handle, memory = p->memory] { vmaDestroyBuffer(impl->vma, handle, memory); });
+        impl->retire([impl, handle = p->handle, memory = p->memory] { impl->destroy(handle, memory); });
         delete p;
     });
 }
@@ -1039,7 +1062,7 @@ void Swapchain::create(int w, int h, bool vsync) {
     VkSurfaceCapabilitiesKHR caps;
     check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(d.physical, surface, &caps), "창 정보 읽기");
     if (caps.currentExtent.width != UINT32_MAX) w = int(caps.currentExtent.width), h = int(caps.currentExtent.height);
-    width = w, height = h, fifo = vsync, stale = false;
+    width = w, height = h, fifo = vsync, stale = false, born = frame;
     if (w == 0 || h == 0) return;  // 최소화
     std::uint32_t n = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(d.physical, surface, &n, nullptr);
@@ -1147,7 +1170,8 @@ void Swapchain::show(VkCommandBuffer cmd, VkFence fence, VkImage image, int imag
     info.pSwapchains = &chain;
     info.pImageIndices = &index;
     const VkResult shown = vkQueuePresentKHR(d.queue, &info);
-    if (shown == VK_ERROR_OUT_OF_DATE_KHR || shown == VK_SUBOPTIMAL_KHR) stale = true;  // 다음 프레임에 다시 만든다
+    if (shown == VK_ERROR_OUT_OF_DATE_KHR) stale = true;  // 다음 프레임에 다시 만든다
+    else if (shown == VK_SUBOPTIMAL_KHR) stale = frame - born > 60;  // 새로 만들어도 그렇다는 드라이버에서 프레임마다 다시 만들지 않게
     else check(shown, "화면에 내보내기");
 }
 
@@ -1261,14 +1285,7 @@ void RenderPass::pushDescriptors() {
             images[i] = {b.sampler, b.view, VK_IMAGE_LAYOUT_GENERAL};
             writes[i].pImageInfo = &images[i];
         } else {
-            VkBufferViewCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
-            info.buffer = b.buffer.buffer;
-            info.format = u.format;
-            info.offset = b.buffer.offset;
-            info.range = b.buffer.length;
-            Device::Impl* impl = &device.impl();
-            check(vkCreateBufferView(impl->device, &info, nullptr, &views[i]), "버퍼 뷰 만들기");
-            impl->retire([impl, view = views[i]] { vkDestroyBufferView(impl->device, view, nullptr); });
+            views[i] = device.impl().bufferView(b.buffer, u.format);
             writes[i].pTexelBufferView = &views[i];
         }
     }

@@ -208,6 +208,7 @@ void HudFeed::tick() {
     xpAge++;
     for (auto& [id, e] : effects) if (e.duration > 0) e.duration--;
 
+    HudInput last = std::move(in);
     in = {};
     waypoints.tick(game.entities);
     in.onlineMode = online, in.head = head, in.hardcore = hardcore;
@@ -251,7 +252,13 @@ void HudFeed::tick() {
     for (const auto& [id, e] : effects) in.effects.push_back(HudInput::effect(id, e.duration, e.ambient, e.icon));
     for (const Uuid& id : bossOrder) in.bosses.push_back(bosses[id]);
 
+    in.header = header, in.footer = footer;
     const Scoreboard& board = game.scoreboard;
+    const std::pair seen{board.changes, game.playersChanges};
+    if (std::exchange(listed, seen) == seen) {  // 사람과 팀이 많으면 무거우니 바뀐 것이 없으면 지난 틱의 것을 쓴다
+        in.teams = std::move(last.teams), in.players = std::move(last.players), in.sidebar = std::move(last.sidebar), in.objective = last.objective;
+        return hud.tick(in);
+    }
     for (const auto& [name, t] : board.teams) {
         HudInput::Team team;
         team.name = name;
@@ -279,7 +286,6 @@ void HudFeed::tick() {
 
     const auto list = board.objectives.find(board.slots[0]);
     if (list != board.objectives.end()) in.objective = list->second.renderType == 1 ? HudInput::Objective::Hearts : HudInput::Objective::Number;
-    in.header = header, in.footer = footer;
     for (const auto& [id, p] : game.players) {
         HudInput::Player out;
         out.name = p.profile.string("name"), out.team = teamName(out.name), out.uuid = id;
@@ -287,6 +293,7 @@ void HudFeed::tick() {
             game.entities.each([&](const Entity& e) {
                 if (e.uuid == out.uuid && !e.removed && entityType(e.type).name == "minecraft:player") out.flip = true;
             });
+            listed = {};  // 곁에 있는지에 달려 있으니 다음 틱에도 다시 본다
         }
         out.order = p.listOrder, out.ping = p.latency, out.spectator = p.gameMode == 3, out.hat = p.showHat, out.listed = p.listed;
         out.display = maybe(p.displayName);

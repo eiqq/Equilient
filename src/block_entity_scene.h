@@ -30,6 +30,7 @@ private:
     struct Shown {
         BlockEntityView view;
         int revision = -1;
+        bool looks = false;  // 틱마다 둘레를 본다
         std::uint32_t frame = 0;
         std::vector<PreparedText> markers;
     };
@@ -38,7 +39,7 @@ private:
     BlockEntityAnimations animations;
     std::unordered_map<std::int64_t, Shown> shown;  // 한 번이라도 보인 것
     Features* out = nullptr;                        // 지금 넣는 곳
-    std::uint32_t frame = 0;
+    std::uint32_t frame = 0, ticks = 0;
     Shown* current = nullptr;
     std::size_t markerIndex = 0;
     bool canSeeBoxes = false;

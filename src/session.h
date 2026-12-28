@@ -35,6 +35,7 @@ struct Account {  // 정품 런처가 준 것. token 이 비어 있으면 오프
 
 class Session {
 public:
+    static inline std::string brand = "vanilla";  // 서버와 F3 에 알리는 이름. 나눠 주는 판만 APP_BRAND 로 바꾼다. 개발 판은 바닐라와 견줘야 해서 그대로 둔다
     struct PackPush { Uuid id{}; std::string url, hash; bool required = false; };
     using Cookies = std::map<std::string, Bytes>;
     enum PackReply { Loaded, Declined, FailedDownload, Accepted, Downloaded, InvalidUrl, FailedReload, Discarded };  // ServerboundResourcePackPacket.Action
@@ -42,6 +43,7 @@ public:
     // transferred: 다른 서버가 보내서 왔다. 그때는 받아 둔 쿠키도 들고 온다
     Session(Connection& connection, const std::string& host, std::uint16_t port, Account account, bool transferred = false, Cookies cookies = {});
     std::function<void(State, const Packet&)> onPacket;  // 받은 것 전부. 답을 보내기 전에 부른다
+    std::function<void(Packet&)> prepare;                // 받는 스레드가 줄에 세우기 전에 부른다. 로그인이 끝나기 전에 넣어 둔다
     std::function<void()> onTick;                        // 월드에서 한 틱을 끝낼 때
     std::function<Writer()> information;                 // 언어와 시야 거리 (optionClientInformation). 없으면 기본값
     std::function<void(const PackPush&)> onPack;         // 없으면 거절한다. 받은 쪽이 replyPack 으로 답한다
@@ -93,7 +95,7 @@ private:
     // ChunkBatchSizeCalculator
     double nanosPerChunk = 2000000.0;
     int oldSamplesWeight = 1;
-    Clock::time_point batchStart = Clock::now();
+    Clock::time_point batchStart = Clock::now(), arrived{};  // arrived: 지금 처리하는 패킷을 받은 때
     bool bundling = false;
     std::vector<Packet> bundle;  // bundle_delimiter 사이의 것은 다 모아 한꺼번에 처리한다 (사이에 틱이나 화면이 끼면 안 된다)
 

@@ -202,6 +202,7 @@ private:
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer copies[3]{};  // 화면 버퍼로 옮기는 명령. 두 프레임만 앞서 가므로 셋이면 겹치지 않는다
     std::size_t frame = 0;
+    std::size_t born = 0;  // 지금 것을 만든 때의 frame
     int width = 0, height = 0;
     bool fifo = false;
     std::atomic<bool> stale{false};  // 창이 바뀌어 다시 만들어야 한다

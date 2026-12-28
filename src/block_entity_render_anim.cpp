@@ -200,35 +200,50 @@ bool ber::Render::sign() const {
     if (type != "sign" && type != "hanging_sign") return false;
     if (!cb.font || !cb.language || !cb.text) return true;
     Font& font = *cb.font;
+    if (!v.sign || v.sign->obfuscated) {
+        auto made = std::make_shared<BlockEntityView::Sign>();
+        for (int side = 0; side < 2; ++side) {
+            auto& f = made->faces[side];
+            const Nbt* face = v.data.find(side ? "back_text" : "front_text");
+            const Nbt* messages = face ? face->find("messages") : nullptr;
+            if (!messages || messages->list.size() != 4) continue;
+            const int index = dye(face->string("color", "black"));
+            if (index < 0) continue;
+            const auto color = textColor(index);
+            f.glowing = face->i32("has_glowing_text") != 0, f.black = color == textColor(dye("black"));
+            const auto dark = f.glowing && f.black ? std::uint32_t(-988212) : darkText(color);
+            StyledText lines[4];
+            try {
+                for (int i = 0; i < 4; ++i) {
+                    const auto& raw = messages->list[std::size_t(i)];
+                    // 종류가 섞인 NBT 목록에서는 빈 키가 안쪽 값을 감싼다.
+                    const auto& tag = raw.fields.size() == 1 && raw.fields.front().first.empty() ? raw.fields.front().second : raw;
+                    auto split = font.split(flatten(Component::fromNbt(tag), *cb.language), lineWidth());
+                    if (!split.empty()) lines[i] = std::move(split.front());
+                }
+            } catch (const ProtocolError&) {
+                continue;  // 한 면의 코덱이 실패하면 빈 표지판이다.
+            }
+            f.drawn = true;
+            for (int i = 0; i < 4; ++i) {
+                const float x = float(-font.width(lines[i]) / 2), y = float((i - 2) * lineHeight());
+                if (f.glowing) f.edges[i] = font.outline(lines[i], x, y, dark);
+                f.lines[i] = font.prepare(lines[i], x, y, f.glowing ? color : dark, false, 0, TextMode::PolygonOffset);
+                made->obfuscated |= f.lines[i].obfuscated;
+            }
+        }
+        v.sign = std::move(made);
+    }
     const bool close = (v.firstPerson && v.scoping) || distanceSquared(v, false, true) < 16*16;
     for (int side = 0; side < 2; ++side) {
-        const Nbt* face = v.data.find(side ? "back_text" : "front_text");
-        const Nbt* messages = face ? face->find("messages") : nullptr;
-        if (!messages || messages->list.size() != 4) continue;
-        const int index = dye(face->string("color", "black"));
-        if (index < 0) continue;
-        const auto color = textColor(index);
-        const bool glowing = face->i32("has_glowing_text") != 0, black = color == textColor(dye("black"));
-        const auto dark = glowing && black ? std::uint32_t(-988212) : darkText(color);
-        const int packedLight = glowing ? kFullBright : light;
+        const auto& f = v.sign->faces[side];
+        if (!f.drawn) continue;
+        const int packedLight = f.glowing ? kFullBright : light;
         EntityPose p = pose;
         transform(p, side);
-        StyledText lines[4];
-        try {
-            for (int i = 0; i < 4; ++i) {
-                const auto& raw = messages->list[std::size_t(i)];
-                // 종류가 섞인 NBT 목록에서는 빈 키가 안쪽 값을 감싼다.
-                const auto& tag = raw.fields.size() == 1 && raw.fields.front().first.empty() ? raw.fields.front().second : raw;
-                auto split = font.split(flatten(Component::fromNbt(tag), *cb.language), lineWidth());
-                if (!split.empty()) lines[i] = std::move(split.front());
-            }
-        } catch (const ProtocolError&) {
-            continue;  // 한 면의 코덱이 실패하면 빈 표지판이다.
-        }
         for (int i = 0; i < 4; ++i) {
-            const float x = float(-font.width(lines[i]) / 2), y = float((i - 2) * lineHeight());
-            if (glowing && (black || close)) cb.text(font.outline(lines[i], x, y, dark), p, packedLight, TextMode::Normal, true);
-            cb.text(font.prepare(lines[i], x, y, glowing ? color : dark, false, 0, TextMode::PolygonOffset), p, packedLight, TextMode::PolygonOffset, true);
+            if (f.glowing && (f.black || close)) cb.text(f.edges[i], p, packedLight, TextMode::Normal, true);
+            cb.text(f.lines[i], p, packedLight, TextMode::PolygonOffset, true);
         }
     }
     return true;

@@ -3,4 +3,5 @@
 #define APP_NAME "Equilient"
 #endif
 #define APP_VERSION "0.1.0"
+#define APP_BRAND "equilient"  // 서버에 알리는 이름. fabric, forge 처럼 소문자
 #define APP_PAGE "https://github.com/eiqq/Equilient"

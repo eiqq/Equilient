@@ -49,7 +49,7 @@ public:
     Renderer(std::shared_ptr<Baked> baked, Game& game, const Options& options, const std::filesystem::path& data);
     ~Renderer();
 
-    void tick();  // 게임이 한 틱 간 다음에. 렌더패스 밖에서
+    void tick(bool textures = true);  // 게임이 한 틱 간 다음에. 렌더패스 밖에서. textures: 움직이는 그림도 한 틱 보낸다
     // 월드를 color, depth 에 그린다. seconds 는 켠 뒤로 흐른 실제 시간
     void render(World& world, const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds);
 

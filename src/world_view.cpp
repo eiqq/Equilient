@@ -175,7 +175,7 @@ void WorldView::volumes() {
 void WorldView::tick() {
     if (scene && game.environment) {
         PROFILE("그림 틱");
-        scene->renderer.tick();
+        scene->renderer.tick(!std::exchange(texturesMoved, true));  // 한 프레임에 여러 틱이 밀려도 움직이는 그림은 한 번만 (Minecraft.runTick)
     }
     hud.firstPerson = eyes.type == CameraType::FirstPerson;
     { PROFILE("HUD 틱"); hud.tick(); }
@@ -223,6 +223,7 @@ void WorldView::above(GuiGraphics& g, float ticks) {  // Gui.extractRenderState
 
 void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds) {
     debug.beginFrame(seconds);
+    texturesMoved = false;
     const int scale = Renderer::guiScale(color->width, color->height, shell.options);
     ui.layout((color->width + scale - 1) / scale, (color->height + scale - 1) / scale);
     if (!scene) return shell.device.clear(*color, 0, 0, 0, 1);

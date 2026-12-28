@@ -72,7 +72,8 @@ public:
     bool enabled(Id id) const { return enabled(int(id)); }
     bool enabled(int index) const { return index >= 0 && index < int(Id::Count) && (mask_ & (1ULL << index)); }
     bool enabled(std::string_view id) const;
-    bool visible() const { return overlay_ || mask_ != 0; }
+    // 늘 켜 둔 항목이 있으면 프레임마다 다시 그린다. EntitySpawnCounts 는 혼자 하기에서만 글을 내므로 세지 않는다
+    bool visible() const { return overlay_ || (mask_ & ~(1ULL << int(Id::EntitySpawnCounts))); }
     std::uint64_t revision() const { return revision_; }
     bool overlay() const { return overlay_; }
     void toggleOverlay();

@@ -107,6 +107,15 @@ Connection::Connection(const std::string& host, std::uint16_t port, const std::a
 }
 
 Connection::~Connection() {
+    if (reader.joinable()) {
+        {
+            std::lock_guard guard(lock);
+            closing = true;
+        }
+        room.notify_one();
+        shutdown(sock, SD_BOTH);  // 기다리던 recv 가 끝난다
+        reader.join();
+    }
     closesocket(sock);
     WSACleanup();
 }
@@ -128,7 +137,10 @@ void Connection::send(int id, const Writer& body) {
     if (sealing) sealing->apply(frame.data.data(), frame.data.size());
     for (std::size_t sent = 0; sent < frame.data.size();) {
         const int n = ::send(sock, reinterpret_cast<const char*>(frame.data.data() + sent), int(frame.data.size() - sent), 0);
-        if (n <= 0) throw ConnectionClosed("보내는 중에 연결이 끊김");
+        if (n <= 0) {
+            if (reader.joinable()) return;  // 받는 스레드가 끊긴 것을 안다. 그 앞에 온 것(강퇴 사유)부터 처리하고 알린다
+            throw ConnectionClosed("보내는 중에 연결이 끊김");
+        }
         sent += std::size_t(n);
     }
 }
@@ -182,7 +194,42 @@ bool Connection::parse(Packet& out) {
     return true;
 }
 
+void Connection::startReading(std::function<void(Packet&)> prepare) {
+    reader = std::thread([this, prepare = std::move(prepare)] {
+        try {
+            for (;;) {
+                Packet p;
+                if (!read(p, 60000)) continue;
+                if (prepare) prepare(p), p.at = std::chrono::steady_clock::now();
+                std::unique_lock guard(lock);
+                room.wait(guard, [this] { return closing || waiting < 64 << 20; });  // 주 스레드가 오래 멈춰 있으면 더 받지 않는다
+                if (closing) return;
+                waiting += p.body.size();
+                queue.push_back(std::move(p));
+                arrived.notify_one();
+            }
+        } catch (...) {
+            std::lock_guard guard(lock);
+            failure = std::current_exception();
+            arrived.notify_one();
+        }
+    });
+}
+
 bool Connection::receive(Packet& out, int timeoutMs) {
+    if (!reader.joinable()) return read(out, timeoutMs);
+    std::unique_lock guard(lock);
+    const auto some = [this] { return !queue.empty() || failure; };
+    if (!some() && (timeoutMs <= 0 || !arrived.wait_for(guard, std::chrono::milliseconds(timeoutMs), some))) return false;
+    if (queue.empty()) std::rethrow_exception(failure);  // 받은 것을 다 처리한 뒤에 알린다
+    out = std::move(queue.front());
+    queue.pop_front();
+    waiting -= out.body.size();
+    room.notify_one();
+    return true;
+}
+
+bool Connection::read(Packet& out, int timeoutMs) {
     using namespace std::chrono;
     const auto deadline = steady_clock::now() + milliseconds(timeoutMs);
     while (!parse(out)) {
@@ -198,6 +245,7 @@ bool Connection::receive(Packet& out, int timeoutMs) {
         if (n <= 0) throw ConnectionClosed("서버가 연결을 끊음");
         heard = steady_clock::now();
     }
+    out.at = steady_clock::now();
     return true;
 }
 

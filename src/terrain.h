@@ -9,6 +9,8 @@
 #include <condition_variable>
 #include <mutex>
 #include <queue>
+#include <array>
+#include <deque>
 #include <thread>
 
 namespace mc {
@@ -29,11 +31,11 @@ public:
 
     // 렌더패스 밖에서 프레임마다: 바뀐 구역을 다시 만들게 시키고, 다 된 것을 올리고, 보이는 것을 고른다. smartCull: 가려진 구역을 뺀다 (관전자가 블록 속이면 끈다)
     void setFade(float seconds) { options.fadeSeconds = seconds; }
-    void update(World& world, const Camera& camera, double seconds, bool smartCull = true, int priority = 0);
+    void update(World& world, const Camera& camera, double seconds, bool smartCull = true, int priority = 0, bool sorting = true);  // sorting: 반투명 면의 앞뒤를 맞춘다. 개선된 투명도에서는 필요 없다
     void draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas, const gpu::SamplerInfo& sampler, const gpu::Texture& lightmap, const char* pipeline = nullptr) const;  // pipeline: 다른 셰이더로 (개선된 투명도)
 
     void clear();                                 // 차원이 바뀌었다
-    bool busy() const { return pending != 0 || graphDirty; }  // 만드는 중인 구역이 있다
+    bool busy() const { return pending != 0 || graphDirty || flooding || leftover; }  // 만드는 중인 구역이 있다
     bool shown(int x, int y, int z) const;        // 이 블록 자리의 구역이 만들어져서 30% 넘게 나타났는가 (엔티티를 그릴지 정한다)
     bool compiled(int x, int y, int z) const {    // 이 블록 자리의 구역을 그릴 준비가 됐나
         const Cell* c = cellAt(x >> 4, y >> 4, z >> 4);
@@ -57,9 +59,23 @@ private:
         SectionMesh mesh;
         std::vector<Group> groups[3];
         bool flat = false;  // 반투명 면이 모두 한 평면이라 순서가 상관없다
+        std::vector<std::uint32_t> order;  // 반투명 면을 먼 것부터
+        std::array<int, 3> side{2, 2, 2}, block{};  // 시켰을 때 카메라가 있던 쪽과 칸
+        std::uint32_t turn = 0;            // 0 이 아니면 순서만 다시 셈한 것이다
         std::exception_ptr error;
     };
-    struct Job { double distance; std::size_t cell; std::uint32_t version; std::shared_ptr<const Region> region; bool operator<(const Job& o) const { return distance > o.distance; } };
+    using Centers = std::shared_ptr<const std::vector<Float3>>;
+    struct Job {
+        double distance;
+        std::size_t cell;
+        std::uint32_t version;
+        std::shared_ptr<const Region> region;  // 비었으면 순서만 다시 셈한다
+        SectionPos at;
+        Double3 eye;
+        Centers centers;
+        std::uint32_t turn = 0;
+        bool operator<(const Job& o) const { return distance > o.distance; }
+    };
     struct Cell {
         SectionPos at{INT_MIN, INT_MIN, INT_MIN};
         enum State : std::uint8_t { Uncompiled, Empty, Compiled } state = Uncompiled;
@@ -69,11 +85,24 @@ private:
         double since = 0;  // 처음 나타난 때. 0 이면 아직
         gpu::Arena::Piece vertices[3], order;
         std::vector<Group> groups[3];
-        std::vector<Float3> centers;
-        int side[3] = {2, 2, 2};  // 마지막으로 정렬했을 때 카메라가 어느 쪽이었나 (TranslucencyPointOfView)
+        Centers centers;
+        std::array<int, 3> side{2, 2, 2};  // 마지막으로 정렬했을 때 카메라가 어느 쪽이었나 (TranslucencyPointOfView)
+        std::uint32_t sortAsked = 0, sortTaken = 0;
         std::vector<BlockPos> blockEntities;
     };
     struct Node { std::uint32_t seen = 0; std::uint8_t from = 0, went = 0; };
+    // 카메라에서 뚫린 면을 따라 퍼뜨려 보이는 구역을 찾는 일 (SectionOcclusionGraph). 시야가 멀면 수십 ms 가 걸리므로 뒤에서 하고,
+    // 그리는 스레드는 그동안 지난번 답을 쓴다 (바닐라도 그렇다). 아래의 것은 시킬 때와 받을 때만 그리는 스레드가 만진다
+    struct Flood {
+        SectionPos center{INT_MIN, INT_MIN, INT_MIN};
+        Double3 eye{};
+        bool smartCull = true;
+        std::uint32_t turn = 0, epoch = 0;
+        std::vector<std::uint64_t> open;  // 구역마다: 열린 면 36비트와 kLoaded, kEmpty, kKnown
+        std::vector<Node> nodes;
+        std::vector<SectionPos> queue, reached, emptied;
+    };
+    static constexpr std::uint64_t kLoaded = 1ull << 36, kEmpty = 1ull << 37, kKnown = 1ull << 38;  // kKnown: 빈 구역이라고 이미 적어 두었다
     struct Batch { int page, order; int first, count; };  // order: 색인 버퍼. -1 이면 공용
     struct Entry { int page, order; VkDrawIndexedIndirectCommand command; };
     struct Instance { std::int32_t at[3]; float seen; };
@@ -83,15 +112,17 @@ private:
     Options options;
     int atlasWidth, atlasHeight, grid, height, bottom;
     std::vector<Cell> cells;
-    std::vector<Node> nodes;
+    std::vector<std::uint64_t> known;  // 칸마다: 만든 구역이면 열린 면, 빈 구역이면 kKnown. 시야 전체를 훑을 때 큰 cells 를 건드리지 않으려고 따로 둔다
     std::uint32_t epoch = 0;
     mutable std::uint32_t treeEpoch = 0;
     mutable std::vector<std::array<int,8>> tree;  // F3에서만 필요하다. 음수는 구역, 양수는 자식 가지
     gpu::Arena vertexArena, orderArena;
     std::vector<std::size_t> reached, visible;  // 가까운 것부터
+    std::size_t resortAt = 0;                   // 정렬을 돌아가며 볼 차례
     SectionPos center{INT_MIN, INT_MIN, INT_MIN};
     std::array<int, 3> eighth{INT_MIN, INT_MIN, INT_MIN}, sortedAt{INT_MIN, INT_MIN, INT_MIN};
     bool graphDirty = true, lastSmartCull = true;
+    bool leftover = false;  // 보이는데 아직 시키지 않은 구역이 남았다
     double now = 0;
     Stats last;
     std::vector<Batch> batches[3];
@@ -99,7 +130,7 @@ private:
     std::vector<Instance> instances;
     std::vector<Entry> entries;
     std::vector<VkDrawIndexedIndirectCommand> all;
-    std::vector<Job> wanted;
+    std::vector<Job> wanted, urgent;
     gpu::Slice commands, sections, uniform, quadIndices;
     gpu::PipelinePtr pipelines[3];
 
@@ -108,8 +139,16 @@ private:
     std::condition_variable wake;
     std::priority_queue<Job> jobs;
     std::vector<Built> done;
+    std::deque<Built> ready;   // 다 됐지만 아직 올리지 않은 것. 한 프레임에 몰아 올리지 않는다
     bool stopping = false;
     int pending = 0;
+
+    Flood flood;
+    std::thread flooder;
+    std::condition_variable floodWake;
+    enum class FloodState { Idle, Asked, Ready } floodState = FloodState::Idle;  // lock 이 지킨다
+    bool flooding = false;     // 시켜 두고 아직 받지 않았다
+    std::uint32_t floodTurn = 0;
 
     void work();
     Built build(const Job& job);
@@ -120,8 +159,12 @@ private:
     void reset(Cell& c);
     void take(Built& b);
     void moveTo(const SectionPos& center);
-    void flood(const World& world, const Camera& camera, bool smartCull);
-    void sort(Cell& c, const Camera& camera);
+    void floodLoop();
+    void spread(Flood& f) const;
+    void startFlood(const World& world, const Camera& camera, bool smartCull);
+    void takeFlood(const World& world);
+    static std::vector<std::uint32_t> farFirst(const std::vector<Float3>& centers, const SectionPos& at, const Double3& eye);
+    static std::array<int, 3> sideOf(const SectionPos& eye, const SectionPos& at);
     void resort(const Camera& camera);
     void buildCommands(const Camera& camera);
 };

@@ -77,6 +77,7 @@ public:
     // 세계(있으면)와 그 위의 화면을 그린다
     void render(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds);
     bool stale = true;  // HUD 를 다시 만들어야 한다. 틱이나 패킷이 있었다
+    bool texturesMoved = false;  // 이번 프레임에 움직이는 그림을 이미 한 틱 보냈다
 
 private:
     std::optional<LoadingOverlay> overlay;

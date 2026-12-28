@@ -458,8 +458,13 @@ RenderType ModelDrawer::textType(int page, bool colored, TextMode mode) {
         const GlyphPage& g = *a.fonts.pages()[pages.size()];
         pages.push_back({device.createTexture(g.colored ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8_UNORM, GlyphPage::kSize, GlyphPage::kSize, 0), -1});
     }
+    static const auto names = [] {
+        std::array<std::array<PipelineName, 2>, 4> out;
+        for (int m = 0; m < 4; m++) for (int c = 0; c < 2; c++) out[std::size_t(m)][std::size_t(c)] = textPipeline(TextMode(m), c);
+        return out;
+    }();
     RenderType type;
-    type.pipeline = textPipeline(mode, colored);
+    type.pipeline = names[std::size_t(mode)][colored];
     type.texture = pages[std::size_t(page)].texture.get();
     type.sampler = kNearestRepeat;
     type.vertexSize = mode == TextMode::SeeThrough || mode == TextMode::Gui ? 24 : 28;
@@ -471,12 +476,17 @@ void ModelDrawer::text(Features& out, const PreparedText& text, const Mat4& pose
     if (text.quads.empty()) return;
     Features::Submit& submit = out.submit(phase, Features::Text, distanceSqOf(pose));
     TextObjects objects(a.atlases, skins);  // 글자 사이의 아틀라스 그림과 플레이어 얼굴
+    std::vector<std::uint8_t>* to = nullptr;  // 같은 그림의 글자가 이어지는 동안 그대로 쓴다
+    const TextQuad* last = nullptr;
     for (const TextQuad& q : text.quads) {
         if (q.page < 0) {
             objects.write(submit, q, pose, light, mode);
+            to = nullptr;
             continue;
         }
-        q.write(submit.vertices(textType(q.page, q.colored, mode)), pose, light, mode);
+        if (!to || q.page != last->page || q.colored != last->colored) to = &submit.vertices(textType(q.page, q.colored, mode));
+        last = &q;
+        q.write(*to, pose, light, mode);
     }
 }
 
@@ -558,9 +568,9 @@ void ModelDrawer::display(Features& out, const Entity& e, const Camera& camera, 
             for (StyledText& line : a.font.split(flatten(Component::fromNbt(d.text), a.language), d.lineWidth)) {
                 const int w = a.font.width(line);
                 look.width = std::max(look.width, w);
-                look.lines.emplace_back(std::move(line), w);
+                look.lines.push_back({std::move(line), w, {}});
             }
-        const Look& l = look;
+        Look& l = look;
         constexpr int kSpacing = Font::kLineHeight + 1;
         const int height = int(l.lines.size()) * kSpacing - 1;
         pose.rotateY(kPi).scale(-0.025f, -0.025f, -0.025f).translate(1.0f - float(l.width) / 2.0f, float(-height), 0);
@@ -571,9 +581,10 @@ void ModelDrawer::display(Features& out, const Entity& e, const Camera& camera, 
         }
         const std::uint32_t color = std::uint32_t(opacity) << 24 | 0xFFFFFF;
         float y = 0;
-        for (const auto& [line, width] : l.lines) {
-            const float x = flags & 8 ? 0.0f : flags & 16 ? float(l.width - width) : float(l.width) / 2.0f - float(width) / 2.0f;
-            text(out, a.font.prepare(line, x, y, color, (flags & 1) != 0), pose, light, mode, through ? Features::SeeThrough : opacity == 255 ? Features::Solid : Features::Texts);
+        for (Look::Line& line : l.lines) {
+            const float x = flags & 8 ? 0.0f : flags & 16 ? float(l.width - line.width) : float(l.width) / 2.0f - float(line.width) / 2.0f;
+            if (line.color != color || line.flags != flags || line.ready.obfuscated) line.color = color, line.flags = flags, line.ready = a.font.prepare(line.text, x, y, color, (flags & 1) != 0);
+            text(out, line.ready, pose, light, mode, through ? Features::SeeThrough : opacity == 255 ? Features::Solid : Features::Texts);
             y += float(kSpacing);
         }
     }

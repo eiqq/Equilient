@@ -157,6 +157,7 @@ void Game::play(const Packet& packet) {
         Reader copy(packet.body);
         sameWorld = packet::Respawn::read(copy, registries).spawn.dimension == world.dimension().name;
     }
+    world.prepared = packet.ready;
     world.handle(packet.id, r);
     if (leashes.handle(packet.id, r, entities)) return;
     static const int hp = entityField("LivingEntity.DATA_HEALTH_ID");
@@ -172,7 +173,7 @@ void Game::play(const Packet& packet) {
             playerId = entities.playerId = p.id;
             entities.profiles = &players;
             players.clear();
-            playersRevision++;
+            playersRevision++, playersChanges++;
             reducedDebug = p.reducedDebugInfo, permission = 0, simulationDistance = p.simulationDistance;
             scoreboard = {};
             entities.baseAttributes.clear();
@@ -294,7 +295,8 @@ void Game::play(const Packet& packet) {
         case in::PLAYER_INFO_UPDATE: {
             auto p = packet::PlayerInfoUpdate::read(r, registries);
             using P = packet::PlayerInfoUpdate;
-            playersRevision++;
+            playersChanges++;
+            if (p.actions & (P::AddPlayer | P::UpdateGameMode)) playersRevision++;  // 핑만 바뀌었을 때는 보이는 사람 전원의 이름표를 다시 만들지 않는다
             for (auto& i : p.players) {
                 if (p.actions & P::AddPlayer) {
                     const auto [at, added] = players.try_emplace(i.id);
@@ -317,7 +319,7 @@ void Game::play(const Packet& packet) {
             break;
         }
         case in::PLAYER_INFO_REMOVE:
-            playersRevision++;
+            playersRevision++, playersChanges++;
             for (const Uuid& id : packet::PlayerInfoRemove::read(r, registries).ids) players.erase(id);
             break;
         case in::UPDATE_TAGS: registries.readTags(r); break;

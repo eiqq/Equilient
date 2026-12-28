@@ -73,7 +73,7 @@ private:
     std::shared_ptr<menus::Terrain> loading;
     std::unique_ptr<Screen> preservedChat;
     int registries = -1;
-    bool ticking = false, immediateRespawn = false, hardcore = false;
+    bool ticking = false, immediateRespawn = false, hardcore = false, chunkCame = false;
     std::int64_t unfocused = 0;
     std::shared_ptr<std::atomic<bool>> cancelled = std::make_shared<std::atomic<bool>>(false);
     const Screen* sleeping = nullptr;

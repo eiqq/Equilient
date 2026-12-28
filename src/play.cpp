@@ -257,6 +257,12 @@ void Play::receive(double seconds) try {
         session->information = [this] { return optionClientInformation(view.shell.options, view.game.textFiltering); };
         session->onPacket = [this](State state, const Packet& p) { packet(state, p); };
         session->ready = [this] { return settled(); };
+        session->prepare = [&world = std::as_const(view.game.world)](Packet& p) {
+            if (p.id != in_::LEVEL_CHUNK_WITH_LIGHT) return;  // 설정 단계의 번호는 이보다 작다
+            try {
+                p.ready = world.prepare(Reader(p.body));
+            } catch (const std::exception&) {}  // 이상한 청크. 주 스레드가 다시 풀면서 알린다
+        };
         session->lan = target.server.lan;
         session->selectPacks = [this] { return view.game.registries.knownPacks(); };
         // 묶음 안의 직전 탑승·회전까지 반영한 실제 좌표로 확인한다.
@@ -310,8 +316,12 @@ void Play::receive(double seconds) try {
             if (session->state == State::Configuration) net->send(id, body);
         };
     }
-    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
-    while (std::chrono::steady_clock::now() < until && session->poll()) {
+    const auto begun = std::chrono::steady_clock::now();
+    const auto spent = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count(); };
+    chunkCame = false;
+    while (spent() < (chunkCame ? 0.002 : seconds)) {  // 청크가 몰려오면 한 프레임에 2 ms 까지만 끼운다. 남은 것은 다음 프레임에
+        chunkCame = false;
+        if (!session->poll()) break;
         view.stale = true;
         if (session->transfer) {
             ending = Ending{{}, {}, false, session->transfer};
@@ -332,6 +342,7 @@ void Play::packet(State state, const Packet& p) {
     Game& game = view.game;
     const bool configuring = state == State::Configuration;
     view.received++;
+    chunkCame = state == State::Play && p.id == in_::LEVEL_CHUNK_WITH_LIGHT;
     if (state != State::Login && p.id == (configuring ? int(config::CUSTOM_PAYLOAD) : int(in_::CUSTOM_PAYLOAD))) {
         Reader r(p.body);
         if (fullId(r.utf()) == "minecraft:brand") view.brand = r.utf();

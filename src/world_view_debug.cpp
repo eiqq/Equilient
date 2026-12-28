@@ -264,7 +264,7 @@ void WorldView::inspect(float partial) {
     debug.setReduced(game.reducedDebug || o.reducedDebugInfo);
     in.options = &o, in.language = ui.host.language;
     in.level = in.connected = in.chunk = game.environment.has_value(), in.player = game.entities.find(game.playerId) != nullptr, in.camera = game.cameraEntity() != nullptr;
-    in.serverBrand = brand;
+    in.serverBrand = brand, in.clientBrand = Session::brand;
     in.fps = fps, in.fpsLimit = o.maxFps, in.presentMode = o.enableVsync ? "FIFO" : "IMMEDIATE", in.refreshRate = std::to_string(shell.window.refreshRate());
     in.tx = sentRate, in.rx = receivedRate;
     in.frozen = !game.running();

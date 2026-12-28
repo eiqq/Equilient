@@ -12,6 +12,8 @@ if client.exists(): files['client_id.txt'] = client.read_bytes()
 digest = hashlib.sha1()
 for name, data in files.items(): digest.update(name.encode() + b'\0' + hashlib.sha1(data).digest())
 files['bundle.txt'] = digest.hexdigest()[:12].encode()  # .minecraft/bin 아래 폴더 이름
+me = os.environ.get('USERNAME', ''); body = src.read_bytes()
+if me and (me.encode() in body or me.encode('utf-16-le') in body): sys.exit(f'{src} 안에 이 PC 의 사용자 이름이 들어 있어 만들지 않음')  # 빌드 경로가 새는 것을 막는다
 out.parent.mkdir(parents=True, exist_ok=True); part = out.with_suffix('.part'); shutil.copyfile(src, part)
 with zipfile.ZipFile(part, 'a', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for name, data in files.items(): z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), data, zipfile.ZIP_DEFLATED, 9)

@@ -18,6 +18,7 @@ private:
     RenderContext& gfx;
     std::vector<std::uint8_t> cells;  // 0 이면 빈 칸, 아니면 0x10 | 북동남서 이웃이 비었는지
     int width = 0, height = 0;
+    std::vector<std::int8_t> data;    // 다시 만들 때 쓰는 메모리
     gpu::BufferPtr faces;
     gpu::Slice info;
     int quads = 0, lastX = INT_MIN, lastZ = INT_MIN, lastRange = -1;

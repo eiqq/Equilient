@@ -141,7 +141,7 @@ int wmain(int argc, wchar_t** argv) try {
     int width = 1280, height = 720, distance = 0;
     std::vector<fs::path> extra;
     std::vector<Step> script;
-    bool scripted = false, capped = true, atLobby = false, named = false, sized = false;
+    bool scripted = false, capped = true, atLobby = false, named = false, sized = false, hidden = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = fs::path(argv[i]).u8string();
         const auto next = [&] { return ++i < argc ? fs::path(argv[i]).u8string() : throw std::runtime_error(a + " 뒤에 값이 없음"); };
@@ -164,6 +164,7 @@ int wmain(int argc, wchar_t** argv) try {
             else script = readScript(text);
         }
         else if (a == "--free") capped = false;    // 겨루기용: 창을 띄우고 상한 없이 그린다
+        else if (a == "--hide") hidden = true;     // --free 와 함께: 창을 띄우지 않고 잰다
         else if (a == "--lobby") atLobby = true;
         else if (a == "--distance") distance = std::stoi(next());
         else if (a == "--size") {
@@ -192,7 +193,7 @@ int wmain(int argc, wchar_t** argv) try {
         _wfreopen_s(&f, (home / "logs/latest.log").c_str(), L"w", stdout), _wfreopen_s(&f, (home / "logs/latest.log").c_str(), L"a", stderr);
         wcscpy_s(crashFile, (home / "crash-reports/crash-native.txt").c_str());
     }
-    if (installed) Skins::folder = installed->assets / "skins";
+    if (installed) Skins::folder = installed->assets / "skins", Session::brand = APP_BRAND;
     if (installed && installed->first && !scripted) install::offerShortcut(exe);
     if (!official.empty())
         for (const char* name : {"options.txt", "servers.dat"})
@@ -211,7 +212,7 @@ int wmain(int argc, wchar_t** argv) try {
     const std::string assets = installed ? installed->assets.u8string() + "\t" + installed->index : firstLine("dev/assets.txt");
     const std::vector<std::shared_ptr<Pack>> vanilla{jar, Pack::fromAssetIndex(fs::u8path(assets.substr(0, assets.find('\t'))), assets.substr(assets.find('\t') + 1))};
 
-    Window window(fs::absolute("dev/natives"), APP_NAME " 26.3", width, height, scripted && capped);
+    Window window(fs::absolute("dev/natives"), APP_NAME " 26.3", width, height, scripted && (capped || hidden));
     gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0, Window::vulkanExtensions());
     device.threaded = true;
     gpu::Swapchain screen(device, window.createSurface(device.instance()));
@@ -461,6 +462,7 @@ int wmain(int argc, wchar_t** argv) try {
         times.clear();
     };
 
+    if (std::thread::hardware_concurrency() > 4) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);  // Minecraft.run: 지형을 만드는 스레드가 이 스레드를 밀어내지 않게
     gpu::TexturePtr color, depth;
     double reported = 0, begun = -1, due = 0, touched = 0;
     std::string titled;
@@ -468,6 +470,9 @@ int wmain(int argc, wchar_t** argv) try {
     std::unique_ptr<Sampler> sampler;  // 대본의 sample: 다음 stats 까지 어디서 시간을 쓰는지 적는다
     std::string samplePath;
     std::vector<std::pair<int, int>> held;  // 대본의 hold: 단추와 남은 틱
+    double spin = 0, spinRate = 0, spun = 0;   // 대본의 spin: 마우스를 계속 돌린다 (초당 각도, 초당 알림 수). 진짜 마우스는 초당 수백에서 수천 번 알린다
+    struct FrameLog { std::string file; std::vector<std::vector<float>> rows; std::vector<double> before; double last = 0; };
+    std::unique_ptr<FrameLog> frameLog;        // 대본의 frames: 프레임마다 걸린 시간과 어디서 썼는지를 적는다
     while (!quit) {
         // ---- 대본 ----
         if (begun < 0 && ((atLobby && lobby) || (play && play->session && play->session->playerLoaded && !play->view.scene->renderer.busy()))) begun = seconds(), std::puts(atLobby ? "로비 준비됨" : "월드 준비됨"), std::fflush(stdout);
@@ -509,12 +514,28 @@ int wmain(int argc, wchar_t** argv) try {
             } else if (s.what == "shot") shot = true, shotName = s.first;
             else if (s.what == "stats") sampler.reset(), report();
             else if (s.what == "heap") heapCensus(s.first.c_str());
+            else if (s.what == "spin") spin = std::stod(s.first), spinRate = std::stod(s.second), spun = seconds();
+            else if (s.what == "frames") {
+                if (frameLog) {
+                    std::ofstream out(fs::u8path(frameLog->file), std::ios::binary);
+                    out << "t\tms";
+                    for (const auto* stage : profileStages()) out << '\t' << stage->name;
+                    for (const auto& row : frameLog->rows) for (std::size_t i = 0; i < row.size(); i++) out << (i ? '\t' : '\n') << row[i];
+                    frameLog.reset(), std::puts("프레임 기록 끝"), std::fflush(stdout);
+                }
+                if (s.first != "-") frameLog = std::make_unique<FrameLog>(), frameLog->file = s.first, frameLog->last = seconds();
+            }
             else if (s.what == "sample") samplePath = s.first, sampler = std::make_unique<Sampler>(samplePath.c_str());
             else if (s.what == "quit") quit = true;
             else throw std::runtime_error("모르는 일: " + s.what);
         }
 
         // ---- 입력 ----
+        if (spinRate > 0) for (; spun < seconds(); spun += 1 / spinRate) {
+            WindowEvent e{WindowEvent::Move};
+            e.dx = float(spin / spinRate / 0.15 / PlayerControl::mouseScale(options.mouseSensitivity)), e.dy = float(std::sin(spun * 2) * double(e.dx) * 0.3);
+            window.pretend(std::move(e));
+        }
         const std::vector<WindowEvent> events = window.poll();
         const double cpu = cpuMillis();
         for (const WindowEvent& e : events) quit = quit || e.kind == WindowEvent::Quit;
@@ -658,7 +679,7 @@ int wmain(int argc, wchar_t** argv) try {
                 now().hud.hud.addChat(Component::translatable("screenshot.failure", {Component::literal(why)}));
             }
         }
-        times.push_back(float(cpuMillis() - cpu));
+        if (scripted) times.push_back(float(cpuMillis() - cpu));
         const bool free = !capped;
         { PROFILE("내보내기"); screen.present(*color, w, h, !free && !scripted && options.enableVsync); }
 
@@ -680,6 +701,14 @@ int wmain(int argc, wchar_t** argv) try {
             while (seconds() < due) YieldProcessor();
         }
 
+        if (frameLog) {
+            const double t = seconds();
+            const auto& stages = profileStages();
+            frameLog->before.resize(stages.size(), 0);
+            std::vector<float> row{float(t), float((t - frameLog->last) * 1000)};
+            for (std::size_t i = 0; i < stages.size(); i++) row.push_back(float(stages[i]->wall - frameLog->before[i])), frameLog->before[i] = stages[i]->wall;
+            frameLog->last = t, frameLog->rows.push_back(std::move(row));
+        }
         if (shown - reported >= 1) {
             std::string title = APP_NAME " 26.3";  // Minecraft.createTitle 에서 이름만 우리 것으로
             if (const Language* words = now().ui.host.language; words && play) {

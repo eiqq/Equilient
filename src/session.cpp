@@ -90,7 +90,7 @@ bool Session::poll(int timeoutMs) {
 }
 
 void Session::handle(const Packet& packet) {
-    handling = packet.id;
+    handling = packet.id, arrived = packet.at;
     received[{state, packet.id}]++;
     if (onPacket) onPacket(state, packet);
     Reader r(packet.body);
@@ -160,9 +160,10 @@ void Session::handleLogin(int id, Reader r) {
             return net.send(login_out::CUSTOM_QUERY_ANSWER, Writer().varint(r.varint()).boolean(false));
         case login_in::COOKIE_REQUEST: return cookie(login_out::COOKIE_RESPONSE, r);
         case login_in::LOGIN_FINISHED:
+            net.startReading(prepare);
             net.send(login_out::LOGIN_ACKNOWLEDGED);
             state = State::Configuration;
-            net.send(config_out::CUSTOM_PAYLOAD, Writer().utf("minecraft:brand").utf("vanilla"));
+            net.send(config_out::CUSTOM_PAYLOAD, Writer().utf("minecraft:brand").utf(brand));
             net.send(config_out::CLIENT_INFORMATION, information ? information() : Writer()
                 .utf("en_us").u8(12)          // 언어, 시야 거리
                 .varint(0).boolean(true)      // 채팅 전부 보기, 채팅 색
@@ -270,10 +271,10 @@ void Session::handlePlay(int id, Reader r) {
             chunks.erase({int(std::int32_t(packed)), int(std::int32_t(packed >> 32))});
             return;
         }
-        case play_in::CHUNK_BATCH_START: batchStart = Clock::now(); return;
+        case play_in::CHUNK_BATCH_START: batchStart = arrived; return;  // 바닐라처럼 받는 스레드에서 걸린 시간을 센다
         case play_in::CHUNK_BATCH_FINISHED:
             if (const int size = r.varint(); size > 0) {
-                const double took = double(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - batchStart).count()) / size;
+                const double took = double(std::chrono::duration_cast<std::chrono::nanoseconds>(arrived - batchStart).count()) / size;
                 const double clamped = std::clamp(took, nanosPerChunk / 3.0, nanosPerChunk * 3.0);
                 nanosPerChunk = (nanosPerChunk * oldSamplesWeight + clamped) / (oldSamplesWeight + 1);
                 oldSamplesWeight = std::min(49, oldSamplesWeight + 1);

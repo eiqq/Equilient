@@ -30,8 +30,10 @@ void Clouds::build(std::vector<std::int8_t>& out, Position position, int cellX, 
         out.push_back(std::int8_t(z >> 1));
         out.push_back(std::int8_t(direction | flags | (x & 1) << 7 | (z & 1) << 6));
     };
+    std::vector<int> columns(std::size_t(radius * 2 + 1)), rows(columns.size());  // 9만 칸마다 나머지를 셈하지 않게
+    for (int i = -radius; i <= radius; i++) columns[std::size_t(i + radius)] = floorMod(cellX + i, width), rows[std::size_t(i + radius)] = floorMod(cellZ + i, height) * width;
     auto cell = [&](int x, int z) {
-        const int c = cells[std::size_t(floorMod(cellZ + z, height) * width + floorMod(cellX + x, width))];
+        const int c = cells[std::size_t(rows[std::size_t(z + radius)] + columns[std::size_t(x + radius)])];
         if (!c) return;
         if (!fancy) return face(x, z, Down, 32);
         if (position != Below) face(x, z, Up, 0);
@@ -66,11 +68,11 @@ void Clouds::prepare(const Float4& color, bool fancy, float bottomY, int range, 
     const int cellX = mth::floor(cloudX / 12.0), cellZ = mth::floor(cloudZ / 12.0);
     if (cellX != lastX || cellZ != lastZ || position != lastPosition || fancy != fancyNow || radius != lastRange) {
         lastX = cellX, lastZ = cellZ, lastPosition = position, fancyNow = fancy, lastRange = radius;
-        std::vector<std::int8_t> data;
+        data.clear();
         build(data, position, cellX, cellZ, fancy, radius);
         quads = int(data.size() / 3);
         if (quads) {
-            faces = gfx.device.createBuffer(data.size(), VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT);
+            if (!faces || faces->size < data.size()) faces = gfx.device.createBuffer(data.size() * 5 / 4, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT);  // 12칸마다 새로 잡지 않게 넉넉히
             gfx.device.upload(*faces, 0, data.data(), data.size());
             gfx.device.quadIndices(quads);
         }

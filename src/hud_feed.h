@@ -38,6 +38,7 @@ private:
     Game& game;
     const Options& options;
     HudInput in;
+    std::pair<int, int> listed{-1, -1};  // 팀과 접속자 목록을 마지막으로 만들었을 때의 번호 (Scoreboard::changes, Game::playersChanges)
     Waypoints waypoints;
     std::map<std::string, Effect> effects;
     std::map<Uuid, HudInput::Boss> bosses;

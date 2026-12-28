@@ -213,6 +213,7 @@ private:
     int removedVehicle = -1;
 
     void remove(int id);
+    void unlink(const Entity& e);  // 탄 것과 태운 것의 연결을 끊는다
     void tickOne(Entity& e);
     void place(Entity& rider, const Entity& vehicle, std::size_t seat);
     void setData(Entity& e, std::vector<EntityDatum> values);

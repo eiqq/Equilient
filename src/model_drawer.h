@@ -84,7 +84,8 @@ private:
         ItemRender item;
         bool fixed = false;  // item 이 바깥 사정과 상관없이 정해졌다
         int width = 0;       // 글자: 가장 긴 줄 (Display.TextDisplay.CachedInfo)
-        std::vector<std::pair<StyledText, int>> lines;
+        struct Line { StyledText text; int width; PreparedText ready; std::uint32_t color = 0; int flags = -1; };  // ready: color 와 flags 로 늘어놓은 글자
+        std::vector<Line> lines;
         float yaw = 0, pitch = 0;
         Quat turn;
         Transform shape;

@@ -215,6 +215,7 @@ struct ParticleEngine::Impl {
     std::map<std::string,Definition,std::less<>> defs;
     std::map<int,std::string> levelEvents,entityEvents;
     std::map<std::string,std::string> animateClasses;
+    std::vector<const std::string*> animateByBlock;  // 같은 것을 블록 번호로. 처음 쓸 때 채운다
     std::map<std::string,int> growth,dust;
     std::vector<Explosion> explosions;
     std::vector<std::array<double,2>> patterns[2];
@@ -258,9 +259,18 @@ Double3 ParticleEngine::Impl::collide(Box box,Double3 delta) const {
         hi[i]=mth::floor(box.max[i]+std::max(0.,delta[i])+1.e-7)+1;
     }
     std::vector<Box> shapes;
+    constexpr std::string_view kMoving="minecraft:moving_piston";
     for (int z=lo[2];z<=hi[2];++z) for (int y=lo[1];y<=hi[1];++y) for (int x=lo[0];x<=hi[0];++x) {
+        // BlockCollisions: 둘레의 옆 칸은 넘쳐 나오는 모양만, 두 면이 만나는 칸은 움직이는 피스톤만, 꼭짓점의 칸은 아예 보지 않는다
+        const int edge=(x==lo[0]||x==hi[0])+(y==lo[1]||y==hi[1])+(z==lo[2]||z==hi[2]);
+        if (edge==3) continue;
         const Int3 at{x,y,z};
-        for (Box b:cb.shapes(cb.block(at),at)) {
+        const int state=cb.block(at);
+        if (state==0) continue;
+        if (edge && cb.blocks) {
+            if (edge==1 ? !(*cb.blocks)[state].is(BlockFacts::LargeCollision) : cb.blocks->type(state).name!=kMoving) continue;
+        }
+        for (Box b:cb.shapes(state,at)) {
             for (int i=0;i<3;++i) b.min[i]+=at[i],b.max[i]+=at[i];
             shapes.push_back(b);
         }

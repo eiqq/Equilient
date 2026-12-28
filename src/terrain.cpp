@@ -1,8 +1,10 @@
 #include "terrain.h"
 #include "gizmos.h"
+#include "profile.h"
 
 #include <algorithm>
 #include <cstring>
+#include <execution>
 #include <limits>
 
 namespace mc {
@@ -22,13 +24,14 @@ bool inView(const SectionPos& center, int distance, int x, int z) {  // ChunkTra
 
 Terrain::Terrain(RenderContext& context, const World& world, const Mesher& m, int aw, int ah, Options o)
     : gfx(context), mesher(m), options(o), atlasWidth(aw), atlasHeight(ah), grid(o.renderDistance * 2 + 1), height(world.sectionCount()), bottom(world.minSection()),
-      cells(std::size_t(grid * grid * height)), nodes(cells.size()),
+      cells(std::size_t(grid * grid * height)), known(cells.size()),
       vertexArena(context.device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 4 * sizeof(BlockVertex), (32 << 20) / (4 * sizeof(BlockVertex))),
       orderArena(context.device, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 24, (4 << 20) / 24) {
     const char* names[] = {"solid_terrain_multidraw", "cutout_terrain_multidraw", "translucent_terrain_multidraw"};
     for (int i = 0; i < 3; i++) pipelines[i] = gfx.pipeline(names[i]);
     const int count = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 6);
     for (int i = 0; i < count; i++) workers.emplace_back([this] { work(); });
+    flooder = std::thread([this] { floodLoop(); });
 }
 
 Terrain::~Terrain() {
@@ -36,8 +39,9 @@ Terrain::~Terrain() {
         std::lock_guard guard(lock);
         stopping = true;
     }
-    wake.notify_all();
+    wake.notify_all(), floodWake.notify_all();
     for (auto& w : workers) w.join();
+    flooder.join();
     for (Cell& c : cells) reset(c);
 }
 
@@ -59,8 +63,11 @@ void Terrain::work() {
 
 Terrain::Built Terrain::build(const Job& job) {
     Built b;
-    b.cell = job.cell, b.version = job.version, b.started = std::chrono::steady_clock::now().time_since_epoch().count();
+    b.cell = job.cell, b.version = job.version, b.turn = job.turn, b.started = std::chrono::steady_clock::now().time_since_epoch().count();
+    b.side = sideOf({section(job.eye[0]), section(job.eye[1]), section(job.eye[2])}, job.at);
+    b.block = {mth::floor(job.eye[0]), mth::floor(job.eye[1]), mth::floor(job.eye[2])};
     try {
+        if (!job.region) return b.order = farFirst(*job.centers, job.at, job.eye), b;
         b.mesh = mesher.build(*job.region);
         for (int i = 0; i < 2; i++) b.groups[i] = groupByFacing(b.mesh.layers[std::size_t(i)]);
         const auto& water = b.mesh.layers[2];
@@ -68,6 +75,7 @@ Terrain::Built Terrain::build(const Job& job) {
             const float plane = (&water[0].x)[axis];
             b.flat = std::all_of(water.begin(), water.end(), [&](const BlockVertex& v) { return (&v.x)[axis] == plane; });
         }
+        if (!water.empty() && !b.flat) b.order = farFirst(b.mesh.centers, job.at, job.eye);
     } catch (...) {
         b.error = std::current_exception();
     }
@@ -117,6 +125,7 @@ void Terrain::reset(Cell& c) {
     for (auto& p : c.vertices) vertexArena.release(p);
     orderArena.release(c.order);
     const std::uint32_t version = c.version + 1;
+    known[std::size_t(&c - cells.data())] = 0;
     c = {};
     c.version = version;
 }
@@ -127,20 +136,25 @@ void Terrain::clear() {
     eighth = sortedAt = {INT_MIN, INT_MIN, INT_MIN};
     reached.clear(), visible.clear();
     graphDirty = true;
+    floodTurn++;  // 지금 뒤에서 하던 것은 쓰지 않는다
 }
 
 void Terrain::moveTo(const SectionPos& to) {
     if (center.x == to.x && center.y == to.y && center.z == to.z) return;
+    const SectionPos from = center;
     center = to;
     graphDirty = true;
     for (int x = to.x - options.renderDistance; x <= to.x + options.renderDistance; x++)
-        for (int z = to.z - options.renderDistance; z <= to.z + options.renderDistance; z++)
+        for (int z = to.z - options.renderDistance; z <= to.z + options.renderDistance; z++) {
+            if (from.x != INT_MIN && std::abs(x - from.x) <= options.renderDistance && std::abs(z - from.z) <= options.renderDistance) continue;  // 전에도 있던 기둥이다
             for (int y = bottom; y < bottom + height; y++) {
                 Cell& c = cells[indexOf(x, y, z)];
                 if (c.at.x == x && c.at.y == y && c.at.z == z) continue;
                 reset(c);
                 c.at = {x, y, z};
             }
+        }
+    reached.erase(std::remove_if(reached.begin(), reached.end(), [&](std::size_t i) { return cells[i].state == Cell::Uncompiled && cells[i].dirty; }), reached.end());  // 다른 자리가 된 것. 다음 답에 다시 들어온다
 }
 
 void Terrain::take(Built& b) {
@@ -148,6 +162,13 @@ void Terrain::take(Built& b) {
     if (b.error) std::rethrow_exception(b.error);
     Cell& c = cells[b.cell];
     if (c.version != b.version) return;  // 그사이 다시 시켰거나 다른 자리가 되었다
+    if (b.turn) {  // 순서만
+        if (b.turn <= c.sortTaken) return;
+        c.sortTaken = b.turn;
+        orderArena.release(c.order);
+        c.order = orderArena.upload(b.order.data(), std::uint32_t(b.order.size() / 6));
+        return;
+    }
     for (auto& p : c.vertices) vertexArena.release(p);
     orderArena.release(c.order);
     for (int i = 0; i < 3; i++) {
@@ -155,141 +176,197 @@ void Terrain::take(Built& b) {
         c.vertices[i] = vertexArena.upload(v.data(), std::uint32_t(v.size() / 4));
         c.groups[i] = std::move(b.groups[i]);
     }
-    c.centers = std::move(b.mesh.centers);
     c.flat = b.flat;
-    c.side[0] = 2;  // 다음에 정렬한다
+    c.order = orderArena.upload(b.order.data(), std::uint32_t(b.order.size() / 6));
+    c.centers = b.order.empty() ? nullptr : std::make_shared<const std::vector<Float3>>(std::move(b.mesh.centers));
+    c.side = b.block == sortedAt ? b.side : std::array<int, 3>{2, 2, 2};  // 만드는 사이 카메라가 다른 칸으로 갔으면 다시 정렬하게 한다
+    c.sortTaken = c.sortAsked;                                              // 만들기 전에 시킨 정렬의 답은 버린다
     c.blockEntities = std::move(b.mesh.blockEntities);
     if (c.state != Cell::Compiled || c.openFaces != b.mesh.openFaces) graphDirty = true;
     c.state = Cell::Compiled;
-    c.openFaces = b.mesh.openFaces;
+    c.openFaces = known[b.cell] = b.mesh.openFaces;
     if (c.since == 0) c.since = now;
     if (rebuilt) rebuilt(c.at, b.started);
 }
 
-// SectionOcclusionGraph.runUpdates: 카메라가 있는 구역부터 뚫린 면을 따라 퍼진다
-void Terrain::flood(const World& world, const Camera& camera, bool smartCull) {
-    epoch++;
-    reached.clear();
-    std::vector<std::size_t> queue;
-    auto visit = [&](std::size_t i, int from, std::uint8_t went) {
-        nodes[i] = {epoch, std::uint8_t(from < 0 ? 0 : 1 << from), went};
-        queue.push_back(i);
-    };
-    const int radius = options.renderDistance;
-    if (cellAt(center.x, center.y, center.z)) visit(indexOf(center.x, center.y, center.z), -1, 0);
-    else {
-        const bool below = center.y < bottom;
-        const int y = below ? bottom : bottom + height - 1, source = int(below ? Direction::Up : Direction::Down);
-        std::vector<std::pair<double, std::size_t>> start;
-        for (int dx = -radius; dx <= radius; dx++)
-            for (int dz = -radius; dz <= radius; dz++) {
-                if (!inView(center, radius, center.x + dx, center.z + dz)) continue;
-                const double x = (center.x + dx) * 16 + 8 - std::floor(camera.position[0]), yy = y * 16 + 8 - std::floor(camera.position[1]), z = (center.z + dz) * 16 + 8 - std::floor(camera.position[2]);
-                start.emplace_back(x * x + yy * yy + z * z, indexOf(center.x + dx, y, center.z + dz));
-            }
-        std::stable_sort(start.begin(), start.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        for (const auto& [distance, i] : start) {
-            const SectionPos& s = cells[i].at;
-            int went = 1 << source;
-            if (s.x != center.x) went |= 1 << int(s.x > center.x ? Direction::East : Direction::West);
-            if (s.z != center.z) went |= 1 << int(s.z > center.z ? Direction::South : Direction::North);
-            visit(i, source, std::uint8_t(went));
+void Terrain::floodLoop() {
+    for (;;) {
+        {
+            std::unique_lock guard(lock);
+            floodWake.wait(guard, [this] { return stopping || floodState == FloodState::Asked; });
+            if (stopping) return;
         }
+        spread(flood);
+        std::lock_guard guard(lock);
+        floodState = FloodState::Ready;
     }
-    const Float3 middle{float(center.x * 16 + 8), float(center.y * 16 + 8), float(center.z * 16 + 8)};
-    const double top = (bottom + height) * 16, floor = bottom * 16;
-    for (std::size_t head = 0; head < queue.size(); head++) {
-        const std::size_t i = queue[head];
-        Cell& c = cells[i];
-        const SectionPos s = c.at;
-        if (!world.loaded(s.x, s.z)) continue;
-        if (world.empty(s)) {
-            if (c.state != Cell::Empty) {
-                const double since = c.since;
-                reset(c);
-                c.at = s, c.state = Cell::Empty, c.dirty = false, c.since = since == 0 ? now : since;
-            }
-        } else {
-            if (c.state == Cell::Empty) c.state = Cell::Uncompiled, c.dirty = true;
+}
+
+void Terrain::startFlood(const World& world, const Camera& camera, bool smartCull) {
+    Flood& f = flood;
+    f.center = center, f.eye = camera.position, f.smartCull = smartCull, f.turn = floodTurn;
+    f.open.assign(cells.size(), 0);
+    const int radius = options.renderDistance;
+    for (int z = center.z - radius; z <= center.z + radius; z++)
+        for (int x = center.x - radius; x <= center.x + radius; x++) {
+            const std::uint8_t* solid = inView(center, radius, x, z) ? world.solid(x, z) : nullptr;
+            if (!solid) continue;
+            std::size_t i = indexOf(x, bottom, z);
+            for (int y = 0; y < height; y++, i += std::size_t(grid)) f.open[i] = kLoaded | (solid[y] ? known[i] & ~kKnown : kEmpty | (known[i] & kKnown));
+        }
+    {
+        std::lock_guard guard(lock);
+        floodState = FloodState::Asked;
+    }
+    flooding = true, graphDirty = false;
+    floodWake.notify_one();
+}
+
+void Terrain::takeFlood(const World& world) {
+    if (!flooding) return;
+    {
+        std::lock_guard guard(lock);
+        if (floodState != FloodState::Ready) return;
+        floodState = FloodState::Idle;
+    }
+    flooding = false;
+    if (flood.turn != floodTurn) return;  // 차원이 바뀌었다
+    epoch++;
+    for (const SectionPos& p : flood.emptied)  // 그사이 움직였으면 범위를 벗어난 것이 있다 (cellAt 이 거른다)
+        if (Cell* c = cellAt(p.x, p.y, p.z); c && c->state != Cell::Empty && world.loaded(p.x, p.z) && world.empty(p)) {
+            const double since = c->since;
+            reset(*c);
+            c->at = p, c->state = Cell::Empty, c->dirty = false, c->since = since == 0 ? now : since;
+            known[std::size_t(c - cells.data())] = kKnown;
+        }
+    reached.clear();
+    for (const SectionPos& p : flood.reached)
+        if (Cell* c = cellAt(p.x, p.y, p.z)) {
+            const std::size_t i = std::size_t(c - cells.data());
+            if (known[i] & kKnown && !world.empty(p)) c->state = Cell::Uncompiled, c->dirty = true, known[i] = 0;
             reached.push_back(i);
         }
-        const bool distant = std::abs(s.x - center.x) > 3 || std::abs(s.y - center.y) > 3 || std::abs(s.z - center.z) > 3;
+}
+
+// SectionOcclusionGraph.runUpdates: 카메라가 있는 구역부터 뚫린 면을 따라 퍼진다. 뒤 스레드에서 돈다. f 와 바뀌지 않는 것(options, grid, bottom, height)만 본다
+void Terrain::spread(Flood& f) const {
+    const SectionPos& middleSection = f.center;
+    const int radius = options.renderDistance;
+    f.epoch++;
+    f.nodes.resize(cells.size());
+    f.queue.clear(), f.reached.clear(), f.emptied.clear();
+    const auto inside = [&](int x, int y, int z) { return y >= bottom && y < bottom + height && std::abs(x - middleSection.x) <= radius && std::abs(z - middleSection.z) <= radius; };
+    const auto visit = [&](const SectionPos& s, int from, std::uint8_t went) {
+        f.nodes[indexOf(s.x, s.y, s.z)] = {f.epoch, std::uint8_t(from < 0 ? 0 : 1 << from), went};
+        f.queue.push_back(s);
+    };
+    if (inside(middleSection.x, middleSection.y, middleSection.z)) visit(middleSection, -1, 0);
+    else {
+        const bool below = middleSection.y < bottom;
+        const int y = below ? bottom : bottom + height - 1, source = int(below ? Direction::Up : Direction::Down);
+        std::vector<std::pair<double, SectionPos>> start;
+        for (int dx = -radius; dx <= radius; dx++)
+            for (int dz = -radius; dz <= radius; dz++) {
+                if (!inView(middleSection, radius, middleSection.x + dx, middleSection.z + dz)) continue;
+                const double x = (middleSection.x + dx) * 16 + 8 - std::floor(f.eye[0]), yy = y * 16 + 8 - std::floor(f.eye[1]), z = (middleSection.z + dz) * 16 + 8 - std::floor(f.eye[2]);
+                start.push_back({x * x + yy * yy + z * z, {middleSection.x + dx, y, middleSection.z + dz}});
+            }
+        std::stable_sort(start.begin(), start.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [distance, s] : start) {
+            int went = 1 << source;
+            if (s.x != middleSection.x) went |= 1 << int(s.x > middleSection.x ? Direction::East : Direction::West);
+            if (s.z != middleSection.z) went |= 1 << int(s.z > middleSection.z ? Direction::South : Direction::North);
+            visit(s, source, std::uint8_t(went));
+        }
+    }
+    const Float3 middle{float(middleSection.x * 16 + 8), float(middleSection.y * 16 + 8), float(middleSection.z * 16 + 8)};
+    const double top = (bottom + height) * 16, floor = bottom * 16;
+    for (std::size_t head = 0; head < f.queue.size(); head++) {
+        const SectionPos s = f.queue[head];
+        const std::size_t i = indexOf(s.x, s.y, s.z);
+        const std::uint64_t open = f.open[i];
+        if (!(open & kLoaded)) continue;
+        if (!(open & kEmpty)) f.reached.push_back(s);
+        else if (!(open & kKnown)) f.emptied.push_back(s);
+        const bool distant = std::abs(s.x - middleSection.x) > 3 || std::abs(s.y - middleSection.y) > 3 || std::abs(s.z - middleSection.z) > 3;
         for (int d = 0; d < 6; d++) {
             const int x = s.x + kSteps[d][0], y = s.y + kSteps[d][1], z = s.z + kSteps[d][2];
-            if (!inView(center, radius, x, z) || std::abs(y - center.y) > radius || y < bottom || y >= bottom + height) continue;
-            const Node node = nodes[i];
-            if (smartCull && (node.went >> opposite(d) & 1)) continue;
-            if (smartCull && node.from) {
-                bool open = false;
-                for (int f = 0; f < 6 && !open; f++)
-                    open = (node.from >> f & 1) && (c.state == Cell::Empty || (c.state == Cell::Compiled && (c.openFaces >> (opposite(f) + d * 6) & 1)));
-                if (!open) continue;
+            if (!inView(middleSection, radius, x, z) || std::abs(y - middleSection.y) > radius || y < bottom || y >= bottom + height) continue;
+            const Node node = f.nodes[i];
+            if (f.smartCull && (node.went >> opposite(d) & 1)) continue;
+            if (f.smartCull && node.from && !(open & kEmpty)) {  // 아직 만들지 않은 구역은 열린 면이 하나도 없다
+                bool through = false;
+                for (int from = 0; from < 6 && !through; from++) through = (node.from >> from & 1) && (open >> (opposite(from) + d * 6) & 1);
+                if (!through) continue;
             }
-            if (smartCull && distant) {  // 카메라까지 되짚어 가는 길이 이미 퍼진 구역만 지나는가
+            if (f.smartCull && distant) {  // 카메라까지 되짚어 가는 길이 이미 퍼진 구역만 지나는가
                 const double origin[3] = {s.x * 16.0, s.y * 16.0, s.z * 16.0};
                 double at[3], step[3], length = 0;
                 for (int a = 0; a < 3; a++) {
                     const bool along = kSteps[d][a] != 0, far = along ? middle[std::size_t(a)] > origin[a] : middle[std::size_t(a)] < origin[a];
                     at[a] = origin[a] + (far ? 16 : 0);
-                    step[a] = camera.position[std::size_t(a)] - at[a];
+                    step[a] = f.eye[std::size_t(a)] - at[a];
                     length += step[a] * step[a];
                 }
                 for (double& v : step) v *= 28 / std::sqrt(length);  // ceil(sqrt(3) * 16)
-                bool open = true;
+                bool clear = true;
                 for (;;) {
                     double left = 0;
-                    for (int a = 0; a < 3; a++) left += (at[a] - camera.position[std::size_t(a)]) * (at[a] - camera.position[std::size_t(a)]);
+                    for (int a = 0; a < 3; a++) left += (at[a] - f.eye[std::size_t(a)]) * (at[a] - f.eye[std::size_t(a)]);
                     if (left <= 3600) break;
                     for (int a = 0; a < 3; a++) at[a] += step[a];
                     if (at[1] > top || at[1] < floor) break;
                     const int cx = section(at[0]), cy = section(at[1]), cz = section(at[2]);
-                    if (!cellAt(cx, cy, cz) || nodes[indexOf(cx, cy, cz)].seen != epoch) {
-                        open = false;
+                    if (!inside(cx, cy, cz) || f.nodes[indexOf(cx, cy, cz)].seen != f.epoch) {
+                        clear = false;
                         break;
                     }
                 }
-                if (!open) continue;
+                if (!clear) continue;
             }
             const std::size_t next = indexOf(x, y, z);
-            if (nodes[next].seen == epoch) nodes[next].from |= std::uint8_t(1 << d);
-            else visit(next, d, std::uint8_t(node.went | 1 << d));
+            if (f.nodes[next].seen == f.epoch) f.nodes[next].from |= std::uint8_t(1 << d);
+            else visit({x, y, z}, d, std::uint8_t(node.went | 1 << d));
         }
     }
     // 격자에서는 이 거리가 곧 앞뒤 순서다 (시선을 따라가면 늘 커진다)
-    std::stable_sort(reached.begin(), reached.end(), [&](std::size_t a, std::size_t b) { return distanceOf(cells[a].at, center) < distanceOf(cells[b].at, center); });
+    std::stable_sort(f.reached.begin(), f.reached.end(), [&](const SectionPos& a, const SectionPos& b) { return distanceOf(a, middleSection) < distanceOf(b, middleSection); });
 }
 
-void Terrain::sort(Cell& c, const Camera& camera) {
-    const Float3 corner = cornerOf(c.at, camera.position);
-    const std::vector<std::uint8_t> bytes = sortedIndices(c.centers, {-corner[0], -corner[1], -corner[2]});
-    std::vector<std::uint32_t> wide(c.centers.size() * 6);  // 한 번에 몰아 그리려고 폭을 맞춘다
-    if (c.centers.size() * 4 < 65536)
+std::vector<std::uint32_t> Terrain::farFirst(const std::vector<Float3>& centers, const SectionPos& at, const Double3& eye) {
+    const Float3 corner = cornerOf(at, eye);
+    const std::vector<std::uint8_t> bytes = sortedIndices(centers, {-corner[0], -corner[1], -corner[2]});
+    std::vector<std::uint32_t> wide(centers.size() * 6);  // 한 번에 몰아 그리려고 폭을 맞춘다
+    if (centers.size() * 4 < 65536)
         for (std::size_t i = 0; i < wide.size(); i++) wide[i] = std::uint32_t(bytes[i * 2] | bytes[i * 2 + 1] << 8);
     else std::memcpy(wide.data(), bytes.data(), bytes.size());
-    orderArena.release(c.order);
-    c.order = orderArena.upload(wide.data(), std::uint32_t(c.centers.size()));
+    return wide;
 }
 
-// LevelRenderer.scheduleTranslucentSectionResort
+std::array<int, 3> Terrain::sideOf(const SectionPos& eye, const SectionPos& at) { return {std::clamp(eye.x - at.x, -1, 1), std::clamp(eye.y - at.y, -1, 1), std::clamp(eye.z - at.z, -1, 1)}; }
+
+// LevelRenderer.scheduleTranslucentSectionResort: 가까운 구역은 늘, 나머지는 한 프레임에 여덟에 하나씩 돌아가며 본다. 정렬은 작업자가 한다
 void Terrain::resort(const Camera& camera) {
+    if (visible.empty()) return;
     const std::array<int, 3> block{mth::floor(camera.position[0]), mth::floor(camera.position[1]), mth::floor(camera.position[2])};
     const bool moved = block != sortedAt;
     sortedAt = block;
-    auto consider = [&](Cell& c, bool near) {
-        if (!c.vertices[2] || c.flat) return;
-        const int side[3] = {std::clamp(center.x - c.at.x, -1, 1), std::clamp(center.y - c.at.y, -1, 1), std::clamp(center.z - c.at.z, -1, 1)};
-        const bool fresh = std::equal(side, side + 3, c.side), aligned = side[0] == 0 || side[1] == 0 || side[2] == 0;
-        if (fresh && !(moved && (near || aligned))) return;
-        std::copy(side, side + 3, c.side);
-        sort(c, camera);
+    const auto consider = [&](Cell& c, bool close) {
+        if (!c.vertices[2] || c.flat || !c.centers || c.sortAsked != c.sortTaken) return;  // 이미 시켜 두었으면 그 답을 기다린다
+        const std::array<int, 3> side = sideOf(center, c.at);
+        if (side == c.side && !(moved && (close || side[0] == 0 || side[1] == 0 || side[2] == 0))) return;
+        c.side = side;
+        wanted.push_back({-1, std::size_t(&c - cells.data()), c.version, nullptr, c.at, camera.position, c.centers, ++c.sortAsked});  // 만드는 일보다 먼저
     };
-    auto isNear = [&](const Cell& c) {
-        const int m[3] = {center.x * 16 + 8, center.y * 16 + 8, center.z * 16 + 8}, o[3] = {c.at.x * 16, c.at.y * 16, c.at.z * 16};
-        for (int a = 0; a < 3; a++)
-            if (m[a] <= o[a] - 32 || m[a] >= o[a] + 16 + 32) return false;
-        return true;
-    };
-    for (const std::size_t i : visible) consider(cells[i], isNear(cells[i]));
+    const int middle[3] = {center.x * 16 + 8, center.y * 16 + 8, center.z * 16 + 8};
+    for (const std::size_t i : visible) {
+        const int o[3] = {cells[i].at.x * 16, cells[i].at.y * 16, cells[i].at.z * 16};
+        bool close = true;
+        for (int a = 0; a < 3 && close; a++) close = middle[a] > o[a] - 32 && middle[a] < o[a] + 16 + 32;
+        if (close) consider(cells[i], true);
+    }
+    resortAt %= visible.size();
+    for (std::size_t left = std::max<std::size_t>(visible.size() / 8, 15); left-- > 0; resortAt++) consider(cells[visible[resortAt % visible.size()]], false);
 }
 
 void Terrain::buildCommands(const Camera& camera) {
@@ -352,56 +429,71 @@ void Terrain::buildCommands(const Camera& camera) {
     quadIndices = gfx.device.quadIndices(int(largest));
 }
 
-void Terrain::update(World& world, const Camera& camera, double seconds, bool smartCull, int priority) {
+void Terrain::update(World& world, const Camera& camera, double seconds, bool smartCull, int priority, bool sorting) {
     now = seconds;
-    std::vector<Built> ready;
     {
         std::lock_guard guard(lock);
-        ready.swap(done);
+        for (Built& b : done) ready.push_back(std::move(b));
+        done.clear();
     }
-    for (Built& b : ready) take(b);
+    // 몰려와도 한 프레임에 2 ms 까지만 올린다. 남은 것은 다음 프레임에
+    { PROFILE(" 구역 올리기"); for (const auto begun = std::chrono::steady_clock::now(); !ready.empty() && std::chrono::steady_clock::now() - begun < std::chrono::milliseconds(2); ready.pop_front()) take(ready.front()); }
 
-    moveTo({section(camera.position[0]), section(camera.position[1]), section(camera.position[2])});
-    world.consumeDirty([&](SectionPos s, bool player) {
+    { PROFILE(" 자리 옮기기"); moveTo({section(camera.position[0]), section(camera.position[1]), section(camera.position[2])}); }
+    { PROFILE(" 바뀐 구역 받기"); world.consumeDirty([&](SectionPos s, bool player) {
         Cell* c = cellAt(s.x, s.y, s.z);
         if (!c) return;
         c->dirty = true, c->playerChanged |= player;
         // 이미 그리던 구역이면 다시 만든 다음에 열린 면이 달라졌을 때만 가림을 다시 셈한다 (take)
         if (c->state == Cell::Uncompiled || !world.loaded(s.x, s.z) || world.empty(s) != (c->state == Cell::Empty)) graphDirty = true;
-    });
+    }); }
     const std::array<int, 3> cell{mth::floor(camera.position[0] / 8), mth::floor(camera.position[1] / 8), mth::floor(camera.position[2] / 8)};
     if (cell != eighth || smartCull != lastSmartCull) graphDirty = true;
     eighth = cell, lastSmartCull = smartCull;
-    if (graphDirty) flood(world, camera, smartCull);
-    graphDirty = false;
+    { PROFILE(" 보이는 구역 받기"); takeFlood(world); }
+    if (graphDirty && !flooding) { PROFILE(" 보이는 구역 시키기"); startFlood(world, camera, smartCull); }
 
     visible.clear();
-    wanted.clear();
-    for (const std::size_t i : reached) {
+    wanted.clear(), urgent.clear();
+    // 고개를 돌리면 아직 안 만든 구역이 한꺼번에 수백 개 보인다. 만들려면 둘레를 본떠야 하는데(0.01 ms 씩), 작업자가 밀려 있으면 어차피 기다린다.
+    // 그래서 한 프레임에 1.5 ms 까지만, 밀린 것이 많지 않을 때만 시킨다. 가까운 것부터이고 남은 것은 다음 프레임에
+    leftover = false;
+    std::chrono::steady_clock::time_point begun{};
+    { PROFILE(" 고르고 만들 것 본뜨기"); for (const std::size_t i : reached) {
         Cell& c = cells[i];
         const Float3 o = cornerOf(c.at, camera.position);
         if (!camera.sees(o[0], o[1], o[2], o[0] + 16, o[1] + 16, o[2] + 16)) continue;
         visible.push_back(i);
         if (!c.dirty) continue;
+        if (leftover && !c.playerChanged) continue;
         if (c.state == Cell::Uncompiled && !world.readyToMesh(c.at.x, c.at.z)) continue;
+        if (wanted.empty()) begun = std::chrono::steady_clock::now();
+        if (!c.playerChanged && (pending + int(wanted.size()) >= 512 || (wanted.size() % 8 == 7 && std::chrono::steady_clock::now() - begun > std::chrono::microseconds(1500)))) {
+            leftover = true;
+            continue;
+        }
         c.dirty = false;
         const double dx = o[0] + 8, dy = o[1] + 8, dz = o[2] + 8;
-        Job job{dx * dx + dy * dy + dz * dz, i, ++c.version, world.snapshot(c.at)};
+        Job job{dx * dx + dy * dy + dz * dz, i, ++c.version, world.snapshot(c.at), c.at, camera.position, nullptr, 0};
         const int x = c.at.x * 16 + 8 - mth::floor(camera.position[0]), y = c.at.y * 16 + 8 - mth::floor(camera.position[1]), z = c.at.z * 16 + 8 - mth::floor(camera.position[2]);
-        if ((priority != 0 && c.playerChanged) || (priority == 2 && double(x) * x + double(y) * y + double(z) * z < 768)) {
-            Built b = build(job);
-            ++pending;
-            take(b);
-        } else wanted.push_back(std::move(job));
+        const bool atOnce = (priority != 0 && c.playerChanged) || (priority == 2 && double(x) * x + double(y) * y + double(z) * z < 768);
+        (atOnce ? urgent : wanted).push_back(std::move(job));
         c.playerChanged = false;
+    } }
+    if (!urgent.empty()) {  // 이번 프레임에 보여야 하는 것. 바닐라는 하나씩 만들지만 같은 것을 여러 스레드로 나눠 만든다
+        PROFILE(" 바로 만들기");
+        std::vector<Built> built(urgent.size());
+        std::for_each(std::execution::par, urgent.begin(), urgent.end(), [&](const Job& j) { built[std::size_t(&j - urgent.data())] = build(j); });
+        for (Built& b : built) ++pending, take(b);
     }
+    if (sorting) { PROFILE(" 정렬 시키기"); resort(camera); }
     if (!wanted.empty()) {
         pending += int(wanted.size());
         std::lock_guard guard(lock);
         for (Job& j : wanted) jobs.push(std::move(j));
         wake.notify_all();
     }
-    resort(camera);
+    PROFILE(" 그리기 명령");
     buildCommands(camera);
 }
 

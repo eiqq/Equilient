@@ -173,14 +173,14 @@ bool Renderer::guiSame(const std::function<void(GuiGraphics&)>& draw) {
     return true;
 }
 
-void Renderer::tick() {
+void Renderer::tick(bool textures) {
     PROFILE("그림 틱 전부");
     static LegacyRandom random(0x5EED);  // 횃불의 일렁임. 바닐라도 켤 때마다 다르다
     flicker += (random.nextFloat() - random.nextFloat()) * random.nextFloat() * random.nextFloat() * 0.1f;
     flicker *= 0.9f;
     lightmapDirty = true;
     // 서버가 시간을 멈춰도(/tick freeze) 빛과 손과 플레이어는 돈다
-    if (game.running()) { PROFILE("  움직이는 그림"); assets->atlases.tick(); }
+    if (textures && game.running()) { PROFILE("  움직이는 그림"); assets->atlases.tick(); }
     { PROFILE("  엔티티 틱"); assets->entities.tick(); }
     if (game.running()) { PROFILE("  블록 엔티티 틱"); assets->blockEntities.tick(); }
     if (self) self->tick();
@@ -380,7 +380,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     gfx.lighting = gfx.uniform(Std140().vec3(unit(0.2f, 1, -0.7f)).vec3(world.dimension().netherShade ? unit(-0.2f, -1, 0.7f) : unit(-0.2f, 1, 0.7f)));
 
     const bool insideBlock = game.spectator() && game.blocks[world.block(bx, by, bz)].is(BlockFacts::SolidRender);
-    { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates); }
+    { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates, !options.improvedTransparency); }
 
     const int skyDarken = int(15.0f - env.number("gameplay/sky_light_level", 1));
     features.clear();
@@ -433,7 +433,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     border->prepare(game.border, camera, partial, distance, far, seconds);
     const Float4 cloudColor = env.get("visual/cloud_color", partial);
     const bool cloudy = options.clouds != Options::Clouds::Off && cloudColor[3] > 0;
-    if (cloudy) clouds.prepare(cloudColor, options.clouds == Options::Clouds::Fancy, env.number("visual/cloud_height", partial), options.cloudRange, eye[0], eye[1], eye[2], gameTime, partial);
+    if (cloudy) { PROFILE("구름"); clouds.prepare(cloudColor, options.clouds == Options::Clouds::Fancy, env.number("visual/cloud_height", partial), options.cloudRange, eye[0], eye[1], eye[2], gameTime, partial); }
 
     PROFILE("명령 적기와 나머지");
     device.mark("올리기, 모델 펴기");

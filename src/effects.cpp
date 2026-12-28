@@ -227,11 +227,18 @@ struct Effects::Binding {
     void packet(int packet, Reader r);
     void pickup(EntityView& view, Double3 offset) const;
     int tint(int s, Int3 p, bool falling) const;
+    mutable std::tuple<int, int, int, int, int, std::int64_t> tinted{-1, 0, 0, 0, 0, 0};
+    mutable int tintedColor = -1;
 };
 
 int Effects::Binding::tint(int s, Int3 p, bool falling) const {
     if (s<0 || s>=g.blocks.size()) return -1;
-    if (!tints.empty() && !g.blocks.tints(g.blocks[s].tint).empty()) return effect_biome::tint(g,tints,s,p,blend);
+    if (!tints.empty() && !g.blocks.tints(g.blocks[s].tint).empty()) {
+        // 블록 하나가 부서지면 같은 자리의 입자 수십 개가 같은 색을 묻는다. 혼합 반경 7이면 한 번에 225칸을 섞는다 (바닐라는 BlockTintCache)
+        const std::tuple key{s, p[0], p[1], p[2], blend, g.clocks.gameTime};
+        if (key != tinted) tinted = key, tintedColor = effect_biome::tint(g,tints,s,p,blend);
+        return tintedColor;
+    }
     return baseTint(s,p,falling);
 }
 

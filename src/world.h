@@ -5,6 +5,8 @@
 #include "registries.h"
 
 #include <memory>
+#include <mutex>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -123,6 +125,9 @@ public:
 
     // 게임 단계 패킷 하나. 월드와 상관없는 것이면 거짓. login 과 respawn 도 넣어야 한다 (차원이 바뀌면 월드를 비운다)
     bool handle(int packet, Reader r);
+    // 청크 패킷의 본문을 미리 푼다. 월드를 고치지 않으므로 받는 스레드가 부른다. 다음 handle 이 그 청크일 때 prepared 에 넣어 두면 끼우기만 한다
+    std::shared_ptr<void> prepare(Reader r) const;
+    std::shared_ptr<void> prepared;
     // 프레임마다 한 번, 패킷을 다 처리한 뒤 그리기 전에: 밀린 빛을 몇 개씩 적용하고 빛을 퍼뜨린다 (ClientLevel.update)
     void update();
 
@@ -144,9 +149,11 @@ public:
     int heightAt(Height type, int x, int z) const;
     int rainHeight(int x, int z) const;                 // 비나 눈이 멎는 높이 (MOTION_BLOCKING 의 첫 빈 칸). 청크가 없으면 minY
     const BlockEntity* blockEntity(BlockPos pos) const;
+    std::vector<BlockPos> globalBlockEntities() const;  // 구역이 안 보여도 그리는 것(신호기, 구조물 블록)의 자리 (Level.getGloballyRenderedBlockEntities)
     const std::map<int, BlockEntity>* blockEntities(int chunkX, int chunkZ) const;  // 아래부터 차례로. 청크가 없으면 nullptr
     bool loaded(int chunkX, int chunkZ) const { return chunk(chunkX, chunkZ) != nullptr; }
     bool empty(SectionPos s) const;                     // 공기뿐이거나 없는 구역
+    const std::uint8_t* solid(int chunkX, int chunkZ) const { const Chunk* c = chunk(chunkX, chunkZ); return c ? c->solid.data() : nullptr; }  // 아래 구역부터 차례로. 없는 청크면 비었다
     bool readyToMesh(int chunkX, int chunkZ) const;     // 처음 그릴 때의 조건: 둘레 청크 여덟이 빛까지 와 있다 (SectionUpdateTracker.hasAllNeighbors)
 
     // 블록 하나를 바꾼다 (Level.setBlock). 서버의 것도, 내가 놓거나 캔 것을 미리 보이는 것도 이리로
@@ -170,11 +177,14 @@ private:
     struct Chunk {
         int x = 0, z = 0;
         std::vector<std::shared_ptr<Section>> sections;           // 스냅샷이 잡고 있으면 고치기 전에 베낀다
+        std::vector<std::uint8_t> solid;                          // 구역마다: 공기뿐이 아니다. 시야 전체를 훑을 때 구역을 하나씩 찾아가지 않으려고 따로 둔다
         std::array<int, 256> skySource{};                         // 하늘빛이 그대로 닿는 가장 낮은 y (ChunkSkyLightSources) [x + z*16]
         std::array<std::uint16_t, 256> heights[4]{};  // minY부터 첫 빈 칸까지
         std::map<int, BlockEntity> entities;                      // [entityKey]. 한 구역의 것이 이어져 있다
     };
     struct LightData { std::vector<std::uint8_t> has[2], blank[2]; std::vector<std::shared_ptr<Nibbles>> data[2]; };  // [0] 하늘 [1] 블록
+    struct Shape { int minY = 0, height = 0, biomes = 0; bool operator==(const Shape& o) const { return minY == o.minY && height == o.height && biomes == o.biomes; } };  // 청크를 푸는 데 필요한 것
+    struct Decoded { Shape shape; std::unique_ptr<Chunk> chunk; bool hasHeights[4]{}; std::vector<BlockEntity> entities; LightData light; };
     struct LightTask { enum Kind { Chunk, Update, Forget } kind; int x, z; LightData data; };
 
     const Registries& registries;
@@ -188,16 +198,22 @@ private:
     std::size_t lightQueueAt = 0;
     std::unique_ptr<LevelLight> light;
     std::unordered_map<std::int64_t, bool> dirty;  // 빛 갱신이 뒤따라도 플레이어 변경 표시는 남긴다
+    std::set<int> globalTypes;
+    std::unordered_set<std::int64_t> globals;  // 찾으려고 시야 안의 청크를 틱마다 훑지 않게 넣고 뺄 때 적어 둔다
     std::vector<std::pair<BlockPos, int>> pistons;  // 블록 엔티티가 교체됐는지 revision으로 확인
     int pistonType = -1, pistonNoClip = -1;
 
     void enter(Reader& r, bool login);
-    void readChunk(Reader r);
-    void readBiomes(Section& s, Reader& r) const;
-    LightData readLight(Reader& r) const;
+    Shape shape;                   // 받는 스레드도 본다: shapeLock 을 잡고 고친다
+    mutable std::mutex shapeLock;
+    Decoded decode(Reader r, const Shape& shape) const;  // 아무 스레드에서나. 바뀌지 않는 blocks 만 본다
+    void place(Decoded d);
+    static void readBiomes(Section& s, Reader& r, int count);
+    static LightData readLight(Reader& r);
     void apply(LightTask& task);
     void setRadius(int serverRadius);
     void unload(Chunk& c);
+    void forgetGlobals(const Chunk& c);
     void load(BlockEntity& e, Nbt data);
     std::size_t slot(int chunkX, int chunkZ) const;
     bool inRange(int chunkX, int chunkZ) const;
@@ -205,7 +221,7 @@ private:
     int entityKey(BlockPos p) const { return (p.y - dim.minY) * 256 + (p.z & 15) * 16 + (p.x & 15); }
     Section& own(Chunk& c, std::size_t index);
     int blockIn(const Chunk& c, int x, int y, int z) const;
-    void setSkySources(Chunk& c) const;
+    void setSkySources(Chunk& c, int minY) const;
     bool updateSkySource(Chunk& c, int x, int y, int z) const;
     bool skyBlocked(int above, int below) const;
     int heightTags = -1;

@@ -676,10 +676,18 @@ void ParticleEngine::animateBlock(Int3 pos, LegacyRandom& r, int markerState) {
     const auto tagged = [&](Int3 p, const char* tag) { return cb.tag && cb.tag(eventState(cb,p),tag); };
     const auto prop = [&](const char* key){ return eventProp(cb,state,key); };
     const auto num = [&](const char* key) { return std::atoi(prop(key).c_str()); };
-    const auto it = cb.blocks ? impl->animateClasses.find(cb.blocks->type(state).name) : impl->animateClasses.end();
-    if (it != impl->animateClasses.end()) {
+    const std::string* animated = nullptr;
+    if (cb.blocks) {
+        auto& known = impl->animateByBlock;  // 틱마다 1,334칸을 보므로 이름으로 찾지 않는다
+        if (known.empty()) for (const BlockType& t : cb.blocks->types) {
+            const auto it = impl->animateClasses.find(t.name);
+            known.push_back(it == impl->animateClasses.end() ? nullptr : &it->second);
+        }
+        animated = known[std::size_t((*cb.blocks)[state].block)];
+    }
+    if (animated) {
         const auto name = nameAt(pos);
-        const auto& spec = it->second;
+        const auto& spec = *animated;
         const auto delim = spec.find('/');
         const auto kind = std::string_view(spec).substr(0,delim);
         const auto is = [&](auto... k) { return ((kind == k) || ...); };

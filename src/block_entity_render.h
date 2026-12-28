@@ -52,6 +52,11 @@ struct BlockEntityView {
     int breakStage = -1;
     bool improvedTransparency = false;
     std::vector<std::pair<std::uint32_t, int>> beamSections;  // 색, 높이
+    struct Sign {  // 표지판의 줄을 나눠 늘어놓은 것 (SignText.renderMessages). 내용이 그대로인 동안 다시 쓴다
+        struct Face { bool drawn = false, glowing = false, black = false; PreparedText lines[4], edges[4]; } faces[2];
+        bool obfuscated = false;  // §k 가 있으면 프레임마다 다시 만든다
+    };
+    mutable std::shared_ptr<Sign> sign;
 };
 
 enum class BlockDisplayContext { Display, Minecart, Enderman, CopperGolem, Tnt, MushroomCow, SnowGolem, SulfurCube };

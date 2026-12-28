@@ -4,6 +4,9 @@
 #include "transient_blocks.h"
 
 #include <algorithm>
+#include <set>
+#include <string>
+#include <tuple>
 
 namespace mc {
 namespace {
@@ -142,8 +145,10 @@ BlockEntityScene::Shown* BlockEntityScene::at(BlockPos p) {
         s.revision = e->revision;
         s.view.type = a.game.registries.name("minecraft:block_entity_type", e->type);
         s.view.pos = p;
+        static const std::set<std::string> kLooks{"minecraft:skull", "minecraft:enchanting_table", "minecraft:conduit", "minecraft:mob_spawner", "minecraft:trial_spawner"};  // surroundings 가 다루는 것
+        s.looks = kLooks.count(s.view.type) != 0;
         s.view.data = e->data;
-        s.markers.clear();
+        s.markers.clear(), s.view.sign.reset();
         animations.load(p, s.view.type, e->data);
     }
     s.view.piston = e->piston, s.view.improvedTransparency = a.options.improvedTransparency;
@@ -218,25 +223,21 @@ void BlockEntityScene::tick() {
         const BlockPos p{e.position[0], e.position[1], e.position[2]};
         if (at(p)) animations.event(p, e.b0, e.b1);
     }
+    const bool sweep = ++ticks % 100 == 0;  // 없어진 것을 지우는 일은 가끔만. 틱마다 할 일은 둘레를 보는 몇 종류에만 있다
     for (auto it = shown.begin(); it != shown.end();) {
         const BlockPos p = it->second.view.pos;
+        const bool looks = it->second.looks;
         ++it;  // at 이 지울 수 있다
-        if (Shown* s = at(p)) surroundings(animations.at(p, s->view.type), *s);
+        if (!looks && !sweep) continue;
+        if (Shown* s = at(p); s && s->looks) surroundings(animations.at(p, s->view.type), *s);
     }
     animations.tick();
 
     beacons.clear();
     const int reach = std::max(6, w.effectiveDistance(a.options.renderDistance)) + 1;  // 구조물 경계는 96칸
-    static const std::set<int> kGlobal = [&] {
-        std::set<int> out;
-        for (const char* t : {"beacon", "structure_block", "test_instance_block"}) out.insert(a.game.registries.id("minecraft:block_entity_type", t));
-        return out;
-    }();
-    for (int x = w.viewCenterX - reach; x <= w.viewCenterX + reach; x++)
-        for (int z = w.viewCenterZ - reach; z <= w.viewCenterZ + reach; z++)
-            if (const auto* all = w.blockEntities(x, z))
-                for (const auto& [key, e] : *all)
-                    if (kGlobal.count(e.type)) beacons.push_back(e.pos);
+    for (const BlockPos p : w.globalBlockEntities())
+        if (std::abs((p.x >> 4) - w.viewCenterX) <= reach && std::abs((p.z >> 4) - w.viewCenterZ) <= reach) beacons.push_back(p);
+    std::sort(beacons.begin(), beacons.end(), [](BlockPos p, BlockPos q) { return std::tuple(p.x >> 4, p.z >> 4, p.y, p.z, p.x) < std::tuple(q.x >> 4, q.z >> 4, q.y, q.z, q.x); });
 }
 
 void BlockEntityScene::draw(BlockPos p, const Camera& camera, float partial, const ItemContext& level) {
