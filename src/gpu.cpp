@@ -1105,7 +1105,7 @@ void Swapchain::destroy() {
         for (VkSemaphore s : *list) vkDestroySemaphore(device.impl().device, s, nullptr);
         list->clear();
     }
-    vkDestroySwapchainKHR(device.impl().device, chain, nullptr);
+    if (chain) vkDestroySwapchainKHR(device.impl().device, chain, nullptr);  // 빈 것도 지울 수 있지만 반디캠의 레이어는 죽는다 (이슈 1)
     chain = VK_NULL_HANDLE;
 }
 
