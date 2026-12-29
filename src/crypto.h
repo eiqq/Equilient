@@ -12,9 +12,10 @@ Bytes rsaEncrypt(const Bytes& publicKey, const Bytes& data);  // publicKey: 서�
 std::string loginDigest(const std::string& serverId, const Bytes& secret, const Bytes& publicKey);
 std::string signedHex(const std::uint8_t (&sha1)[20]);
 
-class StreamCipher {  // AES/CFB8/NoPadding, 열쇠가 곧 첫 벡터
+class StreamCipher {  // AES/CFB8/NoPadding. 26.3 까지는 열쇠가 곧 첫 벡터
 public:
-    StreamCipher(const Bytes& secret, bool encrypt);
+    StreamCipher(const Bytes& key, const Bytes& vector, bool encrypt);
+    StreamCipher(const Bytes& secret, bool encrypt) : StreamCipher(secret, secret, encrypt) {}
     ~StreamCipher();
     void apply(std::uint8_t* data, std::size_t n);  // 제자리에서. 이어서 부르면 이어진다
 

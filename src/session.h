@@ -1,6 +1,8 @@
 #pragma once
 // 서버 접속의 진행: 로그인 -> 설정 -> 게임. 바닐라 Client*PacketListenerImpl 이 보내는 응답을 같은 순서로 보낸다.
 #include "connection.h"
+#include "crypto_exchange.h"
+#include "version.h"
 #include "nbt.h"
 
 #include <chrono>
@@ -25,6 +27,7 @@ struct Disconnected : std::runtime_error {  // 서버가 내보냈거나 들어�
 struct ServerTarget {  // 서버가 다른 서버로 가라고 했을 때 (ClientboundTransferPacket)
     std::string host;
     std::uint16_t port = 25565;
+    std::vector<std::pair<std::string, std::string>> properties;  // 26.4 부터: 그 서버에 전할 것
 };
 
 struct Account {  // 정품 런처가 준 것. token 이 비어 있으면 오프라인으로 들어간다. token 은 어디에도 적지 않는다
@@ -84,6 +87,11 @@ private:
     std::future<std::string> joining;  // 세션 서버의 답. 빈 글자면 됐다
     Writer keyPacket;
     Bytes secret;
+#if MC >= 260400
+    SessionKeys keys;        // 켜라는 말이 올 때까지 들고 있는 열쇠와 압축의 문턱
+    int compression = -1;
+    void applyOptions(int options, int answer);
+#endif
     bool inWorld = false, chunksStarting = false, seenConduct = false;
     Clock::time_point loadDeadline{};
 

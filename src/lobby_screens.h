@@ -1,6 +1,7 @@
 #pragma once
 #include "option_screens.h"
 #include "server_list.h"
+#include "version.h"
 
 namespace mc {
 
@@ -19,7 +20,7 @@ struct LobbyHooks {
     std::shared_ptr<ServerList> servers;  // 지정하면 이미 읽은 목록
     bool network = true, fade = false;
     Uuid user{};
-    std::string username, version = "Minecraft 26.3";  // 타이틀 왼쪽 아래의 글자
+    std::string username, version = "Minecraft " MC_NAME;  // 타이틀 왼쪽 아래의 글자
     std::optional<std::string> splash;
     std::optional<std::int64_t> seed;
 };

@@ -125,9 +125,9 @@ void Connection::send(int id, const Writer& body) {
     Writer packet;
     packet.varint(id).raw(body.data.data(), body.data.size());
     Writer content;
-    if (threshold < 0) {
+    if (packing < 0) {
         content = std::move(packet);
-    } else if (int(packet.data.size()) < threshold) {
+    } else if (int(packet.data.size()) < packing) {
         content.varint(0).raw(packet.data.data(), packet.data.size());
     } else {
         content.varint(int(packet.data.size()));
@@ -146,10 +146,11 @@ void Connection::send(int id, const Writer& body) {
     }
 }
 
-void Connection::encrypt(const Bytes& secret) {
-    sealing = std::make_unique<StreamCipher>(secret, true);
-    opening = std::make_unique<StreamCipher>(secret, false);
-    if (at < in.size()) opening->apply(in.data() + at, in.size() - at);
+void Connection::encrypt(const Bytes& secret) { seal(secret, secret), unseal(secret, secret); }
+
+void Connection::unseal(const Bytes& key, const Bytes& vector) {
+    opening = std::make_unique<StreamCipher>(key, vector, false);
+    if (at < in.size()) opening->apply(in.data() + at, in.size() - at);  // 이미 받아 둔 것도 그 뒤에 온 것이다
 }
 
 bool Connection::parse(Packet& out) {
@@ -166,7 +167,7 @@ bool Connection::parse(Packet& out) {
 
     Reader frame(in.data() + q, length);
     Bytes inflated;
-    if (threshold >= 0) {
+    if (unpacking >= 0) {
         const int size = frame.varint();
         if (size != 0) {
             if (size < 0 || size > kMaxUncompressed) throw ProtocolError("압축 크기가 규격을 벗어남");

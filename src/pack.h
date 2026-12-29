@@ -1,6 +1,8 @@
 #pragma once
 // 리소스팩 읽기: 폴더나 zip, pack.mcmeta 의 overlays 와 filter, 팩 쌓기 (바닐라 MultiPackResourceManager 와 같은 규칙)
 // 자원 이름은 "이름공간:경로" 로 쓴다. 예: "minecraft:textures/block/stone.png"
+#include "version.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -13,7 +15,11 @@
 
 namespace mc {
 
-constexpr int kPackFormatMajor = 97, kPackFormatMinor = 1;  // 26.3
+#if MC >= 260400
+constexpr int kPackFormatMajor = 104, kPackFormatMinor = 0;
+#else
+constexpr int kPackFormatMajor = 97, kPackFormatMinor = 1;
+#endif
 
 std::pair<std::string, std::string> splitId(std::string_view id);  // 이름공간이 없으면 minecraft
 std::string fullId(std::string_view id);                           // "stone" -> "minecraft:stone"

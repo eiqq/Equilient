@@ -1,4 +1,5 @@
 #include "http.h"
+#include "version.h"
 #include "words.h"
 
 #define NOMINMAX
@@ -49,7 +50,7 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
     parts.dwUrlPathLength = parts.dwExtraInfoLength = DWORD(-1);
     if (!WinHttpCrackUrl(address.c_str(), 0, 0, &parts)) fail("bad address");
     const std::wstring path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-    static const HINTERNET session = WinHttpOpen(L"Minecraft Java/26.3", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);  // 하나만 두면 같은 서버와의 연결을 이어 쓴다. 끌 때 닫지 않는다 (뒤에서 쓰는 중일 수 있다)
+    static const HINTERNET session = WinHttpOpen(L"Minecraft Java/" MC_NAME, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);  // 하나만 두면 같은 서버와의 연결을 이어 쓴다. 끌 때 닫지 않는다 (뒤에서 쓰는 중일 수 있다)
     if (!session) fail("start");
     const Handle connection(WinHttpConnect(session, host, parts.nPort, 0));
     if (!connection) fail("connect");

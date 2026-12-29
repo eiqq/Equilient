@@ -6,10 +6,14 @@ namespace mc {
 struct ServerAddress {
     std::string host;
     std::uint16_t port = 25565;
+    std::vector<std::pair<std::string, std::string>> properties;  // 26.4 부터: 주소 뒤에 붙인 ?이름=값&이름=값 (QueryProperties)
+    std::string name;  // resolveServerAddress 의 답에만: 숫자로 풀기 전의 이름. DNS 가 다른 곳(SRV)을 가리켰으면 그곳
 };
 std::optional<ServerAddress> parseServerAddress(std::string_view input);
-// DNS는 작업 스레드에서만. 핸드셰이크에는 SRV 리다이렉트 전의 주소를 보낸다.
+// DNS는 작업 스레드에서만.
 std::optional<ServerAddress> resolveServerAddress(const ServerAddress& address);
+// 첫 인사(INTENTION)에 적을 주소. 26.3 까지는 SRV 로 옮겨지기 전의 것, 26.4 부터는 옮겨진 곳에 원래 것을 붙인다 (ServerConnectionDetails.remoteConnection)
+ServerAddress introduction(const ServerAddress& asked, const ServerAddress& resolved);
 
 class ServerPing {
 public:

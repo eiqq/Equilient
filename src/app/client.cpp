@@ -10,6 +10,7 @@
 #include "../account.h"
 #include "../addons.h"
 #include "../launcher_screen.h"
+#include "../version.h"
 #include "../picture_file.h"
 #include "../app_name.h"
 #include "../install.h"
@@ -250,7 +251,7 @@ int wmain(int argc, wchar_t** argv) try {
     if (!plain) SetCurrentProcessExplicitAppUserModelID(L"" APP_NAME ".Game");  // 작업 표시줄에서 런처와 묶이지 않게
     // 런처는 보통 앱처럼 알맞은 크기의 창이고, 키우는 것은 최대화까지다. 전체 화면은 게임에만 있다 (제작자)
     const bool app = plain && !sized && !scripted;
-    Window window(fs::absolute("dev/natives"), plain ? APP_NAME : APP_NAME " 26.3", app ? 1120 : width, app ? 640 : height, scripted && (capped || hidden), app);
+    Window window(fs::absolute("dev/natives"), plain ? APP_NAME : APP_NAME " " MC_NAME, app ? 1120 : width, app ? 640 : height, scripted && (capped || hidden), app);
     if (!plain) {  // 게임 창은 바닐라의 아이콘 (IconSet.RELEASE). 우리 exe 에 넣지 않고 받아 둔 게임 파일에서 읽는다
         std::vector<Image> icons;
         for (const char* size : {"256x256", "128x128", "48x48", "32x32", "16x16"})
@@ -423,10 +424,10 @@ int wmain(int argc, wchar_t** argv) try {
     };
     auto join = [&](ServerData server) {
         if (accounts && !(accounts->active() && accounts->active()->fresh())) return;  // 모장이 확인해 준 계정이 아니면 어디에도 들어가지 않는다
-        if (const auto at = parseServerAddress(server.ip)) enter({server, at->host, at->port, false, false, {}});
+        if (const auto at = parseServerAddress(server.ip)) enter({server, at->host, at->port, false, false, {}, at->properties});
     };
     auto follow = [&](Play::Target target, const ServerTarget& to) {  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
-        target.host = to.host, target.port = to.port, target.transferred = true;
+        target.host = to.host, target.port = to.port, target.properties = to.properties, target.transferred = true;
         enter(std::move(target));
     };
     std::function<LobbyHooks()> lobbyHooks;
@@ -497,7 +498,7 @@ int wmain(int argc, wchar_t** argv) try {
             if (image && lobby && lobby->scene) lobby->scene->renderer.parts().textures.add(id, *image);
         };
         h.serversFile = home / "servers.dat", h.servers = servers;
-        h.username = shell.account.name, h.user = shell.account.id.value_or(Uuid{}), h.blocked = blocked, h.version = APP_NAME " " APP_VERSION " (Minecraft 26.3)", h.update = update;
+        h.username = shell.account.name, h.user = shell.account.id.value_or(Uuid{}), h.blocked = blocked, h.version = APP_NAME " " APP_VERSION " (Minecraft " MC_NAME ")", h.update = update;
         h.panorama = [&](GuiGraphics& g, float yaw) { if (lobby && lobby->scene) lobby->scene->pictures.panorama(g, yaw); };
         return h;
     };
@@ -832,7 +833,7 @@ int wmain(int argc, wchar_t** argv) try {
             frameLog->last = t, frameLog->rows.push_back(std::move(row));
         }
         if (shown - reported >= 1) {
-            std::string title = plain ? APP_NAME : APP_NAME " 26.3";  // Minecraft.createTitle 에서 이름만 우리 것으로
+            std::string title = plain ? APP_NAME : APP_NAME " " MC_NAME;  // Minecraft.createTitle 에서 이름만 우리 것으로
             if (const Language* words = now().ui.host.language; words && play) {
                 const auto it = words->entries.find("title.multiplayer.other");
                 title += " - " + (it == words->entries.end() ? std::string("Multiplayer (3rd-party Server)") : it->second);

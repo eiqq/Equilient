@@ -7,6 +7,7 @@
 #include "menu_screens.h"
 #include "player.h"
 #include "server_list.h"
+#include "server_ping.h"
 #include "session.h"
 #include "tutorial.h"
 #include "world_view.h"
@@ -21,6 +22,7 @@ public:
         std::uint16_t port = 25565;
         bool transferred = false, warned = false;  // 다른 서버가 넘겼다. warned: 앞 서버에서 이미 채팅 서명 알림을 봤다
         Session::Cookies cookies;
+        std::vector<std::pair<std::string, std::string>> properties;  // 주소 뒤에 붙은 것 (ServerAddress::properties)
     };
     Play(Shell& shell, Target target);
     ~Play();
@@ -56,7 +58,7 @@ public:
 private:
     class Packs;
     std::future<std::pair<bool, bool>> allowing;  // 계정의 설정: 글을 거른다, 채팅해도 된다
-    std::future<std::unique_ptr<Connection>> dialing;
+    std::future<std::pair<std::unique_ptr<Connection>, ServerAddress>> dialing;  // 연결과, 첫 인사에 적을 주소
     std::unique_ptr<Connection> net;
     std::unique_ptr<addons::Link> extensions;     // 켠 애드온들과 이 접속
     std::unique_ptr<Packs> packs;

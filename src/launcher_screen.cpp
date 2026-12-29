@@ -380,7 +380,6 @@ public:
         g.push(), g.translate(float(width) / 2, 8), g.scale(2, 2);  // 우리 화면이므로 모장의 로고를 쓰지 않는다
         g.centeredText(Component::literal(APP_NAME), 0, 0, 0xffffffff);
         g.pop();
-        g.centeredText(say("Unofficial client for Minecraft 26.3", "Minecraft 26.3 비공식 클라이언트"), width / 2, 27, 0xffa0a0a0);
         if (list) g.text(say("Instances", "인스턴스"), list->box.x + 2, list->box.y - 12, 0xffffffff), g.text(say("Accounts", "계정"), people->box.x + 2, people->box.y - 12, 0xffffffff);
         drawWidgets(g, mx, my, partial);
         const auto lines = [&](const std::vector<StyledText>& texts, int x, int y, std::uint32_t color) { for (std::size_t i = 0; i < texts.size(); i++) g.centeredText(texts[i], x, y + 9 * int(i), color); };

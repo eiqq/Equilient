@@ -105,10 +105,10 @@ public:
 
 Play::Play(Shell& shell, Target to)
     : target(std::move(to)), view(shell), control(view.game, "data"), chat(view.ui.host), menus(menus::makeSession()), dialogs(std::make_shared<DialogOptions>()) {
-    dialing = background([host = target.host, port = target.port, stop = cancelled] {
-        const auto real = resolveServerAddress({host, port});
+    dialing = background([asked = ServerAddress{target.host, target.port, target.properties, {}}, stop = cancelled] {
+        const auto real = resolveServerAddress(asked);
         if (!real || stop->load()) throw std::runtime_error("unknownHost");
-        return std::make_unique<Connection>(real->host, real->port, stop.get());
+        return std::pair{std::make_unique<Connection>(real->host, real->port, stop.get()), introduction(asked, *real)};
     });
     if (!shell.account.token.empty()) allowing = background([token = shell.account.token] {
         try {
@@ -238,8 +238,9 @@ void Play::receive(double seconds) try {
             if (allowing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
             std::tie(view.game.textFiltering, view.game.chatAllowed) = allowing.get();
         }
-        net = dialing.get();
-        session = std::make_unique<Session>(*net, target.host, target.port, view.shell.account, target.transferred, target.cookies);
+        auto [line, me] = dialing.get();
+        net = std::move(line);
+        session = std::make_unique<Session>(*net, me.host, me.port, view.shell.account, target.transferred, target.cookies);
         packs = std::make_unique<Packs>(*session, view);
         packs->connecting = stage ? stage->now() : nullptr;
         extensions = std::make_unique<addons::Link>(addons::Bridge{view.game, view.shell.options.keys,

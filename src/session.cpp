@@ -71,7 +71,9 @@ bool Session::poll(int timeoutMs) {
         if (const std::string error = joining.get(); !error.empty() && !lan) throw Disconnected(error, Disconnected::Auth);
         loginStatus = "connect.encrypting";
         net.send(login_out::KEY, keyPacket);
+#if MC < 260400
         net.encrypt(secret);
+#endif
     }
     Packet packet;
     if (!net.receive(packet, timeoutMs)) return false;
@@ -113,20 +115,32 @@ void Session::handle(const Packet& packet) {
     handling = -1;
 }
 
-// ClientHandshakePacketListenerImpl.handleHello: 비밀 열쇠를 만들어 모장에 "이 서버에 들어간다"고 알리고, 그 열쇠를 서버에 건넨다
+// ClientHandshakePacketListenerImpl.handleHello (26.4 부터 handleKey): 비밀 열쇠를 만들어 모장에 "이 서버에 들어간다"고 알리고, 그 열쇠를 서버에 건넨다
 void Session::authorize(Reader& r) {
+#if MC >= 260400
+    const std::int64_t salt = r.i64();
+#endif
     const std::string serverId = r.utf(20);
     auto bytes = [&] {
         const int n = r.varint();
         const std::uint8_t* p = r.take(std::size_t(n));
         return Bytes(p, p + n);
     };
-    const Bytes publicKey = bytes(), challenge = bytes();
+    const Bytes publicKey = bytes();
+#if MC >= 260400
+    const bool authenticate = r.boolean();
+    keys = exchangeKeys(randomBytes(32), publicKey, serverId, account.name, packets::kProtocolVersion, salt, authenticate);
+    keyPacket = Writer().varint(int(keys.publicKey.size())).raw(keys.publicKey.data(), keys.publicKey.size()).raw(keys.signature.data(), keys.signature.size());
+    const std::string digest = keys.digest;
+#else
+    const Bytes challenge = bytes();
     const bool authenticate = r.boolean();
     secret = randomBytes(16);
     const Bytes sealedSecret = rsaEncrypt(publicKey, secret), sealedChallenge = rsaEncrypt(publicKey, challenge);
     keyPacket = Writer().varint(int(sealedSecret.size())).raw(sealedSecret.data(), sealedSecret.size()).varint(int(sealedChallenge.size())).raw(sealedChallenge.data(), sealedChallenge.size());
-    joining = background([token = account.token, id = account.id, authenticate, digest = loginDigest(serverId, secret, publicKey)]() -> std::string {
+    const std::string digest = loginDigest(serverId, secret, publicKey);
+#endif
+    joining = background([token = account.token, id = account.id, authenticate, digest]() -> std::string {
         if (!authenticate) return {};
         if (token.empty() || !id || *id == Uuid{}) return "invalidSession";
         std::string plain;
@@ -151,20 +165,48 @@ void Session::authorize(Reader& r) {
     });
 }
 
+#if MC >= 260400
+// applyConnectionOptions: 서버는 이 말 뒤로 새 설정으로 보낸다. 받는 쪽을 먼저 켜고, 답을 옛 설정으로 보낸 다음, 보내는 쪽을 켠다
+void Session::applyOptions(int options, int answer) {
+    const bool encryption = options & 1, compressed = options & 2;
+    if (encryption && keys.inbound.empty()) throw ProtocolError("Key not initialized");
+    if (encryption) net.unseal(keys.inbound, keys.inboundVector);
+    if (compressed) net.unpack(compression);
+    net.send(answer);
+    if (encryption) net.seal(keys.outbound, keys.outboundVector), keys = {};
+    if (compressed) net.pack(compression);
+}
+#endif
+
 void Session::handleLogin(int id, Reader r) {
     switch (id) {
         case login_in::LOGIN_DISCONNECT: throw Disconnected(r.utf(262144), Disconnected::LoginJson);
+#if MC >= 260400
+        case login_in::KEY: loginStatus = "connect.authorizing"; return authorize(r);
+        case login_in::SETUP_COMPRESSION: compression = r.varint(); return;
+        case login_in::APPLY_OPTIONS: return applyOptions(r.u8(), login_out::OPTIONS_APPLIED);
+#else
         case login_in::HELLO: loginStatus = "connect.authorizing"; return authorize(r);
         case login_in::LOGIN_COMPRESSION: return net.setCompression(r.varint());
+#endif
         case login_in::CUSTOM_QUERY:
             loginStatus = "connect.negotiating";
             return net.send(login_out::CUSTOM_QUERY_ANSWER, Writer().varint(r.varint()).boolean(false));
         case login_in::COOKIE_REQUEST: return cookie(login_out::COOKIE_RESPONSE, r);
         case login_in::LOGIN_FINISHED:
+#if MC >= 260400
+            r.take(r.remaining() - 1);  // 프로필과 접속 번호. 맨 끝이 켤 것
+            applyOptions(r.u8(), login_out::LOGIN_ACKNOWLEDGED);
+            net.startReading(prepare);
+#else
             net.startReading(prepare);
             net.send(login_out::LOGIN_ACKNOWLEDGED);
+#endif
             state = State::Configuration;
             net.send(config_out::CUSTOM_PAYLOAD, Writer().utf("minecraft:brand").utf(brand));
+#if MC >= 260400
+            net.send(config_out::CUSTOM_PAYLOAD, Writer().utf("minecraft:mod_list").varint(0));
+#endif
             net.send(config_out::CLIENT_INFORMATION, information ? information() : Writer()
                 .utf("en_us").u8(12)          // 언어, 시야 거리
                 .varint(0).boolean(true)      // 채팅 전부 보기, 채팅 색
@@ -232,6 +274,9 @@ void Session::storeCookie(Reader& r) {
 void Session::moveTo(Reader& r) {
     ServerTarget to;
     to.host = r.utf(), to.port = std::uint16_t(r.varint());
+#if MC >= 260400
+    for (int n = r.varint(); n > 0; n--) { std::string key = r.utf(); to.properties.emplace_back(std::move(key), r.utf()); }
+#endif
     transfer = std::move(to);
 }
 

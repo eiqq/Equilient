@@ -4,6 +4,7 @@
 #include "instances.h"
 #include "json.h"
 #include "pack.h"
+#include "version.h"
 #include "words.h"
 
 #define NOMINMAX
@@ -178,7 +179,7 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
 
     Files f;
     f.root = exe.parent_path(), f.tools = f.root / "bin" / fs::u8path(*id);
-    f.jar = f.root / "versions/26.3/26.3.jar", f.assets = f.root / "assets";
+    f.jar = f.root / "versions/" MC_NAME "/" MC_NAME ".jar", f.assets = f.root / "assets";
     f.client = bundle->read("client_id.txt").value_or("");
     while (!f.client.empty() && f.client.back() <= ' ') f.client.pop_back();
     // 런처와 게임이 함께 켜져도 한 번에 하나씩 준비한다. 도중에 죽어도 윈도우가 차례를 넘긴다
@@ -218,7 +219,7 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
         CoTaskMemFree(roaming);
     }
     jar.to = f.jar, index.to = f.assets / "indexes" / (f.index + ".json");
-    if (!official.empty()) jar.official = official / "versions/26.3/26.3.jar", index.official = official / "assets/indexes" / (f.index + ".json");
+    if (!official.empty()) jar.official = official / "versions/" MC_NAME "/" MC_NAME ".jar", index.official = official / "assets/indexes" / (f.index + ".json");
     const auto need = [&] {
         std::vector<Wanted> list = missing(f, official);
         if (std::int64_t(fs::file_size(f.jar, e)) != jar.size || e) list.insert(list.begin(), jar);

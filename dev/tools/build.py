@@ -9,7 +9,9 @@ try: import quiet
 except ImportError: quiet = type('', (), {'wait': staticmethod(lambda: None), 'playing': staticmethod(lambda: False)})  # 공개 저장소에는 없다
 FLAGS = ('/nologo /std:c++17 /O2 /DNDEBUG /EHsc /MT /W4 /permissive- /utf-8 /DVK_NO_PROTOTYPES /external:I third_party/vulkan /external:I third_party/SDL3/include '
          '/external:W0 /experimental:external').split()
-out = pathlib.Path(os.environ.get('OUT', 'build')); obj = out / 'obj'; (obj / 'app').mkdir(parents=True, exist_ok=True)
+# MCV=26.4.1: 그 버전의 본체로 빌드한다 (src/version.h). 정하지 않으면 26.3. 결과와 중간 파일은 버전마다 따로 둔다
+MCV = os.environ.get('MCV', ''); FLAGS += [f'/DMC={sum(int(x) * k for x, k in zip(MCV.split("."), (10000, 100, 1)))}'] if MCV else []
+out = pathlib.Path(os.environ.get('OUT', 'build')); obj = out / f'obj{"-" * bool(MCV)}{MCV}'; out = out / MCV if MCV else out; (obj / 'app').mkdir(parents=True, exist_ok=True)
 S, VOLK, VMA = pathlib.Path('src'), pathlib.Path('third_party/volk/volk.c'), pathlib.Path('src/vma_impl.cpp')
 norm = lambda p: pathlib.Path(os.path.normpath(p))
 

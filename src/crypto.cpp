@@ -80,10 +80,10 @@ struct StreamCipher::Impl {
     }
 };
 
-StreamCipher::StreamCipher(const Bytes& secret, bool encrypt) : impl(std::make_unique<Impl>()) {
-    if (secret.size() != 16) throw std::runtime_error("AES 열쇠의 길이가 16이 아님");
+StreamCipher::StreamCipher(const Bytes& secret, const Bytes& vector, bool encrypt) : impl(std::make_unique<Impl>()) {
+    if (secret.size() != 16 || vector.size() != 16) throw std::runtime_error("AES 열쇠의 길이가 16이 아님");
     impl->encrypt = encrypt;
-    std::copy(secret.begin(), secret.end(), impl->vector);
+    std::copy(vector.begin(), vector.end(), impl->vector);
     check(BCryptOpenAlgorithmProvider(&impl->algorithm, BCRYPT_AES_ALGORITHM, nullptr, 0), "AES");
     check(BCryptSetProperty(impl->algorithm, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_CFB)), sizeof BCRYPT_CHAIN_MODE_CFB, 0), "CFB");  // 되먹임 길이의 기본값이 1바이트(CFB8)다
     check(BCryptGenerateSymmetricKey(impl->algorithm, &impl->key, nullptr, 0, raw(secret.data()), 16, 0), "열쇠");

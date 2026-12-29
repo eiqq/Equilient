@@ -1,4 +1,5 @@
 #pragma once
+#include "version.h"
 #include "widgets.h"
 
 namespace mc {
@@ -25,7 +26,7 @@ public:
         const Options* options = nullptr;
         const Language* language = nullptr;
         bool level = true, camera = true, connected = true, player = true, chunk = true;
-        std::string version = "26.3", launchedVersion = "26.3", clientBrand = "vanilla", serverBrand = "vanilla";
+        std::string version = MC_NAME, launchedVersion = MC_NAME, clientBrand = "vanilla", serverBrand = "vanilla";
         int fps = 0, fpsLimit = 260, ping = 0;
         std::string presentMode, refreshRate = "0";
         float tickRate = 20, tx = 0, rx = 0;

@@ -2,6 +2,7 @@
 
 #include "ambience.h"
 #include "entity_scene.h"
+#include "version.h"
 #include "profile.h"
 
 #include "raycast.h"
@@ -145,11 +146,11 @@ void WorldView::profile(bool start) try {
     GetLocalTime(&t);
     char stamp[48];
     std::snprintf(stamp, sizeof stamp, "%04d-%02d-%02d_%02d.%02d.%02d", t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);
-    const auto base = std::string(stamp) + "-client-26.3";
+    const auto base = std::string(stamp) + "-client-" MC_NAME;
     auto path = dir / (base + ".zip");
     for (int i = 1; std::filesystem::exists(path); ++i) path = dir / (base + " (" + std::to_string(i) + ").zip");
     const auto& gpu = shell.device.info();
-    data->save(path, "C++17 26.3\n" + cpuName() + "\n" + gpu.name + " " + gpu.driver + "\n", shell.options);
+    data->save(path, "C++17 " MC_NAME "\n" + cpuName() + "\n" + gpu.name + " " + gpu.driver + "\n", shell.options);
     ui.host.files.insert(dir.u8string());
     apply(DebugKeys::profilingStopped(elapsed, int(data->samples.size()), path));
 } catch (const std::exception& e) {

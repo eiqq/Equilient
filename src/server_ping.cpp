@@ -67,7 +67,7 @@ std::optional<ServerAddress> numericAddress(const ServerAddress& in) {
     std::optional<ServerAddress> out;
     for (auto* a = found; a; a = a->ai_next) {
         if (!getnameinfo(a->ai_addr, int(a->ai_addrlen), host, DWORD(sizeof host), nullptr, 0, NI_NUMERICHOST)) {
-            out = ServerAddress{host, in.port};
+            out = ServerAddress{host, in.port, {}, in.host};
             if (a->ai_family == AF_INET) break;
         }
     }
@@ -85,7 +85,10 @@ std::optional<ServerAddress> redirect(const ServerAddress& address) {
     std::optional<ServerAddress> result;
     for (auto* r = records; r; r = r->pNext) {
         if (r->wType == DNS_TYPE_SRV && r->Data.SRV.pNameTarget) {
-            result = ServerAddress{r->Data.SRV.pNameTarget, r->Data.SRV.wPort};
+            result = ServerAddress{r->Data.SRV.pNameTarget, r->Data.SRV.wPort, {}, {}};
+#if MC >= 260400
+            if (result->host.back() != '.') result->host += '.';  // 자바의 DNS 는 끝에 점을 붙여 준다. 그 이름을 서버에 그대로 알린다
+#endif
             break;
         }
     }
@@ -240,9 +243,68 @@ bool legacy(const ServerAddress& endpoint, const ServerAddress& raw, ServerData&
     return true;
 }
 
+#if MC >= 260400
+std::string escaped(const std::string& s) {  // URLEncoder
+    std::string out;
+    for (const char c : s)
+        if (std::isalnum(std::uint8_t(c)) || c == '.' || c == '-' || c == '*' || c == '_') out += c;
+        else if (c == ' ') out += '+';
+        else out += '%', out += "0123456789ABCDEF"[std::uint8_t(c) >> 4], out += "0123456789ABCDEF"[c & 15];
+    return out;
+}
+std::optional<std::string> unescaped(std::string_view s) {  // URLDecoder. 틀린 % 는 주소 전체를 못 쓰게 한다
+    std::string out;
+    for (std::size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '+') out += ' ';
+        else if (s[i] != '%') out += s[i];
+        else {
+            if (i + 2 >= s.size() || !std::isxdigit(std::uint8_t(s[i + 1])) || !std::isxdigit(std::uint8_t(s[i + 2]))) return {};
+            out += char(std::stoi(std::string(s.substr(i + 1, 2)), nullptr, 16)), i += 2;
+        }
+    }
+    return out;
+}
+void put(std::vector<std::pair<std::string, std::string>>& all, std::string key, std::string value) {  // 같은 이름은 나중 것이 남는다 (buildKeepingLast)
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const auto& p) { return p.first == key; }), all.end());
+    all.emplace_back(std::move(key), std::move(value));
+}
+#endif
+
 }  // namespace
 
+ServerAddress introduction(const ServerAddress& asked, const ServerAddress& resolved) {
+#if MC >= 260400
+    ServerAddress out{resolved.name, resolved.port, asked.properties, {}};
+    const bool same = asked.host == resolved.name && asked.port == resolved.port;
+    if (!same) put(out.properties, "_o", asked.host + ":" + std::to_string(asked.port));
+    else out.properties.erase(std::remove_if(out.properties.begin(), out.properties.end(), [](const auto& p) { return p.first == "_o"; }), out.properties.end());
+    for (std::size_t i = 0; i < out.properties.size(); i++) {
+        const auto& [key, value] = out.properties[i];
+        out.host += (i ? "&" : "?") + escaped(key) + (value.empty() ? "" : "=" + escaped(value));
+    }
+    return out;
+#else
+    (void)resolved;
+    return asked;
+#endif
+}
+
 std::optional<ServerAddress> parseServerAddress(std::string_view input) {
+#if MC >= 260400
+    std::vector<std::pair<std::string, std::string>> properties;
+    if (const auto query = input.rfind('?'); query != input.npos) {
+        std::string_view rest = input.substr(query + 1);
+        while (!rest.empty()) {
+            const std::string_view one = rest.substr(0, rest.find('&')), key = one.substr(0, one.find('='));
+            const auto k = unescaped(key), v = unescaped(key.size() == one.size() ? std::string_view() : one.substr(key.size() + 1));
+            if (!k || !v) return {};
+            put(properties, *k, *v);
+            rest.remove_prefix(std::min(one.size() + 1, rest.size()));
+        }
+        input = input.substr(0, query);
+    }
+    if (const auto user = input.find('@'); user != input.npos) put(properties, "_id", std::string(input.substr(0, user))), input.remove_prefix(user + 1);
+#endif
     std::string_view host = input, port;
     if (!input.empty() && input.front() == '[') {
         auto end = input.rfind(']');
@@ -262,6 +324,9 @@ std::optional<ServerAddress> parseServerAddress(std::string_view input) {
         const auto r = std::from_chars(port.data(), port.data() + port.size(), result.port);
         if (r.ec != std::errc{} || r.ptr != port.data() + port.size()) return {};
     }
+#if MC >= 260400
+    result.properties = std::move(properties);
+#endif
     return result;
 }
 
@@ -370,7 +435,8 @@ struct ServerPing::Queue {
                 r.data.state = ServerData::State::Pinging;
                 r.data.motd = Component::translatable("multiplayer.status.pinging");
                 publish(std::move(r));
-                net.send(packets::handshake_out::INTENTION, Writer().varint(packets::kProtocolVersion).utf(raw->host).u16(raw->port).varint(1));
+                const ServerAddress me = introduction(*raw, *endpoint);
+                net.send(packets::handshake_out::INTENTION, Writer().varint(packets::kProtocolVersion).utf(me.host).u16(me.port).varint(1));
                 net.send(0);
                 Packet packet;
                 if (!receive(net, packet) || packet.id != 0) throw ProtocolError("서버 상태 패킷 없음");
