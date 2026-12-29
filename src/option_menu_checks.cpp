@@ -191,6 +191,16 @@ void verifyLobbyMenus(mc::ScreenHost& base) {
     page(OptionPage::Sound);
     click(320, 197);
     check(clicks == 3 && opts.get("soundDevice") == "\"OpenAL Soft on Headphones\"", "장치 전환 후 확인음");
+    KeyBinds& keys = opts.keys;
+    const int sprint = keys.find("key.sprint"), forward = keys.find("key.forward");
+    keys.setToggle(sprint, true);
+    keys.set(keys[sprint].key, true), keys.set(keys[sprint].key, false), keys.set(keys[forward].key, true);
+    keys.releaseHeld();
+    check(keys.isDown(sprint) && !keys.isDown(forward), "창을 떠나면 누르던 키만 떼고 토글로 켠 달리기는 남는다");
+    keys.releaseAll();
+    check(!keys.isDown(sprint), "화면이 뜨면 달리기도 멈춘다");
+    keys.restoreToggleStatesOnScreenClosed();
+    check(keys.isDown(sprint), "화면을 닫으면 토글로 켠 달리기가 돌아온다");
     struct Rebuilt : WidgetScreen {  // 누르면 위젯을 새로 만드는 화면. 새 위젯이 누른 것의 주소에 놓여도 초점은 만들 때 정한 것이어야 한다
         Widget* wanted = nullptr;
         explicit Rebuilt(ScreenHost& h) : WidgetScreen(h) { build(); }

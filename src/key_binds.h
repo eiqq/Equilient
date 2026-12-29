@@ -37,6 +37,7 @@ public:
     void cancel(const void* source);
     bool shiftDown = false;  // 확장 보기용 실제 Shift. 웅크리기 설정과 무관하다
     void releaseAll();
+    void releaseHeld();  // 창을 떠날 때: 손을 뗀 것만큼만. 토글로 켜 둔 달리기와 웅크리기는 그대로다 (바닐라도 SDL 이 키를 뗐다고 알리는 것뿐이다)
     void restoreToggleStatesOnScreenClosed();
     void resetToggleKeys();
     void setAll(const bool* keyboard, int count);

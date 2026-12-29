@@ -190,7 +190,7 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
                 break;
             }
             case WindowEvent::Drop: dropped.push_back(e.text); break;
-            case WindowEvent::FocusLost: host.options.keys.shiftDown = false, host.options.keys.releaseAll(); if (host.spare) host.spare(0, false); break;
+            case WindowEvent::FocusLost: host.options.keys.shiftDown = false, host.options.keys.releaseHeld(); if (host.spare) host.spare(0, false); break;
             default: break;
         }
     }

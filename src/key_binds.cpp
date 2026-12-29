@@ -203,6 +203,9 @@ void KeyBinds::releaseAll() {
     }
 }
 
+void KeyBinds::releaseHeld() {
+    for (auto& m : mappings) if (!m.toggle) m.down = false;
+}
 void KeyBinds::restoreToggleStatesOnScreenClosed() {
     for (auto& m : mappings) {
         if (m.restore && m.toggle && m.released && m.key > 0) m.down = !m.down;

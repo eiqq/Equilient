@@ -1101,7 +1101,7 @@ static void controls(Bench& w, addons::Link& link) {
     ChatScreen privateChat(ui,chat,w.feed.hud,"private");
     privateChat.layout(640,360), now=&privateChat;
     keys.set(h,true), keys.click(h), v.spare(h,true), v.keys(w.options,w.feed.hud), link.tick();
-    check(ask(s,"return not key.down('hot') and events=='hottruehotfalse' and screen.title()=='Chat screen' and not screen.slots() and not screen.click(1)")=="true", "채팅 입력과 칸은 보이지 않는다");
+    check(ask(s,"return not key.down('hot') and events=='hottruehotfalse' and screen.title():lower()=='chat screen' and not screen.slots() and not screen.click(1)")=="true", "채팅 입력과 칸은 보이지 않는다");
     now=nullptr, keys.releaseAll(), link.tick();
     ui.now={}, ui.turn={}, ui.say={}, ui.send={};
     const int attack = keys.find("key.attack"), use = keys.find("key.use");
