@@ -28,6 +28,7 @@ public:
     StyledText format(std::string_view text, int offset) const;
     Check check(const Game&, std::string_view command) const;  // '/' 제외
     bool needsSigning(const Game&, std::string_view command) const;
+    bool containsMessage(const Game&, std::string_view command) const;
     std::vector<std::pair<std::string, std::string>> signedArguments(const Game&, std::string_view command) const;  // 서명할 인자의 이름과 적은 글자 그대로 (SignableCommand)
     std::size_t size() const { return nodes.size(); }
     unsigned revision = 0;

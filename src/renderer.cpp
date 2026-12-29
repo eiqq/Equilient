@@ -112,7 +112,7 @@ Renderer::~Renderer() { terrain.reset(); }
 
 Renderer::Parts Renderer::parts() {
     Assets& a = *assets;
-    return {a.font, a.language, a.drawer, a.textures, a.atlases, a.blockModels, a.itemModels, a.entities};
+    return {a.font, a.language, a.drawer, a.textures, a.atlases, a.blockModels, a.itemModels, a.entities, a.tints};
 }
 
 void Renderer::blank(const gpu::TexturePtr& color, const gpu::TexturePtr& depth) {
@@ -455,6 +455,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     assets->blockEntities.firstPerson = firstPerson;
     assets->blockEntities.gizmos = &gizmos;
     gizmos.begin(camera, watching, firstPerson, hitboxes, chunkBorders ? &world.dimension() : nullptr);
+    if (shapes) shapes(gizmos, assets->drawer, partial), gizmos.onTop = false;
     if (debug) {
         using Id = DebugScreen::Id;
         if (debug->enabled(Id::ChunkSectionOctree)) terrain->debugOctree(gizmos, assets->drawer, camera);
@@ -559,6 +560,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         drawMixed(color, depth, camera, {true, true, false, false, options.anisotropy(), 1000}, cloudy);
         if (!gizmos.empty(Features::Clear)) {  // ponytail: F3+B 의 선은 섞지 않고 위에 그린다
             gpu::RenderPass pass(device, {{color.get(), {}}}, {depth.get(), {}});
+            pass.setTexture("Sampler2", *lightmap, {true, true, false, false, 1, 0});  // 글자
             gizmos.draw(Features::Clear, pass, gfx);
         }
         device.mark("개선된 투명도");
@@ -593,7 +595,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         lastEffects.swap(effects);
     }
     const bool keep = !lastEffects.empty();
-    gizmos.drawTop(gfx, *color, *depth, keep);
+    gizmos.drawTop(gfx, *color, *depth, *lightmap, keep);
     if (self) {
         PROFILE("손");
         self->draw(gfx, camera, view, level, skyDarken, time.player, *color, *depth, *lightmap, *overlay, keep, firstPerson);

@@ -40,7 +40,7 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 - **Several accounts.** Sign in once with each of them and pick one when you play.
 - **Several instances.** Each one has its own icon, settings, server list and resource packs. The game opens in its own window, so you can play with two accounts at once.
 - **Add-ons, all off at first.** Basic shaders with sun and moon shadows, previews of YouTube, X and Imgur links in chat, and support for servers made for [GCB-mod](https://github.com/eiqq/GCB-mod). You turn them on for each instance. Zoom and a longer chat history are in the options.
-- **Your own add-ons.** Drop an `.eqa` file on the launcher, or [write one in Lua](docs/ADDONS.md). It needs no building, and an add-on cannot touch your files or your account.
+- **Your own add-ons.** Choose an `.eqa` file in the launcher, or [write one in Lua](docs/ADDONS.md). It needs no building. An add-on can read the world, draw in it, use the controls and make a minimap, but it cannot touch your files or your account.
 
 ## Download
 
@@ -181,7 +181,7 @@ It is a launcher and the game in one file. It signs you in, keeps your accounts 
 No. Mods are written against the Java client, and there is no Java here. But **resource packs work 100%**, including the ones servers send you. If you miss a feature, [suggest it](https://github.com/eiqq/Equilient/issues) or [write it as an add-on](docs/ADDONS.md) that works in the normal download. What a script cannot do can go into a fork: each built-in add-on is one folder in [`src/addons`](src/addons), easy to change, add or remove.
 
 **Will servers let me in?**
-Equilient has no cheats, and it joins the way any other player does. Some servers have rules about third-party clients, so check those first.
+Equilient itself has no cheats, and it joins the way any other player does. Some servers have rules about third-party clients and about what an add-on may do, so check those first.
 
 **Will it cost anything?**
 No. Equilient is a non-commercial project. You do need to own Minecraft. If you would like to support it, there is a [Ko-fi page](https://ko-fi.com/eiqui).

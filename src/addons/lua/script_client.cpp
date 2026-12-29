@@ -11,7 +11,6 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
-#include <fstream>
 
 namespace mc::addons::lua {
 namespace {
@@ -25,11 +24,13 @@ View& view(lua_State* l) {  // 붙어 있는 화면. Lua 는 화면이 있는 �
 
 // ---- client ----
 int listen(lua_State* l) {
-    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", nullptr};
-    auto& list = script(l).handlers[std::size_t(luaL_checkoption(l, 1, nullptr, kEvents))];
+    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", nullptr};
+    const auto event = std::size_t(luaL_checkoption(l, 1, nullptr, kEvents));
+    auto& list = script(l).handlers[event];
     luaL_checktype(l, 2, LUA_TFUNCTION);
     if (list.size() >= kHandlers) return luaL_error(l, "too many handlers for one event");
     lua_settop(l, 2);
+    if (event == Script::World && list.empty() && view(l).at.watch) view(l).at.watch(true);
     return list.push_back(luaL_ref(l, LUA_REGISTRYINDEX)), 0;
 }
 int message(lua_State* l) { return self(l).tell(Component::literal(str(l, 1, 4096))), 0; }
@@ -62,7 +63,10 @@ int sound(lua_State* l) {
     }
     return ui.sound(name, volume, pitch), 0;
 }
-int screen(lua_State* l) { return lua_pushboolean(l, self(l).screen), 1; }
+int screen(lua_State* l) {
+    const auto& now = view(l).at.ui.now;
+    return lua_pushboolean(l, now ? now() != nullptr : self(l).screen), 1;
+}
 int time(lua_State* l) { return lua_pushinteger(l, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count()), 1; }
 int date(lua_State* l) {
     const std::string format = lua_isnoneornil(l, 1) ? "%Y-%m-%d %H:%M:%S" : str(l, 1, 64);
@@ -118,9 +122,9 @@ int hear(lua_State* l) {
 // ---- key, camera, particle, setting ----
 int down(lua_State* l) {
     const std::string id = str(l, 1, 64);
-    const KeyBinds& keys = view(l).at.ui.options.keys;
-    for (const auto& [mine, name] : self(l).package.keys) if (mine == id) return lua_pushboolean(l, keys.isDown(keys.find(name))), 1;
-    return luaL_argerror(l, 1, "this add-on has no such key (addon.json)");
+    bool known = false;
+    const bool held = view(l).down(id, known);
+    return known ? (lua_pushboolean(l, held), 1) : luaL_argerror(l, 1, "this add-on has no such key (addon.json)");
 }
 int camera(lua_State* l) {
     if (lua_isnoneornil(l, 1)) return lua_pushinteger(l, self(l).camera + 1), 1;
@@ -241,10 +245,8 @@ std::filesystem::path saved(lua_State* l) {
 int saveGet(lua_State* l) {
     Script& s = script(l);
     if (!s.kept) {
-        std::error_code ignored;
-        const auto at = saved(l);
-        s.kept.emplace();
-        if (std::ifstream in(at, std::ios::binary); in && std::filesystem::file_size(at, ignored) <= kSaved) s.kept->assign(std::istreambuf_iterator<char>(in), {});
+        s.store = saved(l), s.kept.emplace();
+        if (!readSaved(s, *s.kept)) s.kept->clear();
     }
     try {
         if (!s.kept->empty()) return unjson(l, *s.kept), 1;
@@ -259,7 +261,9 @@ int saveSet(lua_State* l) {
     if (text.size() > kSaved) return luaL_error(l, "save: more than 1 MB");
     if (s.kept && *s.kept == text) return 0;  // 같은 것은 다시 적지 않는다
     s.store = saved(l), s.kept = std::move(text), s.unsaved = true;
-    return flush(s, false) ? 0 : luaL_error(l, "save: could not write");
+    if (flush(s, false)) return 0;
+    s.kept.reset();  // 적지 못했다. 같은 표를 다시 주면 다시 적어 보게 디스크의 것으로 돌아간다
+    return luaL_error(l, "save: could not write");
 }
 
 }  // namespace
@@ -269,13 +273,8 @@ int saveSet(lua_State* l) {
 bool flush(Script& s, bool now) {
     if (!s.unsaved || (!now && Clock::now() - s.wrote < std::chrono::seconds(1))) return true;
     s.unsaved = false, s.wrote = Clock::now();
-    std::error_code failed;
-    const auto next = std::filesystem::path(s.store).concat(".new");
-    std::filesystem::create_directories(s.store.parent_path(), failed);
-    bool fine = false;
-    if (std::ofstream out(next, std::ios::binary); out.write(s.kept->data(), std::streamsize(s.kept->size())).flush()) fine = true;
-    if (fine) std::filesystem::rename(next, s.store, failed), fine = !failed;  // 쓰다 꺼져도 옛것이 남는다
-    if (!fine) std::filesystem::remove(next, failed), std::printf("애드온 %s: save 를 적지 못함\n", s.owner.package.addon.id);
+    const bool fine = writeSaved(s);
+    if (!fine) s.kept.reset(), std::printf("애드온 %s: save 를 적지 못함\n", s.owner.package.addon.id);
     return fine;
 }
 

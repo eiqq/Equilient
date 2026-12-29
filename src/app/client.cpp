@@ -292,7 +292,7 @@ int wmain(int argc, wchar_t** argv) try {
 
     std::function<void()> choosePacks;
     bool reload = false;
-    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted, saveOptions, [&] { choosePacks(), reload = true; }};
+    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted && !GetEnvironmentVariableA("MC_SOUND", nullptr, 0), saveOptions, [&] { choosePacks(), reload = true; }};
     choosePacks = [&] {
         shell.packs = vanilla;
         for (const std::string& id : options.resourcePacks) {
@@ -461,7 +461,11 @@ int wmain(int argc, wchar_t** argv) try {
             spawn(L" --home \"" + i.home.wstring() + L"\" --account " + who), instances->touch(i.home);
         };
         h.texture = [&](const std::string& id, const Image& image) { if (lobby && lobby->scene) lobby->scene->renderer.parts().textures.add(id, image, {true, true, false, false}); };
-        h.choosePicture = [&]() -> std::optional<fs::path> { return scripted ? std::nullopt : choosePicture(window.handle()); };  // 시험 중에는 창을 띄우지 않는다
+        h.chooseFile = [&](bool addon) -> std::optional<fs::path> {  // 시험 중에는 창을 띄우지 않고 MC_CHOOSE 의 파일을 고른 것으로 한다
+            wchar_t path[1024];
+            if (scripted) return addon && GetEnvironmentVariableW(L"MC_CHOOSE", path, 1024) ? std::optional<fs::path>(path) : std::nullopt;
+            return chooseFile(window.handle(), addon);
+        };
         h.folder = [](const fs::path& at) { ShellExecuteW(nullptr, L"open", at.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
         h.saveSettings = [&] { settings->save(installed->root / "launcher.json"); };
         h.restart = [&] { bell.reset(), spawn({}), quit = true; };  // 갈아 끼운 exe 로. 종을 먼저 놓아야 새 런처가 뜬다

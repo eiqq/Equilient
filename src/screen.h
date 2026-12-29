@@ -34,6 +34,10 @@ struct ScreenHost {
     std::function<void(int packet, const Writer& body)> send;                      // play 단계의 보내는 패킷
     std::function<void(GuiGraphics&)> panorama;      // 월드 밖의 배경 (흐리기 전). 끊긴 화면처럼 로비의 것이 아닌 화면도 쓴다
     std::function<void(std::unique_ptr<Screen>)> open;                              // 화면을 바꾼다. nullptr 이면 닫는다. 부른 화면은 지금 부른 함수가 끝난 뒤에 사라진다
+    std::function<Screen*()> now;                                                   // 지금 떠 있는 화면. 없으면 nullptr
+    std::function<void(int key, bool down)> spare;                                  // 칸이 있는 화면에서 글을 받지 않는 동안의 키. 0 은 모두 뗌
+    std::function<void(double dx, double dy)> turn;                                 // 마우스를 이만큼 움직인 것처럼 시선을 돌린다 (PlayerControl::turn). 접속한 동안에만 있다
+    std::function<bool(std::string_view text)> say;                                 // 채팅창에 적어 보낸 것과 같다 (ChatSession::submit). 기록에는 남기지 않는다. 접속한 동안에만 있다
     std::function<void(const std::string& id, float volume, float pitch)> sound;    // 화면에서 나는 소리 (SimpleSoundInstance.forUI)
     std::function<std::string()> clipboard;
     std::function<void(const std::string&)> copy;
@@ -74,6 +78,9 @@ public:
     virtual void initialFocus() {}                                                               // 키보드로 열었으면 layout 다음에 부른다 (setInitialFocus)
     enum class Portal { Close, Keep, Container };
     virtual Portal inPortal() const { return Portal::Close; }                                    // 네더 차원문 안에서 닫힌다, 남는다, 서버에 알리고 닫힌다 (isAllowedInPortal)
+    virtual const Component* screenTitle() const { return nullptr; }                             // 화면의 제목만. 입력 중인 글은 내주지 않는다
+    virtual const ItemStack* slotItem(int) const { return nullptr; }                            // 칸이 없으면 nullptr
+    virtual bool slot(int /*index*/, int /*button*/, bool /*shift*/) { return false; }          // 그 칸의 한가운데를 마우스로 눌렀다 뗀 것과 같다. button: SDL (1 왼쪽, 3 오른쪽). 누를 수 없었으면 거짓
 
     // 참이면 이 화면이 처리했다
     virtual void moved(double, double) {}

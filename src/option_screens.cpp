@@ -297,6 +297,7 @@ class SettingsPanel final : public MenuScreen {
     bool bar = false, control = false, canReset = false;
     Button* reset = nullptr;
     TextLabel *title = nullptr, *warning = nullptr;
+    const Component* screenTitle() const override { static const auto main = tr("options.title"); return title ? &title->message : &main; }
     Widget* anisotropy = nullptr;
     int oldMips, oldFilter, oldBit;
     size_t first = 0, after = 0;
@@ -899,6 +900,7 @@ bool SettingsPanel::scrolled(double x, double y, double dx, double dy) {
 }
 
 struct LanguagePanel final : MenuScreen {
+    const Component* screenTitle() const override { static const auto label = tr("options.language.title"); return &label; }
     using MenuScreen::MenuScreen;
     std::vector<LanguageRow> languages;
     std::vector<StyledText> labels;
@@ -1060,6 +1062,7 @@ std::string packCompatibility(const Json& pack) {
 namespace {
 
 struct PackPanel final : MenuScreen {
+    const Component* screenTitle() const override { static const auto label = tr("resourcePack.title"); return &label; }
     using MenuScreen::MenuScreen;
     struct Info {
         std::string id, reason, texture;

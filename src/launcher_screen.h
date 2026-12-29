@@ -26,7 +26,7 @@ struct LauncherHooks {
     std::function<void(const Instance&)> play;     // 고른 계정과 이 인스턴스로 게임을 새 창에 켠다. 켜지 못하면 예외
     std::function<void(const std::filesystem::path&)> folder;  // 탐색기로 연다
     std::function<void(const std::string& id, const Image& image)> texture;         // 이 이름으로 그릴 수 있게 올린다
-    std::function<std::optional<std::filesystem::path>()> choosePicture;            // 탐색기에서 그림을 고른다
+    std::function<std::optional<std::filesystem::path>(bool addon)> chooseFile;     // 탐색기의 창에서 그림이나 애드온을 고른다
     std::function<void()> saveSettings, restart, quit;         // restart: 갈아 끼운 새 exe 로 다시 켠다
     std::function<void()> raise;                   // 브라우저에서 로그인을 마치면 창을 앞으로
     std::function<void(GuiGraphics&)> background;  // 로비의 파노라마

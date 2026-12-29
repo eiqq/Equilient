@@ -134,6 +134,8 @@ void Play::wire() {
     h.address = target.port == 25565 ? target.host : target.host + ":" + std::to_string(target.port);
     h.send = [this](int id, const Writer& body) { if (session && session->state == State::Play && joined()) net->send(id, body); };
     h.disconnect = [this] { leave(); };
+    h.turn = [this](double dx, double dy) { control.turn(dx, dy); };
+    h.say = [this](std::string_view text) { return chat.submitTyped(text); };
     h.link = [this](const std::string& url) {
         const Options& o = view.shell.options;
         if (!o.chatLinks) return;

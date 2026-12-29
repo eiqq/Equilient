@@ -3,6 +3,7 @@
 #include "../../../third_party/lua/lualib.h"
 #include "../../bytes.h"
 #include "../../hud.h"
+#include "../../key_binds.h"
 #include "../../screen.h"
 
 #include <algorithm>
@@ -15,10 +16,7 @@ namespace mc::addons::lua {
 namespace {
 
 Script* current = nullptr;  // 지금 도는 것. Lua 는 게임 스레드에서만 돈다
-std::vector<Running*>& all() {
-    static std::vector<Running*> list;
-    return list;
-}
+Running* runningHead = nullptr;  // 종료할 때 패키지보다 목록이 먼저 사라지지 않게 한다
 Running& running(Loaded& p) {
     if (!p.running) p.running = std::make_shared<Running>(p);
     return *p.running;
@@ -87,11 +85,16 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
     Running& on;
     const Host& host;
     Link(Running& r, const Host& h) : on(r), host(h) {}
-    ~Link() override { on.joined = false; }
-    void sync() { on.screen = host.screen() != 0, on.camera = host.camera(); }
+    ~Link() override { on.joined = false, on.release(), on.says.clear(); }
+    void sync() {
+        on.screen = host.screen() != 0, on.camera = host.camera();
+        if (on.screen) on.release();
+    }
     void flush() {
         for (const auto& [channel, data] : std::exchange(on.sends, {})) if (on.joined) host.send(channel.c_str(), data.data(), data.size());
         if (const auto to = std::exchange(on.look, std::nullopt)) host.look(*to);
+        for (const std::string& text : std::exchange(on.says, {}))
+            if (const View* v = on.view(); v && on.joined && v->at.ui.say) v->at.ui.say(text);
         for (const Running::Puff& p : std::exchange(on.puffs, {})) {  // 값이 더 필요 없는 입자만 된다 (ParticleTypes.STREAM_CODEC 에서 번호뿐인 것)
             const int id = host.id("minecraft:particle_type", p.name.c_str());
             const Bytes wire = Writer().varint(id).data;
@@ -108,7 +111,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
             } else s->fire(what == addons::Join ? Script::Join : Script::Leave);
         }
         flush();
-        if (what == addons::Leave) on.joined = false;
+        if (what == addons::Leave) on.joined = false, on.release();
     }
     void payload(const std::string& channel, const std::uint8_t* data, std::size_t size) override {
         Script* s = on.script.get();
@@ -122,7 +125,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         flush();
     }
     void tick() override {
-        sync(), on.due = true;
+        sync(), on.due = true, on.ticks++, on.actions = 0;
         if (Script* s = on.script.get()) {
             if (std::exchange(on.greet, false)) on.announce(), s->fire(Script::Join);
             s->fire(Script::Tick);
@@ -136,13 +139,13 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
 bool late(bool look) { return current && current->overdue(look); }  // lua_library.cpp 의 긴 일(패턴, 표, 글)이 하는 동안 묻는다
 void enter(lua_State* l) { if (current) current->thread = l, current->overdue(); }  // 코루틴으로 들어가고 나올 때. 훅이 세는 수는 스레드마다 따로라서
 void hooked(lua_State* l);  // lua_library.cpp
-void again() { for (Running* r : all()) r->stale = true; }
+void again() { for (Running* r = runningHead; r; r = r->next) r->stale = true, r->release(); }
 std::unique_ptr<Session> connect(Loaded& package, const Host& host) { return std::make_unique<Link>(running(package), host); }
 std::unique_ptr<ChatGuest> attach(Loaded& package, const ChatPlace& at) { return std::make_unique<View>(running(package), at); }
 
 void library(lua_State* l, const char* name, std::initializer_list<Entry> entries) {
-    if (name) lua_createtable(l, 0, int(entries.size()));
-    else lua_pushglobaltable(l);
+    if (!name) lua_pushglobaltable(l);
+    else if (lua_getglobal(l, name) != LUA_TTABLE) lua_pop(l, 1), lua_createtable(l, 0, int(entries.size()));  // 이미 있는 표면 거기에 보탠다
     for (const Entry& e : entries) lua_pushcfunction(l, e.call), lua_setfield(l, -2, e.name);
     if (name) lua_setglobal(l, name);
     else lua_pop(l, 1);
@@ -160,10 +163,27 @@ int whole(lua_State* l, int index, int least, int most) {
 }
 
 // ---- 도는 패키지 ----
-Running::Running(Loaded& p) : package(p) { all().push_back(this); }
-Running::~Running() { all().erase(std::remove(all().begin(), all().end(), this), all().end()); }
+Running::Running(Loaded& p) : package(p), next(runningHead) { runningHead = this; }
+Running::~Running() {
+    Running** link = &runningHead;
+    while (*link != this) link = &(*link)->next;
+    *link = next;
+}
+
+void Running::lift(int key) {
+    holds.erase(key), taps.erase(key);
+    for (const Running* r = runningHead; r; r = r->next)
+        if (r->keys == keys && (r->holds.count(key) || r->taps.count(key))) return;
+    if (keys) keys->hold(key, false);
+}
+void Running::release() {
+    if (keys) keys->cancel(this);
+    while (!holds.empty()) lift(*holds.begin());
+    while (!taps.empty()) lift(*taps.begin());
+}
 
 void Running::start() {
+    release(), says.clear(), actions = 0;
     script.reset();  // 옛 상태를 먼저 닫는다
     for (const std::string& file : std::exchange(sounds, {})) if (view() && view()->at.offer) view()->at.offer(file, {});
     stale = false, due = true, generation++, lines = 0, channels.clear();
@@ -243,7 +263,7 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
     lua_newtable(l), lua_pushcclosure(l, safe<require>, 1), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
-    openClient(l), openWorld(l), openHud(l);
+    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l);
 }
 
 std::string Script::file(const std::string& path, std::uint64_t most) const {
@@ -259,6 +279,7 @@ bool Script::guarded(lua_CFunction body, void* arg, int ms) {
     lua_settop(L, 0);
     lua_pushcfunction(L, traced), lua_pushcfunction(L, body), lua_pushlightuserdata(L, arg);  // 여기까지는 메모리를 쓰지 않는다. 나머지는 모두 보호된 안에서 한다
     const int status = lua_pcall(L, 1, 0, 1);
+    if (late()) spent = true;
     current = before;
     if (status != LUA_OK || spent) failed(status);
     lua_settop(L, 0);
@@ -277,7 +298,7 @@ void Script::failed(int status) {
     const char* why = status == LUA_ERRMEM ? phrase("it ran out of memory (64 MB)", "메모리를 다 썼습니다 (64 MB)")
                       : spent ? phrase("it took too long", "너무 오래 걸렸습니다") : ++errors >= kErrors ? phrase("too many errors", "오류가 너무 많습니다") : nullptr;
     if (!why) return;
-    off = true;
+    off = true, owner.release(), owner.says.clear();
     std::printf("애드온 %s 을(를) 다시 읽을 때까지 끔: %s\n", owner.package.addon.id, why);
     owner.say(phrase("Switched off until the next reload (F3+T): ", "다시 읽을 때(F3+T)까지 껐습니다: ") + std::string(why));
 }

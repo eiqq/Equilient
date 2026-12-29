@@ -237,7 +237,7 @@ class LauncherScreen final : public WidgetScreen {
                 });
                 b.texture = texture, b.value = value, b.chosen = icon == value, at += 26;
             }
-            add<Button>({x - 100, middle + 24, edit ? 98 : 200, 20}, say("Choose file...", "파일 선택..."), [this] { if (const auto file = hooks.choosePicture()) pick(*file); });
+            add<Button>({x - 100, middle + 24, edit ? 98 : 200, 20}, say("Choose file...", "파일 선택..."), [this] { if (const auto file = hooks.chooseFile(false)) pick(*file); });
             if (edit) add<Button>({x + 2, middle + 24, 98, 20}, say("Open folder", "폴더 열기"), [this] { hooks.folder(one().home); });
             if (edit) {  // 애드온: 한 줄에 하나씩, 체크 상자와 이름과 설명 (제작자). 함께 빌드한 것 다음에 addons 폴더에 넣은 것 (.eqa 나 폴더를 창에 끌어다 놓아도 된다)
                 const auto& all = addons::all();
@@ -264,6 +264,7 @@ class LauncherScreen final : public WidgetScreen {
                     if (!broken && left + widgets::width(host, about) + 10 <= room) g.text(by, room, y, 0xff707070);
                 };
                 extras->onClick = [this](int i, const MousePress&) { return toggle(i), true; };
+                add<Button>({x + total / 2 - 100, top - 21, 100, 20}, say("Add add-on...", "애드온 추가..."), [this] { if (const auto file = hooks.chooseFile(true)) filesDropped({file->u8string()}); });  // 끌어다 놓는 것을 모르는 사람에게 (제작자)
             }
         }
         add<Button>({x - 154, low, 150, 20}, say(asking ? phrase("Delete", "삭제") : mode == Mode::Create ? phrase("Create", "만들기") : mode == Mode::Copy ? phrase("Copy", "복사") : phrase("Save", "저장")), [this] { finish(); });

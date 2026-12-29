@@ -8,8 +8,12 @@
 
 namespace mc {
 
+class BlockModels;
+struct BiomeTint;
+class Gizmos;
 class GuiGraphics;
 class Hud;
+class ModelDrawer;
 class HudFeed;
 struct GuiRect;
 struct HudInput;
@@ -25,6 +29,9 @@ struct ChatPlace {
     std::function<void(const std::string& id, const Image& image)> texture;  // 이 이름으로 그릴 수 있게 올린다
     HudFeed* feed = nullptr;     // 이 화면의 HUD 와 그것이 보는 것: 체력, 효과, 겨눈 곳 (hud_feed.h). 없을 수 있다
     std::function<void(const std::string& id, std::string ogg)> offer;       // 이 이름으로 낼 수 있게 소리를 맡긴다 (ScreenHost::sound). 빈 것을 주면 치운다
+    const BlockModels* models = nullptr;  // 이 장면의 블록 모델: 어느 그림으로 그리는가. 없을 수 있다
+    const std::vector<BiomeTint>* tints = nullptr;
+    std::function<void(bool world)> watch;  // 세계를 그릴 때(true)나 화면에서 키를 누를 때(false) 불러 달라
 };
 
 class ChatGuest {
@@ -40,10 +47,12 @@ public:
     virtual ~ChatGuest() = default;
     virtual bool settings(const addons::Values& at) = 0;                         // 프레임마다. 지난 말들을 다시 늘어놓아야 하면 참
     virtual bool keys(Options& options, Hud& hud) = 0;                           // 틱마다. 설정을 바꿨으면 참
+    virtual void spare(int /*key*/, bool /*down*/) {}                            // 칸이 있는 화면의 키 (ScreenHost::spare)
     virtual bool frame(int scale, bool seen) = 0;                                // 프레임마다. 화면이 달라졌으면 참. scale: GUI 배율, seen: 다른 화면에 가려지지 않았다
     virtual Tail said(const Said& m, bool fresh, int width, std::int64_t now) = 0;  // 말을 늘어놓을 때. fresh: 처음이다. width: 채팅의 너비
     virtual void row(GuiGraphics& g, const HudInput& in, Note& note, const GuiRect& area, int from, int to, float opacity) = 0;  // 비워 둔 줄들. from, to: 보이는 높이
     virtual void draw(GuiGraphics& g, const HudInput& in) = 0;                   // 채팅 다음에
+    virtual void world(Gizmos& /*shapes*/, ModelDrawer& /*drawer*/, float /*partial*/) {}  // 프레임마다 세계를 그릴 때: 세계 안에 더 그릴 선, 상자, 글 (F3 의 도형과 같은 길)
     virtual void hover(GuiGraphics& g, const Said& m, int x, int y) = 0;         // 채팅창에서 이 말을 가리키고 있다
     virtual bool pressed(const MousePress& e, Note* on) = 0;                     // 채팅창에서. on: 비워 둔 줄을 눌렀으면 그 말의 것. 참이면 본체는 더 보지 않는다
     virtual bool dragged(double x, double y) = 0;

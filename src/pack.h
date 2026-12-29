@@ -64,6 +64,7 @@ public:
     explicit Resources(std::vector<std::shared_ptr<Pack>> bottomToTop) : packs(std::move(bottomToTop)) {}
 
     std::optional<std::string> read(std::string_view id) const;      // 맨 위 팩의 것
+    std::optional<std::string> read(std::string_view id, std::uint64_t most) const;
     std::optional<std::string> readMeta(std::string_view id) const;  // 그 자원의 .mcmeta. 자원보다 아래 팩의 것은 쓰지 않는다
     std::vector<std::string> readStack(std::string_view id) const;   // 모든 팩의 것, 아래 팩부터
     // 모든 이름공간에서 directory 아래의 자원 이름 (끝이 suffix 인 것만, 이름순). .mcmeta 는 suffix 로 달라고 할 때만 나온다

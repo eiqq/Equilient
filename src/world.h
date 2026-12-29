@@ -49,6 +49,7 @@ public:
     }
     void set(int cell, int state);
     void read(Reader& r, int stateCount);
+    const std::vector<std::uint16_t>& states() const { return palette; }  // 비었으면 칸에 상태 번호가 바로 든다
     void copy(int cell, int count, std::uint16_t* out) const {  // cell 부터 count 칸. 둘 다 짝수
         const std::uint16_t* const names = palette.data();
         const std::uint8_t* const c = cells.data();
@@ -153,6 +154,11 @@ public:
     std::vector<BlockPos> globalBlockEntities() const;  // 구역이 안 보여도 그리는 것(신호기, 구조물 블록)의 자리 (Level.getGloballyRenderedBlockEntities)
     const std::map<int, BlockEntity>* blockEntities(int chunkX, int chunkZ) const;  // 아래부터 차례로. 청크가 없으면 nullptr
     bool loaded(int chunkX, int chunkZ) const { return chunk(chunkX, chunkZ) != nullptr; }
+    const Section* section(SectionPos p) const {  // 월드를 고치기 전까지만
+        const Chunk* c = chunk(p.x, p.z);
+        const auto i = std::size_t(p.y - minSection());
+        return c && i < c->sections.size() ? c->sections[i].get() : nullptr;
+    }
     bool empty(SectionPos s) const;                     // 공기뿐이거나 없는 구역
     const std::uint8_t* solid(int chunkX, int chunkZ) const { const Chunk* c = chunk(chunkX, chunkZ); return c ? c->solid.data() : nullptr; }  // 아래 구역부터 차례로. 없는 청크면 비었다
     bool readyToMesh(int chunkX, int chunkZ) const;     // 처음 그릴 때의 조건: 둘레 청크 여덟이 빛까지 와 있다 (SectionUpdateTracker.hasAllNeighbors)

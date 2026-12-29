@@ -160,8 +160,23 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     toasts.resourcesChanged(), debug.resourcesChanged();
     LoadingOverlay::registerLogo(a.textures, *shell.jar);
     hud.hud.loadWaypoints(scene->resources);
-    hud.hud.guests = addons::chat({ui.host, shell.window.handle(), shell.home, [this](const std::string& id, const Image& image) { scene->renderer.parts().textures.add(id, image, {true, true, false, false}); }, &hud,
-                                    [](const std::string& id, std::string ogg) { SoundEngine::offer(id, std::move(ogg)); }});
+    ui.host.spare = nullptr;
+    auto watch = [this](bool world) {
+        if (world && !scene->renderer.shapes) scene->renderer.shapes = [this](Gizmos& shapes, ModelDrawer& drawer, float partial) {
+            for (const auto& guest : hud.hud.guests) guest->world(shapes, drawer, partial);
+        };
+        if (!world && !ui.host.spare) ui.host.spare = [this](int key, bool down) {
+            for (const auto& guest : hud.hud.guests) guest->spare(key, down);
+        };
+    };
+    auto texture = [this](const std::string& id, const Image& image) {
+        Textures& textures = scene->renderer.parts().textures;
+        const auto had = textures.loaded().find(id);
+        if (had != textures.loaded().end() && had->second.texture->width == image.width && had->second.texture->height == image.height)
+            shell.device.upload(*had->second.texture, image.rgba.data(), image.width, image.height);
+        else textures.add(id, image, {true, true, false, false});
+    };
+    hud.hud.guests = addons::chat({ui.host, shell.window.handle(), shell.home, texture, &hud, [](const std::string& id, std::string ogg) { SoundEngine::offer(id, std::move(ogg)); }, &a.blockModels, &a.tints, watch});
     for (const BlockType& b : game.blocks.types) if (b.name == "minecraft:nether_portal") hud.portalSprite = a.blockModels.particle(b.defaultState);
     itemTooltipContext(game.registries).mapInfo = [this](int id) { return maps.info(id); };
     if (playing) playing = 0, toasts.nowPlaying({});

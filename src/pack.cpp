@@ -220,6 +220,16 @@ std::optional<std::string> Resources::read(std::string_view id) const {
     return std::nullopt;
 }
 
+std::optional<std::string> Resources::read(std::string_view id, std::uint64_t most) const {
+    const auto [ns, path] = splitId(id);
+    const auto file = "assets/" + ns + "/" + path;
+    for (auto p = packs.rbegin(); p != packs.rend(); ++p) {
+        if ((*p)->has(file)) return (*p)->size(file) <= most ? (*p)->read(file) : std::nullopt;
+        if ((*p)->filters(ns, path)) break;
+    }
+    return std::nullopt;
+}
+
 std::optional<std::string> Resources::readMeta(std::string_view id) const {
     const auto [ns, path] = splitId(id);
     for (auto p = packs.rbegin(); p != packs.rend(); ++p) {

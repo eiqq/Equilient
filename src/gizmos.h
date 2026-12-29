@@ -20,6 +20,7 @@ class Gizmos {
 public:
     explicit Gizmos(gpu::Device& device) : lines(device), points(device) {}
     DebugShapes shapes;
+    bool onTop = false;  // 이 뒤에 넣는 선, 상자, 면은 벽에 가려지지 않는다 (GizmoProperties.setAlwaysOnTop). begin 이 끈다
     // borders는 F3+G가 켜진 경우에만 &world.dimension(). watched는 game.cameraEntity().
     void begin(const Camera& camera, const Entity* watched, bool firstPerson, bool hitboxes, const Dimension* borders);
     // EntityScene의 visible을 통과한 직후에만. view는 자기 몸의 자세에 쓴다.
@@ -35,7 +36,7 @@ public:
     // Opaque를 마친 뒤와 ShapeOutlines 직후(Clear). drawTop은 OnTop을 마친 뒤 패스 밖에서.
     void draw(Features::Stage stage, gpu::RenderPass& pass, RenderContext& gfx) const;
     bool empty(Features::Stage stage) const { return !active || (lines.empty(stage) && points.empty(stage)); }
-    void drawTop(RenderContext& gfx, const gpu::Texture& color, const gpu::Texture& worldDepth, bool keepDepth);
+    void drawTop(RenderContext& gfx, const gpu::Texture& color, const gpu::Texture& worldDepth, const gpu::Texture& lightmap, bool keepDepth);
     template<class F> void inspect(F visit) const {
         if (active) lines.inspect(visit), points.inspect(visit);
     }
@@ -48,7 +49,7 @@ private:
     Mat4 viewMatrix;
     const Entity* hidden = nullptr;
     bool active = false, boxes = false;
-    std::vector<std::uint8_t> *opaque = nullptr, *dots = nullptr, *faintLines = nullptr, *quads[2]{};
+    std::vector<std::uint8_t> *opaque = nullptr, *dots = nullptr, *faintLines = nullptr, *quads[2]{}, *frontLines = nullptr, *frontQuads = nullptr;
     std::vector<PreparedText> levels;
     struct LightFace { Double3 p[4]; std::uint32_t color; };
     struct LightEdge { Double3 from, to; std::uint32_t color; };

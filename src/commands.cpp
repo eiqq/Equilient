@@ -1150,6 +1150,10 @@ Commands::Check Commands::check(const Game& game, std::string_view command) cons
     return {valid(p),valid(p) && !valid(Engine{*this,game,true}.parse(text,0)),Engine{*this,game}.signable(p)};
 }
 
+bool Commands::containsMessage(const Game& game, std::string_view command) const {
+    return Engine{*this, game}.parse(utf16(command), 0).message;
+}
+
 bool Commands::needsSigning(const Game& game, std::string_view command) const {
     const Engine engine{*this,game};
     return engine.signable(engine.parse(utf16(command),0));

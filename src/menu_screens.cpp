@@ -78,6 +78,7 @@ class Question final : public WidgetScreen {
 public:
     using WidgetScreen::WidgetScreen;
     Component title, body, yes, no;
+    const Component* screenTitle() const override { return &title; }
     std::optional<Component> warning;
     std::optional<std::string> url;
     Answer answer;
@@ -128,6 +129,7 @@ public:
     int ticks = 0;
     bool hardcore = false;
     Component title, score;
+    const Component* screenTitle() const override { return &title; }
     std::optional<Component> cause;
     StyledText heading, reason, scoreLine;
     std::vector<int> ends;
@@ -204,6 +206,7 @@ public:
     bool pauseMenu() const override { return true; }
     PauseOptions opts;
     Component title;
+    const Component* screenTitle() const override { return &title; }
     int titleX = 0;
     Action back() { return [&s = host, o = opts] { s.open(pause(s, o)); }; }
     void link(const std::string& url) {
@@ -388,6 +391,7 @@ public:
     Action back, report;
     std::string url;
     Component title, reason, label;
+    const Component* screenTitle() const override { return &title; }
     Lines lines;
     int top = 0, titleX = 0, bodyX = 0;
     void layout(int w, int h) override {
@@ -443,6 +447,7 @@ class Message final : public WidgetScreen {
 public:
     using WidgetScreen::WidgetScreen;
     Component title, body, label;
+    const Component* screenTitle() const override { return &title; }
     bool generic = false, world = true, completed = false;
     Lines lines;
     Action callback;
@@ -602,6 +607,7 @@ public:
     std::int64_t start = 0, ready = -1;
     float progress = 0;
     Component title = tr("multiplayer.downloadingTerrain");
+    const Component* screenTitle() const override { return &title; }
     void tick() override {
         progress += (info->progress.value_or(0) - progress) * .2f;
         if (!info->packetsReceived) return;

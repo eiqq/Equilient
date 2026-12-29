@@ -37,11 +37,8 @@ int add(lua_State* l, Canvas& c, std::function<void(GuiGraphics&)> draw) {
     if (c.out.size() >= kDraws) return luaL_error(l, "too many drawing calls in one frame");
     return c.out.push_back(std::move(draw)), 0;
 }
-GuiGraphics::Color color(lua_State* l, int index, GuiGraphics::Color otherwise = 0xffffffff) {  // 0xRRGGBB 는 불투명
-    if (lua_isnoneornil(l, index)) return otherwise;
-    const auto v = static_cast<std::uint32_t>(static_cast<lua_Unsigned>(luaL_checkinteger(l, index)));
-    return v <= 0xffffff ? v | 0xff000000 : v;
-}
+GuiGraphics::Color color(lua_State* l, int index, GuiGraphics::Color otherwise = 0xffffffff) { return tint(l, index, otherwise); }
+int views = 0;  // 지금까지 만든 화면의 수
 float real(lua_State* l, int index, double otherwise, double most = 1e6) {
     const double v = luaL_optnumber(l, index, otherwise);
     if (!(v >= -most && v <= most)) luaL_argerror(l, index, "number out of range");
@@ -88,7 +85,8 @@ int outline(lua_State* l) {
 }
 int image(lua_State* l) {
     Canvas& c = canvas(l);
-    const std::string id = c.view.texture(resource(l, 2));
+    Picture* const made = picture(l, 2);
+    const std::string id = made ? c.view.texture(*made) : c.view.texture(resource(l, 2));
     const int x = whole(l, 3), y = whole(l, 4), w = whole(l, 5), h = whole(l, 6);
     const float u0 = real(l, 7, 0, 64), v0 = real(l, 8, 0, 64), u1 = real(l, 9, 1, 64), v1 = real(l, 10, 1, 64);
     return add(l, c, [=](GuiGraphics& g) { g.blit(id, x, y, x + w, y + h, u0, u1, v0, v1); });
@@ -161,6 +159,12 @@ int smooth(lua_State* l) { return canvas(l).smooth = true, 0; }
 
 }  // namespace
 
+std::uint32_t tint(lua_State* l, int index, std::uint32_t otherwise) {
+    if (lua_isnoneornil(l, index)) return otherwise;
+    const auto v = static_cast<std::uint32_t>(static_cast<lua_Unsigned>(luaL_checkinteger(l, index)));
+    return v <= 0xffffff ? v | 0xff000000 : v;
+}
+
 void openHud(lua_State* l) {
     static const Entry kMethods[] = {{"size", safe<size>}, {"text", safe<text>}, {"width", safe<width>}, {"fill", safe<fill>}, {"gradient", safe<gradient>}, {"outline", safe<outline>},
                                      {"image", safe<image>}, {"sprite", safe<sprite>}, {"item", safe<item>}, {"push", safe<push>}, {"pop", safe<pop>}, {"move", safe<move>},
@@ -176,12 +180,30 @@ void openHud(lua_State* l) {
 }
 
 // ---- 화면 ----
-View::View(Running& r, const ChatPlace& place) : on(r), at(place) {
-    on.views.push_back(this);
+View::View(Running& r, const ChatPlace& place) : on(r), at(place), serial(++views) {
+    if (on.keys && on.keys != &at.ui.options.keys) on.release();
+    on.views.push_back(this), on.keys = &at.ui.options.keys;
     if (!on.script || on.stale) on.start();  // 첫 장면이거나 다시 읽기(F3+T) 뒤의 첫 장면
+    else if (at.watch && on.script->wants(Script::World)) at.watch(true);
     for (const auto& [id, name] : on.package.keys) bound.push_back(at.ui.options.keys.find(name)), held.push_back(false);
+    if (at.watch && (!bound.empty() || !on.holds.empty() || !on.taps.empty())) at.watch(false);
 }
-View::~View() { on.views.erase(std::remove(on.views.begin(), on.views.end(), this), on.views.end()); }
+View::~View() {
+    on.views.erase(std::remove(on.views.begin(), on.views.end(), this), on.views.end());
+    KeyBinds* next = on.view() ? &on.view()->at.ui.options.keys : nullptr;
+    if (on.keys != next) on.release(), on.keys = next;
+}
+
+std::string View::texture(Picture& p) {
+    if (p.shown != serial) p.shown = -serial;  // 이번 hud 에서 마저 고친 뒤 올린다
+    return "equilient:addon/" + std::string(on.package.addon.id) + "/picture/" + std::to_string(p.number);
+}
+void View::upload(Picture& p) {
+    Image image;
+    image.width = p.width, image.height = p.height, image.rgba.assign(p.pixels(), p.pixels() + std::size_t(p.width) * std::size_t(p.height) * 4);
+    if (at.texture) at.texture("equilient:addon/" + std::string(on.package.addon.id) + "/picture/" + std::to_string(p.number), image);
+    p.shown = serial, p.tick = on.ticks, p.dirty = false;
+}
 
 std::string View::texture(const std::string& file) {
     if (file.rfind("textures/", 0) != 0) return file;  // 게임과 자원 팩의 것은 이름 그대로 ("minecraft:textures/...")
@@ -206,6 +228,12 @@ void View::key(Script* s, const std::string& id, bool pressed) {
     s->inKey = false;
 }
 bool View::keys(Options& options, Hud&) {  // 틱마다, 화면이 떠 있지 않을 때. 누름과 뗌을 차례대로 알린다. 한 틱 안에 눌렀다 뗀 것도
+    while (!on.taps.empty()) {  // Play::tick 이 움직임을 읽은 뒤다
+        const int i = *on.taps.begin();
+        if (on.holds.count(i)) on.taps.erase(i);
+        else on.lift(i);
+    }
+    if (at.ui.now && at.ui.now()) return false;
     for (std::size_t i = 0; i < bound.size(); i++) {
         const std::string& id = on.package.keys[i].first;
         bool now = held[i];
@@ -218,6 +246,30 @@ bool View::keys(Options& options, Hud&) {  // 틱마다, 화면이 떠 있지 �
         held[i] = now;
     }
     return false;
+}
+void View::spare(int scancode, bool pressed) {
+    if (!scancode) {
+        on.release();
+        std::fill(held.begin(), held.end(), false);
+        return;
+    }
+    const auto* screen = at.ui.now ? at.ui.now() : nullptr;
+    if (!screen || !screen->slotItem(0) || screen->textArea()) return;
+    const KeyBinds& all = at.ui.options.keys;
+    for (std::size_t i = 0; i < bound.size(); i++)
+        if (bound[i] >= 0 && all[bound[i]].key == scancode && held[i] != pressed) {
+            held[i] = pressed;
+            key(on.script.get(), on.package.keys[i].first, pressed);
+        }
+}
+bool View::down(const std::string& id, bool& known) const {
+    for (std::size_t i = 0; i < bound.size(); i++)
+        if (on.package.keys[i].first == id) {
+            known = true;
+            if (const auto* screen = at.ui.now ? at.ui.now() : nullptr) return screen->slotItem(0) && !screen->textArea() && held[i];
+            return (at.ui.now || !on.screen) && (held[i] || at.ui.options.keys.isDown(bound[i]));
+        }
+    return known = false;
 }
 
 bool View::frame(int, bool) {
@@ -261,6 +313,7 @@ void View::draw(GuiGraphics& g, const HudInput& in) {
     Script* s = on.script.get();
     if (!s || !s->wants(Script::Draw)) return drawn.clear();
     if (std::exchange(redo, false) || smooth || g.width() != width || g.height() != height) record(*s, g);
+    for (Picture* p : s->pictures) if (p->shown == -serial || (p->shown == serial && p->dirty && p->tick != on.ticks)) upload(*p);
     for (auto& one : drawn) {
         try {
             one(g);

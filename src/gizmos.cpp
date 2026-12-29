@@ -183,7 +183,7 @@ void dragonParts(const Pen& pen, const Entity::Dragon& dragon, float partial) {
 
 void Gizmos::begin(const Camera& camera, const Entity* watched, bool firstPerson, bool hitboxes, const Dimension* dim) {
     boxes = hitboxes;
-    active = false;
+    active = onTop = false;
     hidden = firstPerson ? watched : nullptr;
     eye = camera.position;
     rotation = camera.rotation;
@@ -197,26 +197,27 @@ void Gizmos::activate() {
     active = true;
     lines.clear();
     points.clear();
-    opaque = dots = faintLines = quads[0] = quads[1] = nullptr;
+    opaque = dots = faintLines = quads[0] = quads[1] = frontLines = frontQuads = nullptr;
 }
 
 void Gizmos::line(const Double3& a, const Double3& b, std::uint32_t argb, float width) {
     activate();
-    if (!opaque) {
+    auto*& bytes = onTop ? frontLines : opaque;
+    if (!bytes) {
         static const auto solid = pipeline("lines", 24);
-        opaque = &lines.submit(Features::Solid, Features::ShapeOutline).vertices(solid);
+        bytes = &lines.submit(onTop ? Features::SeeThrough : Features::Solid, Features::ShapeOutline).vertices(solid);
     }
-    Pen{*opaque, eye, viewMatrix}.line(a, b, {rgba(argb), width});
+    Pen{*bytes, eye, viewMatrix}.line(a, b, {rgba(argb), width});
 }
 
 void Gizmos::quad(const Double3& a, const Double3& b, const Double3& c, const Double3& d, std::uint32_t argb) {
     activate();
     const bool clear = (argb >> 24) != 255;
-    auto*& bytes = quads[clear];
+    auto*& bytes = onTop ? frontQuads : quads[clear];
     if (!bytes) {
         auto type = pipeline("debug_filled_box", 16);
         type.sort = true;
-        bytes = &lines.submit(clear ? Features::ShapeOutlines : Features::Solid, Features::Custom).vertices(type);
+        bytes = &lines.submit(onTop ? Features::SeeThrough : clear ? Features::ShapeOutlines : Features::Solid, Features::Custom).vertices(type);
     }
     struct Vertex { Float3 pos; std::uint32_t color; };
     const auto color = rgba(argb);
@@ -234,10 +235,10 @@ void Gizmos::cuboid(const Box& box, std::uint32_t argb, bool filled, bool colore
     }
     activate();
     const bool clear = (argb >> 24) != 255;
-    auto*& bytes = clear ? faintLines : opaque;
+    auto*& bytes = onTop ? frontLines : clear ? faintLines : opaque;
     if (!bytes) {
         static const RenderType solid = pipeline("lines", 24), alpha = pipeline("lines_translucent_no_depth_write", 24);
-        bytes = &lines.submit(clear ? Features::ShapeOutlines : Features::Solid, Features::ShapeOutline).vertices(clear ? alpha : solid);
+        bytes = &lines.submit(onTop ? Features::SeeThrough : clear ? Features::ShapeOutlines : Features::Solid, Features::ShapeOutline).vertices(clear && !onTop ? alpha : solid);
     }
     Pen{*bytes, eye, viewMatrix}.box(box, {rgba(argb), width}, coloredEdges);
 }
@@ -379,13 +380,14 @@ void Gizmos::draw(Features::Stage stage, gpu::RenderPass& pass, RenderContext& g
     if (!points.empty(stage)) points.draw(stage, pass, gfx, viewMatrix);
 }
 
-void Gizmos::drawTop(RenderContext& gfx, const gpu::Texture& color, const gpu::Texture& worldDepth, bool keepDepth) {
+void Gizmos::drawTop(RenderContext& gfx, const gpu::Texture& color, const gpu::Texture& worldDepth, const gpu::Texture& lightmap, bool keepDepth) {
     if (!active || (lines.empty(Features::OnTop) && points.empty(Features::OnTop))) return;
     // 후처리가 깊이를 읽을 때만 별도 그림에 그린 뒤 세계 깊이에 합친다.
     if (keepDepth && (!depth || depth->width != color.width || depth->height != color.height))
         depth = gfx.device.createTexture(VK_FORMAT_D32_SFLOAT, color.width, color.height, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
     {
         gpu::RenderPass pass(gfx.device, {{&color, {}}}, {keepDepth ? depth.get() : &worldDepth, 0.0f});
+        pass.setTexture("Sampler2", lightmap, {true, true, false, false, 1, 0});  // 글자
         draw(Features::OnTop, pass, gfx);
     }
     if (keepDepth) {

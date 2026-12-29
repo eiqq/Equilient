@@ -7,6 +7,6 @@ namespace mc {
 
 std::optional<Image> decodePicture(const Bytes& data, int width, int height);  // JPEG, PNG, GIF, WebP ... 크면 이 크기에 들게 줄인다. 그림이 아니면 빈 값. 아무 스레드에서나
 bool copyPicture(const Image& image);                                          // 클립보드로
-std::optional<std::filesystem::path> choosePicture(void* window);              // 그만두면 빈 값
+std::optional<std::filesystem::path> chooseFile(void* window, bool addon);     // 그림이나 애드온(.eqa). 그만두면 빈 값
 
 }  // namespace mc

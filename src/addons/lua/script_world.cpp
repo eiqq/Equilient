@@ -1,5 +1,4 @@
 // Lua 에 내주는 것 가운데 게임 세계: player, world, server. 읽기만 한다
-// 일부러 없는 것 (서버가 부정행위로 본다): 보고 있지 않은 블록, 다른 엔티티의 자리, 시선 돌리기, 키나 마우스 누르기, 채팅과 명령 보내기
 #include "script.h"
 
 #include "../../entity_data.h"
@@ -11,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <climits>
 
 namespace mc::addons::lua {
 namespace {
@@ -39,14 +39,16 @@ int name(lua_State* l) {
 int pos(lua_State* l) {
     const Here at(l);
     if (!at.me) return 0;
-    for (const double v : at.me->pos) lua_pushnumber(l, v);
+    const float partial = script(l).partial;
+    for (const double v : partial == 1 ? at.me->pos : at.me->at(partial)) lua_pushnumber(l, v);
     return 3;
 }
 int rotation(lua_State* l) {
     const Here at(l);
     if (!at.me) return 0;
-    const double yaw = std::fmod(std::fmod(double(at.me->yRot) + 180, 360) + 360, 360) - 180;  // -180..180, 남쪽이 0
-    return lua_pushnumber(l, yaw), lua_pushnumber(l, at.me->xRot), 2;
+    const float partial = script(l).partial;
+    const double yaw = std::fmod(std::fmod(double(at.me->yaw(partial)) + 180, 360) + 360, 360) - 180;
+    return lua_pushnumber(l, yaw), lua_pushnumber(l, at.me->pitch(partial)), 2;
 }
 int velocity(lua_State* l) {
     const Here at(l);
@@ -106,14 +108,7 @@ const ItemStack* slot(lua_State* l, const Inventory& all) {  // "mainhand" ... �
 int item(lua_State* l) {
     const Here at(l);
     const ItemStack* stack = slot(l, at.view.at.ui.play.inventory);
-    if (!at.me || stack->empty()) return 0;
-    lua_createtable(l, 0, 5);
-    field(l, "id", stack->item), field(l, "name", plain(itemName(*stack), at.view.at.ui.language)), field(l, "count", stack->count);
-    if (const Nbt* most = stack->component("minecraft:max_damage")) {
-        const Nbt* damage = stack->component("minecraft:damage");
-        field(l, "damage", damage ? damage->i32() : 0), field(l, "maxDamage", most->i32());
-    }
-    return 1;
+    return at.me && pushItem(l, *stack, at.view.at.ui.language);
 }
 int effects(lua_State* l) {
     const Here at(l);
@@ -127,6 +122,21 @@ int effects(lua_State* l) {
     }
     return 1;
 }
+void describe(lua_State* l, const Here& at, const Entity& e, bool custom) {
+    const std::string& id = entityType(e.type).name;
+    const Language* language = at.view.at.ui.language;
+    field(l, "id", id);
+    static const int nameId = entityField("Entity.DATA_CUSTOM_NAME");
+    if (const Nbt* tag = custom ? e.get<Nbt>(nameId) : nullptr; tag && *tag)
+        return field(l, "name", plain(Component::fromNbt(*tag), language));
+    if (const auto p = at.game.players.find(e.uuid); p != at.game.players.end()) return field(l, "name", p->second.profile.string("name"));
+    if (language) {
+        std::string key = "entity." + id;
+        std::replace(key.begin(), key.end(), ':', '.');
+        if (const auto i = language->entries.find(key); i != language->entries.end()) return field(l, "name", i->second);
+    }
+    field(l, "name", id);
+}
 int target(lua_State* l) {  // 조준점이 가리키는 것, 손이 닿는 거리 안에서. 본체가 이미 고른 그것만 알려 준다
     const Here at(l);
     const HitResult* hit = at.me && at.view.at.feed ? at.view.at.feed->hit : nullptr;
@@ -139,14 +149,7 @@ int target(lua_State* l) {  // 조준점이 가리키는 것, 손이 닿는 거�
     }
     const Entity* e = at.game.entities.find(hit->entity);
     if (!e) return lua_pop(l, 1), 0;
-    const std::string& id = entityType(e->type).name;
-    const auto player = at.game.players.find(e->uuid);
-    const Language* language = at.view.at.ui.language;
-    std::string key = "entity." + id, shown = id;
-    std::replace(key.begin(), key.end(), ':', '.');
-    if (player != at.game.players.end()) shown = player->second.profile.string("name");
-    else if (const auto word = language ? language->entries.find(key) : decltype(language->entries.end())(); language && word != language->entries.end()) shown = word->second;
-    return field(l, "type", std::string("entity")), field(l, "id", id), field(l, "name", shown), 1;
+    return field(l, "type", std::string("entity")), describe(l, at, *e, false), 1;
 }
 
 // ---- world ----
@@ -167,13 +170,175 @@ int dimension(lua_State* l) {
     const Here at(l);
     return at.me && at.game.world.dimension().type >= 0 ? text(l, at.game.world.dimension().name) : 0;
 }
+int coordinate(lua_State* l, int index) {
+    const double v = luaL_checknumber(l, index);
+    if (!(v >= -32000000 && v <= 32000000)) luaL_argerror(l, index, "coordinate out of range");
+    return int(std::floor(v));
+}
+BlockPos point(lua_State* l, int index = 1) { return {coordinate(l, index), coordinate(l, index + 1), coordinate(l, index + 2)}; }
+const Section* section(const World& world, BlockPos p) { return world.section({p.x >> 4, p.y >> 4, p.z >> 4}); }
+int stateAt(const Section& s, BlockPos p) { return s.onlyAir() ? 0 : s.blocks.get(cellIndex(p.x, p.y, p.z)); }
+void blockName(lua_State* l, const Blocks& blocks, int state) {
+    Script& s = script(l);
+    const auto i = blocks[state].block + 1;
+    lua_rawgeti(l, LUA_REGISTRYINDEX, s.names);
+    if (lua_rawgeti(l, -1, i) == LUA_TNIL) {
+        lua_pop(l, 1);
+        text(l, blocks.types[i - 1].name), lua_pushvalue(l, -1), lua_rawseti(l, -3, i);
+    }
+    lua_remove(l, -2);
+}
+int block(lua_State* l) {
+    const BlockPos p = point(l);
+    const Running& on = script(l).owner;
+    const View* v = on.view();
+    if (!on.joined || !v) return 0;
+    const Game& game = v->at.ui.game;
+    const Section* s = section(game.world, p);
+    if (!s) return 0;
+    return blockName(l, game.blocks, stateAt(*s, p)), 1;
+}
+int state(lua_State* l) {
+    const Here at(l);
+    const BlockPos p = point(l);
+    const Section* s = at.me ? section(at.game.world, p) : nullptr;
+    if (!s) return 0;
+    auto props = at.view.at.ui.play.blockProperties(stateAt(*s, p));
+    lua_newtable(l);
+    while (!props.empty()) {
+        const auto end = props.find(',');
+        const auto pair = props.substr(0, end);
+        const auto split = pair.find('=');
+        if (split != pair.npos) {
+            lua_pushlstring(l, pair.data(), split), lua_pushlstring(l, pair.data() + split + 1, pair.size() - split - 1);
+            lua_rawset(l, -3);
+        }
+        if (end == props.npos) break;
+        props.remove_prefix(end + 1);
+    }
+    return 1;
+}
+int top(lua_State* l) {
+    const Here at(l);
+    const World& w = at.game.world;
+    const int x = coordinate(l, 1), z = coordinate(l, 2);
+    if (!at.me) return 0;
+    const int y = w.heightAt(World::Surface, x, z) - 1;
+    if (y < w.dimension().minY) return 0;
+    return lua_pushinteger(l, y), blockName(l, at.game.blocks, w.block(x, y, z)), 2;
+}
+int color(lua_State* l) {
+    const Here at(l);
+    const BlockPos p = point(l);
+    const Section* s = at.me ? section(at.game.world, p) : nullptr;
+    if (!s) return 0;
+    script(l).check(l);
+    const auto rgb = at.view.color(stateAt(*s, p), p.x, p.y, p.z);
+    return rgb <= 0xffffff ? (lua_pushinteger(l, rgb), 1) : 0;
+}
+int light(lua_State* l) {
+    const Here at(l);
+    const BlockPos p = point(l);
+    const World& w = at.game.world;
+    if (!at.me || !section(w, p)) return 0;
+    return lua_pushinteger(l, w.blockLight(p.x, p.y, p.z)), lua_pushinteger(l, w.skyLight(p.x, p.y, p.z)), 2;
+}
 int biome(lua_State* l) {
     const Here at(l);
+    const bool here = !lua_gettop(l);
+    BlockPos p = here ? BlockPos{} : point(l);
     if (!at.me) return 0;
-    const auto& d = at.game.world.dimension();
-    const int x = int(std::floor(at.me->pos[0])), y = int(std::floor(at.me->pos[1])), z = int(std::floor(at.me->pos[2]));
-    const std::string found = y >= d.minY && y < d.minY + d.height ? at.game.registries.name("minecraft:worldgen/biome", at.game.world.biome(x, y, z)) : std::string();
+    if (here) {
+        for (double v : at.me->pos) if (!(v >= -32000000 && v <= 32000000)) return 0;
+        p = {int(std::floor(at.me->pos[0])), int(std::floor(at.me->pos[1])), int(std::floor(at.me->pos[2]))};
+    }
+    if (!section(at.game.world, p)) return 0;
+    const std::string found = at.game.registries.name("minecraft:worldgen/biome", at.game.world.biome(p.x, p.y, p.z));
     return found.empty() ? 0 : text(l, found);
+}
+
+int scan(lua_State* l) {
+    const Here at(l);
+    BlockPos a = point(l), b = point(l, 4);
+    if (a.x > b.x) std::swap(a.x, b.x);
+    if (a.y > b.y) std::swap(a.y, b.y);
+    if (a.z > b.z) std::swap(a.z, b.z);
+    if (b.x - a.x >= kScanSide || b.y - a.y >= kScanSide || b.z - a.z >= kScanSide) return luaL_error(l, "scan: at most %d blocks per side", kScanSide);
+    luaL_checktype(l, 7, LUA_TTABLE);
+    const auto count = lua_rawlen(l, 7);
+    if (!count || count > kIds) return luaL_argerror(l, 7, "expected 1 to 64 block ids");
+    const lua_Integer limit = luaL_optinteger(l, 8, kFound);
+    if (limit < 1 || limit > kFound) return luaL_argerror(l, 8, "expected 1 to 4096");
+    if (!at.me) return 0;
+    const Blocks& blocks = at.game.blocks;
+    std::vector<std::uint8_t> wanted(blocks.types.size());
+    for (std::size_t i = 1; i <= count; i++) {
+        if (lua_rawgeti(l, 7, lua_Integer(i)) != LUA_TSTRING) return luaL_argerror(l, 7, "expected a list of block ids");
+        const auto id = str(l, -1, 256);
+        lua_pop(l, 1);
+        for (std::size_t j = 0; j < wanted.size(); j++) if (blocks.types[j].name == id) { wanted[j] = 1; break; }
+    }
+    lua_newtable(l);
+    int n = 0;
+    const auto match = [&](int state) { return wanted[blocks[state].block] != 0; };
+    for (int sy = a.y >> 4; sy <= b.y >> 4; sy++) for (int sz = a.z >> 4; sz <= b.z >> 4; sz++) for (int sx = a.x >> 4; sx <= b.x >> 4; sx++) {
+        script(l).check(l);
+        const Section* s = at.game.world.section({sx, sy, sz});
+        if (!s) continue;
+        const auto& palette = s->blocks.states();
+        if (s->onlyAir() ? !match(0) : !palette.empty() && std::none_of(palette.begin(), palette.end(), match)) continue;
+        for (int y = std::max(a.y, sy * 16); y <= std::min(b.y, sy * 16 + 15); y++)
+            for (int z = std::max(a.z, sz * 16); z <= std::min(b.z, sz * 16 + 15); z++)
+                for (int x = std::max(a.x, sx * 16); x <= std::min(b.x, sx * 16 + 15); x++) {
+                    const int id = stateAt(*s, {x, y, z});
+                    if (!match(id)) continue;
+                    if (!(n & 127)) script(l).check(l);
+                    lua_createtable(l, 0, 4);
+                    field(l, "x", x), field(l, "y", y), field(l, "z", z);
+                    blockName(l, blocks, id), lua_setfield(l, -2, "id");
+                    lua_rawseti(l, -2, ++n);
+                    if (n == limit) return 1;
+                }
+    }
+    return 1;
+}
+
+void pushEntity(lua_State* l, const Here& at, const Entity& e, bool equipment) {
+    static const int flags = entityField("Entity.DATA_SHARED_FLAGS_ID"), healthId = entityField("LivingEntity.DATA_HEALTH_ID");
+    const float t = script(l).partial;
+    const Double3 p = t == 1 ? e.pos : e.at(t);
+    lua_createtable(l, 0, 11);
+    describe(l, at, e, true), field(l, "number", e.id);
+    const auto number = [&](const char* key, double v) { lua_pushnumber(l, v), lua_setfield(l, -2, key); };
+    number("x", p[0]), number("y", p[1]), number("z", p[2]), number("yaw", e.yaw(t)), number("pitch", e.pitch(t));
+    if (const auto* bits = e.get<int>(flags)) {
+        lua_pushboolean(l, *bits & 32), lua_setfield(l, -2, "invisible");
+        lua_pushboolean(l, *bits & 2), lua_setfield(l, -2, "sneaking");
+    }
+    const auto& fields = entityType(e.type).fields;
+    if (healthId < int(fields.size()) && fields[healthId].name == "LivingEntity.DATA_HEALTH_ID")
+        if (const float* hp = e.get<float>(healthId)) number("health", *hp);
+    if (equipment) for (const auto& [key, stack] : e.equipment)
+        if (pushItem(l, stack, at.view.at.ui.language)) lua_setfield(l, -2, key.c_str());
+}
+int entities(lua_State* l) {
+    const Here at(l);
+    if (!at.me) return 0;
+    lua_createtable(l, int(std::min<std::size_t>(at.game.entities.size(), 4096)), 0);
+    int n = 0;
+    at.game.entities.each([&](const Entity& e) {
+        if (!(n & 31)) script(l).check(l);
+        if (&e != at.me && !e.removed) pushEntity(l, at, e, false), lua_rawseti(l, -2, ++n);
+    });
+    return 1;
+}
+int entity(lua_State* l) {
+    const Here at(l);
+    const auto id = luaL_checkinteger(l, 1);
+    if (id < INT_MIN || id > INT_MAX) return luaL_argerror(l, 1, "entity number out of range");
+    const Entity* e = at.me ? at.game.entities.find(int(id)) : nullptr;
+    if (!e || e == at.me || e->removed) return 0;
+    return pushEntity(l, at, *e, true), 1;
 }
 
 // ---- server ----
@@ -202,6 +367,17 @@ int players(lua_State* l) {  // 접속자 목록(Tab)에 보이는 그대로
 
 }  // namespace
 
+bool pushItem(lua_State* l, const ItemStack& stack, const Language* language) {
+    if (stack.empty()) return false;
+    lua_createtable(l, 0, 5);
+    field(l, "id", stack.item), field(l, "name", plain(itemName(stack), language)), field(l, "count", stack.count);
+    if (const Nbt* most = stack.component("minecraft:max_damage")) {
+        const Nbt* damage = stack.component("minecraft:damage");
+        field(l, "damage", damage ? damage->i32() : 0), field(l, "maxDamage", most->i32());
+    }
+    return true;
+}
+
 std::string plain(const Component& c, const Language* language) {
     std::string out;
     if (!language) return out;
@@ -225,10 +401,15 @@ template <lua_CFunction F> int known(lua_State* l) {  // 모르는 것(월드 �
 template <lua_CFunction F> constexpr lua_CFunction ask = safe<known<F>>;
 
 void openWorld(lua_State* l) {
+    const View* v = script(l).owner.view();
+    lua_createtable(l, v ? int(v->at.ui.game.blocks.types.size()) : 0, 0);
+    script(l).names = luaL_ref(l, LUA_REGISTRYINDEX);
     library(l, "player", {{"name", ask<name>}, {"pos", ask<pos>}, {"rotation", ask<rotation>}, {"velocity", ask<velocity>}, {"health", ask<health>}, {"food", ask<food>},
                           {"xp", ask<xp>}, {"armor", ask<armor>}, {"air", ask<air>}, {"gamemode", ask<gamemode>}, {"sneaking", ask<sneaking>}, {"sprinting", ask<sprinting>},
                           {"grounded", ask<grounded>}, {"selected", ask<selected>}, {"item", ask<item>}, {"effects", ask<effects>}, {"target", ask<target>}});
-    library(l, "world", {{"time", ask<worldTime>}, {"weather", ask<weather>}, {"dimension", ask<dimension>}, {"biome", ask<biome>}});
+    library(l, "world", {{"time", ask<worldTime>}, {"weather", ask<weather>}, {"dimension", ask<dimension>}, {"biome", ask<biome>},
+                         {"block", ask<block>}, {"state", ask<state>}, {"top", ask<top>}, {"color", ask<color>}, {"light", ask<light>},
+                         {"scan", ask<scan>}, {"entities", ask<entities>}, {"entity", ask<entity>}});
     library(l, "server", {{"address", ask<address>}, {"ping", ask<ping>}, {"players", ask<players>}});
 }
 

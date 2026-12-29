@@ -438,6 +438,7 @@ class Advancements final : public Submenu {
     int left = 0, top = 0, current = -1, mx = -1, my = -1;
     bool scrolling = false;
     const Component title = tr("gui.advancements"), empty = tr("advancements.empty"), sad = tr("advancements.sad_label");
+    const Component* screenTitle() const override { return &title; }
     const Node& root(const TreeTab& tab) const { return session->nodes[tab.tasks.front().index]; }
     void select(int i) {
         current = i;
@@ -677,6 +678,7 @@ struct MobRow {
 };
 
 class Statistics final : public Submenu {
+    const Component* screenTitle() const override { static const auto title = tr("gui.stats"); return &title; }
     std::vector<GeneralRow> general;
     std::vector<ItemRow> items;
     std::vector<MobRow> mobs;
@@ -980,6 +982,7 @@ class Social final : public Submenu {
     std::array<Button*, 3> pages{};
     int page = 0, margin = 0, bottom = 0, titleX = 0;
     Component title = tr("gui.socialInteractions.title"), serverLabel;
+    const Component* screenTitle() const override { return &title; }
     std::array<Component, 3> status, empty;
     std::string filter;
 

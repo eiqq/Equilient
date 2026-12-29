@@ -90,15 +90,7 @@ bool rain(const Game& game, Int3 p, int seaLevel) {
     return temperature >= 0.15f;
 }
 
-int tint(const Game& game, const std::vector<BiomeTint>& table, int state, Int3 p, int blend) {
-    if (unsigned(state) >= unsigned(game.blocks.size())) return -1;
-    const auto& list = game.blocks.tints(game.blocks[state].tint);
-    if (list.empty()) return -1;
-    auto source = list.front();
-    // 잔디 블록의 흙은 풀 색을 곱하지 않고, 물 입자는 유체의 색을 쓴다.
-    const auto& name = game.blocks.type(state).name;
-    if (name == "minecraft:grass_block") return -1;
-    if (name == "minecraft:water" || name == "minecraft:bubble_column") source = {TintSource::Water, 0};
+int tint(const Game& game, const std::vector<BiomeTint>& table, TintSource source, Int3 p, int blend) {
     if (source.kind == TintSource::Constant) return source.value;
     p[1] += source.value;
     const auto at = [&](int x, int z) {
@@ -116,6 +108,18 @@ int tint(const Game& game, const std::vector<BiomeTint>& table, int state, Int3 
     }
     const int count = (2*radius + 1) * (2*radius + 1);
     return int(0xff000000u | unsigned(red / count << 16 | green / count << 8 | blue / count));
+}
+
+int tint(const Game& game, const std::vector<BiomeTint>& table, int state, Int3 p, int blend) {
+    if (unsigned(state) >= unsigned(game.blocks.size())) return -1;
+    const auto& list = game.blocks.tints(game.blocks[state].tint);
+    if (list.empty()) return -1;
+    auto source = list.front();
+    // 잔디 블록의 흙은 풀 색을 곱하지 않고, 물 입자는 유체의 색을 쓴다.
+    const auto& name = game.blocks.type(state).name;
+    if (name == "minecraft:grass_block") return -1;
+    if (name == "minecraft:water" || name == "minecraft:bubble_column") source = {TintSource::Water, 0};
+    return tint(game, table, source, p, blend);
 }
 
 }  // namespace mc::effect_biome

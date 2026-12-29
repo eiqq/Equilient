@@ -424,6 +424,14 @@ public:
     void moved(double x,double y) override {
         if (menu.controls) menu.controls->moved(x,y);
     }
+    const Component* screenTitle() const override { return &title; }
+    const ItemStack* slotItem(int i) const override { return valid() && i>=0 && i<inv.size() ? &inv.slot(i) : nullptr; }
+    bool slot(int i,int b,bool quick) override {
+        if (!slotItem(i) || drag>=0 || (b!=1 && b!=3)) return false;
+        const MousePress e{double(menu.left+menu.slots[i].x+8),double(menu.top+menu.slots[i].y+8),b,{quick?1:0},false};
+        if (hit(e.x,e.y)!=i || !pressed(e)) return false;
+        return released(e),true;
+    }
     bool pressed(const MousePress& e) override {
         if (!valid()) return false;
         shift=e.mods.shift();

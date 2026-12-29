@@ -45,7 +45,7 @@ end)
 Where to put it:
 
 1. In the launcher, select the instance and press `Edit`, then `Open folder`. This opens the instance's `.minecraft` folder.
-2. Put the `clock` folder into the `addons` folder there. Or drag the folder (or a `.eqa` file) onto the launcher window while `Edit` is open; it is copied for you.
+2. Put the `clock` folder into the `addons` folder there. Or press `Add add-on...` above the list and choose a `.eqa` file, or drag the folder or file onto the launcher window while `Edit` is open; it is copied for you.
 3. `Edit` lists the add-on with a check box. A new add-on is on. Untick it to switch it off for that instance.
 4. Start the instance. The key is in Options, Controls, under the add-on's name. The setting is in the Equilient options under a header with the add-on's name.
 
@@ -57,7 +57,7 @@ Seeing errors:
 
 Editing while the game runs: change the files, then press `F3+T` in the game. Scripts, pictures and sounds are read again and the script starts from the beginning. Changes to `addon.json` (new keys, new settings, names) need a restart of the game.
 
-Removing an add-on: delete its folder or `.eqa` file. What it stored with `save.set` is in `addons-data/<id>.json`; delete that too if you want nothing left.
+To remove an add-on, delete its folder or `.eqa` file. To remove its saved data too, delete `addons-data/<id>.json` and the folder `addons-data/<id>/`.
 
 ## The package
 
@@ -70,7 +70,7 @@ clock/                (or clock.eqa, a zip of the folder's contents)
   sounds/*.ogg        sounds for client.sound
 ```
 
-Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 MB and 4096 files per add-on (unpacked), 256 KB for `addon.json`, 1 MB per `.lua` file, 16 MB and 2048 x 2048 pixels per picture, 4 MB and 10 minutes per sound. Nothing from a package is ever written to disk.
+Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 MB and 4096 files per add-on (unpacked), 256 KB for `addon.json`, 1 MB per `.lua` file, 16 MB and 2048 x 2048 pixels per picture, 4 MB, 10 minutes and 192 kHz per sound. Nothing from a package is ever written to disk.
 
 ### addon.json
 
@@ -143,8 +143,9 @@ General rules of the functions below:
 | `"dimension"` | `name` | The dimension changed, for example to `"minecraft:the_nether"`. |
 | `"tick"` | | 20 times per second while in a world. |
 | `"hud"` | `g` | The HUD is drawn. See "Drawing". |
+| `"world"` | `w` | The world is drawn. See "Drawing in the world". |
 | `"chat"` | `text` | A chat or system message arrived (plain text without formatting). Lines written by add-ons are not reported. |
-| `"key"` | `id`, `pressed` | One of the add-on's keys was pressed (`true`) or released (`false`). Only while no screen (chat, inventory, menu) is open. |
+| `"key"` | `id`, `pressed` | One of the add-on's keys was pressed (`true`) or released (`false`). Works in play, over the HUD and in containers. Chat, other screens and text fields keep their keys private. |
 
 ### client
 
@@ -152,6 +153,8 @@ General rules of the functions below:
 | --- | --- | --- |
 | `client.on(event, fn)` | | See above. |
 | `client.message(text)` | | Adds a line to the chat that only this player sees. It is not sent to the server. |
+| `client.chat(text)` | boolean | Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending. |
+| `client.picture(w, h)` | picture | Makes a transparent picture to draw on the HUD. See "Pictures". |
 | `client.actionbar(text)` | | Shows text above the hotbar for a moment. |
 | `client.title(title, subtitle, fadeIn, stay, fadeOut)` | | Shows a title in the middle of the screen. `subtitle` is optional. Times are in ticks, default 10, 70, 20. |
 | `client.sound(name, volume, pitch)` | | Plays a sound of the game (`"minecraft:block.note_block.pling"`) or of the add-on (`"sounds/ding.ogg"`). `volume` 0 to 1, `pitch` 0.5 to 2, both default 1. At most 16 sounds per second. |
@@ -166,7 +169,7 @@ General rules of the functions below:
 
 ### player
 
-All of these return `nil` while not in a world.
+Outside a world, player queries return `nil`. The actions `player.select` and `player.look` return `false`.
 
 | Function | Result | Meaning |
 | --- | --- | --- |
@@ -182,6 +185,8 @@ All of these return `nil` while not in a world.
 | `player.gamemode()` | string | `"survival"`, `"creative"`, `"adventure"` or `"spectator"`. |
 | `player.sneaking()`, `player.sprinting()`, `player.grounded()` | boolean | |
 | `player.selected()` | 1..9 | The selected hotbar slot. |
+| `player.select(slot)` | boolean | Presses the hotbar key for slot 1 to 9. The game handles the key on its next pass through the controls. |
+| `player.look(yaw, pitch)` | boolean | Turns to these angles in degrees, using the same controls as the mouse. Yaw wraps around and must be between -1000000 and 1000000. Pitch must be between -90 and 90. |
 | `player.item(slot)` | table or nil | The item in a slot: `{id = "minecraft:diamond_sword", name = "Diamond Sword", count = 1, damage = 5, maxDamage = 1561}`. `damage` and `maxDamage` exist only for items that wear out; the uses left are `maxDamage - damage`. `slot` is `"mainhand"`, `"offhand"`, `"head"`, `"chest"`, `"legs"`, `"feet"` or a number from 1 to 36 (1 to 9 is the hotbar). `nil` for an empty slot. |
 | `player.effects()` | list | `{{id = "minecraft:speed", duration = 600, beneficial = true}, ...}`. `duration` in ticks, -1 for no end. |
 | `player.target()` | table or nil | What the crosshair is on, within reach: `{type = "block", id = "minecraft:stone", x = 1, y = 64, z = -3}` or `{type = "entity", id = "minecraft:cow", name = "Cow"}`. |
@@ -193,10 +198,32 @@ All of these return `nil` while not in a world.
 | `world.time()` | time, day | Time of day from 0 to 23999 (0 is sunrise, 6000 noon, 18000 midnight) and the number of the day. |
 | `world.weather()` | string | `"clear"`, `"rain"` or `"thunder"`. |
 | `world.dimension()` | string | For example `"minecraft:overworld"`. |
-| `world.biome()` | string | The biome at the player's position, for example `"minecraft:plains"`. |
+| `world.biome(x, y, z)` | string | The biome, for example `"minecraft:plains"`. Leave out all three numbers to use the player's position. |
+| `world.block(x, y, z)` | string | The block id, for example `"minecraft:oak_log"`. Air in a loaded chunk is a block too. |
+| `world.state(x, y, z)` | table | The block's properties as strings, for example `{axis = "y"}` or `{waterlogged = "false", ...}`. A stone has an empty table. |
+| `world.top(x, z)` | y, id | The highest block other than air, using the surface heightmap. An empty column gives `nil`. |
+| `world.color(x, y, z)` | integer | The colour from above as `0xRRGGBB`. Uses the top texture and terrain biome colours, including water. Air gives `nil`. |
+| `world.light(x, y, z)` | block, sky | Block light and sky light, each 0 to 15. |
+| `world.scan(x1, y1, z1, x2, y2, z2, ids, limit)` | list | Matching blocks such as `{x = 1, y = 64, z = -3, id = "minecraft:chest"}`. Both corners are included, in either order. Up to 128 blocks along each axis, 1 to 64 full ids and 1 to 4096 results (default 4096). Unloaded sections and unknown ids are skipped. |
+| `world.entities()` | list | All entities the client knows except this player. Each entry has `number`, `id`, `name`, `x`, `y`, `z`, `yaw`, `pitch`, `invisible`, `sneaking` and, for living entities, `health`. |
+| `world.entity(number)` | table or nil | One of those entities, with `mainhand`, `offhand`, `head`, `chest`, `legs`, `feet` and other equipment slots when occupied. Each item has the same fields as `player.item`. The number is only good while that entity is present. |
 | `server.address()` | string | The address the player connected to, as typed. |
 | `server.ping()` | integer | The player's own latency in milliseconds, as the server reports it. |
 | `server.players()` | list | The players in the tab list: `{{name = "Steve", ping = 42}, ...}`. |
+
+Block coordinates round down. For example, -0.2 is in block -1. Single-block queries give `nil` in an unloaded chunk or outside the dimension's height. Numbers must be finite, with coordinates between -32000000 and 32000000. A scan visits only loaded sections and skips whole palettes with no matching block. The result order does not indicate distance.
+
+### Input and screens
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `input.hold(key, on)` | boolean | Holds or releases `"forward"`, `"back"`, `"left"`, `"right"`, `"jump"`, `"sneak"`, `"sprint"`, `"attack"` or `"use"`. Holds end when a screen opens, on reload, on leaving the server and when the add-on stops. Releasing a key leaves the player's own press and other add-ons' holds alone. |
+| `input.press(key)` | boolean | Presses one of those keys once. Also accepts `"drop"`, `"swap"`, `"pick"`, `"inventory"` and hotbar numbers `1` to `9`. A movement key lasts for one movement update. |
+| `screen.title()` | string or nil | The displayed heading of a container or a titled game screen while in a world. Gives `nil` with no screen or no public heading. |
+| `screen.slots()` | list or nil | The open container's slots in menu order, including the player slots it shows. Each is an item like `player.item` or `false` for empty. Gives `nil` outside a container. |
+| `screen.click(slot, button, shift)` | boolean | Presses and releases the mouse at the centre of a slot. Slot numbers start at 1, as in `screen.slots()`. Use `"left"` (default) or `"right"`, also accepted as 1 or 3. Set `shift` to `true` for a shift-click. A missing or covered slot gives `false`. |
+
+Movement, hotbar keys and turning work while playing with no screen open. Up to 16 key presses, new holds and slot clicks together per tick. A return value of `false` means the action could not be taken. Use `key.down` for the add-on's own controls.
 
 ### net
 
@@ -207,13 +234,13 @@ For servers that talk to their own client add-on through plugin channels.
 | `net.send(channel, data)` | boolean | Sends `data` (a string of bytes, at most 32767) to the server on `channel`. `false` while not in a world, or when more than about 256 KB (or 125 small messages) were sent within one second. |
 | `net.on(channel, fn)` | | Calls `fn(data)` when the server sends on `channel`. The client announces the channel to the server with `minecraft:register`. |
 
-A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The `minecraft:` namespace cannot be used. This is the only way an add-on can send anything, and it goes only to the server the player is already on.
+A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The `minecraft:` namespace cannot be used. Plugin messages go only to the server the player is already on.
 
 ### Other functions
 
 | Function | Result | Meaning |
 | --- | --- | --- |
-| `key.down(id)` | boolean | Whether a key of this add-on is held. |
+| `key.down(id)` | boolean | Whether a key of this add-on is held. Follows the same screen rules as the `key` event. |
 | `camera.view()` | 1, 2 or 3 | 1 first person, 2 from behind, 3 from the front. |
 | `camera.view(n)` | | Switches the view, like F5. |
 | `particle(name, x, y, z, vx, vy, vz)` | | Shows one particle at a position with a velocity (default 0). Only simple particles work, for example `"minecraft:flame"`, `"minecraft:heart"`, `"minecraft:happy_villager"`; ones that need extra data (dust colours, block particles) do nothing. At most 256 per tick. |
@@ -222,6 +249,20 @@ A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The 
 | `save.set(table)` | | Stores a table for the next sessions, in `addons-data/<id>.json` of the instance. At most 1 MB. The table must be something `json.encode` accepts. The file is written at most once per second; a later call within that second is remembered and written a moment later or when the script stops. |
 | `json.encode(value)` | string | Turns a value into JSON text. A table whose keys are exactly 1..n becomes a list, any other table must have only string keys. Functions, tables that contain themselves, `nan` and `inf` raise an error. |
 | `json.decode(text)` | value | The reverse. `null` becomes `nil`. Raises an error if the text is not JSON. |
+
+### Files
+
+Each add-on has its own folder `addons-data/<id>/` inside the instance. Paths are relative to that folder. Use lower-case letters, digits, underscores, hyphens and dots, with `/` between names. No empty names, `.`, `..`, consecutive dots, final dots, device names such as `nul.txt`, or links. Use up to eight names of 64 characters each and 200 characters for the whole path.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `file.read(path)` | string or nil | Reads up to 16 MB in one call. Missing files give `nil`. Strings can contain zero bytes. |
+| `file.write(path, text)` | true | Replaces a file. Creates missing folders. |
+| `file.append(path, text)` | true | Adds to the end, creating the file if needed. |
+| `file.list(path)` | list or nil | Lists the names immediately inside a folder in sorted order. Folder names end in `/`. Use `file.list("")` for the top folder. A missing subfolder gives `nil`. |
+| `file.remove(path)` | boolean | Removes one file or empty folder. Returns `false` if it was missing. |
+
+The folder holds up to 64 MB and 1024 entries, including subfolders. Together, writes and appends can add or replace up to 1 MB per second. At most 16 changes per second including removals. Invalid paths, access errors and exceeding a limit raise errors. Use `pcall` to handle them. The `save` table is separate.
 
 ### Drawing
 
@@ -237,7 +278,7 @@ The handler runs once per tick (20 times per second), not once per frame; betwee
 | `g:fill(x, y, w, h, color)` | | A filled rectangle. |
 | `g:gradient(x, y, w, h, top, bottom)` | | A rectangle fading from the colour `top` to `bottom`. |
 | `g:outline(x, y, w, h, color)` | | A one pixel frame. |
-| `g:image(file, x, y, w, h, u0, v0, u1, v1)` | | A picture stretched into the rectangle. `file` is a PNG of the add-on (`"textures/a.png"`) or a texture of the game or resource pack (`"minecraft:textures/gui/title/minecraft.png"`). `u0, v0, u1, v1` select a part of the picture as fractions from 0 to 1; default is the whole picture. |
+| `g:image(file, x, y, w, h, u0, v0, u1, v1)` | | A picture stretched into the rectangle. Use a picture from `client.picture`, a PNG of the add-on (`"textures/a.png"`) or a texture of the game or resource pack (`"minecraft:textures/gui/title/minecraft.png"`). `u0, v0, u1, v1` select a part of the picture as fractions from 0 to 1. The default is the whole picture. |
 | `g:sprite(name, x, y, w, h)` | | A GUI sprite of the game, for example `"hud/heart/full"`. |
 | `g:item(item, x, y, decorations)` | | An item, 16 x 16 pixels. `item` is a table from `player.item` or an id such as `"minecraft:diamond"`. With `decorations` `true` the count and the durability bar are drawn too. |
 | `g:push()`, `g:pop()` | | Remember and restore the transformation set by the next three. |
@@ -249,21 +290,43 @@ The handler runs once per tick (20 times per second), not once per frame; betwee
 
 `g:push` and `g:clip` that are still open when the handler returns are closed for you, and moving or scaling never affects other add-ons or the game. At most 4096 drawing calls per frame, 65536 characters of text per frame, `g:push` 8 deep, and 32 million pixels of `g:sprite` area per frame.
 
+### Pictures
+
+Make the picture once with `local p = client.picture(128, 128)`. Change pixels in a `tick` handler and draw it with `g:image(p, 4, 4, 128, 128)` in a `hud` handler. The client uploads the picture on first use in a scene and then only when it has changed, at most once per tick.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `client.picture(w, h)` | picture | Each side is 1 to 512 pixels. Up to eight pictures per add-on until reload. Each pixel uses four bytes of the script's memory. |
+| `p:set(x, y, color)` | | Changes one pixel. The top left is (0, 0). |
+| `p:fill(x, y, w, h, color)` | | Fills a rectangle. The whole rectangle must fit inside the picture. |
+| `p:get(x, y)` | integer | Reads a pixel as `0xAARRGGBB`. A fresh pixel is 0. Setting a pixel to `0x000000` makes it solid black. |
+
+### Drawing in the world
+
+Register `client.on("world", function(w) ... end)` to draw at world positions. The client keeps the drawing until the next tick and moves the camera each frame. Use `w:smooth()` for a moving target. Inside the handler, `player.pos()`, `player.rotation()` and entity positions and rotations use the frame's interpolation.
+
+| Function | What it draws |
+| --- | --- |
+| `w:line(x1, y1, z1, x2, y2, z2, color, width)` | A line between two points. Default width 3. |
+| `w:box(x1, y1, z1, x2, y2, z2, color, fill)` | An outline between opposite corners. Give a second colour to fill the box. To mark one block, use its position and add 1 to each coordinate for the other corner. |
+| `w:text(text, x, y, z, color, scale)` | A label centred at that position and facing the camera. Default scale 1. |
+| `w:through(on)` | With `true`, the following drawings show through walls. Each handler starts with `false`. |
+| `w:smooth()` | Calls the handler again on the next frame. |
+
+Use `w` only during the handler. Up to 1024 shapes and labels together and 8192 bytes of text per drawing, with at most 1024 bytes per label. Width and scale range from 0.01 to 32. Colours default to white.
+
 ## What is not possible
 
-An add-on is code from someone else running on the player's computer with the player's account signed in. So the files, the account and the network are closed to it:
-
-- No files, no programs, no network. A script cannot read or write files (other than its own package and its `save` table), start programs, read the environment, open connections, or read the clipboard. It cannot reach the sign-in token, the account, or other add-ons. `net.send` reaches only the server the player is on.
-- No memory addresses: `tostring` of a table or function does not show where it is.
-
-Not there yet: reading the blocks and entities around the player, drawing in the world, screens of your own, and acting for the player (moving, clicking, chatting). Until then such an add-on has to be built into the client (`src/addons`).
+- A script can read its package and use its own `save` table and storage folder. It cannot open arbitrary files, start programs, read the environment, load native code, open connections or read the clipboard.
+- It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
+- `tostring` of a table or function does not show its memory address. Add-ons cannot create their own interactive screens.
 
 Servers have their own rules about what a client may show or do. Keeping to them is up to the author of an add-on and the player who installs it.
 
-What an add-on can do with what it is allowed to see: it reads the chat, the address of the server, the tab list and your position, it can keep them with `save.set`, and it can send them with `net.send` to the server you are on, if that server listens. It can also draw anything on the HUD and write any line into your chat. So treat an add-on like any program from a stranger: install the ones you trust, and remember that the game itself never asks for a password or a sign-in inside the HUD or the chat.
+Install only add-ons you trust. An add-on can read incoming chat, the address of the server, the tab list and your surroundings. It can store that information and send it to the server you are on. It can also move, click, drop items, and send chat or commands as you. Remember that scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
 
 ## Sharing
 
-Zip the contents of the add-on's folder, so that `addon.json` is at the top of the zip and not inside another folder, and rename the file to `name.eqa`. Others put that file into their instance's `addons` folder or drag it onto the launcher's `Edit` screen. A `.eqa` file and a folder work the same way; a folder is easier to edit.
+Zip the contents of the add-on's folder, so that `addon.json` is at the top of the zip and not inside another folder, and rename the file to `name.eqa`. Others choose it with `Add add-on...` on the launcher's `Edit` screen, drag it onto that screen, or put it into their instance's `addons` folder. A `.eqa` file and a folder work the same way; a folder is easier to edit.
 
-Two complete add-ons are in `examples/addons`: `coords` (position, facing and biome in a corner, with settings and a key) and `armor` (worn and held items with their remaining durability).
+Three complete add-ons are in `examples/addons`. `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates a few columns per tick and shows entities as dots (M).

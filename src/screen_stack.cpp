@@ -4,6 +4,7 @@ namespace mc {
 
 ScreenStack::ScreenStack(Window& w, Game& game, Interaction& play, Options& options) : host{game, play, options}, window(w) {
     host.open = [this](std::unique_ptr<Screen> next) { open(std::move(next)); };
+    host.now = [this] { return screen.get(); };
     host.clipboard = [] { return Window::clipboard(); };
     host.copy = [](const std::string& text) { Window::copy(text); };
     host.browse = [](const std::string& url) { Window::browse(url); };
@@ -22,6 +23,7 @@ std::pair<double, double> ScreenStack::mouse() const {
 }
 
 void ScreenStack::open(std::unique_ptr<Screen> next) {
+    if (host.spare) host.spare(0, false);
     if (!screen && !std::exchange(lifted, false)) host.input = InputType::Mouse;  // Gui.setScreen
     if (screen) {
         window.textInput(false);
@@ -127,7 +129,11 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
     if (down && !e.repeat && !modifier && global && (!screen || screen->allowGlobalShortcut()) && global(e.key, mods.control())) return;
     if (screen) {
         const KeyPress press{e.key, e.code, mods, e.repeat};
-        if (down ? screen->key(press) : screen->keyUp(press)) {
+        Screen* before = screen.get();
+        const bool notify = host.spare && !e.repeat && e.key && before->slotItem(0) && !before->textArea();
+        const bool handled = down ? screen->key(press) : screen->keyUp(press);
+        if (notify && screen.get() == before && !before->textArea()) host.spare(e.key, down);
+        if (handled) {
             if (down && !screen) keys.set(e.key, false);
             return;
         }
@@ -184,7 +190,7 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
                 break;
             }
             case WindowEvent::Drop: dropped.push_back(e.text); break;
-            case WindowEvent::FocusLost: host.options.keys.shiftDown = false, host.options.keys.releaseAll(); break;
+            case WindowEvent::FocusLost: host.options.keys.shiftDown = false, host.options.keys.releaseAll(); if (host.spare) host.spare(0, false); break;
             default: break;
         }
     }

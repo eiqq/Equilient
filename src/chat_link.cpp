@@ -253,6 +253,19 @@ void ChatSession::restoreHistory(std::deque<std::string> saved) {
     history = savedCommands;
 }
 
+bool ChatSession::submitTyped(std::string_view input) {
+    if (host.options.chatVisibility == 2) return false;
+    EditBox box(host, {0, 0, 320, 12});
+    box.setMaxLength(256);
+    box.insertText(std::string(input));
+    const auto text = normalize(box.value());
+    if (text.empty()) return false;
+    if (host.options.chatVisibility != 0 || !host.game.chatAllowed) {
+        if (box.value().front() != '/' || commands.containsMessage(host.game, std::string_view(text).substr(1))) return false;
+    }
+    return submit(box.value(), false);
+}
+
 bool ChatSession::submit(std::string_view input, bool remember) {
     const auto text = normalize(input);
     if (text.empty() || !host.send) return false;

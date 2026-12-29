@@ -1367,6 +1367,14 @@ public:
         tooltip(g, mx, my);
         if (box.visible) box.drawPreedit(g);
     }
+    const Component* screenTitle() const override { return &tab().title; }
+    const ItemStack* slotItem(int i) const override { return valid() && i >= 0 && i < slotCount() ? &stack(i) : nullptr; }
+    bool slot(int i, int b, bool quick) override {
+        if (!slotItem(i) || dragging >= 0 || scrolling || (b != 1 && b != 3)) return false;
+        const MousePress e{double(left + slots[i].x + 8), double(top + slots[i].y + 8), b, {quick ? 1 : 0}, false};
+        if (locate(e.x, e.y) != i || tabAt(e.x, e.y) >= 0 || !pressed(e)) return false;
+        return released(e), true;
+    }
     bool pressed(const MousePress& event) override {
         if (!valid()) return false;
         shift = event.mods.shift();

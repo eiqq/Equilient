@@ -15,6 +15,8 @@
 #include <set>
 
 namespace mc {
+class KeyBinds;
+struct ItemStack;
 struct Options;
 }
 
@@ -25,10 +27,30 @@ constexpr int kErrors = 10, kEvery = 1000;    // 이만큼 틀리면 끈다 · �
 constexpr std::size_t kMemory = 64u << 20, kSaved = 1u << 20, kDraws = 4096, kLogLines = 5000, kHandlers = 64;
 constexpr std::uint64_t kAssetBytes = 16u << 20;
 constexpr std::size_t kSendBytes = 256u << 10, kBlock = 64u << 10;  // 1초에 서버로 보낼 수 있는 양 · 이만큼 큰 메모리를 달라고 하면 시간을 본다
+constexpr int kPicture = 512, kPictures = 8, kScanSide = 128, kFound = 4096, kIds = 64;
+constexpr std::uintmax_t kStored = 64u << 20;                         // file 로 둘 수 있는 양
+constexpr std::size_t kWrite = 1u << 20, kRead = 16u << 20;           // 1초에 file 로 쓸 수 있는 양 (save 와 같다) · 한 번에 읽을 수 있는 양
+constexpr int kWrites = 16, kStoredFiles = 1024, kSaid = 20;          // 1초에 쓰는 횟수 · 파일의 수 · 1초에 보내는 채팅
 
 class Script;
 class View;
+struct Colors;
 using Clock = std::chrono::steady_clock;
+struct Picture {  // client.picture 가 만든 그림. Lua 의 userdata 안에 점들과 함께 있어 메모리 한도에 든다. Lua 는 그 속을 보지 못한다
+    int width, height, number;  // number: 이 애드온의 몇 번째 그림인가. 올릴 때의 이름에 든다
+    int shown;                  // 마지막으로 올린 화면(View::serial). 장면이 바뀌면 다시 올린다
+    unsigned tick;
+    bool dirty;
+    std::uint8_t* pixels() { return reinterpret_cast<std::uint8_t*>(this + 1); }  // RGBA, 위에서부터
+};
+struct Mark {  // 세계에 그릴 것 하나 (world 의 w)
+    enum Kind { Line, Box, Text } kind;
+    double a[3], b[3];
+    std::uint32_t color, fill;  // fill: Box 를 채울 색. 0 이면 테두리만
+    float size;                 // 선의 굵기, 글의 크기
+    bool top;                   // 벽에 가려지지 않는다
+    std::string text;
+};
 
 struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프로그램이 끝날 때까지 있다
     explicit Running(Loaded& p);
@@ -36,6 +58,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     Running(const Running&) = delete;
 
     Loaded& package;
+    Running* next;
     std::unique_ptr<Script> script;       // 첫 장면에서 만들어 다시 읽기(F3+T)나 끝까지 간다
     std::vector<View*> views;             // 살아 있는 화면들 (로비, 접속). 맨 뒤가 지금 것
     bool stale = false;                   // 다음 장면을 만들 때 디스크에서 다시 읽는다
@@ -49,6 +72,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     std::vector<std::pair<std::string, std::string>> sends;  // 서버로 보낼 추가 신호 (접속이 부른 동안)
     struct Puff { std::string name; double pos[3], way[3]; };
     std::vector<Puff> puffs;
+    std::vector<std::string> says;                           // client.chat. 채팅을 받는 도중에 보내지 않게 미룬다
     std::optional<int> look;
     std::set<std::string> channels, sounds;  // net.on 으로 듣는 것 · 소리 장치에 맡긴 파일
     std::size_t lines = 0;                   // 로그에 적은 줄
@@ -56,8 +80,18 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     Clock::time_point since;
     std::size_t sent = 0;                    // 이 1초에 서버로 보낸 양
     Clock::time_point sentAt;
+    unsigned ticks = 0;                      // 지나간 틱. 세계에 그린 것과 그림은 틱마다 한 번만 새로 한다
+    KeyBinds* keys = nullptr;                // input 이 누른 키가 있는 곳. 붙은 화면이 있는 동안에만
+    std::set<int> holds;                     // input.hold 로 누르고 있는 동작 (KeyBinds 의 번호)
+    std::set<int> taps;                      // 움직임을 한 번 읽을 때까지
+    int actions = 0;
+    int said = 0, writes = 0;                // 이 1초에 보낸 채팅 · file 로 쓴 횟수와 양
+    std::size_t wrote = 0;
+    Clock::time_point saidAt, wroteAt;
 
     View* view() const { return views.empty() ? nullptr : views.back(); }
+    void release();                                        // input 이 누르고 있던 것을 모두 뗀다
+    void lift(int key);                                    // 그 가운데 하나. 다른 애드온이 누르고 있으면 그대로 둔다
     void start();                                          // Lua 상태를 새로 만들고 main.lua 를 돌린다
     void tell(Component line);                             // 이 플레이어만 보는 채팅 한 줄
     void say(const std::string& text);                     // 애드온의 이름을 붙여 빨갛게
@@ -67,7 +101,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
 
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -80,6 +114,13 @@ public:
     bool inKey = false;              // key 를 다루는 중 (client.copy 는 이때만)
     struct Canvas* canvas = nullptr; // hud 를 다루는 중이면 그리는 곳
     int pen = LUA_NOREF;             // hud 에 넘기는 g
+    std::vector<Mark>* sketch = nullptr;  // world 를 다루는 중이면 그린 것이 쌓이는 곳
+    int brush = LUA_NOREF;           // world 에 넘기는 w
+    bool through = false, smooth = false;  // w:through, w:smooth
+    std::size_t letters = 0;         // 이 장면의 세계에 적은 글자
+    float partial = 1;               // 프레임마다 도는 world 안에서: 엔티티의 자리를 이만큼 보간해 준다
+    int names = LUA_NOREF;           // 블록 종류마다의 이름 (world.block 이 같은 글을 다시 만들지 않게)
+    std::vector<Picture*> pictures;  // client.picture 로 만든 것들. 레지스트리가 잡고 있어 상태를 닫을 때까지 있다
     std::size_t used = 0;            // 쓰고 있는 메모리
     std::optional<std::string> kept; // save 의 지금 내용. 처음 물을 때 디스크에서 읽는다
     std::filesystem::path store;     // 그것을 적을 파일
@@ -98,6 +139,7 @@ public:
         if (spent && thread) lua_sethook(thread, hook, LUA_MASKCOUNT, 1);
         return spent;
     }
+    void check(lua_State* l) { if (overdue()) luaL_error(l, "took too long"); }
     std::string file(const std::string& path, std::uint64_t most) const;  // 꾸러미 안의 파일. 없거나 크면 예외
 
     // 본체에서 Lua 로 들어가는 문은 이것 하나다. body 는 보호된 채로 돌고, 시간이 한도를 넘거나 오류가 나면 거짓
@@ -145,6 +187,8 @@ public:
     Tail said(const Said& m, bool fresh, int width, std::int64_t now) override;
     void row(GuiGraphics&, const HudInput&, Note&, const GuiRect&, int, int, float) override {}
     void draw(GuiGraphics& g, const HudInput& in) override;
+    void world(Gizmos& shapes, ModelDrawer& drawer, float partial) override;
+    void spare(int key, bool down) override;
     void hover(GuiGraphics&, const Said&, int, int) override {}
     bool pressed(const MousePress&, Note*) override { return false; }
     bool dragged(double, double) override { return false; }
@@ -154,9 +198,19 @@ public:
     Running& on;
     const ChatPlace at;
     int fps = 0;
+    const int serial;                               // 화면마다 다른 수
     std::string texture(const std::string& file);  // 그릴 때 쓸 이름. 꾸러미의 그림이면 처음 쓸 때 올린다
+    std::string texture(Picture& p);               // client.picture 의 그림. 이 화면에 아직 없으면 올린다
+    bool down(const std::string& id, bool& known) const;  // 애드온의 키가 눌려 있는가
+    const std::vector<Mark>& sketch(float partial);       // 세계에 그릴 것들. 틱이 지났거나 w:smooth 면 world 를 불러 새로 받는다
+    std::uint32_t color(int state, int x, int y, int z);  // 위에서 본 블록의 색 (0xRRGGBB). 모르면 0xff000000 (공기, 그림을 아직 읽지 못함)
 
 private:
+    std::vector<Mark> marks;  // 지난번에 world 가 그린 것
+    bool smoothWorld = false;
+    unsigned marked = ~0u;
+    std::shared_ptr<Colors> colors;        // world.color 가 알아낸 것 (script_world.cpp). 처음 물을 때 생긴다
+    void upload(Picture& p);
     std::vector<std::function<void(GuiGraphics&)>> drawn;  // 지난번에 hud 가 그린 것. 다음 틱까지는 Lua 를 부르지 않고 이것을 다시 그린다
     bool smooth = false, redo = true;  // 프레임마다 다시 그린다 (g:smooth) · 틱이 지나 다시 그릴 차례다
     int width = 0, height = 0, frames = 0;
@@ -187,8 +241,16 @@ std::string plain(const Component& text, const Language* language);             
 void json(lua_State* l, int index, std::string& out);                                // script_client.cpp: Lua 의 값을 JSON 으로
 void unjson(lua_State* l, const std::string& text);                                  // JSON 을 Lua 의 값으로 쌓는다
 bool flush(Script& s, bool now);                                                     // script_client.cpp: save 의 내용을 디스크에. now 가 아니면 1초에 한 번만. 못 썼으면 거짓
+bool pushItem(lua_State* l, const ItemStack& stack, const Language* language);      // script_world.cpp: player.item 이 주는 표. 빈 칸이면 쌓지 않고 거짓
+std::uint32_t tint(lua_State* l, int index, std::uint32_t otherwise = 0xffffffff);  // script_hud.cpp: 색 인자. 0xRRGGBB 는 불투명
+Picture* picture(lua_State* l, int index);                                           // script_shapes.cpp: client.picture 의 그림이면 그것, 아니면 nullptr
 void openClient(lua_State* l);  // client, net, key, camera, particle, setting, save, json
 void openWorld(lua_State* l);   // player, world, server
 void openHud(lua_State* l);     // hud 에 넘기는 g
+void openShapes(lua_State* l);  // world 에 넘기는 w, client.picture
+void openAct(lua_State* l);     // input, screen, file, 그리고 player 와 client 에서 플레이어 대신 하는 것
+void openFiles(lua_State* l);
+bool readSaved(Script& s, std::string& out);
+bool writeSaved(Script& s);
 
 }  // namespace mc::addons::lua

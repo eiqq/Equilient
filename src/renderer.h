@@ -78,10 +78,12 @@ public:
         const BlockModels& blockModels;
         const ItemModels& itemModels;
         EntityScene& entities;
+        const std::vector<BiomeTint>& tints;
     };
     Parts parts();
     void blank(const gpu::TexturePtr& color, const gpu::TexturePtr& depth);  // 세계가 없을 때 (로비): 화면만 그릴 준비
     std::function<void(Features&, const Camera&, float partial)> extra;      // 엔티티 다음에 더 넣을 것 (입자)
+    std::function<void(Gizmos&, ModelDrawer&, float partial)> shapes;        // F3 의 도형과 함께 더 넣을 선, 상자, 글 (붙은 애드온)
     std::function<void(const gpu::TexturePtr& color, const gpu::TexturePtr& depth)> underlay;  // 화면을 다 모은 다음, 그리기 전에: 화면 맨 뒤의 그림 (파노라마)
     // 직접 조작할 때: 손과 흔들림, 조준한 블록의 테두리까지 그린다. 돌려준 것에 틱마다의 일을 알린다. eyes 를 주면 3인칭과 내 몸도
     FirstPerson* play(const Interaction& interaction, ThirdPerson* eyes = nullptr, Maps* maps = nullptr);

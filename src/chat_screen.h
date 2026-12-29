@@ -9,6 +9,7 @@ namespace mc {
 class ChatScreen : public WidgetScreen {
 public:
     Portal inPortal() const override { return Portal::Keep; }
+    const Component* screenTitle() const override { static const auto title = Component::translatable("chat_screen.title"); return &title; }
     ChatScreen(ScreenHost&, ChatSession&, Hud&, std::string initial = {}, bool sleeping = false);
     void layout(int w, int h) override;
     void tick() override;

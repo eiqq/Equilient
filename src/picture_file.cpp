@@ -66,11 +66,11 @@ bool copyPicture(const Image& image) {  // CF_DIB: 아래 줄부터, BGRA. 비�
     return false;
 }
 
-std::optional<std::filesystem::path> choosePicture(void* window) {
+std::optional<std::filesystem::path> chooseFile(void* window, bool addon) {
     const Com com;
     ComPtr<IFileOpenDialog> dialog;
     ComPtr<IShellItem> item;
-    const COMDLG_FILTERSPEC kinds[] = {{phrase(L"Pictures", L"그림"), L"*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico"}, {phrase(L"All files", L"모든 파일"), L"*.*"}};
+    const COMDLG_FILTERSPEC kinds[] = {addon ? COMDLG_FILTERSPEC{phrase(L"Add-ons", L"애드온"), L"*.eqa"} : COMDLG_FILTERSPEC{phrase(L"Pictures", L"그림"), L"*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico"}, {phrase(L"All files", L"모든 파일"), L"*.*"}};
     wchar_t* path = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))) || FAILED(dialog->SetFileTypes(2, kinds)) || FAILED(dialog->Show(static_cast<HWND>(window))) ||
         FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return {};

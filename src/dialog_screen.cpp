@@ -224,6 +224,7 @@ class Waiting final : public WidgetScreen {
     int ticks = 0;
     bool inWorld;
     TextLabel title;
+    const Component* screenTitle() const override { return &title.message; }
 public:
     Ptr previous;
     Waiting(ScreenHost& owner, Ptr prev, bool world)
@@ -334,6 +335,7 @@ class Dialog final : public WidgetScreen {
     Tag data;
     DialogOptions options;
     TextLabel title;
+    const Component* screenTitle() const override { return &title.message; }
     const Tag* cancel = nullptr;
     After after = After::Close;
     std::vector<Input> inputs;

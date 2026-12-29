@@ -175,16 +175,31 @@ void KeyBinds::click(int key) {
 }
 
 bool KeyBinds::consumeClick(int i) {
-    if (i < 0 || i >= size() || !mappings[i].clicks) return false;
-    --mappings[i].clicks;
+    if (i < 0 || i >= size()) return false;
+    if (mappings[i].clicks) return --mappings[i].clicks, true;
+    if (!taps.empty()) for (auto& t : taps) if (t.first == i) {
+        t = taps.back(), taps.pop_back();
+        return true;
+    }
+    return false;
+}
+
+bool KeyBinds::tap(int i, const void* source, bool once) {
+    if (i < 0 || i >= size() || taps.size() >= 4096) return false;
+    const auto next = std::make_pair(i, source);
+    if (!once || std::find(taps.begin(), taps.end(), next) == taps.end()) taps.push_back(next);
     return true;
+}
+void KeyBinds::cancel(const void* source) {
+    taps.erase(std::remove_if(taps.begin(), taps.end(), [source](const auto& t) { return t.second == source; }), taps.end());
 }
 
 void KeyBinds::releaseAll() {
+    taps.clear();
     for (auto& m : mappings) {
         if (!m.canToggle) m.clicks = 0;
         if (m.toggle && m.down) m.released = true;
-        m.down = false;
+        m.down = m.held = false;
     }
 }
 

@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "minimap",
+  "name": {"en": "Minimap", "ko": "미니맵"},
+  "description": {"en": "Shows the terrain and nearby entities, with north at the top.", "ko": "북쪽을 위로 두고 주변 지형과 엔티티를 보여 줍니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "keys": [
+    {"id": "toggle", "name": {"en": "Show or hide the minimap", "ko": "미니맵 보이기/숨기기"}, "default": "m"}
+  ],
+  "settings": [
+    {"type": "slider", "id": "size", "name": {"en": "Size", "ko": "크기"}, "min": 64, "max": 160, "step": 16, "default": 96},
+    {"type": "slider", "id": "zoom", "name": {"en": "Zoom", "ko": "확대"}, "min": 1, "max": 4, "default": 2, "unit": "x"}
+  ]
+}
