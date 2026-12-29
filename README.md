@@ -45,9 +45,17 @@ Windows may warn you the first time, because the file is not signed. Equilient i
 
 ## Compatibility
 
-| Game version | 26.3 |
+| Minecraft version | Supported |
 | :-- | :-- |
+| 26.4.1 | Soon |
+| 26.4 | Soon |
+| **26.3** | **Yes** |
+| 26.2 and older | No |
+
+New Minecraft releases are added as they come out.
+
 | Platform | 64-bit Windows with a Vulkan graphics card |
+| :-- | :-- |
 | Multiplayer servers | Yes |
 | Resource packs | 100% compatible with vanilla, including core shaders, post effects, fonts and server packs |
 | Singleplayer | No. To play on your own, run a server such as [Paper](https://papermc.io) or [Spigot](https://www.spigotmc.org) on your PC and join `localhost`. |
