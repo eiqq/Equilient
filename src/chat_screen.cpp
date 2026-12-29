@@ -240,30 +240,30 @@ ChatScreen::Hit ChatScreen::hit(int x, int y) const {
     float scale = float(chat.scale), mx = float(x)/scale-4, my = float(y)/scale;
     int bottom = int(std::floor(float(height-40)/scale)), step = lineHeight(chat);
     int baseline = int(std::round(8*(1+chat.spacing)-4*chat.spacing));
-    if (mx < 0 || my >= float(bottom+10)) return {};
-    auto over = [&](int top) { return my >= float(top) && my < float(top+9); };
+    Hit out;
+    auto over = [&](int top) { return mx >= 0 && my >= float(top) && my < float(top+9); };
     if (chat.queued > 0 && over(bottom+1)) {
         auto text = Component::translatable("chat.queue",{Component::literal(std::to_string(chat.queued))});
-        return {nullptr,mx < float(widgets::width(host,text))};
+        out.queue = mx < float(widgets::width(host,text));
+        return out;
     }
     int count = 0;
     if (visibleLine) for (; count < page(); ++count) {
         auto row = visibleLine(count);
         if (!row) break;
-        if (!over(bottom-count*step-baseline)) continue;
-        StyledText prefix;
-        for (const auto& run : *row) {
-            prefix.push_back(run);
-            if (mx < float(host.font->width(prefix))) return {&run.style,false,false,false,count};
-        }
-        return {};
+        const int top = bottom-count*step-baseline;
+        if (over(top) && mx < float(host.font->width(*row))) out.row = count;
+        // 바닐라는 위에서부터 보고 마지막 것을 고른다. 여기는 아래부터라 먼저 나온 것
+        const Font::Cursor at{x,y,scale,4};
+        if (!out.click) out.click = host.font->under(*row,0,top,at,shift ? insertable : clickable);
+        if (!out.hover) out.hover = host.font->under(*row,0,top,at,hoverable);
     }
     if (chat.restricted && over(bottom-count*step-baseline-1)) {
         int w = widgets::width(host,Component::translatable("chat_screen.restricted"));
         int maxWidth = int(std::ceil(float(int(std::floor(chat.width*280+40)))/scale));
-        return {nullptr,false,mx < float(std::min(w,maxWidth)),w > maxWidth};
+        out.restriction = mx < float(std::min(w,maxWidth)), out.clipped = w > maxWidth;
     }
-    return {};
+    return out;
 }
 bool ChatScreen::pressed(const MousePress& e) {
     shift = e.mods.shift();
@@ -278,7 +278,7 @@ bool ChatScreen::pressed(const MousePress& e) {
         auto target = hit(int(e.x),int(e.y));
         if (!shift && target.queue) { if (acceptQueued) acceptQueued(); return true; }
         if (!shift && target.restriction) { if (openRestrictions) openRestrictions(); return true; }
-        if (target.style && chatClick(host,*target.style,shift,[this](const std::string& text,bool replace){
+        if (target.click && chatClick(host,*target.click,shift,[this](const std::string& text,bool replace){
             insertText(text,replace);
         },&session) >= 0) {
             initialText = input->value();
@@ -343,9 +343,9 @@ void ChatScreen::draw(GuiGraphics& g, int x, int y, float partial) {
     view.backgroundOpacity = backgroundOpacity;
     hud.draw(g,view,Hud::Chat);
     auto target = hit(x,y);
-    if (target.style) chatHover(g,*target.style,x,y,itemTooltip,advancedTooltips);
+    if (target.hover) chatHover(g,*target.hover,x,y,itemTooltip,advancedTooltips);
     hud.hoverChat(g,target.row,x,y);
-    if (target.queue || target.restriction || (target.style && target.style->clickEvent)) g.cursor = 11;
+    if (target.queue || target.restriction || target.click) g.cursor = 11;
     if (target.queue || (target.restriction && target.clipped)) {
         auto text = Component::translatable(target.queue ? "chat.queue.tooltip" : "chat_screen.restricted");
         g.deferTooltip(g.font.split(flatten(text,g.language),std::max(200,width/2)),x,y);

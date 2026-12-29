@@ -12,6 +12,8 @@ using Library = std::shared_ptr<LinkPreviews::Library>;
 using History = LinkPreviews::History;
 using Text = Component;
 
+GuiRect inner(GuiRect r) { return {r.x + 2, r.y + 2, r.w - 4, r.h - 4}; }  // AbstractSelectionList.Entry 의 getContent...
+
 struct ListScreen : WidgetScreen {
     ListScreen(ScreenHost& h, const char* name, Back b = {}) : WidgetScreen(h), title(previewText(name)), back(std::move(b)) {}
     Component title;
@@ -67,13 +69,14 @@ struct BlockedUsersScreen : ListScreen {
         auto red = Component::literal("X");
         red.style.color = 0xff5555;
         remove = std::make_unique<Button>(host, GuiRect{}, red);
-        list->drawRow = [this](GuiGraphics& g, int i, GuiRect r, int x, int y, float t) {
+        list->drawRow = [this](GuiGraphics& g, int i, GuiRect whole, int x, int y, float t) {
+            const GuiRect r = inner(whole);
             g.text(book->config.blockedUsers[i], r.x + 4, r.y + (r.h - 8) / 2, 0xffaaaaaa);
             remove->box = {r.right() - 22, r.y, 20, 20};
             remove->draw(g, x, y, t);
         };
         list->onClick = [this](int i, const MousePress& e) {
-            const auto r = list->rowBox(i);
+            const auto r = inner(list->rowBox(i));
             remove->box = {r.right() - 22, r.y, 20, 20};
             if (remove->pressed(e)) {
                 auto& users = book->config.blockedUsers;
@@ -100,7 +103,7 @@ struct ConfigScreen : ListScreen {
         rows.push_back({{}, &btn});
     }
     void cycle(const char* key, Component value, Back change) {
-        auto& btn = add<Button>({width / 2 + 20, 0, 120, 20}, std::move(value), [this, change] {
+        auto& btn = add<Button>({width / 2 + 18, 0, 120, 20}, std::move(value), [this, change] {
             change(), book->config.save(), rebuild = true;
         });
         rows.push_back({previewText(std::string("config.") + key), &btn});
@@ -111,7 +114,7 @@ struct ConfigScreen : ListScreen {
     void slide(const char* key, int C::*field, std::string suffix) {
         const auto& r = C::range(field);
         const int n = book->config.*field;
-        auto& knob = add<Slider>({width / 2 + 20, 0, 120, 20}, Text::literal(std::to_string(n) + suffix), double(n - r.low) / (r.high - r.low));
+        auto& knob = add<Slider>({width / 2 + 18, 0, 120, 20}, Text::literal(std::to_string(n) + suffix), double(n - r.low) / (r.high - r.low));
         knob.onChange = [this, &knob, &r, suffix](double value) {
             const int v = r.snap(r.low + value * (r.high - r.low));
             knob.message = Text::literal(std::to_string(v) + suffix);
@@ -122,7 +125,7 @@ struct ConfigScreen : ListScreen {
     }
     void input(const char* key, std::string& field, bool hex) {
         const int w = hex ? 80 : 160;
-        auto& box = add<EditBox>({width / 2 + 140 - w, 0, w, 18});
+        auto& box = add<EditBox>({width / 2 + 138 - w, 0, w, 18});
         box.setMaxLength(hex ? 6 : 100);
         box.setValue(field);
         box.responder = [this, &field, hex](std::string value) {
@@ -191,7 +194,7 @@ struct ConfigScreen : ListScreen {
     }
     void arrange() {
         for (int i = 0; i < int(rows.size()); ++i) if (auto* control = rows[i].control) {
-            const auto r = list->rowBox(i);
+            const auto r = inner(list->rowBox(i));
             control->box.y = r.y + (control->box.h == 18);
             control->visible = control->box.bottom() >= list->box.y && control->box.y < list->box.bottom();
         }
@@ -203,13 +206,14 @@ struct ConfigScreen : ListScreen {
         entries();
         list->setCount(int(rows.size()));
         list->setScroll(scroll);
-        list->drawRow = [this](GuiGraphics& g, int i, GuiRect r, int x, int y, float t) {
+        list->drawRow = [this](GuiGraphics& g, int i, GuiRect whole, int x, int y, float t) {
             const Row& row = rows[i];
+            const GuiRect r = inner(whole);
             const int ty = r.y + (r.h - 8) / 2;
             if (!row.control) {
                 const int mid = width / 2, line = r.y + r.h / 2, half = widgets::width(host, row.label) / 2 + 6;
-                g.fill(mid - 136, line, mid - half, line + 1, 0x66ffffff);
-                g.fill(mid + half, line, mid + 136, line + 1, 0x66ffffff);
+                g.fill(mid - 134, line, mid - half, line + 1, 0x66ffffff);
+                g.fill(mid + half, line, mid + 134, line + 1, 0x66ffffff);
                 g.centeredText(row.label, mid, ty, 0xff55ffff);
                 return;
             }
@@ -277,7 +281,7 @@ struct HistoryScreen : ListScreen {
         };
         edit.responder(query), list->setScroll(scroll);
         add<Button>({w / 2 - 50, h - 28, 100, 20}, previewText("button.close"), [this] { close(); });
-        list->drawRow = [this](GuiGraphics& g, int i, GuiRect r, int, int, float) { row(g, rows[i], r, i == list->hoveredRow); };
+        list->drawRow = [this](GuiGraphics& g, int i, GuiRect r, int, int, float) { row(g, rows[i], inner(r), i == list->hoveredRow); };
         list->onClick = [this](int i, const MousePress&) {
             host.open(pictureScreen(host, pictures, rows[i].link, [owner = &host, p = pictures, filter = query, pos = list->scroll] {
                 owner->open(historyScreen(*owner, p, filter, pos));

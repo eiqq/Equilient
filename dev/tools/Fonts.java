@@ -64,12 +64,14 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
+import net.minecraft.client.gui.ActiveTextCollector;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.FontManager;
 import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.renderer.PlayerSkinRenderCache;
+import net.minecraft.client.renderer.state.gui.GuiTextRenderState;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -435,6 +437,28 @@ public class Fonts {
             out.writeInt(f.width(line.text));
             Font.PreparedText prepared = outline ? f.prepare8xTextOutline(line.text, x, y, color) : f.prepareText(line.text, x, y, color, shadow, false, background);
             quads(prepared, pose, mode, light);
+        }
+        if (!outline) for (Line line : lines) areas(f, line.text, seed);
+    }
+
+    // 글자마다 이름표(insertion)를 달고 아무 데나 눌러, 바닐라가 마지막으로 찾은 글자를 적는다
+    static void areas(Font f, FormattedCharSequence text, long seed) throws Exception {
+        int[] count = {0}, found = {0};
+        FormattedCharSequence marked = sink -> text.accept((position, style, c) -> sink.accept(0, style.withInsertion("" + count[0]++), c));
+        for (int i = 0; i < 6; i++) {
+            float scale = List.of(1F, 1F, 2F, 0.5F, 0.73F, 1.37F).get(random.nextInt(6)), shift = random.nextInt(2) * 4;
+            int x = random.nextInt(300) - 50, y = random.nextInt(200) - 50;
+            count[0] = 0;
+            found[0] = -1;
+            field(Font.class, "random").set(f, RandomSource.create(seed));
+            GuiTextRenderState state = new GuiTextRenderState(f, marked, new Matrix3x2f().scale(scale, scale).translate(shift, 0), x, y, -1, 0, true, true, null);
+            ScreenRectangle b = state.bounds();
+            int px = b == null ? x : (int)Math.clamp((long)b.left() - 2 + random.nextLong(Math.clamp((long)b.width() + 4, 1, 4000)), -1000000, 1000000);
+            int py = b == null ? y : (int)Math.clamp((long)b.top() - 2 + random.nextLong(Math.clamp((long)b.height() + 4, 1, 4000)), -1000000, 1000000);
+            ActiveTextCollector.findElementUnderCursor(state, px, py, style -> found[0] = Integer.parseInt(style.getInsertion()));
+            out.writeFloat(scale);
+            out.writeFloat(shift);
+            for (int v : new int[]{x, y, px, py, found[0]}) out.writeInt(v);
         }
     }
 

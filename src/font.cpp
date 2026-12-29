@@ -729,13 +729,16 @@ struct TextBuilder {  // Font.PreparedTextBuilder
     static constexpr float kFar = 3.4028235e38f;
     float left = kFar, top = kFar, right = -kFar, bottom = -kFar;
     float backLeft = kFar, backTop = kFar, backRight = -kFar, backBottom = -kFar;
+    struct Area { float left, top, right, bottom; const Style* style; };  // ActiveArea
+    Area last{};
+    std::vector<Area>*areas = nullptr, *blanks = nullptr;  // 주면 글자마다 눌리는 자리를 적는다
 
     TextBuilder(const Glyph& white, float x, float y, std::uint32_t color, bool shadow, std::uint32_t background, bool flat)
         : white(white), x(x), y(y), color(color), backgroundColor(background), shadow(shadow), flat(flat) {
         markBackground(0);
     }
 
-    void markSize(float l, float t, float r, float b) { left = std::min(left, l), top = std::min(top, t), right = std::max(right, r), bottom = std::max(bottom, b); }
+    void markSize(float l, float t, float r, float b) { left = std::min(left, l), top = std::min(top, t), right = std::max(right, r), bottom = std::max(bottom, b), last = {l, t, r, b, nullptr}; }
     void markBackground(float advance) {
         if (!(backgroundColor >> 24)) return;
         backLeft = std::min(backLeft, x - 1.0f), backTop = std::min(backTop, y - 1.0f);
@@ -808,6 +811,10 @@ struct TextBuilder {  // Font.PreparedTextBuilder
         const float advance = g.width(bold), x0 = first ? x - 1.0f : x;
         if (g.kind == Glyph::Sheet) sheet(g, fonts.pages()[std::size_t(g.page)]->colored, bold, style.italic.value_or(false), text, cast);
         else if (g.kind == Glyph::Sprite) sprite(g, style.font, text, cast);
+        if (areas) {
+            if (g.kind == Glyph::Empty) blanks->push_back({x, y, x + advance, y + 9.0f, &style});
+            else areas->push_back({last.left, last.top, g.kind == Glyph::Sheet ? x + advance : last.right, last.bottom, &style});
+        }
         markBackground(advance);
         if (style.strikethrough.value_or(false)) addEffect(x0, y + 4.5f - 1.0f, x + advance, y + 4.5f, text, cast, g.shadowOffset);
         if (style.underlined.value_or(false)) addEffect(x0, y + 9.0f - 1.0f, x + advance, y + 9.0f, text, cast, g.shadowOffset);
@@ -932,6 +939,26 @@ PreparedText Font::prepare(const StyledText& text, float x, float y, std::uint32
     for (const StyledRun& run : text)
         for (std::size_t i = 0; i < run.text.size(); i++) b.accept(i == 0, run.style, pick(run.style, run.text[i]), fonts);
     return b.finish();
+}
+
+const Style* Font::under(const StyledText& text, int x, int y, const Cursor& at, bool (*wanted)(const Style&)) {
+    if (std::none_of(text.begin(), text.end(), [&](const StyledRun& run) { return wanted(run.style); })) return nullptr;
+    TextBuilder b(fonts.impl->set(kDefault).white, float(x), float(y), 0xffffffff, true, 0, true);
+    std::vector<TextBuilder::Area> found, blanks;
+    b.areas = &found, b.blanks = &blanks;
+    for (const StyledRun& run : text)
+        for (std::size_t i = 0; i < run.text.size(); i++) b.accept(i == 0, run.style, pick(run.style, run.text[i]), fonts);
+    const PreparedText whole = b.finish();
+    if (!whole.any) return nullptr;
+    // ScreenRectangle.transformMaxBounds. 경계의 반올림까지 같도록 바닐라가 행렬로 셈하는 차례를 따른다
+    const float moved = at.scale * at.shift, x0 = at.scale * float(whole.left) + moved, y0 = at.scale * float(whole.top);
+    const int left = floorInt(x0), top = floorInt(y0), right = left + ceilInt(at.scale * float(whole.left + whole.width) + moved - x0), bottom = top + ceilInt(at.scale * float(whole.top + whole.height) - y0);
+    if (at.x < left || at.x >= right || at.y < top || at.y >= bottom) return nullptr;
+    const float s = 1.0f / (at.scale * at.scale), back = at.scale * s, px = back * float(at.x) - moved * at.scale * s, py = back * float(at.y);  // Matrix3x2f.invert
+    const Style* out = nullptr;
+    for (const auto* list : {&found, &blanks})
+        for (const auto& a : *list) if (px >= a.left && px < a.right && py >= a.top && py < a.bottom && wanted(*a.style)) out = a.style;
+    return out;
 }
 
 PreparedText Font::outline(const StyledText& text, float x, float y, std::uint32_t color) {

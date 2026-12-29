@@ -34,17 +34,6 @@ void ellipsis(Font& font, StyledText& line, int width, const Style& style) {
     line.swap(prefix);
 }
 
-const Style* styleAt(Font& font, const StyledText& line, int dx, int dy, bool click) {
-    if (dx < 0 || dy < 0 || dy >= 9) return nullptr;
-    auto active = [click](const StyledRun& run) { return click ? bool(run.style.clickEvent) : bool(run.style.hoverEvent); };
-    if (std::none_of(line.begin(), line.end(), active)) return nullptr;
-    StyledText prefix;
-    for (const auto& run : line) {
-        prefix.push_back(run);
-        if (font.width(prefix) > dx) return active(run) ? &run.style : nullptr;
-    }
-    return nullptr;
-}
 
 int barHeight(const ScrollArea& area) {
     int h = area.box.h;
@@ -110,13 +99,17 @@ bool TextLabel::pressed(const MousePress& e) {
     if (!enabled() || e.button != 1 || !contains(e.x, e.y)) return false;
     if (onClick && host.font && host.language) {
         refresh(*host.font, *host.language);
-        int y = box.y + (wrapped ? padding : (box.h - 9) / 2);
-        for (int i = 0; i < int(lines.size()); ++i, y += lineHeight) {
-            if (const auto* s = styleAt(*host.font, lines[i], int(e.x) - lineX(i), int(e.y) - y, true))
-                return onClick(*s, e.mods.shift());
-        }
+        if (const auto* s = styleAt(*host.font, int(e.x), int(e.y), clickable)) return onClick(*s, e.mods.shift());
     }
     return true;
+}
+
+const Style* TextLabel::styleAt(Font& font, int x, int y, bool (*wanted)(const Style&)) const {
+    const Style* out = nullptr;
+    int top = box.y + (wrapped ? padding : (box.h - 9) / 2);
+    for (int i = 0; i < int(lines.size()); ++i, top += lineHeight)
+        if (const auto* s = font.under(lines[i], lineX(i), top, {x, y}, wanted)) out = s;
+    return out;
 }
 
 bool TextLabel::key(const KeyPress& e) {
@@ -135,10 +128,10 @@ void TextLabel::render(GuiGraphics& g, int x, int y, float) {
     for (int i = 0; i < int(lines.size()); ++i, top += lineHeight) {
         int left = lineX(i);
         g.text(lines[i], left, top, (std::uint32_t(float(color >> 24) * alpha) << 24) | (color & 0xffffff), shadow);
-        if (hovered) {
-            if (const auto* s = styleAt(g.font, lines[i], x - left, y - top, false)) chatHover(g, *s, x, y);
-        }
     }
+    if (!hovered) return;
+    if (const auto* s = styleAt(g.font, x, y, hoverable)) chatHover(g, *s, x, y);
+    if (onClick && styleAt(g.font, x, y, clickable)) g.cursor = 11;
 }
 
 ScrollArea::ScrollArea(ScreenHost& h, GuiRect b, int height) : Widget(h, b), contentHeight(height) {}

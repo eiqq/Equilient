@@ -46,6 +46,9 @@ private:
 };
 
 // -1 은 처리하지 않음(Shift 삽입 뒤에도 클릭을 넘긴다), 0 은 처리함, 양수는 책의 쪽 번호(1부터).
+inline bool clickable(const Style& s) { return bool(s.clickEvent); }
+inline bool hoverable(const Style& s) { return bool(s.hoverEvent); }
+inline bool insertable(const Style& s) { return s.clickEvent || s.insertion; }  // Shift 를 누른 채
 int chatClick(ScreenHost&, const Style&, bool shift = false,
               const std::function<void(const std::string&, bool replace)>& insert = {}, ChatSession* chat = nullptr);
 void chatHover(GuiGraphics&, const Style&, int x, int y,

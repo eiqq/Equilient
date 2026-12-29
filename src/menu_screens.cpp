@@ -139,7 +139,6 @@ public:
     const Component* screenTitle() const override { return &title; }
     std::optional<Component> cause;
     StyledText heading, reason, scoreLine;
-    std::vector<int> ends;
     int left = 0, titleX = 0, scoreX = 0;
     bool measured = false;
     void measure() {
@@ -147,8 +146,6 @@ public:
         titleX = width / 4 - host.font->width(heading) / 2;
         left = width / 2 - host.font->width(reason) / 2;
         scoreX = width / 2 - host.font->width(scoreLine) / 2;
-        ends.clear();
-        for (const auto& run : reason) ends.push_back((ends.empty() ? left : ends.back()) + host.font->width(StyledText{run}));
         measured = true;
     }
     void layout(int w, int h) override {
@@ -189,15 +186,17 @@ public:
     void tick() override {
         if (ticks < 20 && ++ticks == 20) for (auto& child : children) child->active = true;
     }
-    const Style* style(int x, int y) {
-        if (y < 85 || y >= 94 || x < left) return nullptr;
-        auto found = std::upper_bound(ends.begin(), ends.end(), x);
-        return found == ends.end() ? nullptr : &reason[found - ends.begin()].style;
+    const Style* style(int x, int y, bool (*wanted)(const Style&)) {
+        const Style* out = nullptr;
+        if (const auto* s = host.font->under(heading, titleX, 30, {x, y, 2}, wanted)) out = s;
+        if (const auto* s = cause ? host.font->under(reason, left, 85, {x, y}, wanted) : nullptr) out = s;
+        if (const auto* s = host.font->under(scoreLine, scoreX, 100, {x, y}, wanted)) out = s;
+        return out;
     }
     bool pressed(const MousePress& e) override {
         measure();
-        auto s = MC >= 260400 && e.button != 1 ? nullptr : style(int(e.x), int(e.y));
-        if (s && s->clickEvent && s->clickEvent->string("action") == "open_url") return chatClick(host, *s) >= 0;
+        auto s = MC >= 260400 && e.button != 1 ? nullptr : style(int(e.x), int(e.y), clickable);
+        if (s && s->clickEvent->string("action") == "open_url") return chatClick(host, *s) >= 0;
         return WidgetScreen::pressed(e);
     }
     void draw(GuiGraphics& g, int x, int y, float a) override {
@@ -210,7 +209,8 @@ public:
         g.pop();
         if (cause) g.text(reason, left, 85, white);
         g.text(scoreLine, scoreX, 100, white);
-        if (auto s = style(x, y)) chatHover(g, *s, x, y);
+        if (style(x, y, clickable)) g.cursor = 11;
+        if (const auto* s = style(x, y, hoverable)) chatHover(g, *s, x, y);
     }
 };
 

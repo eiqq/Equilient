@@ -111,11 +111,6 @@ class ReaderScreen final : public Book {
     int lastState = -1, lastPage = -1;
     std::vector<Component> pages;
     std::vector<StyledText> lines;
-    struct Region {
-        int x0, x1, y;
-        const Style* style;
-    };
-    std::vector<Region> regions;
 
     void load(const ItemStack& stack) {
         pages.clear();
@@ -128,7 +123,6 @@ class ReaderScreen final : public Book {
         page = std::clamp(page, 0, std::max(0, int(pages.size()) - 1));
         update(int(pages.size()));
         lines.clear();
-        regions.clear();
         if (pages.empty()) return;
         Style paper;
         paper.color = paper.shadowColor = 0;
@@ -136,24 +130,11 @@ class ReaderScreen final : public Book {
         value.style = value.style.over(paper);
         lines = host.font->split(flatten(value, *host.language), 114);
         if (lines.size() > 14) lines.resize(14);
-        int y = 32;
-        for (const auto& line : lines) {
-            StyledText prefix;
-            for (std::size_t i = 0; i < line.size(); ++i) {
-                const auto& style = line[i].style;
-                if (!style.clickEvent && !style.hoverEvent) continue;
-                // 팩 글꼴에는 소수 폭이 있어 구간별로 반올림하면 경계가 어긋난다.
-                while (prefix.size() < i) prefix.push_back(line[prefix.size()]);
-                const int x = left + 36 + host.font->width(prefix);
-                prefix.push_back(line[i]);
-                regions.push_back({x, left + 36 + host.font->width(prefix), y, &style});
-            }
-            y += 9;
-        }
     }
-    const Style* at(int x, int y) const {
-        for (const auto& r : regions) if (x >= r.x0 && x < r.x1 && y >= r.y && y < r.y + 9) return r.style;
-        return nullptr;
+    const Style* at(int x, int y, bool (*wanted)(const Style&)) const {
+        const Style* out = nullptr;
+        for (int i = 0; i < int(lines.size()); i++) if (const auto* s = host.font->under(lines[i], left + 36, 32 + 9 * i, {x, y}, wanted)) out = s;
+        return out;
     }
     void button(int id) {
         if (host.send) host.send(packets::play_out::CONTAINER_BUTTON_CLICK, Writer().varint(container).varint(id));
@@ -199,7 +180,7 @@ public:
         WidgetScreen::close();
     }
     bool pressed(const MousePress& e) override {
-        if (e.button == 1) if (const auto* style = at(int(e.x), int(e.y))) if (style->clickEvent) {
+        if (e.button == 1) if (const auto* style = at(int(e.x), int(e.y), clickable)) {
             bool exitBook = false;
             if (style->clickEvent->string("action") == "run_command") {
                 closeContainer();
@@ -230,7 +211,8 @@ public:
             g.text(line, left + 36, top, 0xffffffff);
             top += 9;
         }
-        if (const auto* style = at(x, y)) chatHover(g, *style, x, y, [this](const ItemStack& item) {
+        if (at(x, y, clickable)) g.cursor = 11;
+        if (const auto* style = at(x, y, hoverable)) chatHover(g, *style, x, y, [this](const ItemStack& item) {
             std::vector<StyledText> result;
             for (const auto& component : itemTooltip(item, false, &host.game.registries, host.game.gameMode == 1))
                 result.push_back(visualOrder(flatten(component, *host.language)));

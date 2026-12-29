@@ -260,6 +260,7 @@ public:
     bool pressed(const MousePress&) override;
     bool key(const KeyPress&) override;
     std::function<bool(const Style&, bool)> onClick;
+    const Style* styleAt(Font&, int x, int y, bool (*wanted)(const Style&)) const;  // 화면의 그 자리에 그려진 글자의 모양
 private:
     std::vector<StyledText> lines;
     std::vector<int> widths;

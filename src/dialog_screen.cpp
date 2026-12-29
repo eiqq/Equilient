@@ -265,8 +265,6 @@ public:
 };
 
 class BodyText final : public TextLabel {
-    struct ItemHint { GuiRect area; Style style; };
-    std::vector<ItemHint> hints;
     bool advanced;
 public:
     BodyText(ScreenHost& owner, GuiRect bounds, C text, bool showAdvanced, std::function<void(const Tag*)> action)
@@ -279,32 +277,16 @@ public:
         };
         if (!host.font || !host.language) return;
         auto parts = flatten(message, *host.language);
-        // 공유 위젯의 일반 풍선 도움말에 아이템 해석을 보탠다.
-        auto rows = host.font->split(parts, box.w - 8);
-        int maxWidth = 0, top = padding;
-        for (const auto& row : rows) {
-            int pixels = host.font->width(row);
-            maxWidth = std::max(maxWidth, pixels);
-            int left = box.w / 2 - pixels / 2;
-            for (const auto& run : row) {
-                int right = left + host.font->width(StyledText{run});
-                const auto& hover = run.style.hoverEvent;
-                if (hover && (hover->string("action") == "show_item" || (advanced && hover->string("action") == "show_entity")))
-                    hints.push_back({{left, top, right - left, 9}, run.style});
-                left = right;
-            }
-            top += 9;
-        }
+        int maxWidth = 0;
+        for (const auto& row : host.font->split(parts, box.w - 8)) maxWidth = std::max(maxWidth, host.font->width(row));
         box.h = 8 + 9 * int(host.font->splitLines(std::move(parts), std::min(maxWidth, box.w - 8)).size());
     }
     void render(GuiGraphics& g, int x, int y, float partial) override {
         TextLabel::render(g, x, y, partial);
-        if (!hovered) return;
-        for (const auto& hint : hints) {
-            int u = x - box.x, v = y - box.y;
-            auto area = hint.area;
-            if (u < area.x || u >= area.right() || v < area.y || v >= area.bottom()) continue;
-            chatHover(g, hint.style, x, y, [&](const ItemStack& stack) {
+        // 공유 위젯의 일반 풍선 도움말에 아이템 해석을 보탠다
+        const auto* s = hovered ? styleAt(g.font, x, y, hoverable) : nullptr;
+        if (s && s->hoverEvent->string("action") != "show_text") {
+            chatHover(g, *s, x, y, [&](const ItemStack& stack) {
                 std::vector<StyledText> result;
                 for (const auto& line : itemTooltip(stack, advanced, &host.game.registries)) result.push_back(visualOrder(flatten(line, g.language)));
                 return result;

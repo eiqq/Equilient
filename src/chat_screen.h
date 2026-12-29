@@ -64,7 +64,7 @@ private:
     void drawSuggestions(GuiGraphics&, int, int);
     bool overPopup(int, int) const;
     int page() const;
-    struct Hit { const Style* style = nullptr; bool queue = false, restriction = false, clipped = false; int row = -1; };
+    struct Hit { const Style *click = nullptr, *hover = nullptr; bool queue = false, restriction = false, clipped = false; int row = -1; };
     Hit hit(int x, int y) const;
 };
 }  // namespace mc

@@ -52,6 +52,8 @@ struct Line {
     int width = 0;
     std::vector<Face> faces;
     std::array<int, 5> bounds{};
+    struct Press { float scale, shift; int x, y, px, py, found; };
+    std::vector<Press> presses;  // 아무 데나 눌렀을 때 바닐라가 찾은 글자의 차례
 };
 
 static std::string show(const Face& f) {
@@ -249,18 +251,21 @@ struct Checker {
         const int light = r.i32();
         Mat4 pose;
         for (float& f : pose.m) f = r.f32();
-        Font& font = [&, seed = r.i64()]() -> Font& { Font& f = r.boolean() ? strict : any; return f.seed(seed), f; }();
+        const auto seed = r.i64();
+        Font& font = [&]() -> Font& { Font& f = r.boolean() ? strict : any; return f.seed(seed), f; }();
         const bool outline = r.boolean(), valid = r.boolean();
 
         std::vector<Line> want;
         if (valid) {
             want.resize(std::size_t(r.varint()));
             for (Line& l : want) l = readLine(r, mode);
+            if (!outline) for (Line& l : want) for (int i = 0; i < 6; i++) l.presses.push_back({r.f32(), r.f32(), r.i32(), r.i32(), r.i32(), r.i32(), r.i32()});
         }
 
         std::string id = (nbt ? "NBT " : "JSON ") + (nbt ? std::string(bytes.begin(), bytes.begin() + std::min<std::ptrdiff_t>(90, std::ptrdiff_t(bytes.size()))) : json);
         for (char& c : id) if (std::uint8_t(c) < 32) c = '.';
         std::vector<Line> got;
+        std::vector<StyledText> marked;
         bool parsed = true;
         try {
             const Component c = nbt ? Component::fromNbt([&] { Reader b(bytes); return Nbt::read(b); }()) : Component::fromJson(Json::parse(json));
@@ -276,6 +281,8 @@ struct Checker {
                 const PreparedText p = outline ? font.outline(t, x, y, color) : font.prepare(t, x, y, color, shadow, background, mode);
                 for (const TextQuad& q : p.quads) l.faces.push_back(face(q, fonts, pose, light, mode));
                 if (p.any) l.bounds = {1, p.left, p.top, p.width, p.height};
+                StyledText& m = marked.emplace_back();
+                for (const StyledRun& s : t) for (const char32_t c : s.text) m.push_back({s.style, std::u32string(1, c)}), m.back().style.insertion = std::to_string(m.size() - 1);
             }
         } catch (const std::exception& e) {
             parsed = false;
@@ -291,6 +298,12 @@ struct Checker {
             check("줄의 글자와 스타일", w.runs == g.runs && w.wrapped == g.wrapped, id + " 줄 " + std::to_string(i) + " 묶음 " + std::to_string(bad) + "\n    바닐라 " + (bad < w.runs.size() ? show(w.runs[bad]) : "-") + "\n    C++    " + (bad < g.runs.size() ? show(g.runs[bad]) : "-"));
             check("줄의 폭", w.width == g.width, id + " 바닐라 " + std::to_string(w.width) + ", C++ " + std::to_string(g.width));
             check("줄의 테두리", w.bounds == g.bounds, id);
+            for (const Line::Press& p : w.presses) {
+                font.seed(seed);
+                const Style* s = font.under(marked[i], p.x, p.y, {p.px, p.py, p.scale, p.shift}, [](const Style&) { return true; });
+                const int found = s ? std::stoi(*s->insertion) : -1;
+                check(p.found < 0 ? "빈 데를 누름" : "글자를 누름", found == p.found, id + " 줄 " + std::to_string(i) + " 크기 " + std::to_string(p.scale) + " (" + std::to_string(p.px - p.x) + ", " + std::to_string(p.py - p.y) + ") 바닐라 " + std::to_string(p.found) + ", C++ " + std::to_string(found));
+            }
             for (std::size_t q = 0; q < std::max(w.faces.size(), g.faces.size()); q++) {
                 const bool both = q < w.faces.size() && q < g.faces.size();
                 const bool same = both && w.faces[q] == g.faces[q];
