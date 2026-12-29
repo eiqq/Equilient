@@ -63,6 +63,8 @@ struct ScreenHost {
 class Screen {
 public:
     explicit Screen(ScreenHost& host) : host(host) {}
+    static inline std::uint64_t made = 0;
+    const std::uint64_t serial = ++made;  // 같은 화면인지는 이것으로 가린다. 새 화면이 방금 지운 화면의 주소에 놓이기도 해서 주소로는 모른다
     virtual ~Screen() = default;
     Screen(const Screen&) = delete;
 

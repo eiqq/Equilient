@@ -769,9 +769,9 @@ void Dialog::command(std::string text, After next) {
 
 void Dialog::url(const std::string& address, After next) {
     if (!host.options.chatLinks || !allowedUrl(address)) return;
-    if (!host.options.chatLinksPrompt) {
+    if (!host.options.chatLinksPrompt) {  // 묻지 않는 설정이면 상자는 그대로 둔다 (Screen.clickUrlAction)
         if (host.browse) host.browse(address);
-        return finish(next);
+        return;
     }
     modal(menus::confirmLink(host, address, false, [this, address, next](bool yes) {
         if (yes && host.browse) host.browse(address);

@@ -43,8 +43,8 @@ private:
     std::vector<std::unique_ptr<Screen>> leaving;
     int active = 0;           // 화면 위에서 누르고 있는 단추
     int lastButton = 0;
-    const Screen* lastScreen = nullptr;
-    const Screen* taken = nullptr;
+    std::uint64_t lastScreen = 0;  // Screen::serial
+    std::uint64_t taken = 0;
     bool lifted = false;      // take 로 떼어 낸 화면이 있다: 화면이 떠 있던 셈이다
     bool escaping = false;    // 마지막 키가 Esc 다
     std::int64_t lastClick = 0;

@@ -46,13 +46,13 @@ void ScreenStack::open(std::unique_ptr<Screen> next) {
 }
 
 std::unique_ptr<Screen> ScreenStack::take() {
-    taken = screen.get();
-    lifted = taken != nullptr;
+    taken = screen ? screen->serial : 0;
+    lifted = screen != nullptr;
     return std::move(screen);
 }
 
 void ScreenStack::adopt(std::unique_ptr<Screen> next) {
-    if (next.get() == taken) screen = std::move(next), lifted = false;
+    if ((next ? next->serial : 0) == taken) screen = std::move(next), lifted = false;
     else open(std::move(next));
 }
 
@@ -103,9 +103,10 @@ void ScreenStack::button(const WindowEvent& e, bool down) {
         if (down) {
             const std::int64_t now = host.millis();
             MousePress first = press;
-            first.twice = lastScreen == s && lastButton == e.key && now - lastClick < 250;
+            const std::uint64_t serial = s->serial;
+            first.twice = lastScreen == serial && lastButton == e.key && now - lastClick < 250;
             if (s->pressed(first)) {
-                lastScreen = s, lastButton = e.key, lastClick = now;
+                lastScreen = serial, lastButton = e.key, lastClick = now;
                 return;
             }
         } else if (s->released(press)) {
@@ -130,9 +131,10 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
     if (screen) {
         const KeyPress press{e.key, e.code, mods, e.repeat};
         Screen* before = screen.get();
+        const std::uint64_t serial = before->serial;
         const bool notify = host.spare && !e.repeat && e.key && before->slotItem(0) && !before->textArea();
         const bool handled = down ? screen->key(press) : screen->keyUp(press);
-        if (notify && screen.get() == before && !before->textArea()) host.spare(e.key, down);
+        if (notify && screen && screen->serial == serial && !screen->textArea()) host.spare(e.key, down);
         if (handled) {
             if (down && !screen) keys.set(e.key, false);
             return;
