@@ -49,7 +49,7 @@ const Style* styleAt(Font& font, const StyledText& line, int dx, int dy, bool cl
 int barHeight(const ScrollArea& area) {
     int h = area.box.h;
     int scaled = int(float(h * h) / float(std::max(1, area.contentHeight)));
-    return std::min(std::max(scaled, 32), h - 8);
+    return std::min(std::max(scaled, 32), MC >= 260400 ? std::max(h - 8, 32) : h - 8);
 }
 
 int barX(const ScrollArea& area) {
@@ -160,7 +160,7 @@ bool ScrollArea::dragged(const MousePress& e, double dx, double dy) {
     if (!scrolling) return Widget::dragged(e, dx, dy);
     if (e.y < box.y) setScroll(0);
     else if (e.y > box.bottom()) setScroll(maxScroll());
-    else setScroll(scroll + dy * std::max(1., maxScroll() / (box.h - barHeight(*this))));
+    else setScroll(scroll + dy * (MC >= 260400 ? std::max(1., maxScroll()) / std::max(1, box.h - barHeight(*this)) : std::max(1., maxScroll() / (box.h - barHeight(*this)))));
     return true;
 }
 
@@ -170,7 +170,7 @@ bool ScrollArea::released(const MousePress& e) {
 }
 
 bool ScrollArea::scrolled(double, double, double, double dy) {
-    if (!visible) return false;
+    if (!visible || (MC >= 260400 && maxScroll() <= 0)) return false;
     setScroll(scroll - dy * scrollRate);
     return true;
 }
@@ -194,7 +194,7 @@ void ScrollArea::drawScrollbar(GuiGraphics& g, int mx, int my) {
 
 void ScrollArea::render(GuiGraphics& g, int x, int y, float t) {
     setScroll(scroll);
-    if (border) g.sprite(focused ? "widget/text_field_highlighted" : "widget/text_field", box.x, box.y, box.w, box.h);
+    if (border) g.sprite((MC >= 260400 ? highlighted() : focused) ? "widget/text_field_highlighted" : "widget/text_field", box.x, box.y, box.w, box.h);
     g.enableScissor(box.x + 1, box.y + 1, box.right() - 1, box.bottom() - 1);
     g.push();
     g.translate(0, -float(scroll));
@@ -241,7 +241,7 @@ void SelectionList::select(int i) {
     if (i < 0 || i >= count) i = -1;
     int old = selected;
     selected = i;
-    if (i >= 0 && (keyboardFocus || rowBox(i).y + 2 < box.y || rowBox(i).bottom() - 2 > box.bottom())) ensureVisible(i);
+    if (i >= 0 && (byKeys() || rowBox(i).y + 2 < box.y || rowBox(i).bottom() - 2 > box.bottom())) ensureVisible(i);
     if (old != i && onSelect) onSelect(i);
 }
 
@@ -254,6 +254,9 @@ bool SelectionList::pressed(const MousePress& e) {
     if (!enabled() || !hitTest(e.x, e.y)) return false;
     keyboardFocus = false;
     if (ScrollArea::pressed(e) && scrolling) return true;
+#if MC >= 260400
+    if (e.button != 1) return false;
+#endif
     const int i = rowAt(e.x, e.y);
     if (i < 0) return false;
     if (!onClick || onClick(i, e)) select(i);
@@ -273,7 +276,7 @@ bool SelectionList::key(const KeyPress& e) {
 void SelectionList::render(GuiGraphics& g, int x, int y, float t) {
     contentHeight = headerHeight + count * rowHeight + 4;
     setScroll(scroll);
-    hoveredRow = enabled() ? rowAt(x, y) : -1;
+    hoveredRow = enabled() && (MC < 260400 || !host.byKeys()) ? rowAt(x, y) : -1;
     if (background) {
         int u = box.right(), v = box.bottom() + int(scroll);
         g.blit(inWorld ? "minecraft:textures/gui/inworld_menu_list_background.png" : "minecraft:textures/gui/menu_list_background.png",
@@ -286,8 +289,8 @@ void SelectionList::render(GuiGraphics& g, int x, int y, float t) {
     for (int i = first; i < count; ++i) {
         auto r = rowBox(i);
         if (r.y > box.bottom()) break;
-        if (showSelection && selected == i) {
-            g.fill(r.x, r.y, r.right(), r.bottom(), focused ? 0xffffffff : 0xff808080);
+        if (showSelection && (selected == i || (MC >= 260400 && hoveredRow == i))) {  // 26.4: 마우스가 가리킨 줄도 테를 두른다
+            g.fill(r.x, r.y, r.right(), r.bottom(), focused && selected == i ? 0xffffffff : 0xff808080);
             g.fill(r.x + 1, r.y + 1, r.right() - 1, r.bottom() - 1, 0xff000000);
         }
         if (drawRow) drawRow(g, i, r, x, y, t);
@@ -355,7 +358,7 @@ void TabBar::render(GuiGraphics& g, int x, int y, float) {
     for (int i = 0; i < int(tabs.size()); ++i) {
         auto r = tabBox(i);
         bool current = i == selected;
-        bool hot = (focused && current) || (hovered && x >= r.x && x < r.right() && y >= r.y && y < r.bottom());
+        bool hot = (focused && current && (MC < 260400 || host.byKeys())) || (hovered && x >= r.x && x < r.right() && y >= r.y && y < r.bottom());
         if (hovered && x >= r.x && x < r.right()) g.cursor = active ? 11 : 10;
         g.sprite(current ? (hot ? "widget/tab_selected_highlighted" : "widget/tab_selected")
                          : (hot ? "widget/tab_highlighted" : "widget/tab"), r.x, r.y, r.w, r.h);

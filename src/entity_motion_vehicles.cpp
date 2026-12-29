@@ -325,9 +325,10 @@ void tickBoat(Entity& e, const MotionContext& c, const Entity* player) {
         update(e, paddle[0], l);
         update(e, paddle[1], r);
         if (c.send) c.send(packets::play_out::PADDLE_BOAT, Writer().boolean(l).boolean(r).data);
-        e.lastYd = e.stuck == Double3{} ? e.motion[1] : 0;  // 거미줄에서는 move 가 먼저 속도를 지운다
+        if constexpr (MC < 260400) e.lastYd = e.stuck == Double3{} ? e.motion[1] : 0;  // 거미줄에서는 move 가 먼저 속도를 지운다
         const Double3 from = e.pos, wanted = e.motion;
         move(e, c, e.motion);
+        if constexpr (MC >= 260400) e.lastYd = e.motion[1];  // 26.4 부터 부딪힌 뒤의 속도를 적는다
         inside(e, c, from, wanted);
     } else {
         e.motion = {};
@@ -432,7 +433,8 @@ void tickGhast(Entity& e, const MotionContext& c, const Entity& driver) {
     accelerate(e, x * factor, y * factor, z * factor, float(speed) * 5 / 3, mth::sin(e.yRot * kDegToRad), mth::cos(e.yRot * kDegToRad));
     const Double3 from = e.pos, wanted = e.motion;
     move(e, c, e.motion, float(e.attribute(step, ghastStep)));
-    for (auto& v : e.motion) v *= e.inWater ? 0.8f : e.inLava ? 0.5f : 0.91f;
+    const float wet = MC >= 260400 && e.inLava ? 0.5f : 0.8f;  // 물과 용암에 함께 잠기면 26.4 는 더 뻑뻑한 쪽 (EntityFluidInteraction.getDrag)
+    for (auto& v : e.motion) v *= e.inWater ? wet : e.inLava ? 0.5f : 0.91f;
     inside(e, c, from, wanted);
 }
 

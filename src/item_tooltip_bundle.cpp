@@ -172,4 +172,41 @@ void drawItemTooltip(GuiGraphics& g, const ItemStack& stack, int x, int y, bool 
     g.tooltip(parts,x,y,style ? style->text : "",true);
 }
 
+#if MC >= 260400
+ItemTip itemTip(GuiGraphics& g, const ItemStack& stack, const std::vector<Component>& lines) {
+    ItemTip out;
+    if (lines.empty()) return out;
+    const auto* display = stack.component("minecraft:tooltip_display");
+    if (display && !display->i32("split_lines",1)) {
+        for (const auto& line : lines) out.lines.push_back(visualOrder(flatten(line,g.language)));
+        out.title = 1;
+        return out;
+    }
+    out.lines = g.font.split(flatten(lines.front(),g.language),170);
+    out.title = int(out.lines.size());
+    Component rest;  // CommonComponents.joinLines
+    for (size_t i=1; i<lines.size(); ++i) {
+        if (i>1) rest.extra.push_back(Component::literal("\n"));
+        rest.extra.push_back(lines[i]);
+    }
+    for (auto& line : g.font.split(flatten(rest,g.language),170)) out.lines.push_back(std::move(line));
+    return out;
+}
+
+void drawItemTip(GuiGraphics& g, const ItemStack& stack, const ItemTip& tip, int x, int y, const std::optional<GuiRect>& around, int selected) {
+    const auto* style = stack.component("minecraft:tooltip_style");
+    if (!hasBundleTooltip(stack)) return g.deferTooltip(tip.lines,x,y,style ? style->text : "",tip.title,around.has_value(),around);
+    std::vector<GuiGraphics::TooltipLine> parts;
+    for (const auto& line : tip.lines) parts.push_back({line});
+    BundleImage bundle(*stack.component(contentsKey),selected,g);
+    GuiGraphics::TooltipLine image;
+    image.width = 96;
+    image.height = bundle.gridHeight+21;
+    image.image = [&bundle](GuiGraphics& graphics, int px, int py, int w, int) { bundle.draw(graphics,px,py,w); };
+    parts.insert(parts.begin() + std::min(std::max(tip.title,1),int(parts.size())),std::move(image));
+    g.nextStratum();
+    g.tooltip(parts,x,y,style ? style->text : "",tip.title,around);
+}
+#endif
+
 } // namespace mc

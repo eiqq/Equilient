@@ -44,6 +44,7 @@ void sendVehicle(const Entity&, const MotionContext&);
 void rideInput(Entity&, const MotionContext&);
 packet::MoveMinecart::Step minecartAt(const Entity&, float partial);
 bool projectile(Entity&, const MotionContext&);
+void syncRandom(LegacyRandom&, const Entity&, const MotionContext&);
 void projectileVelocity(Entity&);
 void projectileData(Entity&, int field);
 }  // namespace motion

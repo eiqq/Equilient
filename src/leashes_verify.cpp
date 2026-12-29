@@ -104,7 +104,7 @@ int verifyDetailLeashes(const std::string& path, const Registries& reg) {
     }
     for (std::size_t i = 0; i < seen.size(); ++i)
         expect(seen[i] == bool(ropes.rules[i].flags & 1), "종류별 표본 누락");
-    expect(tested == 208 && quads == 64, "표본 수");
+    expect(tested == (MC >= 260400 ? 209 : 208) && quads == 64, "표본 수");
     return tested;
 }
 }  // namespace mc

@@ -75,7 +75,7 @@ void checkList(const Scratch& output) {
 }
 
 struct Oracle {
-    Bytes bytes = readAll("build/lobby/status.oracle.bin");
+    Bytes bytes = readAll(MC == 260401 ? "../26.4.1/build/lobby/status.oracle.bin" : "build/lobby/status.oracle.bin");
     Reader r{bytes};
     Bytes packet() {
         auto n = std::size_t(r.i32());

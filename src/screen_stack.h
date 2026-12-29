@@ -31,7 +31,7 @@ public:
 
     void layout(int width, int height);  // GUI 좌표의 크기. 바뀌었을 때만 화면에 알린다
     void tick() { if (screen) screen->tick(), settle(); }
-    void draw(GuiGraphics& g, float partial);  // 화면, 툴팁
+    void draw(GuiGraphics& g, float partial, bool pointer = true);  // 화면, 툴팁. pointer 가 거짓이면 마우스가 없는 셈 친다 (extractWithoutMouse)
     void settle();                              // 한 프레임의 입력과 틱이 끝난 뒤
     void refresh() { if (screen) screen->layout(width, height); }  // 글꼴이나 언어가 바뀌었다
     std::pair<double, double> mouse() const;    // GUI 좌표
@@ -46,10 +46,15 @@ private:
     std::uint64_t lastScreen = 0;  // Screen::serial
     std::uint64_t taken = 0;
     bool lifted = false;      // take 로 떼어 낸 화면이 있다: 화면이 떠 있던 셈이다
-    bool escaping = false;    // 마지막 키가 Esc 다
     std::int64_t lastClick = 0;
     double movedX = 0, movedY = 0;
     bool usedModifier = false;
+#if MC >= 260400
+    std::pair<float, float> anchor;  // 키보드로 바꾼 때의 마우스 자리. 여기서 7 넘게 움직여야 다시 마우스다 (inputTypeAnchor)
+    void setInput(InputType type);
+#else
+    bool escaping = false;    // 마지막 키가 Esc 다
+#endif
 
     void grab();
     void button(const WindowEvent& e, bool down);

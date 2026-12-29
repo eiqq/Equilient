@@ -137,6 +137,10 @@ struct Oracle {
         o.color=name=="flash" || name=="entity_effect" || name=="tinted_leaves"?int(0x9a53b7edu):0x53b7ed;
         o.toColor=0xe26144; o.scale=1.5f; o.roll=.375f; o.power=1.25f;
         o.ticks=7; o.waterBlocks=2; o.target={4.5,3.5,-1.5};
+#if MC >= 260400  // WaterCurrentDownParticleOptions.DEFAULT, BubbleColumnUpParticleOptions.HALF_POP
+        if (name=="current_down") o.scale=.5f;
+        if (name=="bubble_column_up") o.power=.5f;
+#endif
         created=engine.create(o,x,v);
     }
     void state(std::istringstream& in) {

@@ -106,8 +106,9 @@ void ParticleEngine::Impl::construct(P& p,const Particle& o,Double3 v) {
         const bool ash=t=="ash" || t=="white_ash", plume=t=="dust_plume";
         if (t=="ash") v={};
         if (t=="white_ash") for (int i=0;i<3;++i) {
-            const double a=er.nextFloat()*(i==1?-.5:-1.9);
-            v[i]=a*er.nextFloat()*.1*(i==1?5:1);
+            const auto part=[&] { return MC>=260400 && i!=1 ? 2*er.nextFloat()-1 : er.nextFloat(); };  // 26.4: 한쪽이 아니라 사방으로 (WhiteAshParticle.randomDirection)
+            const double a=part()*(i==1?-.5:-1.9);
+            v[i]=a*part()*.1*(i==1?5:1);
         }
         if (plume) v[1]+=.15f;
         smoke(p,v,plume?Float3{.7f,.6f,.7f}:Float3{.1f,ash?-.1f:.1f,.1f},t=="large_smoke"?2.5f:1,

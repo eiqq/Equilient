@@ -190,13 +190,17 @@ void Features::prepare(bool mixed, bool separate) {
     }
     if (mixed) {
         each(Mixed, {Shadows, TranslucentModels, NameTags, Texts, TranslucentCustom, ShapeOutlines, TranslucentBlocksAndItems, BreakingOverlay, AfterTerrain});
-        each(Mask, {WaterMask});
     } else {
         each(Clear, {Shadows, TranslucentModels, NameTags, Texts, TranslucentCustom});
         each(Clear, {ShapeOutlines});
+#if MC >= 260400
+        each(ClearItems, {TranslucentBlocksAndItems, BreakingOverlay});
+#else
         each(ClearItems, {TranslucentBlocksAndItems, BreakingOverlay, WaterMask});
+#endif
         each(LateClear, {AfterTerrain});
     }
+    if (mixed || MC >= 260400) each(Mask, {WaterMask});  // 26.4 부터는 투명도와 상관없이 따로 그려 둔다 (LevelRenderer.executeWaterMask)
     each(Outlines, {Outline});
     each(OnTop, {SeeThrough});
     if (bank) bank->begin();

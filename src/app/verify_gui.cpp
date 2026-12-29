@@ -73,6 +73,9 @@ bool hudFixture(GuiGraphics& g, const std::string& name, const Resources& resour
             in.absorption = in.underwater ? 0.f : 5.f;
             in.air = in.underwater ? 0 : 137;
             while (h.guiTicks() < t) h.tick(in);
+#if MC >= 260400  // 정답은 0틱에도 tickPlayerHealth 를 부른다
+            if (!t) h.tickHealth(in);
+#endif
             h.draw(g, in, Hud::Health);
         }
     } else if (name == "spectator") {
@@ -546,7 +549,7 @@ int verify(const std::vector<NamedResources>& packs, const std::string& path, bo
         itemDraws.print("3D item draws");
         return result.errors ? 1 : 0;
     }
-    if (pipelines.total != 14) throw std::runtime_error("missing pipeline keys");
+    if (pipelines.total != (MC >= 260400 ? 13 : 14)) throw std::runtime_error("missing pipeline keys");
     for (int i = 0; i <= pack; ++i)
         for (const auto* name : {"gui", "items", "hud", "hurt", "boss", "score", "chat", "camera", "tab", "subtitles",
                                  "jump", "blink", "locator", "spectator", "pip", "offhand", "gear", "held", "scroll"})

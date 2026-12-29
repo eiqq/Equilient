@@ -156,6 +156,295 @@ namespace debug_format {
 void appendTenths(std::string& out, double value) { Line{out} << Decimal{value, 1}; }
 }
 
+// 도움말에 적을 키의 이름
+void DebugScreen::nameKeys(const Options& options, const Language* lang) {
+    const auto& keys = options.keys;
+    static const int ids[]{keys.find("key.debug.modifier"), keys.find("key.debug.profilingChart"), keys.find("key.debug.fpsCharts"),
+                           keys.find("key.debug.networkCharts"), keys.find("key.debug.lightmapTexture"), keys.find("key.debug.debugOptions")};
+    static const char* fallback[]{"F3","1","2","3","4","F6"};
+    for (int i = 0; i < 6; ++i) {
+        int code = keys[ids[i]].key;
+        if (lastLanguage_ == lang && lastKeys_[i] == code && !keyLabels_[i].empty()) continue;
+        lastKeys_[i] = code;
+        if (lang) {
+            std::u16string caption;
+            for (const auto& part : flatten(keys.display(ids[i], *lang), *lang)) caption += part.text;
+            keyLabels_[i] = widgets::utf8(caption);
+        } else keyLabels_[i] = code == keys[ids[i]].defaultKey ? fallback[i] : KeyBinds::name(code);
+    }
+    lastLanguage_ = lang;
+}
+
+#if MC >= 260400
+namespace {
+
+struct Fact {  // DebugFact
+    std::string& s;
+    template<class T> Fact& value(T v) { s += '\1'; Line{s} << v; s += '\2'; return *this; }
+    Fact& text(std::string_view t) { s += t; return *this; }
+    Fact& mark(char color, std::string_view t) { s += color; s += t; s += '\2'; return *this; }
+};
+// DebugGroups 의 제목, 끝에 두르는 색(-1 이면 없음), 먼저 서려는 쪽(-1 이면 짧은 쪽)
+struct Look { const char* title; std::int64_t accent; int side; };
+constexpr Look looks[]{{"", -1, 0}, {"", -1, 1}, {"Position", 0xffffff, 0}, {"Performance Impactors", 0x00ff00, 1}, {"Memory", 0xff9b00, 1}, {"System Specs", 0xff0000, 1},
+    {"Light", 0xffff00, -1}, {"Looking At Block", 0xcc00ff, -1}, {"Looking At Fluid", 0xffcc00, -1}, {"Looking At Entity", 0x00ffcc, -1},
+    {"Chunk Rendering", 0xf0b0a0, -1}, {"Heightmap", 0x00aaff, -1}, {"", -1, -1}, {"Help", -1, -1}};
+constexpr int kLightmap = 64, kSection = 3, kStep = 5;  // DebugEntryLightmapTexture, DebugEntryChunkSectionStatus
+
+StyledText factText(const std::string& s) {
+    std::vector<TextPart> parts(1);
+    for (std::size_t i = 0, from = 0; i <= s.size(); ++i) {
+        if (i < s.size() && (s[i] < 1 || s[i] > 4)) continue;
+        if (i > from) parts.back().text = utf16(std::string_view(s).substr(from, i - from));
+        if (i == s.size()) break;
+        from = i + 1;
+        if (!parts.back().text.empty()) parts.emplace_back();
+        parts.back().style = {};
+        if (s[i] != 2) parts.back().style.color = s[i] == 1 ? 0xffffffu : s[i] == 3 ? 0x00ff00u : 0xff0000u;
+    }
+    if (parts.back().text.empty()) parts.pop_back();
+    return visualOrder(parts);
+}
+
+}  // namespace
+
+// 켠 항목들을 이름의 차례로 (DebugEntry*.display)
+void DebugScreen::gather(const Input& in, const Language* lang) {
+    for (Group& g : groups_) g.facts.clear(), g.lines.clear(), g.lightmap = g.sections = false;
+    order_.clear();
+    const auto group = [&](Kind k) -> Group& {
+        if (std::find(order_.begin(), order_.end(), k) == order_.end()) order_.push_back(k);
+        return groups_[int(k)];
+    };
+    const auto fact = [&](Kind k, std::string name) { return Fact{group(k).facts.emplace_back(std::move(name), std::string()).second}; };
+    const auto priority = [&](std::string line) {
+        auto &a = groups_[int(Kind::TopLeft)].lines, &b = groups_[int(Kind::TopRight)].lines;
+        (a.size() > b.size() ? b : a).push_back(std::move(line));
+    };
+    const bool world = in.level && in.camera;
+    if (enabled(Id::Biome) && world && !in.biome.empty()) fact(Kind::Position, "Biome").value(in.biome);
+    if (enabled(Id::ChunkRenderStats) && in.level && in.totalSections >= 0) {
+        fact(Kind::Rendering, "Chunk Sections").value(in.renderedSections).text(" / ").value(in.totalSections);
+        if (!in.smartCull) fact(Kind::Rendering, "Culling").value("off");
+        fact(Kind::Rendering, "View Distance").value(in.viewDistance);
+        if (in.queueSize >= 0) fact(Kind::Rendering, "Queued").value(in.queueSize), fact(Kind::Rendering, "Avail Buffers").value(in.freeBuffers);
+    }
+    if (enabled(Id::ChunkSectionStatus) && in.level && !in.sections.empty()) group(Kind::Rendering).sections = true;
+    if (enabled(Id::ChunkSourceStats) && in.level) {
+        fact(Kind::Impactors, "Client Chunks").value(in.loadedChunks).text(" loaded (").value(in.chunkCapacity).text(" max)");
+        fact(Kind::Impactors, "Client Entities").value(in.entities).text(" in ").value(in.entitySections).text(" sections (").value(in.tickingChunks).text(" ticking chunks)");
+    }
+    if (enabled(Id::DayCount) && in.level && in.day) fact(Kind::Misc, "Day").value(*in.day);
+    if (enabled(Id::DetailedMemory)) for (const auto& [name, m] : {std::pair{"Heap", &in.heap}, {"Non-heap", &in.nonHeap}})
+        fact(Kind::Memory, name).text("i=").value(Padded{m->init / mib, 3}).text("MiB u=").value(Padded{m->used / mib, 3})
+            .text("MiB c=").value(Padded{m->committed / mib, 3}).text("MiB m=").value(Padded{m->max / mib, 3}).text("MiB");
+    if (enabled(Id::EntityRenderStats) && in.level) {
+        fact(Kind::Misc, "Entities").value(in.renderedEntities).text(" / ").value(in.entities);
+        fact(Kind::Misc, "Simulation Distance").value(in.simulationDistance);
+    }
+    if (enabled(Id::Fps)) {
+        std::string line;
+        Line out{line};
+        out << in.fps << " fps T: ";
+        if (in.fpsLimit == 260) out << "inf";
+        else out << in.fpsLimit;
+        if (!in.presentMode.empty()) out << " (" << in.presentMode << ")";
+        out << " @" << in.refreshRate << "Hz";
+        priority(std::move(line));
+    }
+    if (enabled(Id::GameVersion)) priority("Minecraft " + in.version + " (" + in.launchedVersion + "/" + in.clientBrand + ")");
+    if (enabled(Id::GpuUtilization)) {
+        if (in.gpuUtilization > 100) fact(Kind::Misc, "GPU Utilization").mark('\4', "100%");
+        else fact(Kind::Misc, "GPU Utilization").value(std::int64_t(std::floor(in.gpuUtilization + .5))).text("%");
+    }
+    if (enabled(Id::Heightmap) && world && in.chunk) {  // 서버에만 있는 것은 이름만 나온다
+        fact(Kind::Heights, "(WG) Surface");
+        fact(Kind::Heights, "Surface").value(in.surfaceHeight);
+        fact(Kind::Heights, "(WG) Ocean Floor");
+        fact(Kind::Heights, "Ocean Floor");
+        fact(Kind::Heights, "Motion").value(in.motionHeight);
+        fact(Kind::Heights, "Motion (w/o Leaves)").value(in.motionNoLeavesHeight);
+    }
+    if (enabled(Id::LightLevels) && world) fact(Kind::Misc, "Light").value(in.rawLight).text(" (").value(in.skyLight).text(" sky, ").value(in.blockLight).text(" block)");
+    if (enabled(Id::LightmapTexture) && in.level) group(Kind::Light).lightmap = true;
+    const auto state = [&](Kind k, const Input::Target& t) {
+        if (t.id.empty()) return;
+        fact(k, "Coordinates").value(t.x).text(", ").value(t.y).text(", ").value(t.z);
+        fact(k, "Type").value(t.id);
+        for (const auto& [name, value] : t.properties) {
+            Fact f = fact(k, name);
+            if (value == "true" || value == "false") f.mark(value == "true" ? '\3' : '\4', value);
+            else f.value(value);
+        }
+    };
+    const auto tags = [&](Kind k, const Input::Target& t) {
+        if (!t.id.empty()) for (const auto& tag : t.tags) group(k).lines.push_back("#" + tag);
+    };
+    if (enabled(Id::LookingAtBlockState) && world) state(Kind::Block, in.block);
+    if (enabled(Id::LookingAtBlockTags) && world) tags(Kind::Block, in.block);
+    if (enabled(Id::LookingAtEntity) && !in.entity.id.empty()) {
+        const Double3& p = in.entity.at;
+        fact(Kind::Entity, "Coordinates").value(Decimal{p[0], 2}).text(", ").value(Decimal{p[1], 2}).text(", ").value(Decimal{p[2], 2});
+        fact(Kind::Entity, "Type").value(in.entity.id);
+    }
+    if (enabled(Id::LookingAtEntityTags)) tags(Kind::Entity, in.entity);
+    if (enabled(Id::LookingAtFluidState) && world) state(Kind::Fluid, in.fluid);
+    if (enabled(Id::LookingAtFluidTags) && world) tags(Kind::Fluid, in.fluid);
+    if (enabled(Id::Memory)) {
+        const auto& m = in.heap;
+        const auto percent = [&](std::int64_t n) { return Padded{m.max > 0 ? n * 100 / m.max : 0, 2, ' '}; };
+        fact(Kind::Memory, "Used").value(percent(m.used)).text("% ").value(Padded{m.used / mib, 3}).text("/").value(Padded{m.max / mib, 3}).text("MiB");
+        fact(Kind::Memory, "Alloc rate").value(Padded{in.allocationRate / mib, 3}).text("MiB/s");
+        fact(Kind::Memory, "Allocated").value(percent(m.committed)).text("% ").value(Padded{m.committed / mib, 3}).text("MiB");
+    }
+    if (enabled(Id::ParticleRenderStats)) {
+        std::string line;
+        Line out{line};
+        int total = 0;
+        for (const auto& [name, n] : in.particles) out << name << " " << n << " ", total += n;
+        out << "T " << total;
+        fact(Kind::Impactors, "Particles").value(line);
+    }
+    const int x = mth::floor(in.x), y = mth::floor(in.y), z = mth::floor(in.z);
+    if (enabled(Id::PlayerPosition) && in.camera) {
+        static constexpr const char* faces[][2]{{"south", "Towards positive Z"}, {"west", "Towards negative X"}, {"north", "Towards negative Z"}, {"east", "Towards positive X"}};
+        const auto& face = faces[mth::floor(in.yaw / 90.0 + 0.5) & 3];
+        const int cx = x >> 4, cz = z >> 4;
+        fact(Kind::Position, "XYZ").value(Decimal{in.x, 3}).text(" / ").value(Decimal{in.y, 5}).text(" / ").value(Decimal{in.z, 3});
+        fact(Kind::Position, "Block").value(x).text(" ").value(y).text(" ").value(z);
+        fact(Kind::Position, "Chunk").value(cx).text(" ").value(y >> 4).text(" ").value(cz).text(" [").value(cx & 31).text(" ").value(cz & 31)
+            .text(" in ").value("r." + std::to_string(cx >> 5) + "." + std::to_string(cz >> 5) + ".mca").text("]");
+        fact(Kind::Position, "Facing").value(face[0]).text(" (").value(face[1]).text(") (").value(Decimal{mth::wrapDegrees(in.yaw), 1}).text(" / ").value(Decimal{mth::wrapDegrees(in.pitch), 1}).text(")");
+        fact(Kind::Position, "Dimension").value(in.dimension);
+    }
+    if (enabled(Id::PlayerSectionPosition) && in.camera) {
+        std::string at;
+        Line{at} << Padded{x & 15, 2} << " " << Padded{y & 15, 2} << " " << Padded{z & 15, 2};
+        fact(Kind::Position, "Section-Relative").value(at);
+    }
+    if (enabled(Id::PlayerSpeed) && in.camera) fact(Kind::Position, "Speed").value(Decimal{in.speed, 3}).text(" blocks/tick");
+    if (enabled(Id::PostEffects) && !in.postEffects.empty()) {
+        std::string all;
+        for (const auto& one : in.postEffects) all += (all.empty() ? "" : ", ") + one;
+        fact(Kind::Misc, "Post Effects").value(all);
+    }
+    if (enabled(Id::SimplePerformanceImpactors)) {
+        const Options& o = settings(in.options);
+        fact(Kind::Impactors, "OIT").value(o.improvedTransparency ? "On" : "Off");
+        fact(Kind::Impactors, "Clouds").value(o.clouds == Options::Clouds::Off ? "Off" : o.clouds == Options::Clouds::Fast ? "Fast" : "Fancy");
+        fact(Kind::Impactors, "Biome Blend").value(o.biomeBlendRadius);
+        Fact f = fact(Kind::Impactors, "Filtering").value(filtering(lang, o.textureFiltering));
+        if (o.textureFiltering == 2) f.text(" ").value(o.anisotropy()).text("x");
+        fact(Kind::Impactors, "Multi-draw").value(in.multiDrawIndirect ? "On" : "Off");
+    }
+    if (enabled(Id::SoundCache)) fact(Kind::Misc, "Sound Cache").value(in.soundBuffers).text(" buffers, ").value((in.soundBytes + mib - 1) / mib).text(" MiB");
+    if (enabled(Id::SoundMood) && in.player) {
+        fact(Kind::Misc, "Sounds").value(in.staticSounds).text("/").value(in.maxStaticSounds).text(" static + ").value(in.streams).text("/").value(in.maxStreams).text(" streaming");
+        fact(Kind::Misc, "Mood").value(Decimal{double(in.mood * 100.0f), 2}).text("%");
+    }
+    if (enabled(Id::SystemSpecs)) {
+        const int w = in.windowWidth ? in.windowWidth : in.pixelWidth, h = in.windowHeight ? in.windowHeight : in.pixelHeight;
+        fact(Kind::Specs, "Java").value(in.javaVersion);
+        fact(Kind::Specs, "CPU").value(in.cpu);
+        fact(Kind::Specs, "Display").value(in.pixelWidth).text("x").value(in.pixelHeight).text(" (").value(in.vendor).text(")");
+        fact(Kind::Specs, "Window").value(w).text("x").value(h).text(" (").value(Decimal{in.pixelDensity, 2}).text("x pixel density)");
+        fact(Kind::Specs, "DXGI").value("Off");
+        auto& lines = group(Kind::Specs).lines;
+        lines.push_back(in.gpu + (in.gpuType.empty() ? "" : " (" + in.gpuType + ")"));
+        lines.push_back(in.backend + " " + in.driver.substr(0, in.driver.find_first_of("\r\n")));
+    }
+    if (enabled(Id::Tps) && in.connected && in.level) {
+        Fact server = fact(Kind::Misc, "Server").text("\"").value(in.serverBrand).text("\"");
+        if (in.stepping || in.frozen) server.text(" (").value(in.stepping ? "frozen - stepping" : "frozen").text(")");
+        fact(Kind::Misc, "Packets").value(Decimal{in.tx, 0}).text(" tx, ").value(Decimal{in.rx, 0}).text(" rx");
+    }
+    if (const auto misc = std::find(order_.begin(), order_.end(), Kind::Misc); misc != order_.end()) std::rotate(misc, misc + 1, order_.end());
+    if (overlay()) {
+        nameKeys(settings(in.options), lang);
+        const auto status = [](bool visible) { return visible ? " visible" : " hidden"; };
+        auto& lines = group(Kind::Help).lines;
+        lines.push_back("Debug charts: " + keyName(1) + " Profiler" + status(profiler()) + "; " + keyName(2) + " fps" + status(chart() == Chart::Fps) + ";");
+        lines.push_back(keyName(3) + " Bandwidth + Ping" + status(chart() == Chart::Network) + "; " + keyName(4) + " Lightmap" + status(enabled(Id::LightmapTexture)));
+        lines.push_back("To edit: press " + keyName(5));
+    }
+}
+
+// DebugScreenOverlay.extractRenderState, DebugColumn, DebugGroupContents.extract
+void DebugScreen::drawGroups(GuiGraphics& g, const Input& in, int w, int h) {
+    if (lastFont_ != &g.font) lastFont_ = &g.font, lastLanguage_ = nullptr, lineCache_.clear();
+    if (std::exchange(arranged_, revision_) != revision_) for (Side& s : sides_) s = {};
+    gather(in, &g.language);
+    texts_ = 0;
+    const auto put = [&](const std::string& s, bool measure = true) {  // 달라진 글만 다시 잰다
+        if (texts_ == lineCache_.size()) lineCache_.emplace_back();
+        CachedLine& line = lineCache_[texts_++];
+        if (line.value != s || line.text.empty()) line.value = s, line.text = factText(s), line.width = -1;
+        if (measure && line.width < 0) line.width = g.font.width(line.text);
+        return line.width;
+    };
+    const auto add = [&](Kind kind, int side) {
+        const Group& group = groups_[int(kind)];
+        const Look& look = looks[int(kind)];
+        // DebugGroupContents.extract 가 재는 차례(줄, 제목, 이름, 값)대로 글리프가 글자판에 붙는다. 이름 뒤의 쌍점은 재지 않는다
+        const std::size_t first = texts_, count = group.facts.size();
+        int names = 0, width = 0;
+        for (const auto& line : group.lines) width = std::max(width, put(line));
+        const int titleWidth = *look.title ? put(look.title) : 0;
+        int height = int(count + group.lines.size()) * 9 + (titleWidth ? 9 : 0);
+        width = std::max(width, titleWidth + 3);
+        for (const auto& [name, value] : group.facts) names = std::max(names, put(name));
+        for (const auto& [name, value] : group.facts) width = std::max(width, names + 5 + put(value));
+        for (const auto& [name, value] : group.facts) put(name + ":", false);
+        const int map = int(std::lround(std::sqrt(double(in.sections.size())))), mapSize = map * kStep - 2;
+        if (group.lightmap) width = std::max(width, kLightmap), height += kLightmap;
+        if (group.sections) width = std::max(width, mapSize), height += mapSize;
+        Side& column = sides_[side];
+        const int top = column.height, left = side ? w - 3 - width : 3;
+        int y = top;
+        const CachedLine *lines = lineCache_.data() + first, *text = lines + group.lines.size();
+        if (titleWidth) {
+            g.fill(left - 1, y - 1, left + width + 1, y + 8, 0x90303030);
+            g.text((text++)->text, left + 3, y, 0xffffffff, false);
+            y += 9;
+        }
+        g.fill(left - 1, y - 1, left + width + 1, top + height + 1, 0x90505050);
+        for (std::size_t i = 0; i < count; ++i, y += 9) {
+            g.text(text[count * 2 + i].text, left + names - text[i].width, y, 0xffe0e0e0, false);
+            g.text(text[count + i].text, left + names + 5, y, 0xffd0d0d0, false);
+        }
+        if (count && !group.lines.empty()) y += 2;
+        for (std::size_t i = 0; i < group.lines.size(); ++i, y += 9) if (!group.lines[i].empty()) g.text(lines[i].text, left, y, 0xffe0e0e0, false);
+        if (group.lightmap) g.blit(lightmapTexture, left, y, left + kLightmap, y + kLightmap, 0, 1, 1, 0), y += kLightmap;
+        if (group.sections) for (std::size_t i = 0; i < in.sections.size(); ++i) {
+            const int x0 = left + int(i) / map * kStep, y0 = y + int(i) % map * kStep;
+            if (in.sections[i].first) g.fill(x0 - 1, y0 - 1, x0 + kSection + 1, y0 + kSection + 1, 0xffffffff);
+            g.fill(x0, y0, x0 + kSection, y0 + kSection, in.sections[i].second);
+        }
+        if (look.accent >= 0) g.fill(side ? w - 1 : 0, top - 1, side ? w : 1, top + height + 1, 0xff000000 | std::uint32_t(look.accent));
+        column.height += height + 9;
+        column.now.push_back(kind);
+    };
+    for (Side& s : sides_) s.before = std::move(s.now), s.now.clear(), s.height = 2;
+    for (int side : {0, 1}) if (!groups_[side].lines.empty()) add(Kind(side), side);
+    order_.erase(std::remove_if(order_.begin(), order_.end(), [&](Kind k) { return groups_[int(k)].empty(); }), order_.end());
+    const auto full = [&](int side) { return sides_[side].height >= h; };
+    for (int side : {0, 1}) for (const Kind k : sides_[side].before) {
+        const auto it = std::find(order_.begin(), order_.end(), k);
+        if (!full(side) && it != order_.end()) order_.erase(it), add(k, side);
+    }
+    for (std::size_t i = 0; i < order_.size();) {
+        const Kind k = order_[i];
+        const int side = looks[int(k)].side;
+        if (side < 0 || full(side)) { ++i; continue; }
+        add(k, side), order_.erase(order_.begin() + std::ptrdiff_t(i));
+    }
+    for (const Kind k : order_) {
+        if (sides_[0].height < sides_[1].height && !full(0)) add(k, 0);
+        else if (!full(1)) add(k, 1);
+    }
+}
+
+#else
 const DebugScreen::Lines& DebugScreen::lines(const Input& in) { return makeLines(in, in.language); }
 
 const DebugScreen::Lines& DebugScreen::makeLines(const Input& in, const Language* lang) {
@@ -271,26 +560,8 @@ const DebugScreen::Lines& DebugScreen::makeLines(const Input& in, const Language
     if (specs) systemStats(group(), in);
 
     if (overlay()) {
-        const auto& keys = settings(in.options).keys;
-        static const int ids[]{keys.find("key.debug.modifier"), keys.find("key.debug.profilingChart"), keys.find("key.debug.fpsCharts"),
-                               keys.find("key.debug.networkCharts"), keys.find("key.debug.lightmapTexture"), keys.find("key.debug.debugOptions")};
-        static const char* fallback[]{"F3","1","2","3","4","F6"};
-        for (int i = 0; i < 6; ++i) {
-            int code = keys[ids[i]].key;
-            if (lastLanguage_ == lang && lastKeys_[i] == code && !keyLabels_[i].empty()) continue;
-            lastKeys_[i] = code;
-            if (lang) {
-                std::u16string caption;
-                for (const auto& part : flatten(keys.display(ids[i], *lang), *lang)) caption += part.text;
-                keyLabels_[i] = widgets::utf8(caption);
-            } else keyLabels_[i] = code == keys[ids[i]].defaultKey ? fallback[i] : KeyBinds::name(code);
-        }
-        lastLanguage_ = lang;
-        auto key = [&](Line row, int i) {
-            row << "[";
-            if (lastKeys_[0]) row << keyLabels_[0] << "+";
-            row << keyLabels_[i] << "]";
-        };
+        nameKeys(settings(in.options), lang);
+        auto key = [&](Line row, int i) { row << keyName(i); };
         auto status = [](bool visible) { return visible ? " visible" : " hidden"; };
         left.add();
         auto top = left.add();
@@ -347,5 +618,6 @@ void DebugScreen::drawLines(GuiGraphics& g, const Input& in, int scaledWidth) {
     drawColumn(text.left, true);
     drawColumn(text.right, false);
 }
+#endif
 
 }  // namespace mc

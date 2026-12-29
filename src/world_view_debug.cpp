@@ -315,6 +315,9 @@ void WorldView::inspect(float partial) {
         std::sort(sections.begin(), sections.end());
         in.entitySections = int(std::unique(sections.begin(), sections.end()) - sections.begin());
     }
+#if MC >= 260400
+    if (debug.enabled(Id::ChunkSectionStatus)) in.sections = scene->renderer.terrainColumns();
+#endif
     if (debug.enabled(Id::SoundCache) || debug.enabled(Id::SoundMood)) {
         const auto stats = scene->sound.stats();
         const auto limits = scene->sound.limits();
@@ -354,10 +357,15 @@ void WorldView::inspect(float partial) {
             const BlockFacts& b = game.blocks[state];
             if (b.fluid == Fluid::None) return void(t.id = "minecraft:empty");
             const bool source = b.is(BlockFacts::FluidSource);
+#if MC >= 260400
+            t.id = b.fluid == Fluid::Water ? "minecraft:water" : "minecraft:lava";
+            t.properties = {{"level", std::to_string(b.fluidAmount)}, {"source", source ? "true" : "false"}};
+#else
             if (b.fluid == Fluid::Water) t.id = source ? "minecraft:water" : "minecraft:flowing_water";
             else t.id = source ? "minecraft:lava" : "minecraft:flowing_lava";
             t.properties.emplace_back("falling", b.is(BlockFacts::FluidFalling) ? "true" : "false");
             if (!source) t.properties.emplace_back("level", std::to_string(b.fluidAmount));
+#endif
             t.tags = game.registries.tagsOf("minecraft:fluid", game.registries.id("minecraft:fluid", t.id));
             return;
         }
@@ -374,7 +382,7 @@ void WorldView::inspect(float partial) {
     fill(in.fluid, looking(game, *watching, play.inventory.hand().item, 20, RayFluid::Any), true);
     in.entity.id.clear(), in.entity.tags.clear();
     if (const HitResult aim = play.target(); aim.type == HitResult::Entity)
-        if (const Entity* e = game.entities.find(aim.entity)) in.entity.id = entityType(e->type).name, in.entity.tags = game.registries.tagsOf("minecraft:entity_type", e->type);
+        if (const Entity* e = game.entities.find(aim.entity)) in.entity.id = entityType(e->type).name, in.entity.at = e->pos, in.entity.tags = game.registries.tagsOf("minecraft:entity_type", e->type);
 }
 
 }  // namespace mc

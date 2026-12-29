@@ -18,5 +18,11 @@ int bundleShown(const ItemStack&);
 bool hasBundleTooltip(const ItemStack&);
 std::vector<Component> itemTooltip(const ItemStack&, bool advanced = false, const Registries* reg = nullptr, bool creative = false);
 void drawItemTooltip(GuiGraphics&, const ItemStack&, int x, int y, bool advanced = false, const Registries* reg = nullptr, int selected = -1);
+#if MC >= 260400
+// 칸과 단추에 걸린 아이템의 설명 (Tooltip.createForItem): 이름과 나머지를 170 에서 줄바꿈한다 (tooltip_display 의 split_lines 가 꺼져 있으면 그대로)
+struct ItemTip { std::vector<StyledText> lines; int title = 0; };  // title: 이름이 차지한 앞의 줄 수
+ItemTip itemTip(GuiGraphics&, const ItemStack&, const std::vector<Component>& lines);
+void drawItemTip(GuiGraphics&, const ItemStack&, const ItemTip&, int x, int y, const std::optional<GuiRect>& around = {}, int selected = -1);  // around: 키보드로 고른 위젯의 곁에
+#endif
 
 } // namespace mc

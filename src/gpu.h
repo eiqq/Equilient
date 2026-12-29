@@ -3,6 +3,7 @@
 // 동적 렌더링, 푸시 디스크립터, 이미지는 늘 GENERAL 레이아웃, 패스 사이에는 전역 장벽 하나, 뷰포트는 뒤집지 않는다
 // (그래서 그림의 첫 줄이 화면 맨 아래다. 화면에 낼 때와 PNG 로 저장할 때만 뒤집는다).
 #include "shader_compiler.h"
+#include "version.h"
 
 #include <vulkan/vulkan_core.h>
 
@@ -81,6 +82,10 @@ struct PipelineInfo {
     std::vector<Target> targets;
     std::vector<VertexBinding> vertexBindings;
     std::vector<UniformInfo> uniforms;
+#if MC >= 260400
+    bool readsTargets = false;  // 앞 단계가 그린 것을 같은 픽셀에서 읽는다 (subpassInput)
+    bool required(bool improvedFog, bool improvedTransparency) const { return kind == "required" || (kind.size() == 4 && kind[std::size_t(improvedFog) + std::size_t(improvedTransparency) * 2] == '1'); }  // 이 설정에서 못 만들면 팩을 끈다
+#endif
 
     static const std::vector<PipelineInfo>& all();
     static const PipelineInfo& get(std::string_view name);  // "minecraft:pipeline/gui"
@@ -120,6 +125,7 @@ public:
     Info info() const;  // F3 화면
     int maxTextureSide() const;            // 만들 수 있는 가장 긴 변
     std::int64_t maxAllocation() const;    // 한 번에 잡을 수 있는 메모리
+    std::uint32_t maxTexelBufferElements() const;  // 셰이더가 텍셀 버퍼 하나에서 볼 수 있는 칸
     std::int64_t roomForTexture() const;   // 텍스처 한 장이 차지해도 버벅이지 않을 만큼
     int validationMessages() const;  // 검증 레이어가 지적한 수
 

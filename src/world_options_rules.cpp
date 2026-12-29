@@ -149,7 +149,10 @@ class RuleList final : public SelectionList {
     void focusRow(int i) {
         if (auto* old = editor()) old->setFocused(false);
         select(i);
-        if (auto* w = editor()) w->setFocused(true);
+        if (auto* w = editor()) {
+            if constexpr (MC >= 260400) w->keyboardFocus = keyboardFocus, w->tabFocus = tabFocus;  // 화살표로 온 글자 칸은 아직 쓰지 않는다
+            w->setFocused(true);
+        }
     }
 
 public:
@@ -220,8 +223,14 @@ public:
         if (!n || !host.send) return;
         Writer w;
         w.varint(n);
-        for (const auto& r : rows) if (r.changed())
-            w.utf(std::string("minecraft:") + r.rule->id).utf(serialize(*r.rule, r.value));
+        for (const auto& r : rows) if (r.changed()) {
+#if MC >= 260401  // ServerboundSetGameRulePacket.Entry: 이름이 아니라 등록부의 번호
+            w.varint(host.game.registries.id("minecraft:game_rule", r.rule->id));
+#else
+            w.utf(std::string("minecraft:") + r.rule->id);
+#endif
+            w.utf(serialize(*r.rule, r.value));
+        }
         host.send(packets::play_out::SET_GAME_RULE, w);
     }
 
@@ -258,6 +267,7 @@ public:
         int next = selected < 0 && step < 0 ? count - 1 : selected + step;
         if (!step || next < 0 || next >= count) return false;
         keyboardFocus = true;
+        tabFocus = e.code == 9;
         focusRow(next);
         return true;
     }
@@ -335,7 +345,7 @@ public:
             ui.done = &add<Button>({}, tr("gui.done"));
             ui.cancel = &add<Button>({}, tr("gui.cancel"));
             bind();
-            setFocus(ui.search, keyboard);
+            setFocus(ui.search, keyboard, true);  // setInitialFocus: 화살표로 온 것이 아니라 바로 쓴다
         }
         int hw = std::max(200, ui.title->box.w);
         int left = std::max(0, w - hw) / 2;

@@ -20,6 +20,10 @@ bool inView(const SectionPos& center, int distance, int x, int z) {  // ChunkTra
     return dx * dx + dz * dz < distance * distance;
 }
 
+#if MC >= 260400
+constexpr std::uint32_t kTexel = 16;  // TERRAIN_VERTEX_TEXEL_FORMAT (RGBA32_UINT)
+#endif
+
 }  // namespace
 
 // 직교 시점은 눈의 시야와 따로 보관한다. 구역이 바뀌면 그 정점 버퍼의 명령만 다시 쓴다.
@@ -168,12 +172,24 @@ struct Terrain::Ortho {
                 const Cell& c = t.cells[i];
                 const auto& piece = c.vertices[l];
                 const auto instance = std::uint32_t(t.instances.size());
+#if MC >= 260400
+                constexpr int kStep = sizeof(BlockFace) / kTexel;
+                const auto faces = c.faces[std::size_t(l)];
+                const int start = int(piece.offset) * kStep;
+                t.instances.push_back({{c.at.x * 16, c.at.y * 16, c.at.z * 16}, 1, {start, start + int(faces) * kStep}});
+#else
+                const auto faces = piece.size;
                 t.instances.push_back({{c.at.x * 16, c.at.y * 16, c.at.z * 16}, 1});
+#endif
                 const auto emit = [&](std::uint32_t first, std::uint32_t count) {
                     largest = std::max(largest, int(count));
+#if MC >= 260400
+                    t.all.push_back({count * 6, 1, 0, std::int32_t(first * 4), instance});
+#else
                     t.all.push_back({count * 6, 1, 0, std::int32_t((piece.offset + first) * 4), instance});
+#endif
                 };
-                if (facing == 127u) emit(0, piece.size);
+                if (facing == 127u) emit(0, faces);
                 else for (const Group& g : c.groups[l]) if ((facing >> g.facing) & 1) emit(g.first, g.count);
             }
             if (t.all.empty()) continue;
@@ -199,8 +215,13 @@ struct Terrain::Ortho {
                     pass.setPipeline(l == 0 ? solid : cutout);
                     pass.setIndexBuffer(t.quadIndices);
                 }
+#if MC >= 260400
+                pass.setVertexBuffer(0, {page.buffer->handle, 0, page.offset});
+                pass.setUniform("TerrainVertexBuffer", t.vertexArena.page(int(p)));
+#else
                 pass.setVertexBuffer(0, t.vertexArena.page(int(p)));
                 pass.setVertexBuffer(1, {page.buffer->handle, 0, page.offset});
+#endif
                 pass.drawIndexedIndirect({page.buffer->handle, page.offset, page.count * sizeof(VkDrawIndexedIndirectCommand)}, page.count);
             }
         }
@@ -210,7 +231,11 @@ struct Terrain::Ortho {
 Terrain::Terrain(RenderContext& context, const World& world, const Mesher& m, int aw, int ah, Options o)
     : gfx(context), mesher(m), options(o), atlasWidth(aw), atlasHeight(ah), grid(o.renderDistance * 2 + 1), height(world.sectionCount()), bottom(world.minSection()),
       cells(std::size_t(grid * grid * height)), known(cells.size()),
+#if MC >= 260400
+      vertexArena(context.device, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT, sizeof(BlockFace), std::uint32_t(std::min<std::uint64_t>(32 << 20, std::uint64_t(context.device.maxTexelBufferElements()) * kTexel) / sizeof(BlockFace))),
+#else
       vertexArena(context.device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 4 * sizeof(BlockVertex), (32 << 20) / (4 * sizeof(BlockVertex))),
+#endif
       orderArena(context.device, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 24, (4 << 20) / 24) {
     const char* names[] = {"solid_terrain_multidraw", "cutout_terrain_multidraw", "translucent_terrain_multidraw"};
     for (int i = 0; i < 3; i++) pipelines[i] = gfx.pipeline(names[i]);
@@ -257,6 +282,17 @@ Terrain::Built Terrain::build(const Job& job) {
     try {
         if (!job.region) return b.order = farFirst(*job.centers, job.at, job.eye), b;
         b.mesh = mesher.build(*job.region);
+#if MC >= 260400
+        for (int i = 0; i < 2; i++) b.groups[i] = groupByFacing(b.mesh.layers[std::size_t(i)], b.mesh.faces[std::size_t(i)]);
+        const auto& water = b.mesh.layers[2];
+        for (int axis = 0; axis < 3 && !water.empty() && !b.flat; axis++) {
+            const float plane = (&cornersOf(water, b.mesh.faces[2], 0)[0].x)[axis];
+            b.flat = true;
+            for (std::size_t i = 0; b.flat && i < b.mesh.faces[2]; i++)
+                for (const ShapeCorner& v : cornersOf(water, b.mesh.faces[2], i)) b.flat = b.flat && (&v.x)[axis] == plane;
+        }
+        if (b.flat) b.groups[2] = groupByFacing(b.mesh.layers[2], b.mesh.faces[2]);
+#else
         for (int i = 0; i < 2; i++) b.groups[i] = groupByFacing(b.mesh.layers[std::size_t(i)]);
         const auto& water = b.mesh.layers[2];
         for (int axis = 0; axis < 3 && !water.empty() && !b.flat; axis++) {
@@ -264,6 +300,7 @@ Terrain::Built Terrain::build(const Job& job) {
             b.flat = std::all_of(water.begin(), water.end(), [&](const BlockVertex& v) { return (&v.x)[axis] == plane; });
         }
         if (b.flat) b.groups[2] = groupByFacing(b.mesh.layers[2]);  // 잔잔한 물은 앞뒤 두 장이다. 정렬하지 않으니 불투명처럼 등진 쪽을 뺀다
+#endif
         if (!water.empty() && !b.flat) b.order = farFirst(b.mesh.centers, job.at, job.eye);
     } catch (...) {
         b.error = std::current_exception();
@@ -272,13 +309,21 @@ Terrain::Built Terrain::build(const Job& job) {
 }
 
 // 축에 나란한 면을 바라보는 방향끼리 모은다. 묶음 안의 순서는 그대로라 겹친 면의 위아래가 바뀌지 않는다
+#if MC >= 260400
+std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockFace>& v, std::size_t quads) {
+#else
 std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockVertex>& v) {
     const std::size_t quads = v.size() / 4;
+#endif
     std::vector<std::uint8_t> facing(quads, 6);
     Group groups[7];
     for (int i = 0; i < 6; i++) groups[i].facing = i, groups[i].plane = i % 2 ? std::numeric_limits<float>::max() : std::numeric_limits<float>::lowest();
     for (std::size_t q = 0; q < quads; q++) {
+#if MC >= 260400
+        const auto p = cornersOf(v, quads, q);
+#else
         const BlockVertex* p = &v[q * 4];
+#endif
         const float ax = p[1].x - p[0].x, ay = p[1].y - p[0].y, az = p[1].z - p[0].z, bx = p[2].x - p[0].x, by = p[2].y - p[0].y, bz = p[2].z - p[0].z;
         const float normal[3] = {ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx};
         for (int axis = 0; axis < 3; axis++) {
@@ -298,10 +343,17 @@ std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockVertex>& v) 
         if (groups[i].count) out.push_back(groups[i]);
     }
     if (out.size() < 2) return out;  // 이미 한 묶음이다
+#if MC >= 260400
+    thread_local std::vector<BlockFace> sorted;
+    sorted.resize(quads);
+    for (std::size_t q = 0; q < quads; q++) sorted[std::size_t(at[facing[q]]++)] = v[q];
+    std::copy(sorted.begin(), sorted.end(), v.begin());
+#else
     thread_local std::vector<BlockVertex> sorted;
     sorted.resize(v.size());
     for (std::size_t q = 0; q < quads; q++) std::memcpy(&sorted[std::size_t(at[facing[q]]++) * 4], &v[q * 4], 4 * sizeof(BlockVertex));
     v.swap(sorted);
+#endif
     return out;
 }
 
@@ -374,9 +426,16 @@ void Terrain::take(Built& b) {
     orderArena.release(c.order);
     for (int i = 0; i < 3; i++) {
         const auto& v = b.mesh.layers[std::size_t(i)];
+#if MC >= 260400
+        c.vertices[i] = vertexArena.upload(v.data(), std::uint32_t(v.size()), false);
+#else
         c.vertices[i] = vertexArena.upload(v.data(), std::uint32_t(v.size() / 4), false);
+#endif
         c.groups[i] = std::move(b.groups[i]);
     }
+#if MC >= 260400
+    c.faces = b.mesh.faces;
+#endif
     c.flat = b.flat, c.spots = b.mesh.spots;
     c.order = orderArena.upload(b.order.data(), std::uint32_t(b.order.size() / 6), false);
     c.centers = b.order.empty() ? nullptr : std::make_shared<const std::vector<Float3>>(std::move(b.mesh.centers));
@@ -588,8 +647,13 @@ void Terrain::resort(const Camera& camera) {
 
 // 층마다 같은 버퍼를 쓰는 것끼리 처음 나온 차례(가까운 것부터)로 묶는다. 앞뒤를 맞춰야 하는 반투명 면만 먼 것부터 늘어놓고, 버퍼가 바뀔 때마다 끊는다 (LevelRenderer.extractSectionDrawGroups)
 void Terrain::buildCommands(const Camera& camera, bool sorting) {
+#if MC >= 260400
+    static_assert(sizeof(Instance) == 24);
+    instances.clear();  // 층마다 하나 (LevelRenderer.extractSectionDrawGroups)
+#else
     static_assert(sizeof(Instance) == 16);
     instances.resize(visible.size());
+#endif
     std::uint32_t largest = 1;
     last = {int(visible.size()), int(reached.size()), 0, 0, vertexArena.bytes() + orderArena.bytes()};
     constexpr int layers = 3;
@@ -609,7 +673,11 @@ void Terrain::buildCommands(const Camera& camera, bool sorting) {
         const bool water = layer == int(Layer::Translucent), own = water && !c.flat;
         const std::size_t batch = batchOf(layer, piece.page, own ? c.order.page : -1, water && sorting);
         batches[layer][batch].count++;
+#if MC >= 260400
+        entries[layer].push_back({batch, {count * 6, 1, own ? c.order.offset * 6 : 0, std::int32_t(first * 4), std::uint32_t(i)}});
+#else
         entries[layer].push_back({batch, {count * 6, 1, own ? c.order.offset * 6 : 0, std::int32_t((piece.offset + first) * 4), std::uint32_t(i)}});
+#endif
         if (!own) largest = std::max(largest, count);
     };
     const auto add = [&](int layer, std::size_t i, const Cell& c, std::uint32_t first, std::uint32_t count) {
@@ -618,7 +686,15 @@ void Terrain::buildCommands(const Camera& camera, bool sorting) {
     };
     const auto pick = [&](int layer, std::size_t i, const Cell& c, const Float3& corner) {
         if (!c.vertices[layer]) return;
+#if MC >= 260400
+        constexpr int kStep = sizeof(BlockFace) / kTexel;
+        const int faces = int(c.faces[std::size_t(layer)]), start = int(c.vertices[layer].offset) * kStep;
+        i = instances.size();
+        instances.push_back({{c.at.x * 16, c.at.y * 16, c.at.z * 16}, options.fadeSeconds <= 0 ? 1.0f : std::min(1.0f, float((now - c.since) / options.fadeSeconds)), {start, start + faces * kStep}});
+        if (c.groups[layer].empty()) return add(layer, i, c, 0, std::uint32_t(faces));
+#else
         if (c.groups[layer].empty()) return add(layer, i, c, 0, c.vertices[layer].size);
+#endif
         std::uint32_t first = 0, count = 0;
         for (const Group& g : c.groups[layer]) {
             if (options.facingCull && g.facing < 6) {
@@ -637,7 +713,9 @@ void Terrain::buildCommands(const Camera& camera, bool sorting) {
     for (std::size_t i = 0; i < visible.size(); i++) {
         const Cell& c = cells[visible[i]];
         spots = spots || c.spots;
+#if MC < 260400
         instances[i] = {{c.at.x * 16, c.at.y * 16, c.at.z * 16}, options.fadeSeconds <= 0 ? 1.0f : std::min(1.0f, float((now - c.since) / options.fadeSeconds))};
+#endif
         const Float3 corner = cornerOf(c.at, camera.position);
         for (int layer = 0; layer < (sorting ? 2 : 3); layer++) pick(layer, i, c, corner);
     }
@@ -790,10 +868,18 @@ void Terrain::drawView(gpu::RenderPass& pass, View view, const gpu::PipelinePtr&
 }
 
 void Terrain::issue(gpu::RenderPass& pass, const std::vector<Batch>& list) const {
+#if MC >= 260400
+    pass.setVertexBuffer(0, sections);
+#else
     pass.setVertexBuffer(1, sections);
+#endif
     constexpr std::size_t size = sizeof(VkDrawIndexedIndirectCommand);
     for (const Batch& b : list) {
+#if MC >= 260400
+        pass.setUniform("TerrainVertexBuffer", vertexArena.page(b.page));
+#else
         pass.setVertexBuffer(0, vertexArena.page(b.page));
+#endif
         pass.setIndexBuffer(b.order < 0 ? quadIndices : orderArena.page(b.order));
         pass.drawIndexedIndirect({commands.buffer, commands.offset + VkDeviceSize(b.first) * size, VkDeviceSize(b.count) * size}, b.count);
     }
@@ -831,6 +917,25 @@ int Terrain::drawn(const Camera& camera) const {
     }
     return n;
 }
+
+#if MC >= 260400
+std::vector<std::pair<bool, std::uint32_t>> Terrain::columns(const World& world) const {  // DebugEntryChunkSectionStatus
+    const int r = options.renderDistance;
+    std::vector<std::pair<bool, std::uint32_t>> out(std::size_t(grid * grid));
+    const auto slot = [&](int x, int z) -> auto& { return out[std::size_t((x - center.x + r) * grid + z - center.z + r)]; };
+    for (const std::size_t i : visible) if (const SectionPos p = cells[i].at; std::abs(p.x - center.x) <= r && std::abs(p.z - center.z) <= r) slot(p.x, p.z).first = true;
+    for (int x = center.x - r; x <= center.x + r; x++) for (int z = center.z - r; z <= center.z + r; z++) {
+        bool drawn = false, asked = false;
+        for (int y = bottom + height - 1; y >= bottom && !drawn; y--) {
+            const Cell* c = cellAt(x, y, z);
+            asked |= c->state == Cell::Uncompiled && !c->dirty;
+            drawn = c->vertices[0] || c->vertices[1] || c->vertices[2];
+        }
+        slot(x, z).second = drawn ? 0xff00ff00u : asked ? 0xffffff00u : world.loaded(x, z) ? 0xff000000u : 0xffff0000u;
+    }
+    return out;
+}
+#endif
 
 static std::uint32_t hue(float h) {  // Mth.hsvToRgb(h, 0.9, 0.9)
     const int i = int(h * 6) % 6;

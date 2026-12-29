@@ -54,7 +54,12 @@ bool newer(const Release& r, const fs::path& exe) { return r.published > builtAt
 
 void replace(const fs::path& exe, const Release& r, const Bytes& fresh) {
     if (std::int64_t(fresh.size()) != r.size || sha256Hex(fresh) != r.sha256) throw std::runtime_error("The download is damaged.");
+    swap(exe, fresh);
+}
+
+void swap(const fs::path& exe, const Bytes& fresh) {
     const fs::path part = beside(exe, L".new");
+    fs::create_directories(exe.parent_path());
     {
         std::ofstream out(part, std::ios::binary);
         out.write(reinterpret_cast<const char*>(fresh.data()), std::streamsize(fresh.size()));
@@ -62,10 +67,10 @@ void replace(const fs::path& exe, const Release& r, const Bytes& fresh) {
     }
     // 켜 둔 exe 는 지울 수 없지만 이름은 바꿀 수 있다. 다른 창이 옛것을 아직 쓰고 있으면 다음 번호로
     fs::path old;
-    bool moved = false;
+    bool moved = !fs::exists(exe);
     for (int n = 0; n < 9 && !moved; n++) old = beside(exe, (L".old" + (n ? std::to_wstring(n) : L"")).c_str()), moved = MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
     if (moved && MoveFileExW(part.c_str(), exe.c_str(), 0)) return;
-    if (moved) MoveFileExW(old.c_str(), exe.c_str(), 0);
+    if (moved && !old.empty()) MoveFileExW(old.c_str(), exe.c_str(), 0);
     DeleteFileW(part.c_str());
     throw std::runtime_error("Could not replace the program.");
 }

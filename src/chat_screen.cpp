@@ -148,7 +148,7 @@ void ChatScreen::sync() {
     };
     if (result.command && !commandsAllowed) denied("chat_screen.commands_not_allowed");
     if (result.message && !messagesAllowed) denied("chat_screen.messages_not_allowed");
-    if (!usage.empty() && result.command) usageX = std::min(input->screenX(result.usageStart),width-usageWidth);
+    if (!usage.empty() && result.command) usageX = std::min(input->screenX(result.usageStart),MC >= 260400 ? std::max(width-usageWidth,0) : width-usageWidth);
     if (result.command && autoSuggestions && allowSuggestions) show();
 }
 void ChatScreen::show() {
@@ -160,7 +160,7 @@ void ChatScreen::show() {
     choices = r.suggestions;
     int w = 0, h = std::min(limit,int(choices.size()))*12;
     for (const auto& entry : choices) w = std::max(w,host.font->width(literal(entry.text)));
-    popup = {std::min(input->screenX(start),width-w)-1,height-15-h,w+1,h};
+    popup = {std::min(input->screenX(start),MC >= 260400 ? std::max(width-w,0) : width-w)-1,height-15-h,w+1,h};
     offset = lastX = lastY = 0;
     cycling = false;
     select(0);
@@ -265,7 +265,7 @@ ChatScreen::Hit ChatScreen::hit(int x, int y) const {
 bool ChatScreen::pressed(const MousePress& e) {
     shift = e.mods.shift();
     tick();
-    if (overPopup(int(e.x),int(e.y))) {
+    if ((MC < 260400 || e.button == 1) && overPopup(int(e.x),int(e.y))) {
         select(offset+(int(e.y)-popup.y)/12);
         complete();
         return true;

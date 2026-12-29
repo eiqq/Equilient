@@ -19,6 +19,7 @@ struct ServerData {
     State state = State::Initial;
     Component motd, status, version;
     std::vector<Component> playerList;
+    std::string contact;  // ServerStatus.contact(26.4). 바닐라 클라이언트도 받기만 하고 어디에도 쓰지 않는다
     int protocol, online = -1, maximum = -1;
     std::int64_t ping = 0;
 

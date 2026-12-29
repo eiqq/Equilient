@@ -27,7 +27,11 @@ public:
     const Entity* cameraEntity() const { return entities.find(cameraId); }
     bool cameraSpectator() const { return cameraId == playerId ? spectator() : watchingSpectator; }
     void cameraDeath(bool& dead, float& duration, float partial) const;
+#if MC >= 260400
+    bool belowWorld(float partial) const;  // 내 눈이 세계의 바닥보다 아래인가 (SkyRenderer.isBelowMinY)
+#else
     bool darkDisc(float partial) const;
+#endif
     const EntitySize& playerSize(const Entity& me) const;
 
     const Blocks blocks;

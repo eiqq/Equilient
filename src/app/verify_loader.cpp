@@ -167,6 +167,10 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     }
     if (found.size() == std::size(kWant)) {
         const addons::Package& fine = *found[17];
+        for (const char* v : kVersions) {
+            const bool fits = std::string(v) == MC_NAME;
+            check(!fine.addon.without.count(v) == fits && lua::one(at / "r_fine", v)->problem.empty() == fits, std::string("버전별로 켤 수 있는 패키지: ") + v);
+        }
         check(fine.version == "1.2" && fine.author == "Alex" && fine.addon.id == std::string("fine") && fine.addon.name.english == std::string("Fine") && fine.addon.name.hangul == std::string("좋음") &&
               fine.addon.about.english == std::string("Works.") && fine.addon.about.hangul == std::string("됩니다."), "이름, 설명, 버전, 만든 이. 두 언어 모두");
         check(found[0]->addon.name.english == std::string("a_notjson"), "읽지 못한 것은 파일 이름으로 보인다");
@@ -185,18 +189,18 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
 static void launcher() {  // instance.json 의 off 와 끌어다 놓기
     const fs::path at = kRoot / "instances";
     const std::set<std::string> off{"sleepy", "zzz"};
-    Instances all(at, "26.3");
+    Instances all(at, MC_NAME);
     const fs::path home = all.list.at(0).home, card = home.parent_path() / "instance.json";
-    all.equip(0, {"previews"}, off);
+    all.equip(0, {"previews"}, MC_NAME, off);
     const std::string written = slurp(card);
     check(written.find("\"off\"") != written.npos && written.find("\"sleepy\"") != written.npos && written.find("\"zzz\"") != written.npos, "끈 패키지를 적어 둔다: " + written);
-    Instances again(at, "26.3");
-    check(again.list.at(0).off == off && again.list[0].addons == std::set<std::string>{"previews"} && Instances::at(home).off == off, "다시 읽어도 그대로");
+    Instances again(at, MC_NAME);
+    check(again.list.at(0).version == MC_NAME && again.list[0].off == off && again.list[0].addons == std::set<std::string>{"previews"} && Instances::at(home).off == off, "다시 읽어도 그대로");
     again.rename(again.copy(0, "Copy"), "Renamed");
     bool kept = false;
-    for (const Instance& one : again.list) kept |= one.name == "Renamed" && one.off == off && one.addons == std::set<std::string>{"previews"};
+    for (const Instance& one : again.list) kept |= one.name == "Renamed" && one.version == MC_NAME && one.off == off && one.addons == std::set<std::string>{"previews"};
     check(kept, "베끼고 이름을 바꿔도 함께 간다");
-    all.equip(0, {"previews"}, {});
+    all.equip(0, {"previews"}, MC_NAME, {});
     check(slurp(card).find("\"off\"") == std::string::npos && Instances::at(home).off.empty(), "끈 것이 없으면 적지 않는다");
 
     const fs::path from = kRoot / "drop", to = home / "addons";

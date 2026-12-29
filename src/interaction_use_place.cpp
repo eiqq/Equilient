@@ -57,6 +57,9 @@ Kind kindOf(std::string_view parents) {
         const auto end=parents.find(',');
         auto name=parents.substr(0,end);
         for (int i=1;i<int(std::size(typeNames));++i) if (typeNames[i]==name) return Kind(i);
+#if MC >= 260400
+        if (name=="AbstractCrystalClusterBlock") return AmethystCluster;  // 얼음 수정도 자수정처럼 붙는다
+#endif
         if (end==parents.npos) break;
         parents.remove_prefix(end+1);
     }
@@ -75,7 +78,11 @@ enum PlacementTag {
     TagSupportsMelonStem, TagSupportsNetherSprouts, TagSupportsNetherWart, TagSupportsPumpkinStem,
     TagSupportsSmallDripleaf, TagSupportsSugarCane, TagSupportsSugarCaneAdjacently, TagSupportsVegetation,
     TagSupportsWarpedFungus, TagSupportsWarpedRoots, TagSupportsWitherRose, TagUnstableBottomCenter,
-    TagWallHangingSigns, TagWallPostOverride, TagWalls, TagWoodenFences, TagSupportsHangingMangrove, TagSoulFireBase
+    TagWallHangingSigns, TagWallPostOverride, TagWalls, TagWoodenFences, TagSupportsHangingMangrove, TagSoulFireBase,
+#if MC >= 260400
+    TagWallSideShapeOverride, TagJukeboxContainers,
+#endif
+    TagCount
 };
 constexpr std::string_view tagNames[]={
     "water", "lava", "all_hanging_signs", "cannot_support_kelp",
@@ -89,11 +96,17 @@ constexpr std::string_view tagNames[]={
     "supports_melon_stem", "supports_nether_sprouts", "supports_nether_wart", "supports_pumpkin_stem",
     "supports_small_dripleaf", "supports_sugar_cane", "supports_sugar_cane_adjacently", "supports_vegetation",
     "supports_warped_fungus", "supports_warped_roots", "supports_wither_rose", "unstable_bottom_center",
-    "wall_hanging_signs", "wall_post_override", "walls", "wooden_fences", "supports_hanging_mangrove_propagule",
-    "soul_fire_base_blocks"
+    "wall_hanging_signs", "wall_post_override", "walls", "wooden_fences", "supports_hanging_mangrove_propagule", "soul_fire_base_blocks",
+#if MC >= 260400
+    "wall_side_shape_override", "jukebox_containers",
+#endif
 };
-static_assert(std::size(tagNames)<=62 && std::size(tagNames)==TagSoulFireBase+1);
+static_assert(std::size(tagNames)<=62 && std::size(tagNames)==TagCount);
+#if MC >= 260400  // 고인 것과 흐르는 것이 한 유체가 됐다
+constexpr std::string_view liquidNames[]={"empty","water","water","lava","lava"};
+#else
 constexpr std::string_view liquidNames[]={"empty","water","flowing_water","lava","flowing_lava"};
+#endif
 
 enum ItemField { Base, WallType, OpOnly, Bucket, ClearAbove, Contents, Capacity };
 enum ContentType { None, Text, Flag, Head, Pot, Hive, Storage, LootStorage, OpenStorage, Named, Beacon };
@@ -591,6 +604,9 @@ int Interaction::refreshedState(BlockPos p,int s,int changedFace,int by) const {
                 if (covers) mask|=1<<(24+d);
             }
         }
+#if MC >= 260400  // 꿀 블록은 윤곽의 아랫면으로 본다
+        if (tagged(up,TagWallSideShapeOverride)) mask|=61<<24;
+#endif
         const int tall=joined&(mask>>24);
         for (int d:horizontal) s=property(s,side(d),!(joined&(1<<d))?"none":(tall&(1<<d))?"tall":"low");
         const bool corner=!joined || (joined&12)==4 || (joined&12)==8 || (joined&48)==16 || (joined&48)==32;
@@ -620,6 +636,14 @@ int Interaction::refreshedState(BlockPos p,int s,int changedFace,int by) const {
             return property(stem,"waterlogged",truth(v[Wet]>0));
         }
         break;
+#if MC >= 260400
+    case Jukebox: {  // JukeboxBlockEntity.isInPlaylistMode: 위에 홑상자가 있으면 이어서 튼다
+        const int up=near(1), above=type(up);
+        const bool on=tagged(up,TagJukeboxContainers) && g.world.blockEntity(step(p,1)) &&
+            placeItems[placeBlocks[g.blocks[up].block][AsItem]][Capacity]>0 && ((above!=Chest && above!=CopperChest) || placeStates[up][Mode]==Single);
+        return property(s,"playlist_mode",truth(on));
+    }
+#endif
     case Note: {
         if (changedFace>1) return s;
         const int up=placeStates[near(1)][Instrument], under=placeStates[near(0)][Instrument];
@@ -929,6 +953,9 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
         case Slab:
             if (same(old)) s=property(property(old,"type","double"),"waterlogged","false");
             break;
+#if MC >= 260400
+        case Jukebox:
+#endif
         case Stair: case IronBars: case Note: case PotentSulfur: s=refreshedState(p,s); break;
         case AbstractBed: {
             const BlockPos end=step(p,forward);
@@ -1048,7 +1075,9 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
         case SporeBlossom: if (!center(1) || water(old)) return Fail; break;
         case LilyPad: case Frogspawn: {
             const auto tag=kind==LilyPad?TagSupportsLilyPad:TagSupportsFrogspawn;
-            if (g.blocks[old].fluid!=Fluid::None || !(fluidTag(down,tag) || soil(tag))) return Fail;
+            // 26.4 는 흐르는 물도 같은 유체라 고인 것인지 따로 본다 (FluidState.isSourceOfType)
+            const bool still=MC<260400 || g.blocks[down].is(BlockFacts::FluidSource);
+            if (g.blocks[old].fluid!=Fluid::None || !((still && fluidTag(down,tag)) || soil(tag))) return Fail;
             break;
         }
         case SugarCane:
@@ -1073,6 +1102,10 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
         case WitherRose: if (!soil(TagSupportsWitherRose)) return Fail; break;
         case MangrovePropagule: if (!soil(TagSupportsMangrovePropagule)) return Fail; break;
         case Mushroom:
+#if MC >= 260400  // 26.4 부터 빛을 보지 않고, 가운데만 받쳐 주면 된다 (퍼질 때만 빛을 본다)
+            if (!center(0)) return Fail;
+            break;
+#endif
             if (!soil(TagOverridesMushroomLightRequirement) && (!g.blocks[down].is(BlockFacts::SolidRender) || bright()>=13)) return Fail;
             break;
         case NetherWart: if (!soil(TagSupportsNetherWart)) return Fail; break;
@@ -1203,6 +1236,9 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
             s=property(base,"vertical_direction",side(tip));
             set("thickness",sneak?"tip":"tip_merge");
             s=refreshedState(p,s);
+#if MC >= 260400  // 고드름은 줄기의 맨 끝인지도 적는다
+            set("attached",truth(aligned(s,tip) && !same(near(opposite(tip)))));
+#endif
             break;
         }
         case Chest: case CopperChest: {

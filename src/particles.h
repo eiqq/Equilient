@@ -36,6 +36,9 @@ public:
         std::optional<Double3> prev;
         bool ambient=false, inGround=false, baby=false, shaking=false, charged=false;
         bool landed=false, enteredWater=false;
+#if MC >= 260400
+        float waterTop=0;  // 들어간 물의 윗면
+#endif
         float scale=1, shakeAnim=0;
         int gameTime=0;
         float bodyYaw = NAN;

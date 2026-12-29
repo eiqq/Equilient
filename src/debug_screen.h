@@ -8,6 +8,19 @@ class ModelDrawer;
 
 class DebugScreen {
 public:
+#if MC >= 260400
+    enum class Id {
+        Crosshair, Biome, ChunkBorders, ChunkGenerationStats, ChunkLoadStatus, ChunkRenderStats, ChunkSectionOctree,
+        ChunkSectionPaths, ChunkSectionStatus, ChunkSectionVisibility, ChunkSourceStats, DayCount, DetailedMemory, EntityHitboxes,
+        EntityRenderStats, EntitySpawnCounts, EnvironmentAttribute, Fps, GameVersion, GpuUtilization, Heightmap, LightLevels, LightmapTexture,
+        LocalDifficulty, LookingAtBlockState, LookingAtBlockTags, LookingAtEntity, LookingAtEntityTags,
+        LookingAtFluidState, LookingAtFluidTags, Memory, ParticleRenderStats, PlayerPosition,
+        PlayerSectionPosition, PlayerSpeed, PostEffects, SimplePerformanceImpactors, SoundCache, SoundMood,
+        SystemSpecs, Tps, VisualizeBlockLightLevels, VisualizeChunksOnServer, VisualizeCollisionBoxes,
+        VisualizeEntitySupportingBlocks, VisualizeEnvironmentAttribute, VisualizeHeightmap, VisualizeSkyLightLevels, VisualizeSkyLightSections,
+        VisualizeSolidFaces, VisualizeWaterLevels, Count
+    };
+#else
     enum class Id {
         Crosshair, Biome, ChunkBorders, ChunkGenerationStats, ChunkRenderStats, ChunkSectionOctree,
         ChunkSectionPaths, ChunkSectionVisibility, ChunkSourceStats, DayCount, DetailedMemory, EntityHitboxes,
@@ -19,6 +32,7 @@ public:
         VisualizeEntitySupportingBlocks, VisualizeHeightmap, VisualizeSkyLightLevels, VisualizeSkyLightSections,
         VisualizeSolidFaces, VisualizeWaterLevels, Count
     };
+#endif
     enum class Status { Never, InOverlay, AlwaysOn };
     enum class Profile { Default, Performance, Custom };
     enum class Chart { None, Fps, Network, Lightmap };
@@ -53,7 +67,9 @@ public:
             std::string id;
             std::vector<std::pair<std::string,std::string>> properties;
             std::vector<std::string> tags;
+            Double3 at{};  // 엔티티의 자리 (26.4)
         } block, fluid, entity;
+        std::vector<std::pair<bool, std::uint32_t>> sections;  // 26.4 의 chunk_section_status (Terrain::columns)
         float mood = 0;
         int staticSounds = 0, maxStaticSounds = 0, streams = 0, maxStreams = 0, soundBuffers = 0;
         std::int64_t soundBytes = 0;
@@ -74,7 +90,11 @@ public:
     bool enabled(int index) const { return index >= 0 && index < int(Id::Count) && (mask_ & (1ULL << index)); }
     bool enabled(std::string_view id) const;
     // 늘 켜 둔 항목이 있으면 프레임마다 다시 그린다. EntitySpawnCounts 는 혼자 하기에서만 글을 내므로 세지 않는다
+#if MC >= 260400
+    bool visible() const { return overlay_ || (mask_ & ~(1ULL << int(Id::EntitySpawnCounts) | 1ULL << int(Id::ChunkLoadStatus))); }
+#else
     bool visible() const { return overlay_ || (mask_ & ~(1ULL << int(Id::EntitySpawnCounts))); }
+#endif
     std::uint64_t revision() const { return revision_; }
     bool overlay() const { return overlay_; }
     void toggleOverlay();
@@ -84,7 +104,11 @@ public:
     bool profiler() const { return profiler_; }
 
     // HUD를 숨기고 열린 화면도 없을 때는 호출하지 않는다.
+#if MC >= 260400
+    void toggleLightmap();  // F3+4. 이제 차트가 아니라 켜고 끄는 항목이다
+#else
     const Lines& lines(const Input& in);
+#endif
     void draw(GuiGraphics& g, const Input& in);
     void beginFrame(double seconds);
     void profilerKey(int digit);
@@ -133,8 +157,27 @@ private:
     const Language* lastLanguage_ = nullptr;
     std::array<int,6> lastKeys_{};
     std::array<std::string,6> keyLabels_;
+    void nameKeys(const Options&, const Language*);
+    std::string keyName(int i) const { return (lastKeys_[0] ? "[" + keyLabels_[0] + "+" : std::string("[")) + keyLabels_[i] + "]"; }
+#if MC >= 260400
+    enum class Kind { TopLeft, TopRight, Position, Impactors, Memory, Specs, Light, Block, Fluid, Entity, Rendering, Heights, Misc, Help, Count };
+    struct Group {  // DebugGroupContents
+        std::vector<std::pair<std::string, std::string>> facts;  // 값 안의 \1 뒤는 값(흰색), \2 뒤는 사이의 글, \3 은 초록, \4 는 빨강
+        std::vector<std::string> lines;
+        bool lightmap = false, sections = false;
+        bool empty() const { return facts.empty() && lines.empty() && !lightmap && !sections; }
+    };
+    std::array<Group, int(Kind::Count)> groups_;
+    std::vector<Kind> order_;  // 이번에 생긴 차례
+    struct Side { std::vector<Kind> before, now; int height = 2; } sides_[2];  // DebugColumn. 지난번에 있던 쪽에 그대로 둔다
+    std::uint64_t arranged_ = 0;
+    std::size_t texts_ = 0;    // lineCache_ 에서 쓴 칸
+    void gather(const Input&, const Language*);
+    void drawGroups(GuiGraphics&, const Input&, int w, int h);
+#else
     const Lines& makeLines(const Input&, const Language*);
     void drawLines(GuiGraphics&, const Input&, int);
+#endif
     template<int N> struct History {
         std::array<std::array<std::int64_t,N>,240> data{};
         int first = 0, size = 0;

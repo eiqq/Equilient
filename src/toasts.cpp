@@ -159,7 +159,7 @@ struct Toast {
     void draw(GuiGraphics& g, const ItemContext& level) {
         static const std::string systemBg = "toast/system", tutorialBg = "toast/tutorial", recipeBg = "toast/recipe";
         static const std::string icons[] = {"toast/movement_keys", "toast/mouse", "toast/tree", "toast/recipe_book",
-            "toast/wooden_planks", "toast/social_interactions", "toast/right_click"};
+            "toast/wooden_planks", MC >= 260400 ? "pause_menu/other_players" : "toast/social_interactions", "toast/right_click"};
         g.push();
         g.translate(float(g.width()) - float(width) * slide.portion, float(first * height));
         if (award) drawAward(g, level);
@@ -417,15 +417,20 @@ void ToastManager::hide(Icon icon) {
 void ToastManager::socialInteractions() {
     Component key;
     key.type = Component::Keybind;
-    key.text = "key.socialInteractions";
+    key.text = MC >= 260400 ? "key.otherPlayers" : "key.socialInteractions";
     const auto& host = impl->host;
     if (host.language && !host.language->keybind) {
         const int i = host.options.keys.find(key.text);
         if (i >= 0) key = host.options.keys.display(i, *host.language);
     }
     key.style.bold = true;
+#if MC >= 260400
+    tutorial(Icon::SocialInteractions, Component::translatable("tutorial.other_players.title"),
+        Component::translatable("tutorial.other_players.description", {key}), true, int(8000.0 * host.options.notificationDisplayTime));
+#else
     tutorial(Icon::SocialInteractions, Component::translatable("tutorial.socialInteractions.title"),
         Component::translatable("tutorial.socialInteractions.description", {key}), true, 8000);
+#endif
 }
 void ToastManager::system(System id, Component title, std::optional<Component> message, bool replace) {
     const auto token = std::uint64_t(id);

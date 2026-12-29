@@ -18,20 +18,30 @@ constexpr int kNext[6] = {-kLayer, kLayer, -kRow, kRow, -1, 1};
 constexpr int kD = int(Direction::Down), kU = int(Direction::Up), kN = int(Direction::North), kS = int(Direction::South), kW = int(Direction::West), kE = int(Direction::East);
 constexpr int kReach = 7, kWide = 16 + 2 * kReach;  // 바이옴 색을 섞을 때 보는 가장 먼 거리
 
+#if MC < 260400
 struct Fiddle { double x = 0, y = 0, z = 0; bool ready = false; };
+#endif
 
 struct Work {  // 스레드마다 하나 두고 다시 쓴다
     std::array<std::uint16_t, kSide * kLayer> state;
     std::array<std::uint8_t, kSide * kLayer> light;  // 블록빛 | 하늘빛 << 4. -1~16 만 채운다
     std::array<std::uint32_t, 18 * 18> solid;        // [(y+1)*18 + z+1] 의 비트 x+1: 여섯 면이 다 꽉 막힌 블록
+#if MC >= 260400
+    std::array<std::vector<BlockFace>, 3> out;
+    std::array<std::vector<ShapeCorner>, 3> shapes;
+    std::array<std::array<std::uint32_t, 1024>, 3> recent;  // 모양의 지문마다 지난번에 적은 번호
+#else
     std::array<std::vector<BlockVertex>, 3> out;
+#endif
     std::vector<const ModelPart*> parts;
     std::array<std::uint32_t, 8200> rows;           // 아직 가 볼 줄(위 16비트)과 그 줄의 칸들. 이어진 칸 묶음은 2,048개를 넘지 않고 하나마다 넷까지 넣는다
     std::array<std::array<int, 17 * 256>, 4> tints;  // [종류 - 1][(y+1)*256 + z*16 + x]. 0 이면 아직 모름
     std::array<std::array<std::uint8_t, 17>, 4> asked;  // 그 판에서 하나씩 셈한 칸 수
     std::array<std::int8_t, kWide * kWide> swamp;    // 늪의 풀 무늬. 높이와 상관없다. -1 이면 아직 모름
+#if MC < 260400
     std::array<std::uint16_t, 17 * kWide * kWide> biomes;
     std::array<Fiddle, 600> fiddles;
+#endif
 };
 
 // ---- 색 (바닐라 ARGB) ----
@@ -39,7 +49,11 @@ struct Work {  // 스레드마다 하나 두고 다시 쓴다
 int rgb(int r, int g, int b) { return int(0xFF000000u | unsigned(r & 255) << 16 | unsigned(g & 255) << 8 | unsigned(b & 255)); }
 int gray(float brightness, float face) {  // scaleRGB(gray(brightness), face). 밝기는 음수가 아니어서 floor 대신 자른다
     const int c = std::clamp(int(float(int(brightness * 255.0f) & 255) * face), 0, 255);
+#if MC >= 260400
+    return c;  // 색과 따로 적는다 (QuadInstance.brightness)
+#else
     return rgb(c, c, c);
+#endif
 }
 int channel(int color, int shift) { return color >> shift & 255; }
 int scaled(int color, float scale) {
@@ -175,7 +189,12 @@ struct Mesher::Job {
     const Blocks& blocks = m.blocks;
     const float* shade = r.netherShade ? blocks.netherShade : blocks.dayShade;
     const int ox = r.at.x * 16, oy = r.at.y * 16, oz = r.at.z * 16;
+#if MC >= 260400
+    int onlyBiome = -1;  // oneBiome 일 때의 그 바이옴
+    bool oneBiome = true, swampReady = false, tintsReady[4]{};
+#else
     bool oneBiome = true, biomesReady = false, swampReady = false, tintsReady[4]{};
+#endif
 
     const BlockFacts& facts(int c) const { return blocks[w.state[std::size_t(c)]]; }
     int lightAt(const BlockFacts& f, int c) const {  // LightCoordsUtil.getLightCoords
@@ -216,7 +235,17 @@ struct Mesher::Job {
                 const __m128i even = _mm_cvtsi64_si128(std::int64_t((b & kEven) | (k & kEven) << 4)), odd = _mm_cvtsi64_si128(std::int64_t((b >> 4 & kEven) | (k & ~kEven)));
                 _mm_storeu_si128(reinterpret_cast<__m128i*>(light), _mm_unpacklo_epi8(even, odd));
             }
+#if MC >= 260400
+        for (std::size_t i = 0; i < r.climate.size(); i++) {
+            const Section* s = r.climate[i].get();
+            if (!s && i >= 9 && r.climate[i - 9]) continue;  // 맨 아래 구역의 아래는 보지 않는다
+            const int b = s ? s->biomes.only() : r.plains;
+            if (i == 0) onlyBiome = b;
+            oneBiome &= b >= 0 && b == onlyBiome;
+        }
+#else
         for (const std::uint16_t b : r.biomes) oneBiome &= b == r.biomes[0];
+#endif
     }
 
     // 여섯 이웃이 모두 꽉 막아서 어느 면도 보이지 않는 칸들: 비트 x
@@ -227,6 +256,15 @@ struct Mesher::Job {
 
     // ---- 바이옴 색 ----
 
+#if MC >= 260400
+    int biomeAt(int x, int y, int z) const {  // ChunkAccess.getBiome. 가로 -7~22, 세로 -1~15
+        if (oneBiome) return onlyBiome;
+        const std::size_t column = std::size_t((x >> 4) + 1 + ((z >> 4) + 1) * 3);
+        const Section* s = y < 0 ? r.climate[column + 9].get() : nullptr;
+        if (!s) s = r.climate[column].get(), y = std::max(y, 0);  // 월드의 바닥 아래는 바닥 칸과 같다
+        return s ? s->biomes.get(cellIndex(x, y, z)) : r.plains;
+    }
+#else
     int biomeAt(int x, int y, int z) {
         if (oneBiome) return r.biomes[0];
         if (!biomesReady) {
@@ -257,6 +295,7 @@ struct Mesher::Job {
         }
         return known = r.biomes[corner(best)];
     }
+#endif
 
     int colorIn(int biome, TintSource::Kind kind, int x, int z) {  // BiomeColors 의 ColorResolver 들
         const BiomeTint& t = m.tints[std::size_t(biome)];
@@ -309,7 +348,10 @@ struct Mesher::Job {
         if (known) return known;
         const int reach = m.options.biomeBlend;
         if (reach == 0) return known = colorIn(biomeAt(x, y, z), kind, x, z);
-        if (oneBiome && (kind != TintSource::Grass || m.tints[r.biomes[0]].grassModifier != BiomeTint::Swamp)) return known = int(0xFF000000u | unsigned(colorIn(r.biomes[0], kind, x, z)));
+#if MC < 260400
+        const int onlyBiome = r.biomes[0];
+#endif
+        if (oneBiome && (kind != TintSource::Grass || m.tints[onlyBiome].grassModifier != BiomeTint::Swamp)) return known = int(0xFF000000u | unsigned(colorIn(onlyBiome, kind, x, z)));
         if (++w.asked[std::size_t(kind - 1)][std::size_t(y + 1)] > 8) return blendLayer(kind, y, table), known;  // 드문드문 묻는 판은 아래처럼 하나씩이 빠르다
         int red = 0, green = 0, blue = 0;
         for (int dz = -reach; dz <= reach; dz++)
@@ -400,6 +442,19 @@ struct Mesher::Job {
         for (int v = 0; v < 4; v++) o.color[v] = color, o.light[v] = light;
     }
 
+#if MC >= 260400
+    // SectionBufferBuilder.addQuad. color 는 ARGB, lit 의 color 는 꼭짓점마다의 밝기. key: 모양의 지문
+    void put(std::size_t layer, const float (&at)[3], const ShapeCorner (&four)[4], std::uint64_t key, int color, const Lit& lit) {
+        auto& shapes = w.shapes[layer];
+        std::uint32_t& shape = w.recent[layer][key * 0x9E3779B97F4A7C15ull >> 54];  // 같은 모양은 한 번만 적는다. 지문이 겹쳐 밀려나면 또 적을 뿐이다
+        if (std::size_t(shape) * 4 >= shapes.size() || std::memcmp(&shapes[std::size_t(shape) * 4], four, sizeof four) != 0) shape = std::uint32_t(shapes.size() / 4), shapes.insert(shapes.end(), four, four + 4);
+        const auto place = [&](int axis) { return std::uint32_t(int(std::floor(double(at[axis] * 15.0f) + 0.5)) + 7 & 255) << axis * 8; };  // Math.round
+        const auto light = [&](int v) { return std::uint32_t(lit.light[v] & 255) | std::uint32_t(lit.light[v] >> 8 & 0xFF00); };
+        w.out[layer].push_back({place(0) | place(1) | place(2), bytes(color) << 8, std::uint32_t(lit.color[0] | lit.color[1] << 8 | lit.color[2] << 16) | std::uint32_t(lit.color[3]) << 24,
+                                {light(0) | light(1) << 16, light(2) | light(3) << 16}, shape, {}});
+    }
+#endif
+
     // ---- 모델 (ModelBlockRenderer) ----
 
     void model(const BlockFacts& f, int state, int c, int x, int y, int z, bool hidden) {
@@ -434,6 +489,12 @@ struct Mesher::Job {
                 for (const Quad& q : quads) {
                     if (round) smooth(q, f, c, lit);
                     else flat(q, f, c, light, lit);
+#if MC >= 260400
+                    ShapeCorner four[4]{};
+                    for (int v = 0; v < 4; v++) four[v] = {q.pos[v][0], q.pos[v][1], q.pos[v][2], q.uv[v][0], q.uv[v][1], {}}, lit.light[v] = withEmission(lit.light[v], q.lightEmission);
+                    put(solid ? 0 : std::size_t(q.layer), at, four, reinterpret_cast<std::uintptr_t>(&q), q.tintIndex == -1 ? -1 : tint(f, q.tintIndex, x, y, z), lit);
+                    if (!solid && q.layer == Layer::Translucent && !(q.sprite && q.sprite->faint)) out.spots = true;
+#else
                     if (q.tintIndex != -1)
                         if (const int color = tint(f, q.tintIndex, x, y, z); color != -1)
                             for (int& v : lit.color) v = multiplied(v, color);
@@ -443,6 +504,7 @@ struct Mesher::Job {
                     auto& to = w.out[solid ? 0 : std::size_t(q.layer)];
                     if (!solid && q.layer == Layer::Translucent && !(q.sprite && q.sprite->faint)) out.spots = true;
                     to.insert(to.end(), four, four + 4);
+#endif
                 }
             }
     }
@@ -510,12 +572,30 @@ struct Mesher::Job {
 
     struct Corner { float x, y, z, u, v; };
 
+#if MC >= 260400
+    // FluidRenderer.addFace. p 의 가로 자리는 구역의 것이라 블록의 자리를 뺀다 (바닐라도 그 차례로 셈한다)
+    void face(std::size_t layer, const float (&at)[3], const Corner (&p)[4], int color, float brightness, int light, bool bothSides) {
+        ShapeCorner four[4]{};
+        std::uint64_t key = 0;
+        for (int i = 0; i < 4; i++) {
+            four[i] = {p[i].x - at[0], p[i].y, p[i].z - at[2], p[i].u, p[i].v, {}};
+            std::uint32_t words[2];
+            std::memcpy(words, &p[i].y, 4), std::memcpy(words + 1, &p[i].u, 4);
+            key = (key * 31 + words[0]) * 31 + words[1];
+        }
+        Lit lit;
+        for (int i = 0; i < 4; i++) lit.color[i] = int(std::floor(double(brightness * 255.0f) + 0.5)) & 255, lit.light[i] = light;  // Math.round
+        put(layer, at, four, key, color, lit);
+        if (bothSides) std::swap(four[1], four[3]), put(layer, at, four, ~key, color, lit);
+    }
+#else
     static void face(std::vector<BlockVertex>& to, const Corner (&p)[4], int color, int light, bool bothSides) {
         BlockVertex four[8];
         for (int i = 0; i < 4; i++) four[i] = {p[i].x, p[i].y, p[i].z, bytes(color), p[i].u, p[i].v, std::uint32_t(light)};
         four[4] = four[0], four[5] = four[3], four[6] = four[2], four[7] = four[1];
         to.insert(to.end(), four, four + (bothSides ? 8 : 4));
     }
+#endif
 
     void fluid(const BlockFacts& f, int c, int px, int py, int pz) {
         const BlockFacts* near[6];
@@ -529,7 +609,6 @@ struct Mesher::Job {
         if (!show[0] && !show[1] && !show[2] && !show[3] && !show[4] && !show[5]) return;
 
         const FluidModel& look = m.fluids[f.fluid == Fluid::Water ? 0 : 1];
-        auto& to = w.out[std::size_t(look.layer)];
         if (look.layer == Layer::Translucent && !look.faint) out.spots = true;
         const int color = look.tinted ? biomeColor(TintSource::Water, px, py, pz) : -1;
         const float self = height(f, f.fluid, c);
@@ -541,7 +620,14 @@ struct Mesher::Job {
             se = corner(f.fluid, self, s, e, c + kRow + 1);
             sw = corner(f.fluid, self, s, w0, c + kRow - 1);
         }
-        const float x = float(px), y = float(py), z = float(pz), bottom = show[kD] ? 0.001f : 0.0f;
+        const float x = float(px), z = float(pz), bottom = show[kD] ? 0.001f : 0.0f;
+#if MC >= 260400
+        const float y = 0, at[3] = {x, float(py), z};  // 높이는 블록의 바닥에서 잰다
+        const auto add = [&](const Corner (&p)[4], float brightness, int light, bool bothSides) { face(std::size_t(look.layer), at, p, color, brightness, light, bothSides); };
+#else
+        const float y = float(py);
+        const auto add = [&](const Corner (&p)[4], float brightness, int light, bool bothSides) { face(w.out[std::size_t(look.layer)], p, scaled(color, brightness), light, bothSides); };
+#endif
         const auto coords = [&](int at) { return brighter(lightAt(facts(at), at), lightAt(facts(at + kLayer), at + kLayer)); };
         const auto uv = [](const FluidModel::Uv& s, float u, float v) { return std::pair(s.u0 + (s.u1 - s.u0) * u, s.v0 + (s.v1 - s.v0) * v); };
 
@@ -567,12 +653,12 @@ struct Mesher::Job {
                     const BlockFacts& above = facts(c + kLayer + dz * kRow + dx);
                     fromBelow |= above.fluid != f.fluid && !above.is(BlockFacts::SolidRender);
                 }
-            face(to, p, scaled(color, shade[kU]), coords(c), fromBelow);
+            add(p, shade[kU], coords(c), fromBelow);
         }
         if (show[kD]) {
             const FluidModel::Uv& s = look.still;
             const Corner p[4] = {{x, y + bottom, z, s.u0, s.v0}, {x + 1.0f, y + bottom, z, s.u1, s.v0}, {x + 1.0f, y + bottom, z + 1.0f, s.u1, s.v1}, {x, y + bottom, z + 1.0f, s.u0, s.v1}};
-            face(to, p, scaled(color, shade[kD]), coords(c - kLayer), false);
+            add(p, shade[kD], coords(c - kLayer), false);
         }
         const int sideLight = coords(c);
         for (const int d : {kN, kE, kS, kW}) {
@@ -591,7 +677,7 @@ struct Mesher::Job {
             const auto [u1, v02] = uv(s, 0.5f, (1.0f - e.h1) * 0.5f);
             const float v1 = uv(s, 0.0f, 0.5f).second;
             const Corner p[4] = {{e.x0, y + e.h0, e.z0, u0, v01}, {e.x1, y + e.h1, e.z1, u1, v02}, {e.x1, y + bottom, e.z1, u1, v1}, {e.x0, y + bottom, e.z0, u0, v1}};
-            face(to, p, scaled(color, shade[kU] * (d < 4 ? shade[kN] : shade[kW])), sideLight, !overlay);
+            add(p, shade[kU] * (d < 4 ? shade[kN] : shade[kW]), sideLight, !overlay);
         }
     }
 
@@ -641,6 +727,9 @@ struct Mesher::Job {
         }
         unfold();
         for (auto& v : w.out) v.clear();
+#if MC >= 260400
+        for (auto& v : w.shapes) v.clear();
+#endif
         int opaque = 0;
         for (int z = 0; z < 16; z++)  // BlockPos.betweenClosed: x 가 가장 빠르고 z 가 가장 느리다
             for (int y = 0; y < 16; y++) {
@@ -657,6 +746,22 @@ struct Mesher::Job {
                     if (f.is(BlockFacts::HasModel)) model(f, state, c, x, y, z, (hidden >> x & 1) != 0);
                 }
             }
+#if MC >= 260400
+        for (std::size_t i = 0; i < 3; i++) {
+            const std::size_t faces = w.out[i].size();
+            if (faces == 0) continue;
+            out.faces[i] = std::uint32_t(faces);
+            out.layers[i].resize(faces + w.shapes[i].size());
+            std::memcpy(out.layers[i].data(), w.out[i].data(), faces * sizeof(BlockFace));
+            std::memcpy(&out.layers[i][faces], w.shapes[i].data(), w.shapes[i].size() * sizeof(ShapeCorner));
+        }
+        const std::size_t clear = std::size_t(Layer::Translucent), faces = out.faces[clear];
+        out.centers.reserve(faces);
+        for (std::size_t i = 0; i < faces; i++) {
+            const auto p = cornersOf(out.layers[clear], faces, i);
+            out.centers.push_back({(p[0].x + p[2].x) / 2.0f, (p[0].y + p[2].y) / 2.0f, (p[0].z + p[2].z) / 2.0f});
+        }
+#else
         for (std::size_t i = 0; i < 3; i++) out.layers[i].assign(w.out[i].begin(), w.out[i].end());
         const auto& clear = out.layers[std::size_t(Layer::Translucent)];
         out.centers.reserve(clear.size() / 4);
@@ -664,6 +769,7 @@ struct Mesher::Job {
             const BlockVertex &a = clear[i], &b = clear[i + 2];
             out.centers.push_back({(a.x + b.x) / 2.0f, (a.y + b.y) / 2.0f, (a.z + b.z) / 2.0f});
         }
+#endif
         out.openFaces = openFaces(opaque);
     }
 };

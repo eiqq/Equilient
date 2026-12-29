@@ -179,6 +179,7 @@ void parseStatus(ServerData& data, const Json& json) {
         data.status = countLabel(data.online, data.maximum);
         data.playerList = playerNames(*p, data.online);
     } else data.status = colored(Component::translatable("multiplayer.status.unknown"), 0x555555);
+    if constexpr (MC >= 260400) if (const Json* c = json.find("contact"); c && c->is(Json::Type::String)) data.contact = c->string();
 }
 
 // 구형 서버의 FE 01 FA 요청은 Connection의 VarInt 프레임이 아니다.
@@ -531,6 +532,7 @@ bool ServerPing::poll(ServerList& servers, const std::function<void(int, bool)>&
                 server.version = std::move(r.data.version);
                 server.motd = std::move(r.data.motd);
                 server.status = std::move(r.data.status);
+                server.contact = std::move(r.data.contact);
                 server.playerList = std::move(r.data.playerList);
                 server.online = r.data.online;
                 server.maximum = r.data.maximum;

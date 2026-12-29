@@ -197,7 +197,11 @@ Interaction::Result Interaction::applyItem(int hand,int id,const HitResult& hit,
         auto fx=c->find("custom_effects");
         auto potion=c->type==Nbt::String?c:c->find("potion");
         if ((fx && !fx->list.empty()) || !potion || (potion->text!="minecraft:water" && potion->text!="water")) return Pass;
+#if MC >= 260400
+        if (!creative) --held.count;  // 빈 병은 use_remainder 가 남긴다
+#else
         exchangeItem(hand,newItemStack("minecraft:glass_bottle"),creative);
+#endif
         predict(p,g.blocks.defaultState("minecraft:mud"));
         return Swing;
     }
@@ -211,7 +215,7 @@ Interaction::Result Interaction::applyItem(int hand,int id,const HitResult& hit,
         int next=transformed(held,p,hit.face,creative,feedback);
         if (next>=0) {
             feedback.face=states[state].waxNeighbor;  // 큰 구리 상자는 짝에도 입자가 난다
-            predict(p,next);
+            if constexpr (MC<260400) predict(p,next);  // 26.4 부터는 서버가 바꾸고 소리와 입자만 먼저 낸다
             return Swing;
         }
     }
@@ -289,6 +293,9 @@ Interaction::Result Interaction::airItem(int hand,int id,bool sneak,bool creativ
     }
     case OnWater: {
         auto h=itemRay(RayFluid::SourceOnly);
+#if MC >= 260400  // PlaceOnFluidBlockItem: 허공이면 보통 아이템처럼 쓴다
+        if (h.type!=HitResult::Block) break;
+#endif
         ++h.pos.y;
         BlockPos p;
         return placeBlock(hand,h,sneak,creative,master,p);

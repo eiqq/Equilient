@@ -1,10 +1,10 @@
 build/
 data/
-dev/natives/
-dev/ref/
-dev/client.txt
-dev/assets.txt
-dev/packs.txt
+**/dev/natives/
+**/dev/ref/
+**/dev/client.txt
+**/dev/assets.txt
+**/dev/packs.txt
 dev/client_id.txt
 run/
 logs/

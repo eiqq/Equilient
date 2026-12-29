@@ -21,6 +21,10 @@ Particle readParticle(Reader& r, const Registries& reg) {
     else if (is("entity_effect", "tinted_leaves", "flash")) p.color = r.i32();
     else if (is("effect", "instant_effect")) p.color = r.i32(), p.power = r.f32();
     else if (is("dragon_breath")) p.power = r.f32();
+#if MC >= 260400
+    else if (is("current_down")) p.scale = r.f32();
+    else if (is("bubble_column_up")) p.power = r.f32();
+#endif
     else if (is("geyser", "geyser_plume")) p.waterBlocks = r.i32();
     else if (is("geyser_base", "geyser_poof")) p.waterBlocks = r.i32(), p.power = r.f32();
     else if (is("sculk_charge")) p.roll = r.f32();

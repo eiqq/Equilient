@@ -208,12 +208,13 @@ void GuiPictures::sign(GuiGraphics& g, const std::string& wood, bool hanging, bo
     // 편집 화면은 블록 모델 대신 팩의 전용 2D 그림을 쓴다.
     g.push();
     if (hanging) {
-        g.translate(0, -13);
+        const int top = MC >= 260400 ? -16 : -8;
+        if constexpr (MC < 260400) g.translate(0, -13);
         g.scale(4.5f, 4.5f);
-        g.blit("minecraft:textures/gui/hanging_signs/" + wood + ".png", -8, -8, 8, 8, 0, 1, 0, 1);
+        g.blit("minecraft:textures/gui/hanging_signs/" + wood + ".png", -8, top, 8, top + 16, 0, 1, 0, 1);
     } else {
         const int h = wall ? 12 : 26;
-        g.translate(0, 27);
+        if constexpr (MC < 260400) g.translate(0, 27);
         g.scale(3.9f, 3.9f);
         g.blit("minecraft:textures/gui/signs/" + wood + ".png", -12, -13, 12, h - 13, 0, 1, 0, float(h) / 26);
     }

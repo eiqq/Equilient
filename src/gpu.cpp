@@ -123,6 +123,9 @@ PipelineInfo parse(std::string_view line) {
     for (const auto& u : split(c[13], ';')) {
         const auto v = split(u, ':');
         p.uniforms.push_back({v[0], VkDescriptorType(std::stoi(v[1])), VkFormat(std::stoi(v[2]))});
+#if MC >= 260400
+        if (p.uniforms.back().type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT) p.uniforms.back().type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p.readsTargets = true;
+#endif
     }
     return p;
 }
@@ -547,6 +550,7 @@ std::int64_t Device::maxAllocation() const {
     vkGetPhysicalDeviceProperties2(d->physical, &all);
     return std::int64_t(std::min<VkDeviceSize>(once.maxMemoryAllocationSize, INT64_MAX));
 }
+std::uint32_t Device::maxTexelBufferElements() const { return d->properties.limits.maxTexelBufferElements; }
 std::int64_t Device::roomForTexture() const {  // 그래픽 메모리의 절반. 내장 그래픽은 PC 의 메모리를 나눠 쓰므로 모두 합친 것의 4분의 1
     VkPhysicalDeviceMemoryProperties m;
     vkGetPhysicalDeviceMemoryProperties(d->physical, &m);
@@ -712,13 +716,18 @@ PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& 
     });
     auto fail = [&](std::string why) { return out->error = std::move(why), out; };
 
+    std::vector<Define> defines = info.defines;
+#if MC >= 260400
+    // 바닐라는 개선된 투명도의 단계들을 렌더패스 하나에 넣고 앞 단계의 그림을 subpassInput 으로 읽는다. 우리는 단계마다 패스를 나누므로 보통 그림으로 읽는다: 같은 픽셀의 같은 값이다
+    if (info.readsTargets) defines.insert(defines.end(), {{"subpassInput", "sampler2D"}, {"subpassLoad(target)", "texelFetch(target, ivec2(gl_FragCoord.xy), 0)"}, {"input_attachment_index", "set"}});
+#endif
     std::vector<std::uint32_t> code[2];
     std::vector<Reflection> reflections;
     for (const Stage stage : {Stage::Vertex, Stage::Fragment}) {
         const std::string& id = stage == Stage::Vertex ? info.vertexShader : info.fragmentShader;
         const auto source = files.sources[int(stage)].find(id);
         if (source == files.sources[int(stage)].end()) return fail("셰이더 파일이 없음: " + id);
-        const SpvResult spv = compiler.compile(id, source->second, stage, info.defines, files.includes);
+        const SpvResult spv = compiler.compile(id, source->second, stage, defines, files.includes);
         if (!spv.ok) return fail(spv.error);
         auto& words = code[int(stage)];
         words.resize(spv.spv.size() / 4);

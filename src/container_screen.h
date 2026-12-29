@@ -3,6 +3,8 @@
 
 namespace mc {
 class RecipeBook;
+class Widget;
+struct FocusNode;
 std::unique_ptr<Screen> containerScreen(ScreenHost&);
 void containerPacket(ScreenHost&, const Packet&);
 std::unique_ptr<Screen> creativeScreen(ScreenHost&);
@@ -18,6 +20,9 @@ struct Bindings {
     bool chat() const { static const int i = keys.find("key.chat"); return matches(i); }
     bool pick() const { static const int i = keys.find("key.pickItem"); return matches(i); }
     bool drop() const { static const int i = keys.find("key.drop"); return matches(i); }
+#if MC >= 260400
+    bool repeat() const { static const int i = keys.find("key.repeatRecipeOrTrade"); return matches(i); }
+#endif
     template<class Swap> bool swap(Swap click) const {
         static const int off = keys.find("key.swapOffhand");
         if (matches(off)) { click(40); return true; }
@@ -30,11 +35,24 @@ struct Bindings {
         for (int i=0; i<9; ++i) if (matches(bar[i])) {
             click(i);
             used = true;
-            if (key > 0) break;  // 키보드는 첫 칸만, 마우스는 겹친 칸 전부
+            if (key > 0 || MC >= 260400) break;  // 키보드는 첫 칸만, 마우스는 겹친 칸 전부 (26.4 는 마우스도 첫 칸만)
         }
         return used;
     }
 };
+#if MC >= 260400
+// 두 가방 화면이 함께 쓰는 키보드 쪽 (AbstractContainerScreen)
+struct ByKeys {
+    bool twice = false;                              // 같은 칸에서 같은 키를 250ms 안에 또 눌렀다
+    void press(int cell, int key, std::int64_t now);
+    std::pair<int,int> carry(const Widget* focus, int mouseX, int mouseY, std::int64_t now);  // 든 아이템의 자리. 고른 위젯(비면 마우스)을 미끄러지듯 따라간다
+private:
+    int lastCell = -1, lastKey = 0;
+    bool gliding = false;
+    float x = 0, y = 0;
+    std::int64_t pressed = 0, moved = 0;
+};
+#endif
 struct EffectCache;
 // 화면을 닫아도 도구 모음은 남는다. 접속이 바뀌면 호출자가 새 값으로 초기화한다.
 struct Hooks {
@@ -45,6 +63,7 @@ struct Hooks {
     int mountEntity = -1;
     std::optional<bool> infinite;
     std::vector<int> tradePrice;
+    int tradeTurn = 0;  // 거래 목록이 온 횟수. 오면 단추를 다시 만든다 (26.4)
     std::array<std::array<ItemStack,9>,9> hotbars;
     std::filesystem::path hotbarFile;
     bool barsLoaded = false;
@@ -82,6 +101,16 @@ struct Menu {
     void tooltip(GuiGraphics&, int mouseX, int mouseY);
     bool active(int slot) const;
     std::string icon(int slot) const;
+#if MC >= 260400
+    std::function<void(Widget*)> wantFocus;            // 화면의 초점을 이 위젯으로. 비면 없앤다
+    void focusNodes(std::vector<FocusNode>& out);       // 칸 말고 초점을 받을 것들
+    void focused(Widget* now);                          // 키보드로 초점이 갔다: 두루마리를 그 자리까지 민다
+    Widget* press(const MousePress&);                   // 눌린 위젯. 초점은 부른 쪽이 준다
+    bool repeatTrade();
+    void after(GuiGraphics&);                           // 든 아이템 다음에 그리는 것
+    std::optional<Component> hint(int slot) const;      // 빈 칸을 가리킬 때의 설명. 찬 칸이면 아이템의 설명에 붙는 줄
+    bool disabled(int slot) const;                      // 조합기의 막아 둔 칸
+#endif
     bool beforeClick(int slot, int button, int action);
 };
 } // namespace containers

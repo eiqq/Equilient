@@ -9,7 +9,7 @@
 namespace mc::install {
 
 struct Files {
-    std::filesystem::path root;   // exe 가 있는 폴더
+    std::filesystem::path root;   // 런처인 exe 가 있는 폴더
     std::filesystem::path tools;  // data 와 dev/natives 가 있는 곳. 프로그램은 여기서 돈다
     std::filesystem::path jar, assets;
     std::string index;            // 에셋 목록의 이름
@@ -17,6 +17,7 @@ struct Files {
 };
 struct Cancelled {};                                                          // 받는 도중에 그만두었다
 std::optional<Files> prepare(const std::filesystem::path& exe, bool quiet);  // 묶음이 붙어 있지 않으면 (개발 판) 빈 것. quiet: 창을 띄우지 않는다
+std::filesystem::path body(const std::filesystem::path& exe, const std::string& version);  // 이 버전으로 놀 때 켤 것. 이 프로그램이 그 버전이면 exe, 아니면 묶음에서 versions/<버전> 에 꺼낸다
 
 // 처음 켠 exe 가 스스로 설치한다. 이미 여기에서 쓰고 있으면 (설치하지 않고 쓰는 것) 묻지 않는다
 bool used(const std::filesystem::path& root);     // 우리가 풀어 둔 것이 있다

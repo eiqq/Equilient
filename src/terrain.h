@@ -58,6 +58,9 @@ public:
     struct Stats { int visible = 0, reached = 0, quads = 0, commands = 0; std::size_t bytes = 0; int waiting = 0, idle = 0; };  // waiting, idle: 줄 선 일과 노는 작업자
     Stats stats();
     int drawn(const Camera& camera) const;        // F3 의 C: 앞의 수 (LevelExtractor.countRenderedSections)
+#if MC >= 260400
+    std::vector<std::pair<bool, std::uint32_t>> columns(const World& world) const;  // F3 의 chunk_section_status: 보이는가, 색. x 가 바깥, z 가 안쪽이고 한 변은 시야 x 2 + 1
+#endif
 
 private:
     struct Group { int facing = 6; std::uint32_t first = 0, count = 0; float plane = 0; };  // facing 6: 늘 그린다
@@ -93,6 +96,9 @@ private:
         std::uint64_t openFaces = 0;
         double since = 0;  // 처음 나타난 때. 0 이면 아직
         gpu::Arena::Piece vertices[3], order;
+#if MC >= 260400
+        std::array<std::uint32_t, 3> faces{};  // vertices 의 앞쪽이 면이다 (SectionMesh::faces)
+#endif
         std::vector<Group> groups[3];
         Centers centers;
         std::array<int, 3> side{2, 2, 2};  // 마지막으로 정렬했을 때 카메라가 어느 쪽이었나 (TranslucencyPointOfView)
@@ -114,7 +120,11 @@ private:
     static constexpr std::uint64_t kLoaded = 1ull << 36, kEmpty = 1ull << 37, kKnown = 1ull << 38;  // kKnown: 빈 구역이라고 이미 적어 두었다
     struct Batch { int page, order; int first, count; };  // order: 색인 버퍼. -1 이면 공용
     struct Entry { std::size_t batch; VkDrawIndexedIndirectCommand command; };
+#if MC >= 260400
+    struct Instance { std::int32_t at[3]; float seen; std::int32_t starts[2]; };  // CHUNK_DATA_INSTANCED. starts: 버퍼에서 면들과 모양들이 시작하는 텍셀
+#else
     struct Instance { std::int32_t at[3]; float seen; };
+#endif
 
     RenderContext& gfx;
     const Mesher& mesher;
@@ -169,7 +179,11 @@ private:
 
     void work();
     Built build(const Job& job);
+#if MC >= 260400
+    static std::vector<Group> groupByFacing(std::vector<BlockFace>& layer, std::size_t faces);
+#else
     static std::vector<Group> groupByFacing(std::vector<BlockVertex>& vertices);
+#endif
     std::size_t indexOf(int x, int y, int z) const;
     Cell* cellAt(int x, int y, int z);
     const Cell* cellAt(int x, int y, int z) const { return const_cast<Terrain*>(this)->cellAt(x, y, z); }

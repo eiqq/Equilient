@@ -96,6 +96,14 @@ static FluidModel fluidFrom(const Atlas& atlas, const char* still, const char* f
     return m;
 }
 
+static std::size_t facesOf(const SectionMesh& mesh, std::size_t layer) {
+#if MC >= 260400
+    return mesh.faces[layer];
+#else
+    return mesh.layers[layer].size() / 4;
+#endif
+}
+
 static void check(const Job& job, const Blocks& blocks, const std::vector<BiomeTint>& tints, const Answers& answers, const Own* own, Totals& t, const std::string& name) {
     const Region& r = *job.region;
     const auto say = [&](const char* format, auto... a) {
@@ -141,15 +149,33 @@ static void check(const Job& job, const Blocks& blocks, const std::vector<BiomeT
         const auto& v = mesh.layers[layer];
         const auto& want = job.quads[layer];
         t.quads += want.size();
-        if (v.size() / 4 != want.size()) bad = true, say("%s 면 수가 다름: 바닐라 %zu / C++ %zu", kLayers[layer], want.size(), v.size() / 4);
-        for (std::size_t q = 0; q < std::min(want.size(), v.size() / 4); q++) {
+        const std::size_t quads = facesOf(mesh, layer);
+        if (quads != want.size()) bad = true, say("%s 면 수가 다름: 바닐라 %zu / C++ %zu", kLayers[layer], want.size(), quads);
+        for (std::size_t q = 0; q < std::min(want.size(), quads); q++) {
+#if MC >= 260400  // 모양은 번호가 아니라 내용을 견준다
+            const BlockFace& f = v[q];
+            ShapeCorner four[4];
+            std::memcpy(four, &v[quads + std::size_t(f.shape) * 4], sizeof four);
+            std::uint64_t h = mix(mix(mix(mix(0, f.at), f.color >> 8), f.shade), f.light[0] | std::uint64_t(f.light[1]) << 32);
+            for (const ShapeCorner& c : four) {
+                std::uint32_t words[5];
+                std::memcpy(words, &c, sizeof words);
+                for (const std::uint32_t w : words) h = mix(h, w);
+            }
+#else
             std::uint64_t h = 0, words[14];
             std::memcpy(words, &v[q * 4], 112);
             for (const std::uint64_t w : words) h = mix(h, w);
+#endif
             if (std::uint32_t(h >> 32) == want[q]) continue;
             bad = true;
             t.badQuads++;
+#if MC >= 260400
+            const ShapeCorner c = cornersOf(v, quads, q)[0];
+            const BlockVertex a{c.x, c.y, c.z, f.color >> 8, c.u, c.v, f.light[0]};
+#else
             const BlockVertex& a = v[q * 4];
+#endif
             say("%s %zu번째 면이 다름 (설정 %d, 섞기 %d). C++ 의 첫 점 (%g %g %g) 색 %08x uv %g %g 빛 %06x", kLayers[layer], q, job.flags, job.blend, double(a.x), double(a.y), double(a.z), a.color, double(a.u), double(a.v), a.light);
         }
     }
@@ -196,7 +222,8 @@ int wmain(int argc, wchar_t** argv) try {
     std::size_t failures = 0, sections = 0;
 
     std::uint64_t sines = 0;
-    for (const float f : mth::sinTable()) {
+    for (int i = 0; i < 65536; i++) {  // Mesher.java 와 같은 셈. 26.4 는 버리지 않고 반올림해 한 칸 다음 것이 나온다
+        const float f = mth::sin((i + 0.5) / 10430.378350470453);
         std::uint32_t bits;
         std::memcpy(&bits, &f, 4);
         sines = mix(sines, bits);
@@ -208,7 +235,7 @@ int wmain(int argc, wchar_t** argv) try {
         const Bytes bytes{std::istreambuf_iterator<char>(in), {}};
         Reader r(bytes);
         const Answers answers(r);
-        if (sines != answers.sines) failures++, std::puts("다름  사인 표 (matrix.h 의 mth::sinTable)");
+        if (sines != answers.sines) failures++, std::puts("다름  사인 표 (matrix.h 의 mth::sin)");
         const std::string name = std::filesystem::path(argv[a]).stem().u8string();
         Registries registries(data / "registries.tsv", jar);
         World world(registries, blocks);
@@ -263,7 +290,7 @@ int wmain(int argc, wchar_t** argv) try {
                     std::size_t quads = 0;
                     for (const Job& j : jobs) {
                         const SectionMesh m = mesher.build(*j.region);
-                        quads += (m.layers[0].size() + m.layers[1].size() + m.layers[2].size()) / 4;
+                        for (std::size_t layer = 0; layer < 3; layer++) quads += facesOf(m, layer);
                     }
                     best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
                     if (!fast && !round) timed += jobs.size(), timedQuads += quads;

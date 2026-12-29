@@ -183,13 +183,21 @@ struct PhysicsTick {
     bool free(B box) const;
     Boxes collect(B box, const Boxes& entities, bool withBorder, std::vector<double>* planes = nullptr) const;
     Boxes collisions(B box, bool withBorder) const { return collect(box,world.entities(box),withBorder); }
+    // 헤엄칠 수 있는 유체에 몸이 닿았나, 눈이 잠겼나. 26.4 는 태그로 정하고 눈은 이번 틱의 것을 본다
+#if MC >= 260400
+    bool swims() const { return (p.inWater && world.swimmable(1)) || (p.inLava && world.swimmable(2)); }
+    bool dives() const { return (p.eyesWet && world.swimmable(1)) || (p.eyesHot && world.swimmable(2)); }
+#else
+    bool swims() const { return p.inWater; }
+    bool dives() const { return p.underWater; }
+#endif
     void support(V movement) const;
     void escape() const;
     V guardEdge(V d) const;
     V collide(V d) const;
     void fallReset(V d) const;
     void move(V d, bool external = false, bool piston = false);
-    void effects(V start) const;
+    void effects(V start, double lifted = 0) const;
     void fluids();
     void autoJump(float dx, float dz) const;
     void jump() const;
@@ -475,7 +483,7 @@ void PhysicsTick::move(V d, bool external, bool piston) {
     requested = d;
     V m = collide(d);
     if (length2(m) > eps || length2(d)-length2(m) < eps) {
-        fallReset(m);
+        if constexpr (MC < 260400) fallReset(m);
         pos = pos + m;
     }
     bool hitX = std::abs(d.x-m.x) >= 1e-5F, hitZ = std::abs(d.z-m.z) >= 1e-5F;
@@ -491,10 +499,12 @@ void PhysicsTick::move(V d, bool external, bool piston) {
         p.minorHorizontalCollision = q >= 1e-5F && std::acos((x*m.x+z*m.z)/std::sqrt(q*horizontal2(m))) < 0.13962634F;
     }
     const Block& ground = below(0.2F);
+#if MC < 260400  // 26.4 는 틱마다 한 번만 조사하고, 낙하 거리는 이동이 다 끝난 뒤 effects 에서 센다
     // 착지 처리 직전에 물에 들어갔는지 다시 조사한다. 용암에서는 유속도 한 번 더 더해진다.
     if (!p.inWater) fluids();
     if (!p.inWater && m.y < 0) p.fallDistance -= float(m.y);
     if (p.onGround) p.fallDistance = 0;
+#endif
     if ((d.y != 0 && p.verticalCollision) || p.horizontalCollision) {
         double restitution = shift() ? 0 : a.bounciness;
         V next = v;
@@ -572,9 +582,18 @@ void PhysicsTick::fluids() {
     int y0 = mth::floor(box.min.y), y1 = int(std::ceil(box.max.y))-1;
     int z0 = mth::floor(box.min.z), z1 = int(std::ceil(box.max.z))-1;
     water = lava = 0;
+#if MC >= 260400
+    const bool before = p.inWater || p.inLava;  // 앞 틱에 닿았던 유체는 한 틱 더 남아 0 을 더한다 (-0 이 0 이 된다)
+    p.eyesHot = false;
+#endif
     p.inWater = p.inLava = p.eyesWet = false;
     for (int x=x0-1; x<=x1+1; ++x) for (int z=z0-1; z<=z1+1; ++z)
-        if (!world.loaded(x,z)) return;
+        if (!world.loaded(x,z)) {
+#if MC >= 260400
+            if (before && !p.flying) p.addVelocity({});
+#endif
+            return;
+        }
     double eye = pos.y + eyeHeight(p);
     constexpr int dx[] = {0,1,0,-1}, dz[] = {-1,0,1,0};
     V sum[3]{};
@@ -591,6 +610,10 @@ void PhysicsTick::fluids() {
         depth = std::max(depth,top-pos.y);
         double camera = (s.flags & Source) && (above.faces & 16) ? y+1.0 : top;
         if (f==1 && x==mth::floor(pos.x) && z==mth::floor(pos.z) && eye>=y && eye<=camera) p.eyesWet = true;
+#if MC >= 260400
+        if (f==2 && x==mth::floor(pos.x) && z==mth::floor(pos.z) && eye>=y && eye<=camera) p.eyesHot = true;
+        if (f==1) p.waterTop = float(y) + (above.fluid == f ? 1.0F : s.height);
+#endif
         if (p.flying) continue;
         V flow{};
         bool down = false;
@@ -617,6 +640,19 @@ void PhysicsTick::fluids() {
     }
     p.inWater = water > 0;
     p.inLava = lava > 0;
+#if MC >= 260400  // EntityFluidInteraction.applyCurrentsTo: 두 유체의 물살을 더한 다음 한 번 민다
+    if (p.flying || !(before || p.inWater || p.inLava)) return;
+    V impulse{};
+    for (int f=1; f<=2; ++f) {
+        if (!count[f] || length2(sum[f]) < 1e-5F) continue;
+        const double k = f==1 ? 0.014 : world.fastLava() ? 0.007 : 0.0023333333333333335;
+        impulse = impulse + sum[f]*(1.0/count[f])*k;
+    }
+    constexpr double least = 0.0045000000000000005;
+    const double strength = std::sqrt(length2(impulse));
+    if (horizontal2(v+impulse) < 9e-6 && strength > 1e-5F && strength < least) impulse = normalize(impulse)*least;
+    p.addVelocity(impulse);
+#else
     if (p.inWater) p.fallDistance = 0;
     for (int f=1; f<=2; ++f) {
         if (!count[f] || length2(sum[f]) < 1e-5F) continue;
@@ -627,9 +663,25 @@ void PhysicsTick::fluids() {
             impulse = normalize(impulse)*minimum;
         p.addVelocity(impulse);
     }
+#endif
 }
 
-void PhysicsTick::effects(V start) const {
+#if MC >= 260400
+// VoxelShape.clip: 발의 가운데가 지나간 선이 블록 한 칸에 들어갔나
+static bool passes(V from, V to, V cell) {
+    const V d = to-from, start = from-cell, in = start+d*0.001;
+    if (length2(d) < eps) return false;
+    if (in.x >= 0 && in.x < 1 && in.y >= 0 && in.y < 1 && in.z >= 0 && in.z < 1) return true;
+    for (auto [i,j,k] : {std::array<Axis,3>{X,Y,Z},std::array<Axis,3>{Y,Z,X},std::array<Axis,3>{Z,X,Y}}) {
+        if (std::abs(d.*i) <= eps) continue;
+        const double s = ((d.*i < 0 ? 1 : 0)-start.*i)/d.*i, a = start.*j+s*d.*j, b = start.*k+s*d.*k;
+        if (s > 0 && s < 1 && a > -eps && a < 1+eps && b > -eps && b < 1+eps) return true;
+    }
+    return false;
+}
+#endif
+
+void PhysicsTick::effects(V start, [[maybe_unused]] double lifted) const {
     if (p.spectator) return;
     if (p.onGround && (below(0.2F).flags & Slime) && std::abs(v.y) < 0.1 && !shift()) {
         double k = 0.4 + std::abs(v.y)*0.2;
@@ -639,6 +691,10 @@ void PhysicsTick::effects(V start) const {
     // 축별 이동 경로에서 같은 블록이 여러 번 나타나도 한 번만 작용한다.
     std::vector<std::array<int,3>> visited;
     int remaining = 16;
+#if MC >= 260400
+    bool splashed = false;  // 움직이는 동안 물을 스쳤다 (EntityFluidInteraction.visitedFluidDuringMovement)
+    const double dropped = lifted + (pos.y-start.y);
+#endif
     auto scan = [&](V from, V to) {
         constexpr double inset = 1e-5F;
         B target = inflate(boundsAt(p,to,p.pose),-inset,-inset,-inset);
@@ -648,10 +704,14 @@ void PhysicsTick::effects(V start) const {
         bool far = length2(travel) > (1-inset)*(1-inset);
         auto apply = [&](int x,int y,int z) {
             const Block& b = at(x,y,z);
-            if (!(b.flags & (Web|Berry|Powder|Honey|BubbleDown|BubbleUp))) return;
+            if (!(b.flags & (Web|Berry|Powder|Honey|BubbleDown|BubbleUp|(MC >= 260400 ? FallReset : 0))) && (MC < 260400 || b.fluid != 1)) return;
             std::array<int,3> loc{x,y,z};
             if (std::find(visited.begin(),visited.end(),loc) != visited.end()) return;
             visited.push_back(loc);
+#if MC >= 260400
+            if (b.fluid == 1 && std::min(from.y,to.y)+eps < y+double(at(x,y+1,z).fluid == 1 ? 1.0F : b.height)) splashed = true;
+            if ((b.flags & FallReset) && passes(from,to,{double(x),double(y),double(z)})) p.fallDistance = 0;
+#endif
             if (b.flags & Powder) {
                 auto snow = shape(x,y,z);
                 if (!snow.empty() && !intersects(path,snow.front())) return;
@@ -721,6 +781,11 @@ void PhysicsTick::effects(V start) const {
         start = to;
     }
     if (!remaining) scan(pos,pos);
+#if MC >= 260400  // Entity.updateFallDistanceAndCheckFallDamage: 물은 0 배, 용암은 반
+    if (dropped < 0) p.fallDistance -= dropped;
+    p.fallDistance *= splashed || p.inWater ? 0.0F : p.inLava ? 0.5F : 1.0F;
+    if (p.onGround) p.landed = std::max(p.landed,p.fallDistance), p.fallDistance = 0;
+#endif
 }
 
 void PhysicsTick::jump() const {
@@ -752,13 +817,13 @@ void PhysicsTick::keys(std::uint8_t input) {
         rawX /= distance;
         rawZ /= distance;
     }
-    bool slow = p.crouching || (!p.inWater && (p.pose == P::Swimming || (!p.fallFlying && p.pose == P::FallFlying)));
+    bool slow = p.crouching || (!swims() && (p.pose == P::Swimming || (!p.fallFlying && p.pose == P::FallFlying)));
     bool usingSlow = p.usingItem && !p.canSprintUsingItem;
     bool enough = !p.effects.blindness && (p.passenger ? p.vehicleSprint : p.food > 6 || p.mayFly);
     bool canRun = enough && (p.flying || !p.inWater || p.underWater);
     bool ahead = rawZ > 1e-5F;
     if (prevShift || (usingSlow && !p.passenger) || (input & P::Backward)) p.sprintTrigger = 0;
-    if (!p.sprinting && ahead && canRun && !usingSlow && (p.underWater || (!p.fallFlying && !slow))) {
+    if (!p.sprinting && ahead && canRun && !usingSlow && (dives() || (!p.fallFlying && !slow))) {
         if (!prevForward) {
             if (p.sprintTrigger > 0) p.sprinting = true;
             else p.sprintTrigger = p.sprintWindow;
@@ -766,7 +831,7 @@ void PhysicsTick::keys(std::uint8_t input) {
         if (input & P::Sprint) p.sprinting = true;
     }
     if (p.sprinting) {
-        if (p.swimming) p.sprinting = enough && p.inWater && (ahead || p.onGround || shift());
+        if (p.swimming) p.sprinting = enough && swims() && (ahead || p.onGround || shift());
         else p.sprinting = canRun && ahead && (!p.horizontalCollision || p.minorHorizontalCollision);
     }
 
@@ -828,9 +893,10 @@ void PhysicsTick::keys(std::uint8_t input) {
     else {
         double depth = p.inLava ? lava : water, threshold = eyeHeight(p) < 0.4 ? 0 : 0.4;
         bool wet = p.inWater && depth > 0;
-        if ((wet && (!p.onGround || depth > threshold)) || (p.inLava && (!p.onGround || lava > threshold)))
+        // 26.4 는 두 유체 가운데 깊은 쪽만 보면 된다 (EntityFluidInteraction.getFluidsToJumpIn)
+        if (MC >= 260400 ? std::max(water,lava) > (p.onGround ? threshold : 0) : (wet && (!p.onGround || depth > threshold)) || (p.inLava && (!p.onGround || lava > threshold)))
             p.addVelocity({0,0.04F,0});
-        else if ((p.onGround || (wet && depth <= threshold)) && !p.jumpDelay) {
+        else if ((p.onGround || (MC < 260400 && wet && depth <= threshold)) && !p.jumpDelay) {
             jump();
             p.jumpDelay = 10;
         }
@@ -896,7 +962,7 @@ void PhysicsTick::liquid() {
             v.y = falling && std::abs(v.y-0.005) >= 0.003 && std::abs(v.y-g/16) < 0.003 ? -0.003 : v.y-g/16;
     } else v = v*0.5;
     if (!swimmingInWater && g != 0) p.addVelocity({0,-g/4,0});
-    if (p.horizontalCollision) {
+    if (p.horizontalCollision && (MC < 260400 || jumping() || p.swimming)) {  // 26.4: 뛰거나 헤엄칠 때만 물가로 올라선다 (LivingEntity.jumpOutOfFluid)
         B test = moved(p.bounds(),{v.x,v.y+0.6F-pos.y+startY,v.z});
         if (!free(test)) return;
         for (int x=mth::floor(test.min.x); x<=mth::floor(test.max.x); ++x)
@@ -944,6 +1010,9 @@ void PlayerPhysics::riptide(const PhysicsWorld& world, float strength) {
         spinStart = position;
         spinLift = true;
         PhysicsTick(*this,world).move({0,1.1999999F,0});
+#if MC >= 260400
+        lifted += position.y-spinStart.y;
+#endif
     }
 }
 
@@ -952,6 +1021,9 @@ void PlayerPhysics::displace(const PhysicsWorld& world, PhysicsVec delta, bool p
     const V from = position;
     step.move(delta,true,piston);
     if (piston) step.effects(from);
+#if MC >= 260400
+    else lifted += position.y-from.y;
+#endif
 }
 
 std::vector<PhysicsBox> PlayerPhysics::around(const PhysicsWorld& world, double reach) const {
@@ -1017,8 +1089,12 @@ void PhysicsTick::run(std::uint8_t input) {
     wasPowder = p.inPowderSnow;
     p.inPowderSnow = false;
     fluids();
+#if MC >= 260400
+    p.swimming = !p.flying && !p.spectator && p.sprinting && (p.swimming ? swims() : dives() && here().fluid && world.swimmable(here().fluid));
+#else
     p.swimming = !p.flying && !p.spectator && p.sprinting && (p.swimming ? p.inWater : p.underWater && here().fluid == 1);
     if (!p.firstTick && p.inLava) p.fallDistance *= 0.5;
+#endif
     p.firstTick = false;
     keys(input);
     if (p.fallFlying && v.y > -0.5 && p.fallDistance > 1) p.fallDistance = 1;
@@ -1034,7 +1110,13 @@ void PhysicsTick::run(std::uint8_t input) {
     else if (p.fallFlying) glide();
     else air();
     if (p.flying) v.y = oldY*0.6;
+#if MC >= 260400
+    p.landed = 0;
+    effects(start,p.lifted);
+    p.lifted = 0;
+#else
     effects(start);
+#endif
     p.spinLift = false;
     if (p.spinTicks > 0) {
         --p.spinTicks;

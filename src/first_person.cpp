@@ -100,6 +100,9 @@ void FirstPerson::draw(RenderContext& gfx, const Camera& camera, const FirstPers
         head.eye = me->pos;
         head.eye[1] += size.eyeHeight;
         head.width = size.width, head.scale = me->scale();
+#if MC >= 260400
+        head.camera = camera.position;
+#endif
         head.skyDarken = skyDarken;
         head.view = camera.view;
         head.cullFov = std::max(a.options.fov, view.modifiedFov(a.options.fov * a.game.fovModifier(partial), a.options));

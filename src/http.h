@@ -8,7 +8,7 @@
 namespace mc {
 
 bool validHttpUrl(const std::string& url);
-// 200 이 아니거나 limit 보다 크면 예외. 다른 스레드에서 부른다
+// 주소를 읽고 넘어가는 규칙은 자바의 HttpURLConnection 과 같다 (verify_http). 400 이상이거나 limit 보다 크면 예외. 다른 스레드에서 부른다
 using HttpProgress = std::function<void(std::int64_t got, std::int64_t total)>;  // total 은 모르면 -1. 받는 스레드에서 부른다
 Bytes httpGet(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, std::size_t limit = 250u << 20, const HttpProgress& progress = {});
 struct HttpReply { int status = 0; std::string body; };

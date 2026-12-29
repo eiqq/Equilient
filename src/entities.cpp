@@ -91,8 +91,13 @@ void hang(Entity& e, const Registries& reg, bool moved, bool spawning = false) {
         if (const auto* id = e.get<std::string>(key)) variant = reg.value("minecraft:painting_variant", reg.id("minecraft:painting_variant", *id));
         if (variant && variant->i32("width", 1) % 2 == 0) e.pos[0] += step[2] * 0.5, e.pos[2] -= step[0] * 0.5;
         if (variant && variant->i32("height", 1) % 2 == 0) e.pos[1] += 0.5;
+#if MC >= 260400  // HangingEntity.recreateFromPacket: 이전 자리도 함께 옮기고, 액자도 상대 이동의 기준은 그대로 둔다
+    }
+    if (spawning) e.old = e.pos;
+#else
         if (spawning) e.old = {};
     } else e.base = e.pos;  // 액자는 방향을 정할 때 상대 이동의 기준도 옮긴다.
+#endif
 }
 
 std::int64_t boltSeed(LegacyRandom& random) {
@@ -245,7 +250,7 @@ Entity& Entities::add(int id, int type) {
         name == "minecraft:item" || name == "minecraft:lightning_bolt") {
         const auto seed = context.randomSeed ? *context.randomSeed : std::chrono::steady_clock::now().time_since_epoch().count() ^ std::int64_t(id);
         e->random.setSeed(seed);
-        e->hookRandom.setSeed(seed);
+        if constexpr (MC < 260400) e->hookRandom.setSeed(seed);  // 26.4 는 0 에서 시작한다 (FishingHook.synchronizedRandom)
         if (name == "minecraft:end_crystal") e->crystalTime = e->random.nextInt(100000);
         if (name == "minecraft:item") e->bobOffset = e->random.nextFloat() * kPi * 2;
         if (name == "minecraft:lightning_bolt") {
@@ -257,7 +262,11 @@ Entity& Entities::add(int id, int type) {
     if (name.find("wind_charge") != std::string::npos) e->accelerationPower = 0;
     if (name.find("minecart") != std::string::npos) e->cart = std::make_unique<CartMotion>();
     if (name == "minecraft:item_display" || name == "minecraft:block_display" || name == "minecraft:text_display") e->display = std::make_unique<DisplayState>();
+#if MC >= 260400
+    else if (living(type) && name != "minecraft:shulker") e->glide.kind = Glide::Stepped, e->glide.steps = name == "minecraft:player" ? 3 : entityType(type).updateInterval;
+#else
     else if (living(type) && name != "minecraft:shulker") e->glide.kind = Glide::Stepped, e->glide.steps = entityType(type).updateInterval;
+#endif
     else if (name.find("_boat") != std::string::npos || name.find("_raft") != std::string::npos || e->cart || name == "minecraft:experience_orb" || name == "minecraft:fishing_bobber")
         e->glide.kind = Glide::Linear, e->glide.steps = 3;
     if (e->display) e->glide.kind = Glide::Linear;  // 틱 수는 메타데이터가 정한다
@@ -293,15 +302,21 @@ void Entities::moveTo(Entity& e, const packet::PositionPath* path, const float* 
     if (g.kind == Glide::Linear) {
         g.remaining = g.steps;
     } else {
+#if MC >= 260400  // SteppedInterpolationHandler: 몇 틱에 나눌지와 상관없이 무게는 서버가 알리는 간격이다
+        if (path->immediate) g.cancel();
+        const int weight = entityType(e.type).updateInterval;
+#else
+        const int weight = g.steps;
+#endif
         if (!g.active()) g.last = {e.pos, e.yRot, e.xRot}, g.inStep = 1;
         auto add = [&](const Double3& pos, float y, float x, int ticks) {
             Glide::Step s;
-            s.pos = pos, s.yRot = y, s.xRot = x, s.ticks = ticks;
+            s.pos = pos, s.yRot = y, s.xRot = x, s.ticks = decltype(s.ticks)(ticks);
             g.path.push_back(s);
             g.left += float(ticks);
         };
         if (path->steps.empty() || to.pos == g.target.pos) {
-            add(to.pos, to.yRot, to.xRot, g.steps);
+            add(to.pos, to.yRot, to.xRot, weight);
         } else {
             int total = 0, passed = 0;
             for (const auto& s : path->steps) total += s.ticks;
@@ -314,6 +329,9 @@ void Entities::moveTo(Entity& e, const packet::PositionPath* path, const float* 
         }
     }
     g.target = to;
+#if MC >= 260400
+    g.ticksLeft = float(g.steps);
+#endif
     g.previous = {e.pos, e.yRot, e.xRot};
     if (e.cart) e.motion = e.cart->targetMotion;
 }
@@ -342,7 +360,10 @@ void Entities::setData(Entity& e, std::vector<EntityDatum> values) {
                 if (const auto* bed = e.get<Int3>(sleeping)) setPosToBed(e, context, *bed);
             if (name == "minecraft:fishing_bobber") motion::projectileData(e, i);
             if ((name == "minecraft:pig" && i == entityField("Pig.DATA_BOOST_TIME")) ||
-                (name == "minecraft:strider" && i == entityField("Strider.DATA_BOOST_TIME"))) e.boostTicks = 0;
+                (name == "minecraft:strider" && i == entityField("Strider.DATA_BOOST_TIME"))) e.boostTicks = MC >= 260400 && value<int>(e, i) <= 0 ? -1 : 0;  // 26.4 는 0 이 오면 멈춘다 (ItemBasedSteering.onSynced)
+#if MC >= 260400
+            if (name == "minecraft:painting" && i == entityField("Painting.DATA_PAINTING_VARIANT_ID")) e.old = e.pos;
+#endif
             if ((name == "minecraft:slime" || name == "minecraft:magma_cube" || name == "minecraft:sulfur_cube") && i == entityField("AbstractCubeMob.ID_SIZE"))
                 e.yRot = e.bodyYRot = e.headYRot;
             if ((name == "minecraft:camel" || name == "minecraft:camel_husk") && i == entityField("Camel.DASH") && e.age > 0 && !e.dashCooldown) e.dashCooldown = 55;
@@ -435,6 +456,34 @@ void Entities::tickOne(Entity& e) {
         double turnBy = std::fmod(double(g.target.yRot) - double(e.yRot), 360.0);
         turnBy = turnBy >= 180 ? turnBy - 360 : turnBy < -180 ? turnBy + 360 : turnBy;
         turn(double(e.yRot) + a * turnBy, mth::lerp(a, double(e.xRot), double(g.target.xRot)));
+#if MC >= 260400
+    } else if (g.kind == Glide::Stepped && !g.active()) {
+        g.cancel();  // 반올림으로 남은 조각을 버린다
+    } else if (g.kind == Glide::Stepped) {  // 밀린 자리가 많아도 언제나 steps 틱 안에 다 밟는다
+        const float ticks = context.relativeTickSpeed;
+        float by = ticks * g.left / g.ticksLeft;
+        g.left -= by, g.ticksLeft -= ticks;
+        bool more = false;
+        while (!more && !g.path.empty()) {
+            Glide::Step& s = g.path.front();
+            if (by < s.ticks) {
+                if (const float a = by / s.ticks; a > 0) {
+                    for (std::size_t i = 0; i < 3; i++) g.last.pos[i] = mth::lerp(double(a), g.last.pos[i], s.pos[i]);
+                    g.last.yRot = mth::rotLerp(a, g.last.yRot, s.yRot), g.last.xRot = mth::lerp(a, g.last.xRot, s.xRot);
+                }
+                s.ticks -= by;
+                more = true;
+            } else {
+                by -= s.ticks;
+                g.last = s;
+                g.path.pop_front();
+            }
+        }
+        if (!more) g.cancel();
+        e.pos = g.last.pos;
+        turn(g.last.yRot, g.last.xRot);
+    }
+#else
     } else if (g.kind == Glide::Stepped && !g.path.empty()) {
         Glide::Point at = g.target;
         while (!g.path.empty()) {
@@ -459,6 +508,7 @@ void Entities::tickOne(Entity& e) {
         else ticks = g.left, g.speed = 1;
         g.inStep += ticks, g.left -= ticks;
     }
+#endif
     g.previous = {e.pos, e.yRot, e.xRot};
     e.age++;
     e.gameTime = context.gameTime;
@@ -597,6 +647,9 @@ bool Entities::handle(int packet, Reader r) {
             snap(e, p.position, p.yRot, p.xRot);
             hang(e, registries, true, true);
             if (living(e.type) && entityType(e.type).name != "minecraft:player") e.old = {};  // absSnapTo는 xOld를 바꾸지 않는다
+#if MC >= 260400
+            if (entityType(e.type).name == "minecraft:armor_stand") e.bodyYRot = e.oldBodyYRot = e.headYRot = e.oldHeadYRot = e.yRot;  // ArmorStand.snapToYRot
+#endif
             if (entityType(e.type).name == "minecraft:shulker") e.oldBodyYRot = e.bodyYRot = 0, e.motion = {};
             if (entityType(e.type).name == "minecraft:falling_block") {  // 무늬를 고르는 씨앗. 서버는 기본값이 아닐 때만 보낸다
                 static const int startPos = entityField("FallingBlockEntity.DATA_START_POS");
@@ -639,6 +692,9 @@ bool Entities::handle(int packet, Reader r) {
             if (!e) return true;
             e->base = p.path.end;
             if (motion::controlled(*e, *this)) return true;
+#if MC >= 260400
+            if (living(e->type)) e->glide.head = p.yHeadRot, e->glide.headSteps = 3;
+#endif
             const double dx = e->pos[0] - e->base[0], dy = e->pos[1] - e->base[1], dz = e->pos[2] - e->base[2];
             if (dx * dx + dy * dy + dz * dz > 4096 || (context.loaded && !context.loaded(mth::floor(e->pos[0]), mth::floor(e->pos[2])))) {
                 // Painting.snapTo는 이전 좌표와 각도를 그대로 두고 붙인 칸만 바꾼다.
@@ -697,14 +753,24 @@ bool Entities::handle(int packet, Reader r) {
             if (Entity* e = find(p.id); e && living(e->type)) e->glide.head = p.yHeadRot, e->glide.headSteps = 3;  // LivingEntity.lerpHeadTo
             return true;
         }
+#if MC >= 260400
+        case in::ADD_ENTITY_MOTION:
+#endif
         case in::SET_ENTITY_MOTION: {
-            const auto p = packet::SetEntityMotion::read(r, registries);
+            auto p = packet::SetEntityMotion::read(r, registries);
             if (Entity* e = find(p.id)) {
+#if MC >= 260400
+                if (packet == in::ADD_ENTITY_MOTION) for (std::size_t i = 0; i < 3; i++) p.movement[i] += e->motion[i];
+#endif
                 if (entityType(e->type).name == "minecraft:shulker") return true;
-                if (p.id != playerId && entityType(e->type).name == "minecraft:player") {
+                if (p.id != playerId && entityType(e->type).name == "minecraft:player") {  // RemotePlayer.lerpMotion
                     e->targetMotion = p.movement;
+#if MC >= 260400
+                    e->motionSteps = 3;
+#else
                     const int interval = entityType(e->type).updateInterval;
                     e->motionSteps = interval == 2147483647 ? 1 : interval + 1;
+#endif
                 } else {
                     motion::vehicleMotion(*e, p.movement);
                     motion::projectileVelocity(*e);

@@ -139,6 +139,9 @@ public:
         Sidebar = 256, Action = 512, Titles = 1024, Chat = 2048, Tab = 4096, Subtitles = 8192, All = 16383
     };
     void tick(const HudInput& in);
+#if MC >= 260400
+    void tickHealth(const HudInput& in);  // tickPlayerHealth
+#endif
     void draw(GuiGraphics& g, const HudInput& in, unsigned parts = All);
     int guiTicks() const { return ticks; }
     void setTitle(Component text);

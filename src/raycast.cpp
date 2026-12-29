@@ -30,7 +30,7 @@ BlockPos cell(Double3 p) { return {mth::floor(p[0]), mth::floor(p[1]), mth::floo
 
 int nearest(Double3 v) {
     int result = 2;
-    float best = std::numeric_limits<float>::denorm_min();
+    float best = MC >= 260400 ? -1e38f : std::numeric_limits<float>::denorm_min();  // Direction.getApproximateNearest: 26.4 는 -무한대
     for (int i = 0; i < 6; i++) {
         const auto& d = kSteps[i];
         const float f = float(v[0]) * float(d[0]) + float(v[1]) * float(d[1]) + float(v[2]) * float(d[2]);
@@ -473,7 +473,7 @@ bool RayContext::water(const Game& game, const BlockFacts& f) {
     if (f.fluid == Fluid::None) return false;
     const auto* tag = game.registries.tag("minecraft:fluid", "water");
     if (!tag) return f.fluid == Fluid::Water;
-    const bool source = f.is(BlockFacts::FluidSource);
+    const bool source = MC >= 260400 || f.is(BlockFacts::FluidSource);  // 26.4 는 흐르는 물도 같은 유체다
     const char* id = f.fluid == Fluid::Water ? (source ? "water" : "flowing_water") : (source ? "lava" : "flowing_lava");
     return tag->count(game.registries.id("minecraft:fluid", id)) != 0;
 }

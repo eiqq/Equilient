@@ -1,5 +1,6 @@
 #include "particles.h"
 #include "block_models.h"
+#include "entity_packets.h"
 #include "item_models.h"
 #include "vertices.h"
 #include "world.h"
@@ -121,6 +122,9 @@ struct ParticleEngine::Impl {
             {"portal",Look::Portal},{"reverse_portal",Look::ReversePortal},{"enchant",Look::Nearing},{"nautilus",Look::Nearing},{"vibration",Look::Vibration},{"block_marker",Look::Marker},{"lava",Look::Lava},
             {"firefly",Look::Firefly},{"falling_dust",Look::Puff},{"noxious_gas",Look::Puff},{"geyser_base",Look::Puff},{"geyser_poof",Look::Puff}};
         if (const auto it=known.find(type); it!=known.end()) return it->second;
+#if MC >= 260400  // 떨어지는 용암 방울도 스스로 빛난다 (DripParticle.isGlowing)
+        if (type.find("_lava")!=std::string::npos) return Look::Tear;
+#endif
         return type.find("obsidian_tear")!=std::string::npos ? Look::Tear : Look::Plain;
     }
     struct P : Snapshot {

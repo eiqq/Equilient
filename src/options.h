@@ -18,6 +18,7 @@ struct Options {
     float screenEffectScale = 1, fovEffectScale = 1, darknessEffectScale = 1, damageTiltStrength = 1;
     enum class Clouds { Off, Fast, Fancy } clouds = Clouds::Fancy;
     bool ao = true, cutoutLeaves = true, bobView = true, entityShadows = true, vignette = true, hideLightningFlash = false;
+    bool improvedFog = true;  // 26.4 부터: 멀어진 땅이 안개색 대신 뒤의 하늘(과 구름)에 녹아든다. 26.3 에서는 보지 않는다
 
     int anisotropy() const { return textureFiltering == 2 ? 1 << maxAnisotropyBit : 1; }
 

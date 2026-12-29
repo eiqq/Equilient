@@ -19,9 +19,13 @@ bool LoadingOverlay::tick(std::int64_t millis, bool finished) {
     return true;
 }
 
-void LoadingOverlay::draw(GuiGraphics& g, std::int64_t millis, float progress, bool monochrome, const Background& below) {
+void LoadingOverlay::draw(GuiGraphics& g, std::int64_t millis, float progress, bool monochrome, const Background& below, float ticks) {
     if (!active_) return;
     if (fadeIn_ && start_ < 0) start_ = millis;
+    if constexpr (MC >= 260400) {  // update: 막대는 흐른 시간만큼 따라가고, 다 걷혔으면 그리지 않는다
+        progress_ = std::clamp(progress_ + (1.f - float(std::pow(double(.85f), double(ticks)))) * (progress - progress_), 0.f, 1.f);
+        if (!visible(millis)) { active_ = false; return; }
+    }
     const int w = g.width(), h = g.height();
     const float in = start_ < 0 ? -1.f : float(millis - start_) / 500.f;
     const float out = finish_ < 0 ? -1.f : float(millis - finish_) / 1000.f;
@@ -41,7 +45,7 @@ void LoadingOverlay::draw(GuiGraphics& g, std::int64_t millis, float progress, b
     // 그림의 위아래 절반을 좌우로 잇는다. 가운데 틈을 막는 텍셀 오프셋.
     g.blit(logo, x - half, y, x, y + int(height), -.0625f / 120, 119.9375f / 120, 0, .5f, white, "mojang_logo");
     g.blit(logo, x, y, x + half, y + int(height), .0625f / 120, 120.0625f / 120, .5f, 1, white, "mojang_logo");
-    progress_ = std::clamp(progress_ * .95f + progress * (1.f - .95f), 0.f, 1.f);
+    if constexpr (MC < 260400) progress_ = std::clamp(progress_ * .95f + progress * (1.f - .95f), 0.f, 1.f);
     if (out < 1) {
         int top = int(h * .8325) - 5, left = x - half, right = x + half;
         int width = int(std::ceil((half * 2 - 2) * progress_));

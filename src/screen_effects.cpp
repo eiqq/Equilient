@@ -7,6 +7,22 @@
 namespace mc {
 namespace {
 
+#if MC >= 260400
+// Frustum.getNearPlaneBounds: 카메라 앞 0.05칸에 놓인 화면을 감싸는 상자
+Box nearBounds(const ScreenEffects::Head& head, float aspect) {
+    const float up = std::tan(head.cullFov * kDegToRad / 2) * 0.05f, side = up * aspect;
+    Box box{};
+    for (int i = 0; i < 4; ++i) {
+        const Float3 p{i & 1 ? side : -side, i & 2 ? up : -up, -0.05f};
+        for (int k = 0; k < 3; ++k) {
+            const double q = head.camera[k] + (head.view.m[k*4]*p[0] + head.view.m[k*4+1]*p[1] + head.view.m[k*4+2]*p[2]);  // 회전의 역은 전치다
+            box.min[k] = i ? std::min(box.min[k], q) : q;
+            box.max[k] = i ? std::max(box.max[k], q) : q;
+        }
+    }
+    return box;
+}
+#else
 // 시야 판정용 투영은 깊이를 뒤집지 않는다. Frustum처럼 역행렬로 클립 z=-1인 네 점을 옮긴다.
 Box nearBounds(const ScreenEffects::Head& head, float aspect) {
     const Mat4 clip = Mat4::perspective(head.cullFov, aspect, head.depthFar, 0.05f) * head.view;
@@ -34,11 +50,45 @@ Box nearBounds(const ScreenEffects::Head& head, float aspect) {
     }
     return box;
 }
+#endif
 
 }  // namespace
 
 int ScreenEffects::Head::blockingState(const Blocks& blocks, float aspect, const std::function<int(int,int,int)>& blockAt) const {
     if (noPhysics) return -1;
+#if MC >= 260400
+    // LevelExtractor.getViewBlockingState: 카메라 앞의 화면이 닿는 칸들 가운데 처음 막는 것. 차례는 BlockScanUtils (구역 x, z, y, 그 안에서 y, z, x)
+    const Box plane = nearBounds(*this, aspect);
+    int found = -1;
+    std::array<int, 6> first{};
+    for (int y = mth::floor(plane.min[1]); y <= mth::floor(plane.max[1]); ++y)
+        for (int z = mth::floor(plane.min[2]); z <= mth::floor(plane.max[2]); ++z)
+            for (int x = mth::floor(plane.min[0]); x <= mth::floor(plane.max[0]); ++x) {
+                const std::array<int, 6> order{x >> 4, z >> 4, y >> 4, y, z, x};
+                if (found >= 0 && first < order) continue;
+                const int state = blockAt(x, y, z);
+                const BlockFacts& facts = blocks[state];
+                if (!facts.is(BlockFacts::HasModel) || !facts.is(BlockFacts::ViewBlocking)) continue;
+                const auto& type = blocks.type(state);
+                if (type.hasBlockEntity && shulkerOpen && type.name.find("shulker_box") != std::string::npos && shulkerOpen(x, y, z)) continue;
+                // 기본 상태가 질식 없이 시야만 가리는 블록은 모양이 화면에 닿을 때만 막는다. 계단은 조각마다, 나머지(반 블록, 눈, 마법 부여대 ...)는 모양을 감싸는 상자로 본다
+                if (const auto& base = blocks[type.defaultState]; base.is(BlockFacts::ViewBlocking) && !base.is(BlockFacts::Suffocating)) {
+                    const auto& shape = blocks.shape(facts.outline);
+                    const auto touches = [&](const Box& b) {
+                        return b.max[0] + x > plane.min[0] && b.min[0] + x < plane.max[0] && b.max[1] + y > plane.min[1] &&
+                               b.min[1] + y < plane.max[1] && b.max[2] + z > plane.min[2] && b.min[2] + z < plane.max[2];
+                    };
+                    static constexpr std::string_view kStairs = "_stairs";
+                    const bool pieces = type.name.size() > kStairs.size() && type.name.compare(type.name.size() - kStairs.size(), kStairs.size(), kStairs) == 0;
+                    Box whole = shape.empty() ? Box{} : shape[0];
+                    for (const Box& b : shape)
+                        for (int k = 0; k < 3; ++k) whole.min[k] = std::min(whole.min[k], b.min[k]), whole.max[k] = std::max(whole.max[k], b.max[k]);
+                    if (pieces ? std::none_of(shape.begin(), shape.end(), touches) : !touches(whole)) continue;
+                }
+                found = state, first = order;
+            }
+    return found;
+#else
     std::optional<Box> plane;
     for (int i = 0; i < 8; ++i) {
         const int x = mth::floor(eye[0] + (i & 1 ? 0.5f : -0.5f) * width * 0.8f);
@@ -58,6 +108,7 @@ int ScreenEffects::Head::blockingState(const Blocks& blocks, float aspect, const
                 b.min[1] + y < plane->max[1] && b.max[2] + z > plane->min[2] && b.min[2] + z < plane->max[2]) return state;
     }
     return -1;
+#endif
 }
 
 namespace {

@@ -82,8 +82,20 @@ void fixture(Game& game, const std::vector<std::string>& script) {
     for (const auto& id : causes) damage.utf(id).boolean(false);
     for (const auto* w : {&dim,&biome,&damage}) game.registries.readRegistryData(Reader(w->data));
     game.registries.readTags(Reader(tags.data));
-    login.i32(1).boolean(false).varint(0).varint(1).varint(6).varint(6).u8(0).u8(1).u8(0)
-         .varint(0).utf("overworld").i64(0).varint(0).varint(0).u8(0).u8(0).u8(0).varint(0).varint(63).u8(0).u8(0);
+#if MC >= 260400  // 블록 소리는 서버가 주는 등록부에서 찾는다. 이름은 표의 마지막 칸
+    std::set<std::string> sets;
+    std::ifstream table("data/block_sounds.tsv");
+    for (std::string line; std::getline(table,line);) if (line.back()!='-') sets.insert(line.substr(line.rfind('\t')+1));
+    Writer sounds;
+    sounds.utf("block_sound_set").varint(int(sets.size()));
+    for (const auto& id : sets) sounds.utf(id).boolean(false);
+    game.registries.readRegistryData(Reader(sounds.data));
+#endif
+    login.i32(1).boolean(false).varint(0).varint(1).varint(6).varint(6).u8(0).u8(1).u8(0).varint(0).utf("overworld");
+    if constexpr (MC < 260400) login.i64(0);  // 26.4 부터 씨앗과 디버그 월드인지가 오지 않는다
+    login.varint(0).varint(0);
+    if constexpr (MC < 260400) login.u8(0);
+    login.u8(0).u8(0).varint(0).varint(63).u8(0).u8(0);
     game.handle(State::Play,{packets::play_in::LOGIN,login.data});
     loadTestChunks(game,true);
 }
@@ -92,7 +104,7 @@ struct Compare {
     std::vector<SoundRequest> sounds;
     std::vector<Spawn> particles;
     std::map<char,Counts> totals;
-    std::map<char,int> required{{'D',238},{'E',16},{'G',12},{'L',148},{'H',30},{'B',30},{'P',30},{'W',39},{'R',60},{'A',6400},{'U',1152},{'Y',4}};
+    std::map<char,int> required{{'D',MC >= 260400 ? 240 : 238},{'E',16},{'G',12},{'L',MC >= 260400 ? 160 : 148},{'H',30},{'B',30},{'P',30},{'W',39},{'R',60},{'A',6400},{'U',1152},{'Y',4}};
     void check(std::istream& in, char kind, int row, bool ok) {
         int n = 1, count = 0;
         if (kind!='L' && kind!='G') in >> n;
@@ -304,6 +316,9 @@ bool run(Game& g, ParticleEngine& pe, SoundEngine& sound, const std::vector<std:
             physics.velocity = {2,0,0};
             physics.inWater = t>=36;
             physics.onGround = !physics.inWater;
+#if MC >= 260400
+            physics.waterTop = 1 + 8 / 9.f;
+#endif
             me.age = t;
             fx.playerTick(physics);
             me.old = me.pos;

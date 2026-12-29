@@ -76,7 +76,7 @@ protected:
     }
     void update(int count, bool editing = false) {
         back->visible = page > 0;
-        forward->visible = editing || page + 1 < count;
+        forward->visible = editing ? MC < 260400 || page < 99 : page + 1 < count;
         auto value = Component::translatable("book.pageIndicator", {Component::literal(std::to_string(page + 1)),
                                                                     Component::literal(std::to_string(std::max(count, 1)))});
         value.style.color = value.style.shadowColor = 0;

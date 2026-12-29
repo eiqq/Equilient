@@ -120,6 +120,7 @@ std::shared_ptr<Pack> Pack::fromAssetIndex(const fs::path& folder, const std::st
         const std::string hash = o.at("hash").string();
         pack->files["assets/" + path] = {folder / "objects" / hash.substr(0, 2) / hash};
     }
+    pack->launcher = true;
     pack->applyMetadata();
     return pack;
 }
@@ -263,11 +264,14 @@ std::optional<std::string> Resources::readMeta(std::string_view id) const {
     return std::nullopt;
 }
 
-std::vector<std::string> Resources::readStack(std::string_view id) const {
+std::vector<std::string> Resources::readStack(std::string_view id, std::size_t* builtIn) const {
     const auto [ns, path] = splitId(id);
     std::vector<std::string> out;
     for (auto p = packs.rbegin(); p != packs.rend(); ++p) {
-        if (auto data = (*p)->read("assets/" + ns + "/" + path)) out.push_back(std::move(*data));
+        if (auto data = (*p)->read("assets/" + ns + "/" + path)) {
+            out.push_back(std::move(*data));
+            if (builtIn && (*p == packs.front() || (*p)->launcher)) ++*builtIn;
+        }
         if ((*p)->filters(ns, path)) break;
     }
     std::reverse(out.begin(), out.end());

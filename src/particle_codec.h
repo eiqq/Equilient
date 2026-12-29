@@ -12,7 +12,7 @@ struct Particle {
     int blockState = 0;                    // block, block_marker, falling_dust, dust_pillar, block_crumble
     int color = -1;                        // dust, effect, instant_effect, trail: RGB / entity_effect, tinted_leaves, flash: ARGB / dust_color_transition: 처음 색
     int toColor = 0;                       // dust_color_transition: 나중 색
-    float scale = 1, power = 1, roll = 0;  // dust, dust_color_transition / effect, instant_effect, dragon_breath, geyser_base, geyser_poof(burst_impulse_base) / sculk_charge
+    float scale = 1, power = 1, roll = 0;  // dust, dust_color_transition / effect, instant_effect, dragon_breath, geyser_base, geyser_poof(burst_impulse_base) / sculk_charge. 26.4: current_down 의 radius(기본 0.5) 는 scale, bubble_column_up 의 pop_chance(기본 0, HALF_POP 0.5) 는 power
     int waterBlocks = 0;                   // geyser, geyser_plume, geyser_base, geyser_poof
     int ticks = 0;                         // trail 지속, shriek 늦춤, vibration 도착까지
     ItemStack item;                        // item

@@ -42,6 +42,9 @@ HudInput::Effect HudInput::effect(const std::string& id, int duration, bool ambi
     if (id == "minecraft:oozing") return {id, duration, 10092451, false, ambient, showIcon};
     if (id == "minecraft:infested") return {id, duration, 9214860, false, ambient, showIcon};
     if (id == "minecraft:breath_of_the_nautilus") return {id, duration, 65518, true, ambient, showIcon};
+#if MC >= 260400
+    if (id == "minecraft:freezing") return {id, duration, 10415854, false, ambient, showIcon};
+#endif
     return {id, duration, 0, false, ambient, showIcon};
 }
 }  // namespace mc

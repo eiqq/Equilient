@@ -48,7 +48,7 @@ void write(const Instance& i) {
         if (c == '"' || c == '\\') text += '\\';
         if (static_cast<unsigned char>(c) >= 32) text += c;
     }
-    text += "\", \"played\": \"" + std::to_string(i.played) + "\"" + (i.icon.empty() ? "" : ", \"icon\": \"" + i.icon + "\"") + ", \"addons\": [";
+    text += "\", \"played\": \"" + std::to_string(i.played) + "\"" + (i.icon.empty() ? "" : ", \"icon\": \"" + i.icon + "\"") + ", \"version\": \"" + i.version + (i.size.first ? "\", \"size\": \"" + std::to_string(i.size.first) + "x" + std::to_string(i.size.second) : "") + "\", \"addons\": [";
     for (const std::string& a : i.addons) text += (a == *i.addons.begin() ? "\"" : ", \"") + a + "\"";
     text += i.off.empty() ? "" : "], \"off\": [";
     for (const std::string& a : i.off) text += (a == *i.off.begin() ? "\"" : ", \"") + a + "\"";
@@ -62,13 +62,15 @@ void write(const Instance& i) {
 }
 
 Instance read(const fs::path& home, const std::string& otherwise) {
-    Instance out{home, otherwise, 0, addons::usual(home), {}};
+    Instance out{home, otherwise, 0, addons::usual(home), {}, "26.3", {}};  // 버전이 적히지 않은 것은 26.3 만 되던 때의 것
     try {
         std::ifstream in(home.parent_path() / kFile, std::ios::binary);
         const Json j = Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
         if (const std::string name = trimmed(j.string("name", "")); !name.empty()) out.name = name;
         out.played = std::atoll(j.string("played", "0").c_str());
         out.icon = j.string("icon", "");
+        if (const std::string v = j.string("version", ""); !v.empty() && v.find_first_not_of("0123456789.") == v.npos) out.version = v;
+        if (int w = 0, h = 0; sscanf_s(j.string("size", "").c_str(), "%5dx%5d", &w, &h) == 2 && w >= 320 && h >= 240) out.size = {w, h};
         if (const Json* on = j.find("addons")) {
             out.addons.clear();
             for (const Json& a : on->items()) for (const addons::Addon* known : addons::all()) if (a.string() == known->id) out.addons.insert(known->id);
@@ -107,12 +109,14 @@ void Instances::load() {
     std::error_code none;
     for (const auto& e : fs::directory_iterator(folder, none))
         if (const fs::path home = e.path() / ".minecraft"; fs::is_directory(home, none)) list.push_back(read(home, e.path().filename().u8string()));
-    if (list.empty()) return void(add(version));
+    if (list.empty()) return void(add(version, version));
     std::stable_sort(list.begin(), list.end(), [](const Instance& a, const Instance& b) { return lower(a.name) < lower(b.name); });
 }
 
-const Instance& Instances::latest() const {
-    return *std::max_element(list.begin(), list.end(), [](const Instance& a, const Instance& b) { return a.played < b.played; });
+const Instance& Instances::latest() {
+    const Instance* best = nullptr;
+    for (const Instance& i : list) if (i.version == version && (!best || i.played > best->played)) best = &i;
+    return best ? *best : list[create({}, version)];
 }
 
 std::string Instances::fresh(const std::string& wanted) const {
@@ -131,24 +135,24 @@ std::size_t Instances::indexOf(const fs::path& home) const {
     return list.size();
 }
 
-std::size_t Instances::add(const std::string& name) {
+std::size_t Instances::add(const std::string& name, const std::string& of) {
     const std::wstring base = folderName(name);
     fs::path at = folder / base;
     for (int n = 2; fs::exists(at); n++) at = folder / (base + L" (" + std::to_wstring(n) + L")");
     fs::create_directories(at / ".minecraft");
-    write({at / ".minecraft", name, 0, addons::usual(at / ".minecraft"), {}});
+    write({at / ".minecraft", name, 0, addons::usual(at / ".minecraft"), {}, of, {}});
     load();
     return indexOf(at / ".minecraft");
 }
 
-std::size_t Instances::create(const std::string& name) { return add(fresh(name)); }
+std::size_t Instances::create(const std::string& name, const std::string& of) { return add(fresh(trimmed(name).empty() ? of : name), of); }
 
 std::size_t Instances::copy(std::size_t from, const std::string& name) {
     const Instance source = list.at(from);
-    const std::size_t made = add(fresh(name));
+    const std::size_t made = add(fresh(name), source.version);
     const fs::path to = list[made].home;
     try {
-        list[made].addons = source.addons, list[made].off = source.off, write(list[made]);
+        list[made].addons = source.addons, list[made].off = source.off, list[made].size = source.size, write(list[made]);
         if (source.icon == "file") fs::copy_file(source.home.parent_path() / "icon.png", to.parent_path() / "icon.png");
         for (const auto& e : fs::directory_iterator(source.home))
             if (const fs::path file = e.path().filename(); file != "logs" && file != "crash-reports") fs::copy(e.path(), to / file, fs::copy_options::recursive);
@@ -176,9 +180,9 @@ void Instances::dress(std::size_t index, const std::string& icon, const Image* p
     write(i);
 }
 
-void Instances::equip(std::size_t index, std::set<std::string> on, std::set<std::string> off) {
+void Instances::equip(std::size_t index, std::set<std::string> on, const std::string& of, std::set<std::string> off, std::pair<int, int> size) {
     Instance& i = list.at(index);
-    i.addons = std::move(on), i.off = std::move(off);
+    i.addons = std::move(on), i.version = of, i.off = std::move(off), i.size = size;
     write(i);
 }
 

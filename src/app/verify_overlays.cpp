@@ -200,7 +200,7 @@ struct Fixture {
         overlay.draw(g,t,.8125f,name=="dark");
         events.push_back("progress="+bits(overlay.progress()));
         if (auto color=overlay.clearColor()) events.push_back("clear="+std::to_string(*color));
-        events.push_back("active="+flag(overlay.visible()));
+        events.push_back("active="+flag(overlay.visible(t)));
     }
     void toast(GuiGraphics& g,const std::string& name,const std::string& input) {
         options.set("musicToast",name=="music" ? "\"pause_and_toast\"" : "\"never\"");
@@ -284,7 +284,11 @@ struct Fixture {
             d.setStatus(DebugScreen::Id::LookingAtBlockState,DebugScreen::Status::AlwaysOn);
             d.setStatus(DebugScreen::Id::LookingAtFluidState,DebugScreen::Status::AlwaysOn);
             in.block={43,68,-2,"minecraft:oak_stairs",{{"facing","north"},{"half","bottom"},{"shape","straight"},{"waterlogged","false"}},{}};
+#if MC >= 260400
+            in.fluid={43,68,-1,"minecraft:water",{{"level","6"},{"source","false"}},{}};
+#else
             in.fluid={43,68,-1,"minecraft:flowing_water",{{"falling","true"},{"level","6"}},{}};
+#endif
         }
         if (name=="keys") {
             for (int code:{5,5,10,17,20,12}) key(code);
@@ -360,6 +364,7 @@ int verify(const char* list,const char* path) {
     Row paths;
     for (std::string s;std::getline(packs,s);) if (!s.empty()) paths.push_back(splitRow(s).at(1));
     auto base=Pack::open(std::filesystem::u8path(paths.at(0))), index=Pack::open("build/fonts/assets");
+    index->launcher = true;  // 게임에 든 것 (Pack::fromAssetIndex)
     if (!index->has("assets/minecraft/lang/ko_kr.json")) throw std::runtime_error("missing ko_kr");
     loadItems("data/item_components.tsv");
     auto fixture=std::make_unique<Fixture>(base);
@@ -399,7 +404,7 @@ int verify(const char* list,const char* path) {
         else if (r[0]=="A" && !header.empty()) actions.push_back(r.at(1));
         else if (r[0]=="E" && r.size()==8) elements.push_back(std::move(r));
         else if (r[0]=="D" && r.size()==10) draws.push_back(std::move(r));
-        else if (r[0]=="Z" && !header.empty() && !elements.empty() && !draws.empty()) {
+        else if (r[0]=="Z" && !header.empty() && ((!elements.empty() && !draws.empty()) || (MC >= 260400 && header[1]=="end"))) {
             v.label=std::to_string(pack)+"/"+language+"/"+header[1]+"/"+header[4];
             if (!seen.insert(v.label).second) throw std::runtime_error("duplicate frame");
             try { fixture->frame(*assets,header,v,elements,draws,actions); }

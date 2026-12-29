@@ -20,18 +20,18 @@ int main(int argc, char** argv) try {
     Instances all(at, "26.3");
     check(all.list.size() == 1 && all.list[0].home == base && all.list[0].name == "26.3" && all.list[0].played == 0 && fs::is_directory(base), "하나도 없으면 하나를 만든다. 이름은 버전");
     for (const char* f : {"options.txt", "servers.dat", "resourcepacks/pack.zip", "resourcepacks/folder/pack.mcmeta", "logs/latest.log"}) put(base / f, f);
-    check(all.suggestion() == "26.3 (2)", "새 이름의 기본값");
-    std::size_t i = all.create("  ");
+    check(all.fresh("26.3") == "26.3 (2)", "새 이름의 기본값");
+    std::size_t i = all.create("  ", "26.3");
     check(all.list[i].name == "26.3 (2)" && all.list[i].home == at / "26.3 (2)/.minecraft" && fs::is_directory(all.list[i].home), "이름을 비우면 기본값, 폴더 이름도 같게");
     check(!fs::exists(all.list[i].home / "instance.json") && fs::exists(at / "26.3 (2)/instance.json"), "이름표는 .minecraft 밖에");
-    check(all.suggestion() == "26.3 (3)", "그다음 기본값");
-    check(all.list[all.create("Skyblock")].name == "Skyblock" && all.list[all.create(" skyblock ")].name == "skyblock (2)", "대소문자만 다른 이름도 겹친 것");
-    i = all.create("a/b:\"c\\?");
+    check(all.fresh("26.3") == "26.3 (3)", "그다음 기본값");
+    check(all.list[all.create("Skyblock", "26.3")].name == "Skyblock" && all.list[all.create(" skyblock ", "26.3")].name == "skyblock (2)", "대소문자만 다른 이름도 겹친 것");
+    i = all.create("a/b:\"c\\?", "26.3");
     check(all.list[i].name == "a/b:\"c\\?" && all.list[i].home.parent_path().filename() == "a_b__c__", "폴더에 못 쓰는 글자");
-    i = all.create("con.x");
+    i = all.create("con.x", "26.3");
     check(all.list[i].name == "con.x" && all.list[i].home.parent_path().filename() == "_con.x" && fs::exists(all.list[i].home), "윈도우가 못 쓰게 하는 이름");
     const std::string hangul = u8"스카이블럭 서버";
-    i = all.create(hangul);
+    i = all.create(hangul, "26.3");
     check(all.list[i].name == hangul && all.list[i].home.parent_path().filename() == fs::u8path(hangul), "한글 이름");
 
     all.dress(all.indexOf(base), "file", std::make_unique<Image>(Image{2, 2, std::vector<std::uint8_t>(16, 255)}).get());
@@ -49,7 +49,7 @@ int main(int argc, char** argv) try {
     check(all.list[all.indexOf(copied)].name == "Renamed" && fs::exists(copied), "이름만 바뀌고 폴더는 그대로");
     all.rename(all.indexOf(base), "Main");
     check(all.list[all.indexOf(base)].name == "Main", "처음 것도 이름을 바꿀 수 있다");
-    check(all.suggestion() == "26.3", "비게 된 기본 이름을 다시 쓴다");
+    check(all.fresh("26.3") == "26.3", "비게 된 기본 이름을 다시 쓴다");
 
     const Image dot{2, 2, std::vector<std::uint8_t>(16, 255)};
     all.dress(all.indexOf(copied), "violet"), all.dress(all.indexOf(base), "file", &dot);
@@ -69,9 +69,22 @@ int main(int argc, char** argv) try {
     check(all.list[all.indexOf(copied)].addons.empty(), "애드온은 처음에 모두 꺼져 있다");
     std::set<std::string> every;
     for (const addons::Addon* a : addons::all()) every.insert(a->id);
-    all.equip(all.indexOf(copied), every);
-    check(every.size() >= 1 && Instances::at(copied).addons == every, "인스턴스마다 켠다");
-    all.equip(all.indexOf(copied), {}), all.load();
+    all.equip(all.indexOf(copied), every, "26.4");
+    check(every.size() >= 1 && Instances::at(copied).addons == every && Instances::at(copied).version == "26.4", "인스턴스마다 켠다. 버전도 바꾼다");
+    check(again.list[again.indexOf(copied)].version == "26.3" && Instances::at(base).version == "26.3", "버전이 적히지 않은 것은 26.3");
+    i = all.copy(all.indexOf(copied), "Same");
+    check(all.list[i].version == "26.4", "복사본은 버전도 같다");
+    all.equip(i, {}, "26.4", {}, {2560, 1440});
+    check(Instances::at(all.list[i].home).size == std::pair{2560, 1440} && Instances::at(copied).size == std::pair{0, 0} && all.list[all.copy(i, "Wide")].size == std::pair{2560, 1440}, "창의 크기를 적는다. 복사본도 같다");
+    put(all.list[i].home.parent_path() / "instance.json", "{\"name\": \"Same\", \"version\": \"26.4\", \"size\": \"9x9\"}");
+    check(Instances::at(all.list[i].home).size == std::pair{0, 0}, "이상한 크기는 자동으로");
+    check(all.latest().version == "26.3" && Instances(at, "26.4").latest().home == copied, "버전마다 마지막으로 켠 것");
+    {
+        Instances next(at, "26.4.1");
+        const Instance made = next.latest();
+        check(made.name == "26.4.1" && made.version == "26.4.1" && fs::is_directory(made.home) && next.list[next.create("", "26.4")].name == "26.4", "그 버전의 것이 없으면 만든다. 이름이 비었으면 버전");
+    }
+    all.load(), all.equip(all.indexOf(copied), {}, "26.3"), all.load();
     check(all.list[all.indexOf(copied)].addons.empty() && Instances::at(copied).name == "Renamed", "다시 끈다");
     const auto refused = [&](std::size_t at) {
         try { all.remove(at); } catch (const std::exception&) { return true; }

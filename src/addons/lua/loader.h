@@ -4,6 +4,7 @@
 // 런처는 addon.json 만 읽고 Lua 는 돌리지 않는다. 이 폴더를 지우면 이런 애드온이 없을 뿐 나머지는 그대로 빌드된다
 #include "../chat_guest.h"
 #include "../../pack.h"
+#include "../../version.h"
 
 #include <deque>
 
@@ -24,8 +25,8 @@ struct Loaded : Package {
     std::shared_ptr<Pack> open() const;                     // 지금 디스크에 있는 그대로. 이름은 꾸러미 안의 열쇠일 뿐 아무것도 디스크에 펴지 않는다
 };
 
-std::shared_ptr<Loaded> one(const std::filesystem::path& at);                            // 하나를 읽는다. 틀렸으면 problem 에 까닭이 적힌다
-std::vector<std::shared_ptr<Package>> read(const std::filesystem::path& folder);         // 폴더에 든 것 모두, 파일 이름 순
+std::shared_ptr<Loaded> one(const std::filesystem::path& at, const std::string& version = MC_NAME);  // 틀렸으면 problem 에 까닭이 적힌다
+std::vector<std::shared_ptr<Package>> read(const std::filesystem::path& folder, const std::string& version = MC_NAME);  // 파일 이름 순
 std::unique_ptr<Session> connect(Loaded& package, const Host& host);                     // script.cpp
 std::unique_ptr<ChatGuest> attach(Loaded& package, const ChatPlace& at);                 // script.cpp. 화면은 script_hud.cpp
 void again();                                                                             // 다음 장면에서 Lua 와 그림을 다시 읽는다

@@ -636,7 +636,7 @@ public:
         return result;
     }
     bool pressed(const MousePress& e) override {
-        if (inside(e.x, e.y)) {
+        if ((MC < 260400 || e.button == 1) && inside(e.x, e.y)) {
             select(offset + (int(e.y) - popup.y) / 12);
             use();
             return true;

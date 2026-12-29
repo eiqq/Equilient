@@ -28,6 +28,116 @@ std::uint32_t signColor(const Nbt& side) {
     return 0xff000000;
 }
 
+bool tooFar(const Entity& player, BlockPos at) {  // SignBlockEntity.playerIsTooFarAwayToEdit
+    const auto eye = eyePosition(player);
+    const double reach = std::clamp(player.attribute("minecraft:block_interaction_range", 4.5), 0.0, 64.0) + 4;
+    const int p[] = {at.x, at.y, at.z};
+    double distance = 0;
+    for (int i = 0; i < 3; ++i) {
+        const double d = eye[i] - std::clamp(eye[i], double(p[i]), double(p[i]) + 1);
+        distance += d * d;
+    }
+    return distance >= reach * reach;
+}
+
+#if MC >= 260400
+class SignLine final : public EditBox {  // AbstractSignEditScreen.SignLineEditBox
+public:
+    using EditBox::EditBox;
+    void setFocused(bool on) override {
+        EditBox::setFocused(on);
+        if (on) edit();
+        else moveCursorTo(length());
+    }
+    void insertText(const std::string& text) override {  // ChatFormatting.stripFormatting
+        std::u16string from = utf16(text), out;
+        for (std::size_t i = 0; i < from.size(); ++i) {
+            const auto code = i + 1 < from.size() ? from[i + 1] | 32 : 0;
+            if (from[i] == 167 && ((code >= '0' && code <= '9') || (code >= 'a' && code <= 'f') || (code >= 'k' && code <= 'o') || code == 'r')) ++i;
+            else out.push_back(from[i]);
+        }
+        EditBox::insertText(widgets::utf8(out));
+    }
+};
+
+class SignEditor final : public WidgetScreen {
+    bool inGameUi() const override { return true; }
+    bool inputCaptured() const override { return true; }
+    Sign data;
+    std::array<SignLine*, 4> lines{};
+    Component title;
+    bool sent = false;
+    int originalType = -1;
+public:
+    SignEditor(ScreenHost& h, Sign initial) : WidgetScreen(h), data(std::move(initial)), title(Component::translatable(data.hanging ? "hanging_sign.edit" : "sign.edit")) {
+        if (const auto* be = host.game.world.blockEntity(data.pos)) originalType = be->type;
+    }
+    void layout(int w, int h) override {
+        Screen::layout(w, h);
+        const int step = data.hanging ? 9 : 10, most = data.hanging ? 60 : 90;  // SignBlockEntity.getMaxTextLineWidth
+        if (children.empty()) {
+            for (int i = 0; i < 4; ++i) {
+                auto& line = add<SignLine>(GuiRect{});
+                lines[i] = &line;
+                line.bordered = line.textShadow = false;
+                line.centered = true;
+                line.color = line.disabledColor = data.color;
+                line.setMaxLength(384);
+                line.setValue(data.lines[i]);
+                line.maxPixels = most;
+                line.responder = [this, i](const std::string& value) {
+                    data.lines[i] = value;
+                    if (data.changed) data.changed(i, value);
+                };
+            }
+            add<Button>(GuiRect{}, Component::translatable("gui.done"), [this] { close(); });
+        }
+        std::array<int, 4> wide{};
+        for (int i = 0; i < 4; ++i) wide[i] = std::min(std::max(host.font->width(visualOrder({{{}, utf16(data.lines[i])}})), most), std::max(most, w));
+        const int content = *std::max_element(wide.begin(), wide.end()), top = h / 2 - 2 * step - (data.hanging ? 22 : 26);
+        for (int i = 0; i < 4; ++i) lines[i]->box = {(w - content) / 2 + (content - wide[i]) / 2, top + i * step, wide[i], step};
+        children.back()->box = {(w - 150) / 2, h - 26, 150, 20};
+        if (!focused()) setFocus(lines[0]);
+    }
+    void tick() override {
+        const auto* player = host.game.entities.find(host.game.playerId);
+        const auto* be = host.game.world.blockEntity(data.pos);
+        if (!player || (originalType >= 0 && (!be || be->type != originalType)) || tooFar(*player, data.pos)) close();
+    }
+    void closed() override {
+        if (sent || !host.send) return;
+        sent = true;
+        Writer out;
+        out.i64(World::packed(data.pos));
+        for (const auto& s : data.lines) out.utf(s);
+        host.send(packets::play_out::SIGN_UPDATE, out.varint(data.front ? 1 : 0));
+    }
+    bool key(const KeyPress& e) override {
+        if (e.key == 40 || e.key == 88) for (int i = 0; i < 4; ++i) if (lines[i]->focused) {
+            auto* next = lines[(i + 1) % 4];
+            setFocus(next);
+            next->moveCursorTo(next->length());
+            return true;
+        }
+        return WidgetScreen::key(e);
+    }
+    void draw(GuiGraphics& g, int x, int y, float partial) override {
+        g.nextStratum();
+        host.transparentBackground(g);
+        g.push();
+        g.translate(float(width) / 2, float(height) / 2);
+        const float scale = data.hanging ? 4.5f : 3.9f;
+        const int wood = data.wall ? 12 : 26;
+        g.scale(scale, scale);
+        if (data.hanging) g.blit("minecraft:textures/gui/hanging_signs/" + data.wood + ".png", -8, -16, 8, 0, 0, 1, 0, 1);
+        else g.blit("minecraft:textures/gui/signs/" + data.wood + ".png", -12, -13, 12, wood - 13, 0, 1, 0, float(wood) / 26);
+        g.pop();
+        g.nextStratum();
+        g.text(title, (width - widgets::width(host, title)) / 2, 12, 0xffffffff);
+        WidgetScreen::draw(g, x, y, partial);
+    }
+};
+#else
 class SignLine : public EditBox {
     void reveal(int) override {}  // 표지판은 글칸을 가로로 움직이지 않는다.
 public:
@@ -132,16 +242,7 @@ public:
     void tick() override {
         const auto* player = host.game.entities.find(host.game.playerId);
         const auto* be = host.game.world.blockEntity(data.pos);
-        if (!player || (originalType >= 0 && (!be || be->type != originalType))) return close();
-        const auto eye = eyePosition(*player);
-        const double reach = std::clamp(player->attribute("minecraft:block_interaction_range", 4.5), 0.0, 64.0) + 4;
-        const int p[] = {data.pos.x, data.pos.y, data.pos.z};
-        double distance = 0;
-        for (int i = 0; i < 3; ++i) {
-            const double d = eye[i] - std::clamp(eye[i], double(p[i]), double(p[i]) + 1);
-            distance += d * d;
-        }
-        if (distance >= reach * reach) close();
+        if (!player || (originalType >= 0 && (!be || be->type != originalType)) || tooFar(*player, data.pos)) close();
     }
     void closed() override {
         if (!sent && host.send) {
@@ -201,6 +302,7 @@ public:
         input.drawPreedit(g);
     }
 };
+#endif
 
 }  // namespace
 

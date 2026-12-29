@@ -88,6 +88,36 @@ void BlockStorage::read(Reader& r, int stateCount) {
     }
 }
 
+#if MC >= 260400
+void BlockStorage::readBiomes(Reader& r, int count) {
+    const int wire = r.u8();
+    const auto known = [&](int biome) {
+        if (biome < 0 || biome >= count) throw ProtocolError("모르는 바이옴");
+        return std::uint16_t(biome);
+    };
+    palette.clear();
+    cells.clear();
+    bits = wire == 0 ? 0 : wire <= 4 ? 4 : wire <= 8 ? 8 : 16;
+    if (wire == 0) {
+        palette.push_back(known(r.varint()));
+        return;
+    }
+    if (bits != 16) {
+        const int n = r.varint();
+        if (n < 0 || n > 1 << wire) throw ProtocolError("팔레트가 너무 큼");
+        for (int i = 0; i < n; i++) palette.push_back(known(r.varint()));
+    }
+    cells.resize(std::size_t(512 * bits));
+    readPacked(r, bits == 16 ? bitsFor(count) : wire, 4096, [&](int i, int v) {  // 블록과 달리 1~3비트도 그 너비 그대로 온다
+        const std::size_t at = std::size_t(i);
+        if (bits == 16) cells[at * 2] = std::uint8_t(known(v)), cells[at * 2 + 1] = std::uint8_t(v >> 8);
+        else if (std::size_t(v) >= palette.size()) throw ProtocolError("팔레트에 없는 바이옴");
+        else if (bits == 4) cells[at >> 1] = std::uint8_t(cells[at >> 1] | v << (i & 1) * 4);
+        else cells[at] = std::uint8_t(v);
+    });
+}
+#endif
+
 void BlockStorage::grow() {
     const BlockStorage old = *this;
     bits = bits ? bits * 2 : 4;
@@ -707,7 +737,9 @@ void World::enter(Reader& r, bool login) {
     Dimension next;
     next.type = r.varint();
     next.name = fullId(r.utf());
+#if MC < 260400
     next.biomeSeed = r.i64();
+#endif
     if (!login && next.name == dim.name) return;  // 같은 차원에서 되살아나면 월드는 그대로다
     const Nbt* type = registries.value("minecraft:dimension_type", next.type);
     if (!type) throw ProtocolError("모르는 차원 종류");
@@ -780,6 +812,9 @@ Section& World::own(Chunk& c, std::size_t index) {
     return *s;
 }
 
+#if MC >= 260400
+void World::readBiomes(Section& s, Reader& r, int count) { s.biomes.readBiomes(r, count); }
+#else
 void World::readBiomes(Section& s, Reader& r, int count) {
     const int bits = r.u8();
     const auto known = [&](int biome) {
@@ -798,6 +833,7 @@ void World::readBiomes(Section& s, Reader& r, int count) {
         s.biomes[std::size_t(i)] = bits <= 3 ? palette[std::size_t(v)] : known(v);
     });
 }
+#endif
 
 World::LightData World::readLight(Reader& r) {
     LightData out;
@@ -1141,6 +1177,16 @@ int World::heightAt(Height type, int x, int z) const {
 
 // ---- 바이옴 ----
 
+#if MC >= 260400
+int World::noiseBiome(int qx, int qy, int qz) const { return biome(qx * 4 + 2, qy * 4 + 2, qz * 4 + 2); }
+
+int World::biome(int x, int y, int z) const {  // LevelReader.getBiome, ChunkAccess.getBiome
+    const Chunk* c = chunk(x >> 4, z >> 4);
+    if (!c) return plains;
+    y = std::clamp(y, dim.minY, dim.minY + dim.height - 1);
+    return c->sections[std::size_t((y - dim.minY) >> 4)]->biomes.get(cellIndex(x, y, z));
+}
+#else
 int World::noiseBiome(int qx, int qy, int qz) const {
     const Chunk* c = chunk(qx >> 2, qz >> 2);
     if (!c) return plains;
@@ -1176,6 +1222,7 @@ int World::biome(int x, int y, int z) const {
     }
     return noiseBiome((a[0] >> 2) + (best >> 2 & 1), (a[1] >> 2) + (best >> 1 & 1), (a[2] >> 2) + (best & 1));
 }
+#endif
 
 // ---- 읽기 ----
 
@@ -1194,7 +1241,11 @@ bool World::readyToMesh(int cx, int cz) const {
 std::shared_ptr<const Region> World::snapshot(SectionPos at) const {
     auto out = std::make_shared<Region>();
     out->at = at;
+#if MC >= 260400
+    out->plains = plains;
+#else
     out->biomeSeed = dim.biomeSeed;
+#endif
     out->netherShade = dim.netherShade;
     const Chunk* near[9];  // [x + z*3]
     for (int i = 0; i < 9; i++) near[i] = chunk(at.x + i % 3 - 1, at.z + i / 3 - 1);
@@ -1205,6 +1256,14 @@ std::shared_ptr<const Region> World::snapshot(SectionPos at) const {
     }
     light->block.views(at, out->blockLight);
     if (light->hasSky) light->sky.views(at, out->skyLight);
+#if MC >= 260400
+    const int layer = std::clamp(at.y - minSection(), 0, sectionCount() - 1);
+    for (std::size_t i = 0; i < 9; i++)
+        if (const Chunk* c = near[i]) {
+            out->climate[i] = c->sections[std::size_t(layer)];
+            if (layer > 0) out->climate[i + 9] = c->sections[std::size_t(layer - 1)];
+        }
+#else
     for (int i = 0; i < 60; i++) {  // 가로 한 줄(쿼트 -3~6)을 청크마다 끊어 한꺼번에 옮긴다
         const int z = i % 10 - 3, y = std::clamp(at.y * 4 + i / 10 - 1 - (dim.minY >> 2), 0, (dim.height >> 2) - 1);
         std::uint16_t* const row = &out->biomes[std::size_t(i * 10)];
@@ -1215,6 +1274,7 @@ std::shared_ptr<const Region> World::snapshot(SectionPos at) const {
             else std::fill_n(row + kTo[k], kCount[k], std::uint16_t(plains));
         }
     }
+#endif
     if (const Chunk* c = near[4]) {
         const int first = entityKey({0, at.y * 16, 0});
         for (auto e = c->entities.lower_bound(first); e != c->entities.end() && e->first < first + 4096; ++e) out->blockEntities.push_back(std::uint16_t(e->first - first));

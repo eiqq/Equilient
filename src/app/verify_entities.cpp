@@ -121,6 +121,9 @@ const std::map<std::string_view, Show> kPackets = {
     {"add_entity", show<p::AddEntity>}, {"remove_entities", show<p::RemoveEntities>}, {"set_entity_data", show<p::SetEntityData>},
     {"move_entity_pos", show<p::MoveEntity, p::MoveEntity::readPos>}, {"move_entity_pos_rot", show<p::MoveEntity, p::MoveEntity::readPosRot>},
     {"move_entity_rot", show<p::MoveEntity, p::MoveEntity::readRot>}, {"entity_position_sync", show<p::EntityPositionSync>}, {"teleport_entity", show<p::TeleportEntity>},
+#if MC >= 260400
+    {"add_entity_motion", show<p::SetEntityMotion>},
+#endif
     {"rotate_head", show<p::RotateHead>}, {"set_entity_motion", show<p::SetEntityMotion>}, {"move_minecart_along_track", show<p::MoveMinecart>}, {"projectile_power", show<p::ProjectilePower>},
     {"move_vehicle", show<p::MoveVehicle>}, {"set_equipment", show<p::SetEquipment>}, {"set_passengers", show<p::SetPassengers>}, {"set_entity_link", show<p::SetEntityLink>},
     {"update_attributes", show<p::UpdateAttributes>}, {"entity_event", show<p::EntityEvent>}, {"animate", show<p::Animate>}, {"swing_animation", show<p::SwingAnimation>},

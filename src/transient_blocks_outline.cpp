@@ -284,7 +284,7 @@ void BlockOutline::draw(Features& out, const Blocks& blocks, int shapeId, const 
             }
         }
     };
-    static const PipelineName secondary("secondary_block_outline"), biased("lines_depth_bias"),
+    static const PipelineName secondary(MC >= 260400 ? "lines" : "secondary_block_outline"), biased("lines_depth_bias"),
                               clear("lines_translucent"), noWrite("lines_translucent_no_depth_write");
     if (highContrast) stroke(secondary,0xff000000u,7.f);
     stroke(highContrast ? biased : improvedTransparency ? noWrite : clear, highContrast ? std::uint32_t(-11010079) : 102u<<24,

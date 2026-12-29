@@ -135,7 +135,7 @@ void settings(Loaded& p, const Json& list) {
     }
 }
 
-void manifest(Loaded& p, const Pack& files) {
+void manifest(Loaded& p, const Pack& files, const std::string& version) {
     if (!files.has("addon.json")) bad("the file is missing", "파일이 없습니다");
     if (files.size("addon.json") > kManifestBytes) bad("larger than 256 KB", "256 KB보다 큽니다");
     Json j;
@@ -154,11 +154,11 @@ void manifest(Loaded& p, const Pack& files) {
     if (const Json* v = j.find("version")) p.version = text(*v, "\"version\"", 24);
     if (const Json* v = j.find("author")) p.author = text(*v, "\"author\"", 40);
     if (const Json* versions = j.find("minecraft")) {  // 없으면 모든 버전
-        bool fits = false;
         std::string made;
         if (!versions->is(Type::Array)) bad("\"minecraft\" must be a list of versions", "\"minecraft\" 는 버전의 목록이어야 합니다");
-        for (const Json& v : versions->items()) made += (made.empty() ? "" : ", ") + text(v, "\"minecraft\"", 16), fits |= v.string() == MC_NAME;
-        if (!fits) bad("made for Minecraft " + made + ", this is " MC_NAME, "Minecraft " + made + " 용입니다. 이것은 " MC_NAME " 입니다");
+        p.addon.without.insert(std::begin(kVersions), std::end(kVersions));
+        for (const Json& v : versions->items()) made += (made.empty() ? "" : ", ") + text(v, "\"minecraft\"", 16), p.addon.without.erase(v.string());
+        if (p.addon.without.count(version)) bad("made for Minecraft " + made + ", this is " + version, "Minecraft " + made + " 용입니다. 이것은 " + version + " 입니다");
     }
     if (const Json* list = j.find("keys")) keys(p, *list);
     if (const Json* list = j.find("settings")) settings(p, *list);
@@ -189,13 +189,13 @@ std::shared_ptr<Pack> Loaded::open() const {
     return Pack::fromZip({std::istreambuf_iterator<char>(in), {}}, true);
 }
 
-std::shared_ptr<Loaded> one(const fs::path& at) {
+std::shared_ptr<Loaded> one(const fs::path& at, const std::string& version) {
     auto p = std::make_shared<Loaded>();
     p->path = at, p->file = at.filename().u8string();
     p->addon.id = keep(*p, clean(at.stem().u8string(), 64)), p->addon.name = {p->addon.id, p->addon.id};  // addon.json 을 읽기 전까지는 파일 이름으로 보인다
     try {
         const auto files = p->open();
-        measure(*files), manifest(*p, *files);
+        measure(*files), manifest(*p, *files, version);
         if (!files->has("main.lua")) bad("main.lua", "the file is missing", "파일이 없습니다");
     } catch (const Bad& e) {
         p->problem = e.what();
@@ -208,7 +208,7 @@ std::shared_ptr<Loaded> one(const fs::path& at) {
     return p;
 }
 
-std::vector<std::shared_ptr<Package>> read(const fs::path& folder) {
+std::vector<std::shared_ptr<Package>> read(const fs::path& folder, const std::string& version) {
     std::vector<fs::path> found;
     std::error_code none;
     for (const auto& e : fs::directory_iterator(folder, none)) {
@@ -219,7 +219,7 @@ std::vector<std::shared_ptr<Package>> read(const fs::path& folder) {
     std::sort(found.begin(), found.end());
     if (found.size() > kPackages) std::printf("애드온이 %zu개보다 많아 나머지는 읽지 않음\n", kPackages), found.resize(kPackages);
     std::vector<std::shared_ptr<Package>> out;
-    for (const fs::path& at : found) out.push_back(one(at));
+    for (const fs::path& at : found) out.push_back(one(at, version));
     return out;
 }
 

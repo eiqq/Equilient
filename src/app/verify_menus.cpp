@@ -76,7 +76,11 @@ struct Fixture {
         commands.permissions = false;
         Writer tree;
         tree.varint(3).u8(0).varint(1).varint(1).u8(1).varint(1).varint(2).utf("probe").u8(6).varint(0).utf("args")
+#if MC >= 260400  // 글의 갈래가 값이 아니라 이름이 됐다 (SerializableArgumentTypes)
+            .varint(game.registries.id("minecraft:command_argument_type", "greedy_string")).varint(0);
+#else
             .varint(game.registries.id("minecraft:command_argument_type", "brigadier:string")).varint(2).varint(0);
+#endif
         commands.handle(packets::play_in::COMMANDS, Reader(tree.data), game);
         dialogs.commands = &commands;
         game.playerId = 421;
@@ -232,9 +236,18 @@ struct Fixture {
                     screen->released(e);
                     break;
                 }
-                case 'k': host.input = n == 9 ? InputType::Tab : InputType::Arrow, screen->key({n == 9 ? 43 : n == 13 ? 40 : 41, n}); break;
+                case 'k': {
+                    const KeyPress e{n == 9 ? 43 : n == 13 ? 40 : 41, n};
+#if MC >= 260400
+                    if (const auto type = inputType(e, screen->inputCaptured())) host.input = *type;
+#else
+                    host.input = n == 9 ? InputType::Tab : InputType::Arrow;
+#endif
+                    screen->key(e);
+                    break;
+                }
                 case 'c': screen->typed(n); break;
-                case 'w': screen->scrolled(g.width()/2, g.height()/2, 0, n); break;
+                case 'w': if constexpr (MC >= 260400) host.input = InputType::Mouse; screen->scrolled(g.width()/2, g.height()/2, 0, n); break;
                 default: throw std::runtime_error("invalid step " + step);
             }
         }
@@ -349,6 +362,7 @@ int verify(const char* packList, const char* path, bool keys = false) {  // keys
     for (std::string line; std::getline(packs,line);) if (!line.empty()) paths.push_back(split(line).at(1));
     auto base = Pack::open(std::filesystem::u8path(paths.at(0)));
     auto index = Pack::open("build/fonts/assets");
+    index->launcher = true;  // 게임에 든 것 (Pack::fromAssetIndex)
     if (!index->has("assets/minecraft/lang/ko_kr.json")) throw std::runtime_error("ko_kr index missing");
     loadItems("data/item_components.tsv");
     auto f = std::make_unique<Fixture>(base);

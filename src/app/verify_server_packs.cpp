@@ -56,7 +56,7 @@ void zips() {
 void packs() {
     using S = Session;
     check(validHttpUrl("https://example.invalid/a?x=2") && validHttpUrl("http://127.0.0.1:1234/a"), "HTTP(S)");
-    check(!validHttpUrl("file:///a.zip") && !validHttpUrl("https://") && !validHttpUrl("x"), "INVALID_URL");
+    check(!validHttpUrl("file:///a.zip") && !validHttpUrl("") && !validHttpUrl("x"), "INVALID_URL");
     const auto a = std::make_shared<Pack>(), b = std::make_shared<Pack>();
     std::vector<Result> replies;
     ServerPacks manager([&](const Uuid& id, S::PackReply r) { replies.emplace_back(id.front(), r); },

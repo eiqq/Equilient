@@ -138,6 +138,7 @@ Interaction::Result Interaction::plantOrFire(int hand, const HitResult& hit, boo
             predict(p, detail);
         } else {
             if (!air(state(adjacent))) return Fail;
+            if constexpr (MC >= 260400) if (adjacent.y < dim.minY || adjacent.y >= dim.minY + dim.height) return Fail;  // BaseFireBlock.canBePlacedAt
             const int supportState = state(step(adjacent,0));
             bool soul = tagged(supportState, Soul);
             int pattern = 0;
@@ -149,7 +150,7 @@ Interaction::Result Interaction::plantOrFire(int hand, const HitResult& hit, boo
             predict(adjacent, fireStates[soul ? 32 : pattern]);
             feedback.pos = adjacent;
         }
-        if (kind == 0) feedback.use = Use::Ignite;
+        if (kind == 0) feedback.use = Use::Ignite;  // 26.4 에서는 아무 소리도 내지 않는다
         if (kind == 1 && !creative) --inventory.hand(hand).count;
         return Swing;
     }
@@ -232,6 +233,13 @@ Interaction::Result Interaction::plantOrFire(int hand, const HitResult& hit, boo
                 }
                 return false;
             }
+#if MC >= 260400
+            case SmallLeaf: {  // SmallDripleafBlock.hasOtherHalf
+                const bool upper = states[s].props.find("half=upper") != std::string::npos;
+                const int half = upper ? down : up;
+                return g.blocks[half].block == g.blocks[s].block && (states[half].props.find("half=upper") != std::string::npos) != upper;
+            }
+#endif
             default: return (flags & Grows) != 0;
         }
     };

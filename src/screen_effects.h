@@ -20,6 +20,9 @@ struct ScreenEffects {
     };
     struct Head {
         std::array<double, 3> eye{};  // 보간 전 플레이어의 눈
+#if MC >= 260400
+        std::array<double, 3> camera{};  // 3인칭이면 뒤로 물러난 자리다
+#endif
         float width = 0.6f, scale = 1;
         bool noPhysics = false;
         int skyDarken = 0;

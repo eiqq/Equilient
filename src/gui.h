@@ -89,8 +89,9 @@ public:
         int width = 0, height = 10;
         std::function<void(GuiGraphics&, int, int, int, int)> image;
     };
-    void tooltip(const std::vector<TooltipLine>& lines, int x, int y, const std::string& style = {}, bool gap = false);
-    void deferTooltip(std::vector<StyledText> lines, int x, int y, std::string style = {}, bool gap = false, bool replace = false);
+    // gap: 앞의 몇 줄 다음을 2 띄운다 (linesBeforeExtraSpace). around: 마우스 곁이 아니라 이 위젯의 아래나 위에 (BelowOrAboveWidgetTooltipPositioner)
+    void tooltip(const std::vector<TooltipLine>& lines, int x, int y, const std::string& style = {}, int gap = 0, const std::optional<GuiRect>& around = {});
+    void deferTooltip(std::vector<StyledText> lines, int x, int y, std::string style = {}, int gap = 0, bool replace = false, const std::optional<GuiRect>& around = {});
     void extractDeferredElements();
 
     struct Element { int stratum, layer; std::string kind; GuiRect bounds; };

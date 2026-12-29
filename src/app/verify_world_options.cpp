@@ -51,7 +51,7 @@ std::vector<Bytes> ruleBytes(const std::string& event) {
     parts.emplace_back(data.begin(), data.end() - r.remaining());
     for (int i = 0; i < count; ++i) {
         auto start = data.end() - r.remaining();
-        r.utf();
+        if constexpr (MC >= 260401) r.varint(); else r.utf();  // 26.4.1 은 규칙을 등록부의 번호로 적는다
         r.utf();
         parts.emplace_back(start, data.end() - r.remaining());
     }
@@ -92,6 +92,7 @@ struct Fixture {
         if (!worldOptionsPacket(host, nullptr, {in::CHANGE_DIFFICULTY,
                 Writer().varint(std::stoi(frame[8])).boolean(std::stoi(frame[9]) != 0).data}))
             throw std::runtime_error("missing difficulty");
+        host.input = InputType::Mouse;
         screen = worldOptions(host, [this] { events.emplace_back("back"); host.open(nullptr); });
         screen->layout(g.width(), g.height());
         for (auto& step : split(frame[5], ',')) {
@@ -109,12 +110,20 @@ struct Fixture {
                 }
                 case 'm': {
                     MousePress e{double(n(0)), double(n(1)), 1, {args.size() > 2 ? n(2) : 0}};
+                    host.input = InputType::Mouse;
                     screen->pressed(e);
                     if (!switched) screen->released(e);
                     break;
                 }
-                case 'w': screen->scrolled(n(1), n(2), 0, n(0)); break;
-                case 'k': screen->key({n(0), n(1), {n(2)}}); break;
+                case 'w': host.input = InputType::Mouse; screen->scrolled(n(1), n(2), 0, n(0)); break;
+                case 'k': {
+                    const KeyPress e{n(0), n(1), {n(2)}};
+#if MC >= 260400
+                    if (const auto type = inputType(e, screen->inputCaptured())) host.input = *type;
+#endif
+                    screen->key(e);
+                    break;
+                }
                 case 'c': screen->typed(n(0)); break;
                 case 'd':
                 case 'g':
@@ -267,6 +276,7 @@ int verify(const char* packList, const char* path) {
     for (std::string line; std::getline(packs,line);) if (!line.empty()) paths.push_back(split(line).at(1));
     auto base = Pack::open(std::filesystem::u8path(paths.at(0)));
     auto index = Pack::open("build/fonts/assets");
+    index->launcher = true;  // 게임에 든 것 (Pack::fromAssetIndex)
     if (!index->has("assets/minecraft/lang/ko_kr.json")) throw std::runtime_error("ko_kr index missing");
     auto f = std::make_unique<Fixture>(base);
     std::unique_ptr<Assets> a;

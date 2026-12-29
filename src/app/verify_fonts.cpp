@@ -153,6 +153,7 @@ struct Checker {
         pack = r.utf();
         std::vector<std::shared_ptr<Pack>> stack;
         for (int n = r.varint(); n-- > 0;) stack.push_back(Pack::open(std::filesystem::u8path(r.utf())));
+        if (stack.size() > 1) stack[1]->launcher = true;  // 둘째는 언제나 에셋 인덱스, 게임에 든 것 (Fonts.java 의 "index")
         const Resources resources(std::move(stack));
         FontOptions options;
         options.uniform = r.boolean(), options.japanese = r.boolean();

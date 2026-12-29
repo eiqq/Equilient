@@ -4,8 +4,12 @@
 #include "widgets.h"
 
 #include <algorithm>
+#include <cmath>
+#include <deque>
 #include <fstream>
+#include <numeric>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 
 namespace mc {
@@ -146,6 +150,10 @@ struct CreativeWriter {
         else w.varint(2).varint(index(registry,n.text));
     }
     void sound(Writer& w, const Nbt& n, const char* fallback = "") const {
+        if constexpr (MC >= 260400) if (*fallback) {  // 기본값이 있던 소리는 26.4 부터 Optional 이다
+            w.boolean(bool(n));
+            if (!n) return;
+        }
         if (n.type == Nbt::Compound) {
             w.varint(0).utf(fullId(n.string("sound_id")));
             optionalFloat(w, n.find("range"));
@@ -457,7 +465,7 @@ struct CreativeWriter {
         else if (key == "dyed_color") w.i32(n.i32());
         else if (key == "minimum_attack_charge" || key == "potion_duration_scale") w.f32(float(n.number()));
         else if (key == "item_name" || key == "custom_name" || key == "custom_data" || key == "bucket_entity_data" ||
-                 key == "map_decorations" || key == "debug_stick_state" || key == "recipes" || key == "lock" || key == "container_loot") tag(w, n);
+                 key == "map_decorations" || key == "debug_stick_state" || key == "recipes" || key == "lock" || key == "container_loot" || key == "dispense_behavior") tag(w, n);
         else if (key == "lore") {
             w.varint(int(n.list.size()));
             for (auto& e : n.list) tag(w, e);
@@ -486,6 +494,7 @@ struct CreativeWriter {
             }
         } else if (key == "tooltip_display") {
             auto& list = field(n, "hidden_components").list;
+            if constexpr (MC >= 260400) w.boolean(n.i32("split_lines",1) != 0);
             w.boolean(n.i32("hide_tooltip") != 0).varint(int(list.size()));
             for (auto& e : list) w.varint(index("minecraft:data_component_type", e.text));
         } else if (key == "bundle_contents" || key == "charged_projectiles") {
@@ -874,6 +883,138 @@ class Creative final : public Screen {
     const Language* titleLanguage = nullptr;
     const Resources* titlePack = nullptr;
     StyledText title;
+#if MC >= 260400
+    std::deque<Widget> cells, tabCells;  // SlotWidget, ItemTabButton
+    Widget* focus = nullptr;
+    containers::ByKeys byKeys;
+    int mouseX = 0, mouseY = 0;
+
+    std::int64_t now() const { return host.millis ? host.millis() : 0; }
+    void at(double x, double y) { mouseX = int(std::floor(x)), mouseY = int(std::floor(y)); }
+    int pointed() const { return host.byKeys() ? -1 : locate(mouseX, mouseY); }  // getHoveredSlot. 밖이면 -999
+    int focusedCell() const {
+        if (host.byKeys()) for (int i = 0; i < 54; ++i) if (&cells[i] == focus) return i;
+        return -1;
+    }
+    // 묶음마다의 칸 (Slot.Section): 그리는 차례이고, 앞은 Tab 의 차례다
+    std::vector<std::pair<int, std::vector<int>>> sections() const {
+        const auto run = [](int from, int to) { std::vector<int> v(to - from); std::iota(v.begin(), v.end(), from); return v; };
+        if (inventory()) return {{1, {5, 6, 7, 8, 45}}, {10, run(9, 36)}, {11, run(36, 45)}, {11, {46}}};
+        return {{2, run(0, 45)}, {11, run(45, 54)}};
+    }
+    void place() {
+        for (int i = 0; i < 54; ++i) {
+            cells[i].box = {left + slots[i].x - 1, top + slots[i].y - 1, 18, 18};
+            cells[i].visible = i < slotCount() && !(inventory() && i < 5);
+        }
+        for (int i = 0; i < int(book->tabs.size()); ++i) {
+            const auto& t = book->tabs[i];
+            if (i == int(tabCells.size())) tabCells.emplace_back(host, GuiRect{});
+            tabCells[i].box = {left + t.x, top + (t.top ? -28 : 132), 26, 32};
+            tabCells[i].visible = visible(i);
+            tabCells[i].tooltip = t.title;
+        }
+    }
+    void setFocus(Widget* w, bool arrow = false) {  // Screen.changeFocus
+        if (w == focus) return;
+        if (focus) focus->setFocused(false);
+        focus = w;
+        if (!w) return;
+        w->keyboardFocus = host.byKeys();
+        w->tabFocus = !arrow;
+        w->setFocused(true);
+        for (int i = 0; i < int(book->tabs.size()); ++i) if (&tabCells[i] == w && i != selected) {  // TabNavigationBar.setFocused
+            if (host.sound) host.sound("minecraft:ui.button.click", .25f, 1);
+            return select(i);
+        }
+    }
+    std::vector<int> barTabs(bool upper) const {  // 왼쪽부터
+        std::vector<int> out;
+        for (int i = 0; i < int(book->tabs.size()); ++i) if (visible(i) && book->tabs[i].top == upper) out.push_back(i);
+        std::sort(out.begin(), out.end(), [&](int a, int b) { return book->tabs[a].x < book->tabs[b].x; });
+        return out;
+    }
+    FocusNode tree(int code) {
+        place();
+        FocusNode root{nullptr, {0, 0, width, height}};
+        for (bool upper : {true, false}) {
+            FocusNode bar{nullptr, {left, top + (upper ? -28 : 132), 195, 32}};
+            bar.inside = false;
+            for (int i : barTabs(upper)) {
+                bar.children.push_back({&tabCells[i]});
+                if (i == selected) bar.entry = &tabCells[i];
+            }
+            if (bar.entry || code != 9) root.children.push_back(std::move(bar));  // 지금 탭이 없는 줄은 Tab 이 지나친다
+        }
+        root.children.push_back({&box});
+        for (const auto& [order, ids] : sections()) {
+            FocusNode group{nullptr, cells[ids.front()].box, order, false};
+            for (int i : ids) {
+                const GuiRect a = group.box, b = cells[i].box;
+                group.box.x = std::min(a.x, b.x), group.box.y = std::min(a.y, b.y);
+                group.box.w = std::max(a.right(), b.right()) - group.box.x, group.box.h = std::max(a.bottom(), b.bottom()) - group.box.y;
+                group.children.push_back({&cells[i]});
+            }
+            root.children.push_back(std::move(group));
+        }
+        return root;
+    }
+    bool typeKey(const KeyPress& e) {
+        const auto old = box.value();
+        const bool used = box.key(e);
+        if (old != box.value()) filter();
+        return used;
+    }
+    bool keyed(const KeyPress& e) {  // Screen.keyPressed
+        if (e.key == 41 || e.code == 27) { close(); return true; }
+        if (focus == &box && typeKey(e)) return true;
+        for (int i = 0; e.mods.control() && i < int(tabCells.size()); ++i) if (focus == &tabCells[i]) {  // TabNavigationBar.keyPressed
+            const auto bar = barTabs(book->tabs[i].top);
+            const int count = int(bar.size()), here = int(std::find(bar.begin(), bar.end(), i) - bar.begin());
+            int to = -1;
+            if (e.code >= '0' && e.code <= '9') to = (e.code - '0' + 9) % 10;
+            else if (e.key >= 89 && e.key <= 98) to = e.key - 89;
+            else if (e.code == 9) to = (here + (e.mods.shift() ? count - 1 : 1)) % count;
+            if (to < 0) break;
+            setFocus(&tabCells[bar[std::min(to, count - 1)]]);
+            return true;
+        }
+        if (e.code != 9 && (e.code < 1073741903 || e.code > 1073741906)) return false;
+        Widget* next = mc::nextFocus(tree(e.code), focus, e.code, e.mods.shift());
+        if (!next && e.code == 9) { setFocus(nullptr); next = mc::nextFocus(tree(e.code), nullptr, e.code, e.mods.shift()); }
+        if (next) setFocus(next, e.code != 9);
+        return false;
+    }
+    bool swapKeys(const containers::Bindings& keys) {  // checkHotbarSwap
+        int i = pointed();
+        if (i < 0) i = focusedCell();
+        return i >= 0 && inv.carried().empty() && keys.swap([&](int slot) { click(i, slot, Inventory::Swap); });
+    }
+    void addTarget(int i, bool isTwice) {  // shouldAddSlotToQuickCraft
+        if (i < 0 || dragging < 0 || isTwice || !(dragging == 2 || inv.carried().count > draggedCount) || !draggable(i) || draggedTo[i]) return;
+        draggedTo[i] = true;
+        ++draggedCount;
+    }
+    void pickUp(int i, int button, bool clone) {  // tryPickUpItem
+        click(i, button, clone ? Inventory::Clone : i == -999 ? Inventory::Throw : shift ? Inventory::QuickMove : Inventory::Pickup);
+        skip = true;
+    }
+    void startDrag(int kind, int button) { dragging = kind, dragButton = button, draggedTo.fill(false), draggedCount = 0; }
+    bool doublePress(int i, bool isTwice, int button) {  // handleDoublePress
+        if (i < 0 || !isTwice || button || custom(i) || (inventory() && i == 46)) return false;
+        if (!shift) click(i, 0, Inventory::PickupAll);
+        else if (!lastMoved.empty())
+            for (const auto& section : sections()) for (int j : section.second)
+                if (!custom(j) && !(inventory() && j == 46) && sameStack(lastMoved, stack(j))) click(j, 0, Inventory::QuickMove);
+        return true;
+    }
+    void spread() {  // quickCraftToSlots
+        click(-999, dragging * 4, Inventory::QuickCraft);
+        for (int j = 0; j < slotCount(); ++j) if (draggedTo[j]) click(j, dragging * 4 + 1, Inventory::QuickCraft);
+        click(-999, dragging * 4 + 2, Inventory::QuickCraft);
+        draggedTo.fill(false), draggedCount = 0;
+    }
+#endif
 
     bool valid() const { return !closedByUser && !inv.containerId() && inv.size() == int(sent.size()); }
     const Tab& tab() const { return book->tabs[selected]; }
@@ -905,6 +1046,9 @@ class Creative final : public Screen {
             auto& r = slots[i];
             if (x >= r.x - 1 && x < r.x + 17 && y >= r.y - 1 && y < r.y + 17) return i;
         }
+#if MC >= 260400
+        if (x >= 0 && x < 195 && y >= -28 && y < 164) return -1;  // 탭의 줄은 밖이 아니다
+#endif
         return x < 0 || y < 0 || x >= 195 || y >= 136 ? -999 : -1;
     }
     int tabAt(double x, double y) const {
@@ -922,7 +1066,7 @@ class Creative final : public Screen {
         Query query(term);
         std::vector<bool> allowed;
         if (tags) {
-            Query show(std::string_view(value).substr(1));
+            Query show(MC >= 260400 ? std::string_view(term) : std::string_view(value).substr(1));
             allowed.resize(host.game.registries.size("minecraft:item"));
             for (const auto& name : book->tags) if (query.matches(name)) {
                 auto* ids = host.game.registries.tag("minecraft:item", name);
@@ -970,8 +1114,10 @@ class Creative final : public Screen {
             if (tab().type == Category::Hotbar) loadBars();
         }
         box.visible = tab().type == Category::Search;
+#if MC < 260400
         box.canLoseFocus = !box.visible;
         box.setFocused(box.visible);
+#endif
         if (old != index && !box.value().empty()) box.setValue("");
         if (box.visible) filter();
     }
@@ -1039,10 +1185,16 @@ class Creative final : public Screen {
         if (hook) hook(ctx, s, partial);
         g.item(s, x, y, ctx);
     }
-    void tabButton(GuiGraphics& g, int i, ItemContext& ctx, int mx, int my, float partial) const {
+    void tabButton(GuiGraphics& g, int i, ItemContext& ctx, int mx, int my, float partial) {
         auto& t = book->tabs[i];
         int x = left + t.x, y = top + (t.top ? -28 : 132);
+#if MC >= 260400
+        auto& w = tabCells[i];
+        w.draw(g, mx, my, partial);
+        if (i != selected && w.hovered) g.cursor = 11;
+#else
         if (i != selected && mx > x && my > y && mx < x + 26 && my < y + 32) g.cursor = 11;
+#endif
         g.sprite(i == selected ? t.selected : t.normal, x, y, 26, 32);
         ctx.cooldown = inv.cooldownPercent(t.icon);
         drawItem(g, t.icon, x + 5, y + (t.top ? 9 : 7), ctx, partial);
@@ -1051,7 +1203,9 @@ class Creative final : public Screen {
         return inventory() && i >= 5 && i < 9 ? 1 : stackLimit(s);
     }
     void drawSlots(GuiGraphics& g, ItemContext& ctx, int mx, int my, float partial) {
+#if MC < 260400
         if (hover >= 0) g.sprite("container/slot_highlight_back", slots[hover].x - 4, slots[hover].y - 4, 24, 24);
+#endif
         auto& cursor = inv.carried();
         int remaining = cursor.count;
         if (dragging >= 0) {
@@ -1065,37 +1219,23 @@ class Creative final : public Screen {
             if (!sameStack(cursor,preview)) preview = cursor;
             if (dragging == 2) remaining = stackLimit(cursor);
         }
-        for (int i = 0; i < slotCount(); ++i) {
-            auto& s = stack(i);
-            int x = slots[i].x, y = slots[i].y;
-            const ItemStack* displayed = &s;
-            std::optional<std::string> count;
-            if (dragging >= 0 && draggedTo[i] && !cursor.empty()) {
-                if (draggedCount == 1) continue;
-                int amount = dragging == 0 ? cursor.count / draggedCount : dragging == 1 ? 1 : stackLimit(cursor);
-                preview.count = std::min(s.count + amount, limit(i, cursor));
-                if (preview.count < s.count + amount) count = "§e" + std::to_string(preview.count);
-                if (dragging != 2) remaining -= preview.count - s.count;
-                displayed = &preview;
-                g.fill(x, y, x + 16, y + 16, 0x80ffffff);
-            }
-            if (displayed->empty()) {
-                if (inventory()) {
-                    static const std::string icons[]{"container/slot/helmet","container/slot/chestplate","container/slot/leggings","container/slot/boots"};
-                    if (i >= 5 && i < 9) g.sprite(icons[i - 5], x, y, 16, 16);
-                    else if (i == 45) g.sprite("container/slot/shield", x, y, 16, 16);
-                }
-                continue;
-            }
-            ctx.bundleSelected = i == hover ? bundle : -1;
-            ctx.seed = x + y * 195;
-            ctx.selected = !custom(i) && target(i) == inv.selected() + 36 && displayed == &s;
-            ctx.cooldown = inv.cooldownPercent(*displayed);
-            drawItem(g, *displayed, x, y, ctx, partial);
-            g.itemDecorations(*displayed, x, y, inv.cooldownPercent(*displayed, partial), std::move(count));
+#if MC >= 260400  // 묶음마다, 칸마다 강조를 함께 그린다
+        for (const auto& section : sections()) for (int i : section.second) {
+            const bool lit = host.byKeys() ? cells[i].focused : i == hover;
+            const auto glow = [&](const char* sprite) { if (lit) g.sprite(sprite, slots[i].x - 4, slots[i].y - 4, 24, 24); };
+            glow("container/slot_highlight_back");
+            drawSlot(g, ctx, i, partial, splitting, remaining);
+            glow("container/slot_highlight_front");
         }
+#else
+        for (int i = 0; i < slotCount(); ++i) drawSlot(g, ctx, i, partial, dragging >= 0 && !cursor.empty(), remaining);
         if (hover >= 0) g.sprite("container/slot_highlight_front", slots[hover].x - 4, slots[hover].y - 4, 24, 24);
+#endif
         g.pop();
+        int cx = mx - 8, cy = my - 8;
+#if MC >= 260400
+        std::tie(cx, cy) = byKeys.carry(host.byKeys() && !cursor.empty() ? focus : nullptr, mx, my, now());
+#endif
         if (!cursor.empty()) {
             g.nextStratum();
             ctx.bundleSelected = -1;
@@ -1105,32 +1245,75 @@ class Creative final : public Screen {
             ctx.cooldown = inv.cooldownPercent(cursor);
             const auto& shown = splitting ? preview : cursor;
             if (splitting) preview.count = remaining;
-            drawItem(g, shown, mx - 8, my - 8, ctx, partial);
-            g.itemDecorations(shown, mx - 8, my - 8, inv.cooldownPercent(shown, partial));
+            drawItem(g, shown, cx, cy, ctx, partial);
+            g.itemDecorations(shown, cx, cy, inv.cooldownPercent(shown, partial));
         }
     }
+    void drawSlot(GuiGraphics& g, ItemContext& ctx, int i, float partial, bool splitting, int& remaining) {
+        auto& s = stack(i);
+        auto& cursor = inv.carried();
+        int x = slots[i].x, y = slots[i].y;
+        const ItemStack* displayed = &s;
+        std::optional<std::string> count;
+        if (splitting && draggedTo[i]) {
+            if (draggedCount == 1) return;
+            int amount = dragging == 0 ? cursor.count / draggedCount : dragging == 1 ? 1 : stackLimit(cursor);
+            preview.count = std::min(s.count + amount, limit(i, cursor));
+            if (preview.count < s.count + amount) count = "§e" + std::to_string(preview.count);
+            if (dragging != 2) remaining -= preview.count - s.count;
+            displayed = &preview;
+            g.fill(x, y, x + 16, y + 16, 0x80ffffff);
+        }
+        if (displayed->empty()) {
+            if (inventory()) {
+                static const std::string icons[]{"container/slot/helmet","container/slot/chestplate","container/slot/leggings","container/slot/boots"};
+                if (i >= 5 && i < 9) g.sprite(icons[i - 5], x, y, 16, 16);
+                else if (i == 45) g.sprite("container/slot/shield", x, y, 16, 16);
+            }
+            return;
+        }
+        ctx.bundleSelected = i == hover ? bundle : -1;
+        ctx.seed = x + y * 195;
+        ctx.selected = !custom(i) && target(i) == inv.selected() + 36 && displayed == &s;
+        ctx.cooldown = inv.cooldownPercent(*displayed);
+        drawItem(g, *displayed, x, y, ctx, partial);
+        g.itemDecorations(*displayed, x, y, inv.cooldownPercent(*displayed, partial), std::move(count));
+    }
     void tooltip(GuiGraphics& g, int x, int y) {
-        auto& s = stack(hover);
+#if MC >= 260400
+        const int spot = host.byKeys() ? focusedCell() : hover;
+        const auto around = host.byKeys() && spot >= 0 ? std::optional<GuiRect>(cells[spot].box) : std::nullopt;
+#else
+        const int spot = hover;
+#endif
+        auto& s = stack(spot);
         auto* reg = &host.game.registries;
         if (!s.empty() && (inv.carried().empty() || hasBundleTooltip(s))) {
             bool advanced = containers::advanced(host);
+#if MC < 260400
             if (hasBundleTooltip(s)) {
                 drawItemTooltip(g, s, x, y, advanced, reg, bundle);
                 return;
             }
-            auto lines = itemTooltip(s, advanced, reg, custom(hover));
+#endif
+            auto lines = itemTooltip(s, advanced, reg, custom(spot));
             if (lines.empty()) return;
+#if MC >= 260400
+            std::vector<Component> result;
+            auto add = [&](const Component& c) { result.push_back(c); };
+#else
             std::vector<StyledText> result;
             auto add = [&](const Component& c) { result.push_back(visualOrder(flatten(c, g.language))); };
+#endif
             add(lines.front());
-            if (!custom(hover) || tab().type != Category::Items) {
+            if (!custom(spot) || tab().type != Category::Items) {
                 unsigned flags = book->categories(s);
                 for (int i = 0; i < int(book->tabs.size()); ++i) if (visible(i) && (flags & (1u << i))) {
                     auto c = book->tabs[i].title;
                     c.style.color = 0x5555ff;
                     add(c);
                 }
-                if (custom(hover) && tab().type == Category::Search && !visibleTags.empty()) {
+                if (custom(spot) && tab().type == Category::Search && !visibleTags.empty()) {
                     int id = reg->id("minecraft:item", s.item);
                     for (auto it = visibleTags.rbegin(); it != visibleTags.rend(); ++it) if (reg->tagged("minecraft:item", **it, id)) {
                         auto c = Component::literal("#" + **it);
@@ -1140,10 +1323,21 @@ class Creative final : public Screen {
                 }
             }
             for (std::size_t i = 1; i < lines.size(); ++i) add(lines[i]);
+#if MC >= 260400
+            drawItemTip(g, s, itemTip(g, s, result), x, y, around, host.byKeys() ? -1 : bundle);
+#else
             auto* style = s.component("minecraft:tooltip_style");
             g.deferTooltip(std::move(result), x, y, style ? style->text : "", true, true);
+#endif
             return;
         }
+#if MC >= 260400  // 탭의 설명은 탭이 스스로 보인다
+        if (inventory() && spot == 46) {
+            cells[46].hovered = !host.byKeys();
+            cells[46].tooltip = Component::translatable("inventory.binSlot");
+            widgets::tooltip(g, cells[46], x, y);
+        }
+#else
         for (int i = 0; i < int(book->tabs.size()); ++i) if (visible(i)) {
             auto& t = book->tabs[i];
             int dx = x - left - t.x, dy = y - top - t.y();
@@ -1152,8 +1346,9 @@ class Creative final : public Screen {
                 return;
             }
         }
-        if (inventory() && hover == 46)
+        if (inventory() && spot == 46)
             g.deferTooltip({visualOrder(flatten(Component::translatable("inventory.binSlot"), g.language))}, x, y);
+#endif
     }
     void broadcast() {
         // 인벤토리의 클릭 처리는 그대로 쓰고, 바뀐 칸만 플레이어 메뉴 순서로 보낸다.
@@ -1195,10 +1390,13 @@ class Creative final : public Screen {
         } else if (button == 0 || (!cursor.empty() && --cursor.count <= 0)) cursor = {};
     }
     void click(int i, int button, Inventory::Action action) {
-        if (custom(i) || (inventory() && i == 46)) {
+        if ((custom(i) || (inventory() && i == 46)) && !host.byKeys()) {
             box.moveCursorTo(box.length());
             box.setHighlightPos(0);
         }
+#if MC >= 260400
+        if (action == Inventory::QuickMove) lastMoved = i >= 0 ? stack(i) : ItemStack{};  // updateLastQuickMoved
+#endif
         // 한도를 넘긴 입력은 커서와 슬롯의 수량도 그대로 둔다.
         if ((action == Inventory::Throw || (i == -999 && action != Inventory::QuickCraft)) && !inv.canDropCreative()) return;
         if (action == Inventory::Swap || action == Inventory::QuickMove) selectBundle(i, -1);
@@ -1264,9 +1462,12 @@ class Creative final : public Screen {
             }
         }
         inv.click([](int, const Writer&) {}, target(i), button, action, 1);
+#if MC < 260400
         if (!inventory() && (button & 3) == 2) {
             for (int j = 0; j < 9; ++j) sendSlot(host, 36 + j, inv.item(j));
-        } else broadcast();
+        } else
+#endif
+        broadcast();
     }
 
     bool draggable(int i) const {
@@ -1290,9 +1491,15 @@ class Creative final : public Screen {
     }
     void close() {
         if (!valid()) return;
+#if MC >= 260400
+        selectBundle(pointed(), -1);
+        closedByUser = true;
+        if (host.send) inv.close(host.send);
+#else
         closedByUser = true;
         if (!inv.containerId() && host.send) inv.close(host.send);
         selectBundle(hover, -1);
+#endif
         if (host.open) host.open(nullptr);
     }
 public:
@@ -1305,15 +1512,32 @@ public:
         box.invertHighlight = false;
         box.setMaxLength(50);
         for (int i = 0; i < inv.size(); ++i) sent[i] = inv.slot(i);
+#if MC >= 260400
+        for (int i = 0; i < 54; ++i) cells.emplace_back(host, GuiRect{});
+#endif
         select(visible(lastTab) && lastTab < int(book->tabs.size()) ? lastTab : 0);
     }
     void layout(int w, int h) override {
+#if MC >= 260400
+        const bool again = width > 0;
+#endif
         Screen::layout(w, h);
         left = (w - 195) / 2;
         top = (h - 136) / 2;
         box.box = {left + 82, top + 6, 80, 9};
         if (rows() > 0) scroll = float(first() / 9) / float(rows());
+#if MC >= 260400
+        place();
+        setFocus(box.visible ? &box : nullptr);  // setInitialFocus
+        if (again && host.byKeys()) initialFocus();
+#endif
     }
+#if MC >= 260400
+    void initialFocus() override {
+        if (!focus) if (Widget* first = mc::nextFocus(tree(9), nullptr, 9, false)) setFocus(first);
+    }
+    bool inputCaptured() const override { return box.capturesInput(); }
+#endif
     void tick() override {
         if (closedByUser) return;
         if (host.game.health <= 0) { close(); return; }
@@ -1334,19 +1558,34 @@ public:
     bool showsActiveEffects() const override { return width - left - 195 - 2 >= 32; }
     void draw(GuiGraphics& g, int mx, int my, float partial) override {
         if (!valid()) return;
+#if MC >= 260400
+        at(mx, my);
+        place();
+#endif
         auto& ctx = context;
         itemContext(ctx, partial);
+#if MC >= 260400
+        ItemContext tabs = ctx;  // 탭에는 주인이 없다. 검색 탭의 나침반은 늘 위를 가리킨다
+        tabs.owner = tabs.living = tabs.player = tabs.localPlayer = tabs.viewEntity = false;
+#else
+        auto& tabs = ctx;
+#endif
         host.transparentBackground(g);
-        for (int i = 0; i < int(book->tabs.size()); ++i) if (i != selected && visible(i)) tabButton(g, i, ctx, mx, my, partial);
+        for (int i = 0; i < int(book->tabs.size()); ++i) if (i != selected && visible(i)) tabButton(g, i, tabs, mx, my, partial);
         g.blit(tab().background, left, top, left + 195, top + 136, 0, 195 / 256.f, 0, 136 / 256.f);
+#if MC < 260400
         if (box.visible) box.draw(g, mx, my, partial);
+#endif
         if (tab().scroll) g.sprite(canScroll() ? "container/creative_inventory/scroller" : "container/creative_inventory/scroller_disabled",
                                    left + 175, top + 18 + int(95 * scroll), 12, 15);
         if (tab().scroll && mx >= left + 175 && mx < left + 189 && my >= top + 18 && my < top + 130) g.cursor = !canScroll() ? 10 : scrolling ? 8 : 11;
-        tabButton(g, selected, ctx, mx, my, partial);
+        tabButton(g, selected, tabs, mx, my, partial);
         if (inventory()) containers::picture(host, g, "player", {left + 73, top + 6, 32, 43}, 20, float(mx), float(my), partial);
         g.nextStratum();
         containers::effects(host, g, left + 195, top, mx, my);
+#if MC >= 260400
+        if (box.visible) box.draw(g, mx, my, partial);
+#endif
         g.push();
         g.translate(float(left), float(top));
         if (tab().showTitle) {
@@ -1357,7 +1596,7 @@ public:
             }
             g.text(title, 8, 6, 0xff404040, false);
         }
-        int next = locate(mx, my);
+        int next = MC >= 260400 && host.byKeys() ? -1 : locate(mx, my);
         if (next != hover) {
             selectBundle(hover, -1);
             bundle = -1;
@@ -1375,6 +1614,75 @@ public:
         if (locate(e.x, e.y) != i || tabAt(e.x, e.y) >= 0 || !pressed(e)) return false;
         return released(e), true;
     }
+#if MC >= 260400
+    void moved(double x, double y) override { at(x, y); }
+    bool pressed(const MousePress& event) override {
+        if (!valid()) return false;
+        shift = event.mods.shift();
+        at(event.x, event.y);
+        if (event.button == 1 && tab().scroll && !inventory() && event.x >= left + 175 && event.x < left + 189 && event.y >= top + 18 && event.y < top + 130) {
+            scrolling = canScroll();
+            return true;
+        }
+        if (event.button == 1) {  // 눌린 것이 초점을 받는다
+            Widget* took = nullptr;
+            for (auto& t : tabCells) if (t.enabled() && t.contains(event.x, event.y)) took = &t;
+            if (!took && box.pressed(event)) took = &box;
+            if (const int i = pointed(); !took && i >= 0) took = &cells[i];
+            if (took) setFocus(took), editing = took == &box;
+        }
+        const int i = pointed(), button = event.button == 3 ? 1 : event.button == 1 ? 0 : event.button;
+        twice = event.twice && previous == i;
+        previous = i;
+        skip = false;
+        const containers::Bindings keys{host.options.keys, -event.button};
+        const bool clone = keys.pick();
+        if (event.button != 1 && event.button != 3 && !clone) {
+            swapKeys(keys);
+            return true;
+        }
+        if (i == -1 || dragging >= 0) return true;
+        if (inv.carried().empty()) pickUp(i, button, clone);
+        else startDrag(event.button == 3 ? 1 : clone ? 2 : 0, button);
+        return true;
+    }
+    bool dragged(const MousePress& event, double dx, double dy) override {
+        if (!valid()) return false;
+        shift = event.mods.shift();
+        at(event.x, event.y);
+        if (scrolling) {
+            scroll = std::clamp((float(event.y) - float(top + 18) - 7.5f) / 97, 0.f, 1.f);
+            return true;
+        }
+        const int before = draggedCount;
+        addTarget(pointed(), twice);
+        return draggedCount != before || (editing && focus == &box && box.dragged(event, dx, dy));
+    }
+    bool released(const MousePress& event) override {
+        if (!valid()) return false;
+        shift = event.mods.shift();
+        at(event.x, event.y);
+        const int i = pointed(), button = event.button == 3 ? 1 : event.button == 1 ? 0 : event.button;
+        if (event.button == 1) {
+            scrolling = false;
+            if (i != -999 && box.visible) setFocus(&box);
+        }
+        if (doublePress(i, twice, button)) twice = false;
+        else if (dragging >= 0 && button != dragButton) {
+            dragging = -1;
+            skip = true;
+            return true;
+        } else if (skip) {
+            skip = false;
+            return true;
+        } else if (dragging >= 0 && draggedCount > 0) spread();
+        else if (!inv.carried().empty())  // releaseCarriedItem
+            click(i, button, containers::Bindings{host.options.keys, -event.button}.pick() ? Inventory::Clone : shift && i != -999 ? Inventory::QuickMove : Inventory::Pickup);
+        dragging = -1;
+        if (event.button == 1) editing = false;
+        return false;
+    }
+#else
     bool pressed(const MousePress& event) override {
         if (!valid()) return false;
         shift = event.mods.shift();
@@ -1464,6 +1772,7 @@ public:
         dragging = -1;
         return false;
     }
+#endif
     bool scrolled(double, double, double dx, double dy) override {
         if (!valid()) return false;
         if (isBundle(hover)) {
@@ -1481,6 +1790,76 @@ public:
         scroll = std::clamp(scroll - float(dy / rows()), 0.f, 1.f);
         return true;
     }
+#if MC >= 260400
+    bool key(const KeyPress& event) override {
+        if (!valid()) return false;
+        shift = event.mods.shift();
+        ignore = false;
+        place();
+        const containers::Bindings keys{host.options.keys, event.key};
+        if (const int i = focusedCell(); custom(i) && canScroll()) {  // tryScrollGrid: 끝에서 두 줄 안이면 초점은 두고 목록을 민다
+            const float old = scroll;
+            if (event.code == 1073741905 && i / 9 >= 3) scroll = std::clamp(scroll + float(1. / rows()), 0.f, 1.f);
+            if (event.code == 1073741906 && i / 9 < 2) scroll = std::clamp(scroll - float(1. / rows()), 0.f, 1.f);
+            if (scroll != old) return true;
+        }
+        if (!box.visible && keys.chat()) {
+            ignore = true;
+            select(book->search);
+            setFocus(&box);
+            return true;
+        }
+        const bool number = (event.key >= 30 && event.key <= 39) || (event.key >= 89 && event.key <= 98);
+        if (const int i = pointed(); box.visible && number && (!custom(i) || !stack(i).empty()) && swapKeys(keys)) {
+            ignore = true;
+            return true;
+        }
+        const bool captured = inputCaptured(), used = keyed(event);
+        if (captured || !valid()) return used;
+        place();
+        if (keys.inventory()) { close(); return true; }
+        swapKeys(keys);
+        const bool pick = (event.key == 40 || event.key == 44 || event.key == 88) && !event.repeat;
+        if (pick) skip = false;
+        const int cell = focusedCell(), button = event.mods.control();
+        if (!event.repeat) byKeys.press(cell, event.code, now());
+        if (cell >= 0) {
+            if (pick && dragging < 0) {
+                if (inv.carried().empty()) pickUp(cell, button, event.mods.alt());
+                else startDrag(button ? 1 : event.mods.alt() ? 2 : 0, button);
+            }
+            addTarget(cell, byKeys.twice);
+        }
+        const int over = pointed(), i = over >= 0 && !stack(over).empty() ? over : cell;
+        if (i >= 0) {
+            if (keys.pick()) click(i, 0, Inventory::Clone);
+            else if (keys.drop()) click(i, button, Inventory::Throw);
+        }
+        return used;
+    }
+    bool keyUp(const KeyPress& e) override {
+        if (!valid()) return false;
+        shift = e.mods.shift();
+        ignore = false;
+        if (e.key != 40 && e.key != 44 && e.key != 88) return focus && focus->keyUp(e);
+        const int i = focusedCell(), button = e.mods.control();
+        if (doublePress(i, byKeys.twice, button)) byKeys.twice = false;
+        else if (skip) { skip = false; return true; }
+        else if (dragging >= 0 && draggedCount > 0) spread();
+        else if (i >= 0 && !inv.carried().empty()) click(i, button, shift ? Inventory::QuickMove : Inventory::Pickup);
+        dragging = -1;
+        return focus && focus->keyUp(e);
+    }
+    bool typed(std::uint32_t c) override {
+        if (!valid() || !box.visible || ignore || focus != &box) return false;
+        const auto old = box.value();
+        const bool used = box.typed(c);
+        if (old != box.value()) filter();
+        return used;
+    }
+    void preedit(const std::optional<Preedit>& value) override { if (box.visible && !ignore && focus == &box) box.preedit(value); }
+    std::optional<GuiRect> textArea() const override { return box.visible && focus == &box ? box.textArea() : std::nullopt; }
+#else
     bool key(const KeyPress& event) override {
         if (!valid()) return false;
         shift = event.mods.shift();
@@ -1523,6 +1902,7 @@ public:
     }
     void preedit(const std::optional<Preedit>& value) override { if (box.visible && !ignore) box.preedit(value); }
     std::optional<GuiRect> textArea() const override { return box.visible ? box.textArea() : std::nullopt; }
+#endif
 };
 } // namespace
 

@@ -81,7 +81,7 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
 | `version`, `author` | no | Short texts shown in grey in the launcher's list. |
-| `minecraft` | no | List of game versions the add-on is made for, for example `["26.3"]`. If the running version is not in the list, the add-on is refused. Without this field it runs on every version. |
+| `minecraft` | no | List of game versions the add-on is made for, for example `["26.4", "26.4.1"]`. In an instance of another version the add-on is refused. Without this field it runs on every version. |
 | `keys` | no | List of keys, at most 32. See below. |
 | `settings` | no | List of settings, at most 64. See below. |
 
@@ -163,7 +163,7 @@ General rules of the functions below:
 | `client.date(format)` | string | The local date and time. `format` uses `%Y %y %m %d %H %I %M %S %p %a %A %b %B %j %U %w %W %%`; default `"%Y-%m-%d %H:%M:%S"`. |
 | `client.fps()` | integer | Frames drawn in the last second. |
 | `client.language()` | string | The game's language, for example `"en_us"` or `"ko_kr"`. |
-| `client.version()` | string, string | The version of Equilient and of Minecraft, for example `"0.1.0"`, `"26.3"`. |
+| `client.version()` | string, string | The version of Equilient and of Minecraft, for example `"0.1.0"`, `"26.4.1"`. |
 | `client.copy(text)` | | Puts text on the clipboard. Works only inside a `key` handler; elsewhere it raises an error. The clipboard cannot be read. |
 | `client.log(...)` | | Same as `print`. |
 

@@ -15,7 +15,11 @@ Float3 normalize(const Float3& v, float length = 1) {
 }
 Float3 cross(const Float3& a, const Float3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 
+#if MC >= 260400
+constexpr const char* kPipelines[] = {"sky", "sunrise_sunset", "celestial", "stars", "end_sky", "sky_occluder"};
+#else
 constexpr const char* kPipelines[] = {"sky", "sunrise_sunset", "celestial", "stars", "end_sky"};
+#endif
 bool touchesDepth(const RenderContext& gfx) {
     return std::any_of(std::begin(kPipelines), std::end(kPipelines), [&](const char* n) { return gfx.pipeline(n)->writesDepth; });
 }
@@ -135,7 +139,16 @@ void Sky::render(gpu::RenderPass& pass, const Mat4& view, const SkyState& s, boo
         const float b = s.starBrightness;
         draw(pass, "stars", stars, view * Mat4(east).rotateX(s.starAngle), {b, b, b, b}, starQuads, true);
     }
+#if MC >= 260400
+    if (s.occluder) {  // renderSkyOccluder: 화면을 덮는 세모 하나
+        pass.setPipeline(gfx.pipeline(std::string("sky_occluder") + suffix));
+        pass.setUniform("DynamicTransforms", gfx.transforms(view, s.fog));
+        pass.setUniform("SkyOccluderInfo", gfx.uniform(Std140().f(s.occluderStart).f(s.occluderEnd)));
+        pass.draw(3);
+    }
+#else
     if (s.darkDisc) draw(pass, "sky", bottom, Mat4(view).translate(0, 12, 0), {0, 0, 0, 1}, 10, false);
+#endif
 }
 
 }  // namespace mc

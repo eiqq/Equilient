@@ -319,15 +319,30 @@ Interaction::Result Interaction::spawnItem(int hand,const HitResult& hit,bool sn
         });
         return found;
     };
+#if MC >= 260400  // 무엇이 나오는지는 아이템이 아니라 entity_data 가 정한다 (TypedEntityData.getType)
+    const auto vehicle=[&](int flag) {
+        const auto* data=held.component("minecraft:entity_data");
+        const int type=data?reg.id("minecraft:entity_type",data->string("id")):-1;
+        return type>=0 && (spawnFlags[type]&flag)?type:-1;
+    };
+#endif
     switch (kind) {
     case Boat: {
         if (!me || eyeBlocked(g,*me,spawnFlags)) return Pass;
+#if MC >= 260400
+        const int type=vehicle(IsBoat);
+        if (type<0) return Fail;
+#else
         static const int type=reg.id("minecraft:entity_type","oak_boat");
+#endif
         auto box=spawnBox(type,hit.location);
         return blocked(g,box) || occupied(box)?Fail:Swing;
     }
     case Cart:
         if (!reg.tagged("minecraft:block","rails",g.blocks[s].block)) return Fail;
+#if MC >= 260400
+        if (vehicle(IsCart)<0) return Fail;
+#endif
         if (g.entities.context.newMinecarts) {
             static const int type=reg.id("minecraft:entity_type","minecart");
             int f=spawnStates[s];

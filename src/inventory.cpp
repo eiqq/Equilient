@@ -496,7 +496,8 @@ bool Inventory::drop(const Send& send, bool all) {
 }
 void Inventory::swap(const Send& send) {
     // 보조 손 교체는 서버가 고친 칸을 되돌려 줄 때 보인다.
-    send(packets::play_out::PLAYER_ACTION, Writer().varint(7).i64(0).u8(0).varint(0));
+    constexpr int kSwap = MC >= 260400 ? 8 : 7;  // SWAP_ITEM_WITH_OFFHAND. 26.4 에서 앞에 CANCEL_USE_ITEM(7) 이 끼었다
+    send(packets::play_out::PLAYER_ACTION, Writer().varint(kSwap).i64(0).u8(0).varint(0));
 }
 void Inventory::pickBlock(const Send& send, int x, int y, int z, bool includeData) {
     auto pos = (std::uint64_t(x & 0x3ffffff) << 38) | (std::uint64_t(z & 0x3ffffff) << 12) | (y & 0xfff);
@@ -976,7 +977,7 @@ bool Inventory::quickMove(int index) {
         return src.count == 1 && slot(0).empty() && accepts(0, src) ? move(0, 1) : between();
     }
     if (kind == "minecraft:hopper" || kind == "minecraft:shulker_box" || kind == "minecraft:crafter_3x3" ||
-        kind.find("minecraft:generic_") == 0)
+        kind == "minecraft:jukebox" || kind.find("minecraft:generic_") == 0)  // 26.4 의 JukeboxMenu 는 ChestMenu 다
         return index < first ? move(first, end, true) : move(0, first);
     if (index < first) return move(first, end, index == first - 1);
     if (kind == "minecraft:merchant") return between();

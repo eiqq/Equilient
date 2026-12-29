@@ -1,5 +1,6 @@
 #pragma once
 #include "screen.h"
+#include <climits>
 
 namespace mc {
 
@@ -18,7 +19,14 @@ public:
     bool contains(double x, double y) const;
     virtual bool hitTest(double x, double y) const { return contains(x,y); }
     bool enabled() const { return active && visible; }
+#if MC >= 260400
+    bool highlighted() const { return host.byKeys() ? focused : hovered; }  // isHighlighted
+    bool byKeys() const { return host.byKeys(); }
+#else
     bool highlighted() const { return hovered || focused; }
+    bool byKeys() const { return keyboardFocus; }
+#endif
+    virtual bool capturesInput() const { return false; }
     virtual void setFocused(bool value);
     virtual void draw(GuiGraphics&, int mouseX, int mouseY, float partial);
     virtual void render(GuiGraphics&, int, int, float) {}
@@ -34,11 +42,28 @@ public:
     virtual std::optional<GuiRect> textArea() const { return {}; }
     bool keyboardFocus = false, tabFocus = false;
 protected:
-    void clickSound();
+    virtual void clickSound();
     std::int64_t now() const { return host.millis ? host.millis() : 0; }
 private:
     std::optional<std::int64_t> hoverTime;
 };
+
+#if MC >= 260400
+// 초점을 옮기는 규칙 (ContainerEventHandler.nextFocusPath, AbstractContainerWidget). 화면이 지금의 위젯들을 나무로 적어 넘긴다
+struct FocusNode {
+    Widget* leaf = nullptr;            // 비면 묶음
+    GuiRect box{};                     // 묶음의 자리
+    int tab = 0;                       // Tab 의 차례 (getTabOrderGroup)
+    bool inside = true;                // Tab 이 안을 돈다 (allowTabNavigationInside). 아니면 들어올 때마다 첫째이고, 다음 Tab 은 밖으로 나간다
+    int content = 0;                   // 두루마리의 전체 높이. 0 이면 box 의 높이
+    bool active = true;
+    Widget* entry = nullptr;           // 밖에서 들어오면 이것부터 (TabNavigationBar 의 지금 탭)
+    bool trap = false;                 // 화살표로는 나가지 못한다 (OverlayRecipeComponent)
+    std::vector<FocusNode> children{};
+    bool holds(const Widget* w) const;
+};
+Widget* nextFocus(const FocusNode& root, Widget* focused, int code, bool back);  // code: SDL_Keycode (9 = Tab, 화살표)
+#endif
 
 class WidgetScreen : public Screen {
 public:
@@ -68,9 +93,13 @@ public:
     bool typed(std::uint32_t) override;
     void preedit(const std::optional<Preedit>&) override;
     std::optional<GuiRect> textArea() const override;
+    bool inputCaptured() const override { return focus && focus->capturesInput(); }
     void initialFocus() override;
 protected:
     std::vector<std::unique_ptr<Widget>> children;
+#if MC >= 260400
+    virtual FocusNode focusTree();  // 묶음이 있는 화면은 스스로 적는다
+#endif
 private:
     Widget* focus = nullptr;
     Widget* pressing = nullptr;  // 지금 눌리고 있는 것. 그 콜백이 위젯을 없애면 비운다
@@ -154,7 +183,7 @@ public:
     std::string selectedText() const;
     void setMaxLength(int);
     void setValue(const std::string&);
-    void insertText(const std::string&);
+    virtual void insertText(const std::string&);
     void moveCursorTo(int position, bool extend = false);
     void setHighlightPos(int);
     void setFocused(bool) override;
@@ -166,7 +195,12 @@ public:
     void drawPreedit(GuiGraphics&) override;
     std::optional<GuiRect> textArea() const override;
     void render(GuiGraphics&, int, int, float) override;
+    bool writing() const { return focused && editing; }  // isInEditMode: 26.4 는 화살표로 온 칸에서 Enter 나 Space 를 눌러야 쓴다
+    bool capturesInput() const override { return enabled() && writing() && (editable || multi); }
+    void edit();                                         // setCanChangeValue(true)
+    int maxPixels = INT_MAX;                             // 글의 폭 (26.4 setMaxWidth)
 protected:
+    bool editing = true;
     std::u16string chars;
     int pos = 0, mark = 0, first = 0, limit = 32;
     std::int64_t focusTime = 0;
@@ -294,6 +328,7 @@ private:
 
 namespace widgets {
 int width(ScreenHost&, const Component&);
+void tooltip(GuiGraphics&, const Widget&, int mouseX, int mouseY);  // 위젯의 설명 (tooltip 이 있을 때만)
 std::string utf8(std::u16string_view);
 GuiRect align(GuiRect area, int w, int h, float x = .5f, float y = .5f);
 GuiRect grid(GuiRect area, int index, int columns, int w, int h, int gapX = 4, int gapY = 4);

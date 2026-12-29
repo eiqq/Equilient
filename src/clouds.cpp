@@ -10,8 +10,10 @@ int floorMod(int a, int n) { return (a % n + n) % n; }
 }
 
 Clouds::Clouds(RenderContext& context, const Resources& resources) : gfx(context) {
+#if MC < 260400
     for (const std::string n : {"oit_clouds_", "oit_flat_clouds_"})
         gfx.derive(n + "bounds_only", "minecraft:pipeline/" + n + "depth_bounds", [](gpu::PipelineInfo& i) { i.targets[0].blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT; });
+#endif
     const auto png = resources.read("minecraft:textures/environment/clouds.png");
     const auto image = png ? Image::decode(png->data(), png->size()) : std::nullopt;
     if (!image) return;

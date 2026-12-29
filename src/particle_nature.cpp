@@ -124,6 +124,20 @@ bool ParticleEngine::Impl::nature(P& p, const Particle& o, Double3 v) {
         p.life = std::max(1, int(float(dripLife(rng, 32)) * 0.9f));
         p.spin = (rng.nextFloat() - 0.5f) * 0.1f;
         p.roll = rng.nextFloat() * (2 * kPi);
+#if MC >= 260400
+    } else if (t == "freezing") {  // FreezingParticle
+        p.pick(er);
+        p.base(v);
+        const auto around = [&] { return (rng.nextFloat() * 2 - 1) * 0.01f; };
+        p.vel[0] = around();
+        p.vel[1] = around() * 0.25f;
+        p.vel[2] = around();
+        p.gravity = 0.125f, p.friction = 1;  // 틱은 이 둘을 쓰지 않는다
+        p.size *= 0.80999994f;
+        p.life = int(std::max(float(dripLife(rng, 32)) * 0.9f, 10.f));
+        p.spin = (rng.nextFloat() - 0.5f) * 0.1f;
+        p.roll = p.spin * 5;
+#endif
     } else if (family == "TerrainParticle" || family == "BreakingItemParticle" || t == "block_marker") {
         const bool terrain = family == "TerrainParticle";
         p.bySprite = true;
@@ -168,6 +182,7 @@ bool ParticleEngine::Impl::nature(P& p, const Particle& o, Double3 v) {
         p.resize(0.02f, 0.02f);
         p.size *= rng.nextFloat() * 0.6f + 0.2f;
         p.gravity = 0.002f;
+        p.propulsion = MC >= 260400 ? o.scale : 0.6f;  // 도는 반지름
     } else if (t == "fishing" || t == "rain" || t == "splash") {
         if (t != "fishing") p.pick(er);
         p.base(Double3{});
@@ -196,6 +211,7 @@ bool ParticleEngine::Impl::nature(P& p, const Particle& o, Double3 v) {
             p.life = 2147483647;
             p.target[1] = p.pos[1] + 4 - 1;
         } else p.life = dripLife(rng, t == "bubble" ? 8 : 40);
+        if (t == "bubble_column_up") p.propulsion = o.power;  // 26.4: 물 밖에서 터질 확률
     } else if (t == "bubble_pop") {
         p.base();
         p.life = 4;
@@ -373,6 +389,7 @@ bool ParticleEngine::Impl::natureTick(P& p) {
         p.roll += p.spin / 20;
         p.move(v);
         p.dead = p.ground || (p.life < 299 && (v[0] == 0 || v[2] == 0));
+        if constexpr (MC >= 260400) if (!p.dead) ++p.age;
     } else if (t == "falling_dust") {
         if (expire(false)) return true;
         p.spriteAge();
@@ -381,10 +398,19 @@ bool ParticleEngine::Impl::natureTick(P& p) {
         if (p.ground) p.oldRoll = p.roll = 0;
         p.move(v);
         v[1] = std::max(v[1] - 0.003f, double(-0.14f));
+#if MC >= 260400
+    } else if (t == "freezing") {
+        if (expire(false)) return true;
+        p.oldRoll = p.roll;
+        p.roll += kPi * p.spin * 2 * float(std::exp(double(float(p.age) / -8)));
+        if (p.ground && !p.hit) p.life = p.age + 20, p.hit = true;  // 땅에 닿으면 1초만 더 남는다
+        p.move(v);
+        v[1] = std::max(v[1] - 0.003f, double(-0.14f));
+#endif
     } else if (t == "current_down") {
         if (expire(false)) return true;
-        v[0] = (v[0] + 0.6f * mth::cos(p.spin)) * 0.07;
-        v[2] = (v[2] + 0.6f * mth::sin(p.spin)) * 0.07;
+        v[0] = (v[0] + p.propulsion * mth::cos(p.spin)) * 0.07;
+        v[2] = (v[2] + p.propulsion * mth::sin(p.spin)) * 0.07;
         p.move(v);
         p.dead = !water() || p.ground;
         p.spin += 0.08f;
@@ -420,7 +446,15 @@ bool ParticleEngine::Impl::natureTick(P& p) {
         p.spriteAge();
     } else if (t == "bubble_column_up") {
         p.tickBase();
-        if (!p.dead && !water()) p.dead = true;
+        if (!p.dead && !water()) {
+            p.dead = true;
+#if MC >= 260400
+            if (levelRandom.nextFloat() < p.propulsion) {
+                owner.addAlwaysVisible(particleOption("bubble_pop"), p.pos, {});
+                cb.play("minecraft:block.bubble_column.bubble_pop", p.pos, 1, 1, false);
+            }
+#endif
+        }
     } else if (t == "sulfur_bubbles") {
         p.tickBase();
         if (!p.dead && (cb.fluid(particleCell(p.pos)) != 1 || p.pos[1] >= p.target[1] || p.pos[1] <= p.prev[1])) p.dead = true;

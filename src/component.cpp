@@ -203,12 +203,17 @@ struct Decoder {  // ComponentSerialization.CODEC
 struct Flattener {
     const Language& language;
     std::vector<TextPart> out;
+    std::size_t parts = 0, length = 0;
 
+    // FormattedText.visit, Component.getString: 26.4 는 조각 65,536개, 글자 1,048,576개에서 멈춘다. 번역문 속에 번역문을 겹쳐 끝없이 불어나는 글을 막는다
+    bool full() const { return MC >= 260400 && (parts > 65536 || length > 1048576); }
     void add(const Style& style, std::string_view text) {
-        if (!text.empty()) out.push_back({style, utf16(text)});
+        parts++, length += text.size();
+        if (!text.empty() && !full()) out.push_back({style, utf16(text)});
     }
 
     void visit(const Component& c, const Style& parent) {
+        if (full()) return;
         const Style style = c.style.over(parent);
         switch (c.type) {
             case Component::Text:
@@ -226,10 +231,11 @@ struct Flattener {
             case Component::Object: {
                 Style s = style;
                 s.font = c.object;
+                parts++;
                 out.push_back({std::move(s), u"\uFFFC"});
                 break;
             }
-            case Component::Nothing: break;
+            case Component::Nothing: parts++; break;
         }
         for (const Component& e : c.extra) visit(e, style);
     }
@@ -239,7 +245,7 @@ struct Flattener {
         std::size_t next = 0;
         for (std::size_t at = 0; at < format.size();) {
             const std::size_t percent = std::min(format.find('%', at), format.size());
-            add(style, std::string_view(format).substr(at, percent - at));
+            if (percent > at) add(style, std::string_view(format).substr(at, percent - at));
             if (percent == format.size()) break;
             std::size_t p = percent + 1, end = p, number = 0;
             for (; format[end] >= '0' && format[end] <= '9'; end++) number = std::min<std::size_t>(number * 10 + std::size_t(format[end] - '0'), 1u << 30);
@@ -360,13 +366,18 @@ Language Language::load(const Resources& resources, const std::string& code) {
 
     for (const std::string& language : code == "en_us" ? std::vector<std::string>{code} : std::vector<std::string>{"en_us", code}) {
         bool any = false;
-        for (const auto& [hash, ns] : namespaces)
-            for (const std::string& file : resources.readStack(ns + ":lang/" + language + ".json")) {
+        for (const auto& [hash, ns] : namespaces) {
+            std::size_t builtIn = 0, at = 0;
+            for (const std::string& file : resources.readStack(ns + ":lang/" + language + ".json", &builtIn)) {
                 any = true;
+                bool own = at++ < builtIn;
+                if constexpr (MC < 260400) own = true;
                 const Json json = Json::parse(file, true);
                 for (const auto& [key, v] : json.fields())
-                    out.entries[key] = onlyStringFormats(v.is(Json::Type::Number) ? std::to_string(v.integer()) : v.is(Json::Type::Bool) ? (v.boolean() ? "true" : "false") : v.string());
+                    // ClientLanguage.NON_REPLACEABLE_PREFIXES: 서버가 띄운 화면이라는 알림은 팩이 바꾸지 못한다
+                    if (own || (key.compare(0, 19, "menu.custom_options") != 0 && key.compare(0, 23, "menu.custom_screen_info") != 0)) out.entries[key] = onlyStringFormats(v.is(Json::Type::Number) ? std::to_string(v.integer()) : v.is(Json::Type::Bool) ? (v.boolean() ? "true" : "false") : v.string());
             }
+        }
         if (!any && language == "en_us") throw std::runtime_error("언어 파일이 없음: en_us");  // 모르는 언어면 바닐라처럼 영어로 둔다
     }
 
@@ -406,7 +417,7 @@ Language Language::load(const Resources& resources, const std::string& code) {
 }
 
 std::vector<TextPart> flatten(const Component& component, const Language& language) {
-    Flattener f{language, {}};
+    Flattener f{language, {}, 0, 0};
     f.visit(component, {});
     return std::move(f.out);
 }

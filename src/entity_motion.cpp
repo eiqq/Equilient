@@ -170,7 +170,13 @@ void orb(Entity& e,const MotionContext& c) {
         v[1]=std::min(v[1]+5e-4f,double(0.06f));
     } else if (noCollision(e,c,e.pos)) gravityStep(v,gravity);
     if (c.blocks && (*c.blocks)[under(e,c,0)].fluid==Fluid::Lava) {
-        auto kick = [&] { const float first=e.random.nextFloat(); return (first-e.random.nextFloat())*0.2f; };
+#if MC >= 260400
+        auto& r=e.hookRandom;
+        syncRandom(r,e,c);
+#else
+        auto& r=e.random;
+#endif
+        auto kick = [&] { const float first=r.nextFloat(); return (first-r.nextFloat())*0.2f; };
         v={kick(),0.2f,kick()};
     }
     const Entity* target=c.entities.find(e.following);
@@ -416,8 +422,8 @@ void move(Entity& e,const MotionContext& c,Double3 d,double stepHeight) {
     const bool living=isMob(e), ghast=name=="minecraft:happy_ghast";
     if (steered) {
         checkSupport(e,c,&m);
-        // LivingEntity.checkFallDamage: 움직인 뒤 물에 들어갔는지 다시 본다
-        if (living && !ghast && !e.inWater && !(e.inLava && name=="minecraft:strider")) updateFluids(e,c);
+        // LivingEntity.checkFallDamage: 움직인 뒤 물에 들어갔는지 다시 본다 (26.4 부터는 보지 않는다)
+        if constexpr (MC < 260400) if (living && !ghast && !e.inWater && !(e.inLava && name=="minecraft:strider")) updateFluids(e,c);
     } else e.support.reset();
     if ((d[1]!=0 && e.verticalCollision) || e.horizontalCollision) {
         double bounce=e.attribute("minecraft:bounciness",0);

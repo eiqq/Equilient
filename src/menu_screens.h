@@ -23,6 +23,7 @@ struct SocialOptions {
     std::function<void(const Component&)> chat;
     std::function<std::string(const Uuid&)> skin;
     std::function<bool(const Uuid&)> hasRecentMessages;  // 최근 채팅 기록에 서명된 메시지가 있는지
+    std::shared_ptr<Screen> below;                       // 26.4: 뒤에 비치는 화면 (backgroundScreen)
 };
 ScreenPtr social(ScreenHost&, MenuSession, Action back = {}, SocialOptions = {});
 
@@ -33,6 +34,7 @@ struct PauseOptions {
     Action options, worldOptions;
     std::function<void(GuiGraphics&)> nowPlaying;
     bool showMenu = true;
+    bool topmost = true;  // 다른 화면의 뒤에 비칠 때는 흐리지 않는다 (26.4)
     SocialOptions social;
 };
 ScreenPtr pause(ScreenHost&, PauseOptions = {});

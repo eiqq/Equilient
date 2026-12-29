@@ -1,4 +1,5 @@
 #include "environment.h"
+#include "version.h"
 
 #include <algorithm>
 
@@ -72,6 +73,9 @@ const std::map<std::string, Environment::Attribute>& Environment::table() {
         {"visual/sky_light_factor", {Kind::Float, {1}, 0, 1, true}},
         {"visual/night_vision_color", {Kind::Rgb, fromArgb(std::uint32_t(-6710887)), -kAny, kAny, true}},
         {"visual/ambient_light_color", {Kind::Rgb, fromArgb(std::uint32_t(-16777216)), -kAny, kAny, true}},
+#if MC >= 260400
+        {"visual/has_sky_occluder", {Kind::Flag, {}, -kAny, kAny, false}},
+#endif
     };
     return t;
 }
@@ -82,6 +86,7 @@ Float4 Environment::parse(Kind kind, Op op, const Nbt& v) {
         const auto at = std::find(std::begin(kMoonPhases), std::end(kMoonPhases), v.text);
         return {float(at == std::end(kMoonPhases) ? 0 : at - std::begin(kMoonPhases))};
     }
+    if (kind == Kind::Flag) return {float(v.number() != 0)};
     if (kind == Kind::Float || kind == Kind::Angle) {
         if (op != Op::AlphaBlend) return {float(v.number())};
         return v.isNumber() ? Float4{float(v.number()), 1} : Float4{float(v.number("value")), float(v.number("alpha", 1))};
@@ -95,7 +100,8 @@ Float4 Environment::parse(Kind kind, Op op, const Nbt& v) {
 
 Environment::Modifier Environment::parseEntry(Kind kind, const Nbt& v) {
     static const std::map<std::string, Op> ops = {{"override", Op::Override}, {"alpha_blend", Op::AlphaBlend}, {"add", Op::Add}, {"subtract", Op::Subtract},
-        {"multiply", Op::Multiply}, {"blend_to_gray", Op::BlendToGray}, {"minimum", Op::Minimum}, {"maximum", Op::Maximum}};
+        {"multiply", Op::Multiply}, {"blend_to_gray", Op::BlendToGray}, {"minimum", Op::Minimum}, {"maximum", Op::Maximum},
+        {"and", Op::And}, {"nand", Op::Nand}, {"or", Op::Or}, {"nor", Op::Nor}, {"xor", Op::Xor}, {"xnor", Op::Xnor}};
     const Nbt* argument = v.find("argument");
     if (!argument) return {Op::Override, parse(kind, Op::Override, v)};
     const Op op = ops.at(v.string("modifier", "override"));
@@ -104,6 +110,10 @@ Environment::Modifier Environment::parseEntry(Kind kind, const Nbt& v) {
 
 Float4 Environment::apply(Kind kind, Op op, const Float4& s, const Float4& a) {
     if (op == Op::Override) return a;
+    if (kind == Kind::Flag) {  // BooleanModifier
+        const bool x = s[0] != 0, y = a[0] != 0;
+        return {float(op == Op::And ? x && y : op == Op::Nand ? !(x && y) : op == Op::Or ? x || y : op == Op::Nor ? !(x || y) : op == Op::Xor ? x != y : x == y)};
+    }
     if (kind == Kind::Float || kind == Kind::Angle) {
         switch (op) {
             case Op::AlphaBlend: return {mth::lerp(a[1], s[0], a[0])};
@@ -241,7 +251,7 @@ Float4 Environment::sample(const Track& k, Kind kind, std::int64_t ticks) {
     if (now >= to.first) return to.second;
     float a = float(now - from.first) / float(to.first - from.first);
     a = k.constant ? 0 : k.curved ? bezier(k.bezier, a) : a;
-    if (kind == Kind::MoonPhase) return a >= 1 ? to.second : from.second;
+    if (kind == Kind::MoonPhase || kind == Kind::Flag) return a >= 1 ? to.second : from.second;
     return mix(a, from.second, to.second);
 }
 
@@ -255,7 +265,7 @@ Float4 Environment::compute(const std::string& name, const Attribute& a) const {
             return m == map.end() ? v : apply(a.kind, m->second.op, v, m->second.argument);
         };
         if (!a.spatial) {
-            v = ofBiome(biomeWeights.front().first);  // ponytail: 공간 보간을 안 하는 값은 달 모양뿐이고 바이옴이 정하지 않는다
+            v = ofBiome(a.kind == Kind::Flag ? here : biomeWeights.front().first);  // ponytail: 공간 보간을 안 하는 것은 달 모양과 하늘 가리개뿐이다. 달 모양은 바이옴이 정하지 않는다
         } else {
             Float4 result = ofBiome(biomeWeights.front().first);
             double sum = biomeWeights.front().second;
@@ -292,7 +302,8 @@ Float4 Environment::compute(const std::string& name, const Attribute& a) const {
     return v;
 }
 
-void Environment::tick(double x, double y, double z, const BiomeAt& biomeAt) {
+void Environment::tick(double x, double y, double z, const BiomeAt& biomeAt, int standing) {
+    here = standing;
     for (auto it = probes.begin(); it != probes.end();) {
         if (!it->second.fresh) {
             it = probes.erase(it);  // 지난 틱에 아무도 안 쓴 값은 이어서 보간하지 않는다
@@ -331,7 +342,7 @@ Float4 Environment::get(const std::string& name, float partial) {
         p.fresh = true;
         if (created) p.last = p.now;
     }
-    if (a.kind == Kind::MoonPhase) return partial >= 1 ? p.now : p.last;
+    if (a.kind == Kind::MoonPhase || a.kind == Kind::Flag) return partial >= 1 ? p.now : p.last;
     if (a.kind == Kind::Angle) {
         const float delta = mth::wrapDegrees(p.now[0] - p.last[0]);
         return {std::fabs(delta) >= 90 ? p.now[0] : p.last[0] + partial * delta};

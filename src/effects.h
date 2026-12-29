@@ -5,6 +5,7 @@
 #include "particles.h"
 #include "physics.h"
 #include "sound.h"
+#include "version.h"
 
 namespace mc {
 
@@ -17,6 +18,9 @@ public:
     struct BlockSound {
         float volume = 1, pitch = 1;
         std::string destroy, step, place, hit, fall;
+#if MC >= 260400
+        std::string set;  // BlockState.getSounds 의 이름. 있으면 나머지 칸을 서버가 준 block_sound_set 에서 채운다. 소리가 없는 칸(Optional)은 비어 있다
+#endif
     };
     // 모델과 팩은 ParticleEngine::bind, reload 로 먼저 연결한다.
     Effects(Game&, ParticleEngine&, SoundEngine&, const Interaction* = nullptr,

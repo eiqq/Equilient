@@ -14,11 +14,17 @@ struct PositionStep {
 struct PositionPath {
     Double3 end{};
     std::vector<PositionStep> steps;  // 여러 틱을 모아 보냈을 때 지나온 자리(마지막이 end). 비어 있으면 곧바로 end 로
+#if MC >= 260400
+    bool immediate = false;           // 밀려 있던 보간을 버리고 지금 자리에서 시작한다 (startImmediately)
+#endif
 };
 struct VecDelta {  // 1/4096 칸 단위
     struct Step { int x = 0, y = 0, z = 0, ticks = 0; };
     int x = 0, y = 0, z = 0;
     std::vector<Step> steps;  // 있으면 x, y, z 대신 이것
+#if MC >= 260400
+    bool immediate = false;
+#endif
     // base 는 서버가 마지막으로 알린 자리(VecDeltaCodec). 화면의 자리가 아니라 엔티티마다 따로 기억하고, 결과의 end 로 바꾼다
     PositionPath decode(const Double3& base) const;
 };
@@ -49,10 +55,14 @@ struct MoveEntity {
     static MoveEntity readPosRot(Reader& r, const Registries& reg);  // move_entity_pos_rot
     static MoveEntity readRot(Reader& r, const Registries& reg);     // move_entity_rot
 };
+#if MC >= 260400
+struct EntityPositionSync { int id = 0; PositionPath path; float yRot = 0, xRot = 0, yHeadRot = 0; bool onGround = false; static EntityPositionSync read(Reader& r, const Registries& reg); };
+#else
 struct EntityPositionSync { int id = 0; PositionPath path; float yRot = 0, xRot = 0; bool onGround = false; static EntityPositionSync read(Reader& r, const Registries& reg); };
+#endif
 struct TeleportEntity { int id = 0; PositionMoveRotation change; int relatives = 0; bool onGround = false; static TeleportEntity read(Reader& r, const Registries& reg); };
 struct RotateHead { int id = 0; float yHeadRot = 0; static RotateHead read(Reader& r, const Registries& reg); };
-struct SetEntityMotion { int id = 0; Double3 movement{}; static SetEntityMotion read(Reader& r, const Registries& reg); };
+struct SetEntityMotion { int id = 0; Double3 movement{}; static SetEntityMotion read(Reader& r, const Registries& reg); };  // 26.4 의 add_entity_motion 도 이 모양이다 (movement 를 지금 속도에 더한다)
 struct MoveMinecart {  // move_minecart_along_track
     struct Step { Double3 position{}, movement{}; float yRot = 0, xRot = 0, weight = 0; };
     int id = 0;
@@ -123,10 +133,15 @@ struct PlayerInfoRemove { std::vector<Uuid> ids; static PlayerInfoRemove read(Re
 struct SpawnInfo {  // CommonPlayerSpawnInfo
     int dimensionType = 0;  // minecraft:dimension_type 번호
     std::string dimension;
+#if MC < 260400
     std::int64_t seed = 0;  // 바이옴 섞기용 해시
+#endif
     int gameMode = 0;       // 0 생존, 1 크리에이티브, 2 모험, 3 관전
     std::optional<int> previousGameMode;
-    bool debug = false, flat = false;
+#if MC < 260400
+    bool debug = false;
+#endif
+    bool flat = false;
     std::optional<GlobalPos> lastDeath;
     int portalCooldown = 0, seaLevel = 0;
 };
@@ -194,11 +209,17 @@ struct Explode {
     Double3 center{};
     float radius = 0;
     int blockCount = 0;
+#if MC >= 260400  // 밀려남은 add_entity_motion 으로 따로 온다
+    std::optional<Particle> particle;
+    std::optional<SoundEvent> sound;
+    std::vector<Weighted> blockParticles;
+#else
     std::optional<Double3> knockback;
     Particle particle;
     SoundEvent sound;
     std::vector<Weighted> blockParticles;
     bool playSound = false;
+#endif
     static Explode read(Reader& r, const Registries& reg);
 };
 struct BlockEvent { Int3 position{}; int b0 = 0, b1 = 0; std::string block; static BlockEvent read(Reader& r, const Registries& reg); };

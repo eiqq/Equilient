@@ -3,6 +3,7 @@
 // build/pictures/verify_pictures.exe [build/pictures/oracle.tsv] [dev/packs.txt]
 #include "../gui_pictures.h"
 #include "../container_screen.h"
+#include "../entity_motion.h"
 #include "../item_codec.h"
 #include <fstream>
 #include <iostream>
@@ -175,6 +176,18 @@ struct ScreenInput {
             game.entities.add(1000 + id, id);
         }
     }
+#if MC >= 260400
+    float eye(const std::string& kind, float height) {  // Pictures.eye: 그 높이를 가진 자세나 새끼의 눈높이. 시험하려고 줄인 크기는 같은 비율로
+        const int id = game.registries.id("minecraft:entity_type", kind);
+        const auto& type = entityType(id);
+        for (const auto& [pose, size] : type.poses) if (size.height == height) return size.eyeHeight;
+        if (auto* e = game.entities.find(1000 + id)) {
+            e->data[entityField("AgeableMob.DATA_BABY_ID")] = true;
+            if (const auto size = motion::size(*e); size.height == height) return size.eyeHeight;
+        }
+        return type.eyeHeight * (height / type.height);
+    }
+#endif
     bool setup(const EntityView& src, const std::string& opt) {
         auto& inv = interaction.inventory;
         if (src.type == "armor_stand") {
@@ -240,6 +253,9 @@ void checkPicture(Fixture& f, Assets& a, const std::string& kind, std::istream& 
         f.pics.skin(g, box, {f.cb.texture("skin"), nullptr, nullptr, opt == "slim=1"}, rx, ry);
     } else {
         actor = f.state(kind, opt, height);
+#if MC >= 260400
+        actor.eyeHeight = screen.eye(kind, height);
+#endif
         f.pics.entity(g, box, scale, actor, x, y);
     }
     auto frame = a.renderer.prepare(g);
@@ -408,6 +424,7 @@ int verify(const char* path, const char* packList) {
     counts.check(cubes > 0 && counts.cubes == cubes && std::set<int>(sides.begin(), sides.end()).size() == 6, "큐브 누락");
     cubeFaces(packs, sides, zip, counts);
     auto lang = Pack::open("build/fonts/assets");
+    lang->launcher = true;  // 게임에 든 것 (Pack::fromAssetIndex)
     if (!lang->has("assets/minecraft/lang/ko_kr.json")) throw std::runtime_error("한국어 파일 누락");
     Resources languages({Pack::open("dev/ref/vanilla"), lang});
     // Menus.java가 고른 GUI 그림을 교체하는 두 팩을 같은 순서로 쓴다.

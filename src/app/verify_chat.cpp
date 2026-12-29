@@ -248,6 +248,7 @@ int verify(const std::string& list, const std::string& path) {
     std::ifstream input(std::filesystem::u8path(list));
     for (std::string s; std::getline(input,s);) if (s.find('\t') != s.npos) paths.push_back(std::filesystem::u8path(fields(s).at(1)));
     auto vanilla = Pack::open(paths.at(0)), index = Pack::open("build/fonts/assets");
+    index->launcher = true;  // 게임에 든 것 (Pack::fromAssetIndex)
     std::unique_ptr<Resources> packResources;
     std::ifstream file(std::filesystem::u8path(path));
     if (!file) throw std::runtime_error("cannot read " + path);
@@ -372,6 +373,7 @@ int verify(const std::string& list, const std::string& path) {
             if (!frames.insert(totals.label).second) throw std::runtime_error("duplicate frame");
             GuiGraphics g(w,h,scale,assets->atlas,assets->fonts,assets->font,assets->language);
             millis = 0;
+            if (name.back() == '2' && name.find("chat") != 0) host.input = InputType::Tab;  // 정답도 초점을 키보드로 그린다
             if (name.find("widgets") == 0) widgetFrame(host,g,name.back()-'0');
             else if (name.find("tooltip") == 0) {
                 int n = name.back()-'0', x = n == 3 ? g.width()-84 : 10, y = n == 3 ? g.height()-24 : 10;
@@ -394,6 +396,7 @@ int verify(const std::string& list, const std::string& path) {
                 chat.drawEditor(g,-1,-1,0);
             }
             else throw std::runtime_error("unknown frame " + name);
+            host.input = InputType::Mouse;
             int before = totals.failures;
             compare(totals,g,assets->renderer.prepare(g),elements,draws);
             totals.check(std::to_string(pack)+lang+name.substr(0,name.size()-1),before == totals.failures);

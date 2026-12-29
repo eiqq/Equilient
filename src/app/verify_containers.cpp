@@ -325,6 +325,7 @@ struct Checks {
         for (std::string l; std::getline(packs,l);) paths.push_back(std::filesystem::u8path(fields(l).at(1)));
         auto vanilla = Pack::open(paths.at(0));
         auto index = Pack::open("build/fonts/assets");
+        index->launcher = true;  // 게임에 든 것 (Pack::fromAssetIndex)
         Row frame;
         Rows ee, dd;
         std::string lang;
@@ -402,7 +403,7 @@ struct Checks {
                 a->keys.clear(); frame.clear(); ee.clear(); dd.clear();
             } else throw std::runtime_error("잘못된 GUI 행 "+r[0]);
         }
-        if (pack!=2 || keys!=14 || frames.n!=3*2*4*36 || !frame.empty() || !dd.empty() || !ee.empty())
+        if (pack!=2 || keys!=(MC >= 260400 ? 13 : 14) || frames.n!=3*2*4*(MC >= 260400 ? 37 : 36) || !frame.empty() || !dd.empty() || !ee.empty())
             throw std::runtime_error("GUI 검사 누락 또는 중복");
         for (int p=0; p<3; ++p) for (auto code : {"en_us","ko_kr"})
             for (auto menu : {"generic_9x1","generic_9x2","generic_9x3","generic_9x4","generic_9x5","generic_9x6","generic_3x3","hopper","shulker_box",
@@ -411,6 +412,9 @@ struct Checks {
                               "loom","enchantment","smithing","player","creative","ghost",
                               "mount_horse","mount_donkey","mount_llama","mount_nautilus"})
                 if (coverage[{p,code,menu}]!=15) throw std::runtime_error(std::string("GUI 검사 누락 ")+code+" "+menu);
+#if MC >= 260400
+        for (int p=0; p<3; ++p) for (auto code : {"en_us","ko_kr"}) if (coverage[{p,code,"jukebox"}]!=15) throw std::runtime_error("GUI 검사 누락 jukebox");
+#endif
         clicks(dir/"clicks.tsv");
         clicks(dir/"clicks.tsv",false,true);
         clicks(dir/"clicks_creative.tsv",true);
@@ -483,6 +487,7 @@ int tooltips(const Path& dir) {
     std::vector<Language> languages;
     std::shared_ptr<Pack> vanilla;
     auto indexed=Pack::open("build/fonts/assets");
+    indexed->launcher = true;
     for (int i=0; i<3; ++i) {
         std::string line;
         if (!std::getline(packs,line)) throw std::runtime_error("리소스팩 누락");

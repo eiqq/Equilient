@@ -49,7 +49,12 @@ int indexOf(std::string_view name) {
 
 DebugScreen::DebugScreen(std::string path) : path_(std::move(path)) { load(); }
 const std::string& DebugScreen::name(Id id) { return table().rows.at(int(id)).name; }
-bool DebugScreen::allowed(Id id) const { return !reduced_ || table().rows.at(int(id)).reduced; }
+bool DebugScreen::allowed(Id id) const {
+#if MC >= 260400
+    if (id == Id::EnvironmentAttribute || id == Id::VisualizeEnvironmentAttribute) return false;  // 개발 판에서만 (canUseRestrictedDebugFeatures)
+#endif
+    return !reduced_ || table().rows.at(int(id)).reduced;
+}
 bool DebugScreen::enabled(std::string_view id) const { return enabled(indexOf(id)); }
 
 void DebugScreen::rebuild() {
@@ -164,6 +169,13 @@ void DebugScreen::toggleChart(Chart c) {
     chart_ = overlay_ && chart_ == c ? Chart::None : c;
     if (!overlay_ && chart_ != Chart::None) toggleOverlay();
 }
+#if MC >= 260400
+void DebugScreen::toggleLightmap() {  // DebugScreenOverlay.toggleLightmapTexture
+    const bool on = !enabled(Id::LightmapTexture);
+    setStatus(Id::LightmapTexture, on ? Status::InOverlay : Status::Never);
+    if (on && !overlay_) toggleOverlay();
+}
+#endif
 void DebugScreen::toggleProfiler() {
     profiler_ = !overlay_ || !profiler_;
     if (!overlay_) toggleOverlay();
@@ -292,6 +304,9 @@ public:
             for (int i = 0; i < int(Id::Count); ++i) {
                 const auto& data = table().rows[i];
                 if (data.category != category || data.name.find(query) == std::string::npos) continue;
+#if MC >= 260400
+                if (Id(i) == Id::EnvironmentAttribute || Id(i) == Id::VisualizeEnvironmentAttribute) continue;
+#endif
                 if (first) {
                     first = false;
                     auto title = tr(category == 1 ? "debug.options.category.text" : "debug.options.category.renderer");

@@ -269,6 +269,9 @@ struct Checks {
         camera.look(head.eye,yaw,pitch);
         head.view = camera.view;
         head.depthFar = 1024;
+#if MC >= 260400
+        head.camera = head.eye;
+#endif
         const int state = head.blockingState(blocks,aspect,[&](int x,int y,int z) { return cells.at(x+2*y+4*z); });
         if (state != expected) fail("가림 블록 java="+std::to_string(expected)+" cpp="+std::to_string(state));
     }

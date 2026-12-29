@@ -40,7 +40,7 @@ struct Keys {  // options.keys 의 번호. 이름은 한 번만 찾는다
     int attack, use, pick, forward, back, left, right, jump, sneak, sprint, drop, inventory, chat, command, social, toggleGui, perspective, shaders, swap, save, load, advancements, quick, spectator, zoom, hotbar[9];
     explicit Keys(const KeyBinds& k) {
         const std::pair<int*, const char*> all[] = {{&attack, "attack"}, {&use, "use"}, {&pick, "pickItem"}, {&forward, "forward"}, {&back, "back"}, {&left, "left"}, {&right, "right"}, {&jump, "jump"}, {&sneak, "sneak"},
-            {&sprint, "sprint"}, {&drop, "drop"}, {&inventory, "inventory"}, {&chat, "chat"}, {&command, "command"}, {&social, "socialInteractions"}, {&toggleGui, "toggleGui"}, {&perspective, "togglePerspective"}, {&shaders, "toggleSpectatorShaderEffects"}, {&swap, "swapOffhand"},
+            {&sprint, "sprint"}, {&drop, "drop"}, {&inventory, "inventory"}, {&chat, "chat"}, {&command, "command"}, {&social, MC >= 260400 ? "otherPlayers" : "socialInteractions"}, {&toggleGui, "toggleGui"}, {&perspective, "togglePerspective"}, {&shaders, "toggleSpectatorShaderEffects"}, {&swap, "swapOffhand"},
             {&save, "saveToolbarActivator"}, {&load, "loadToolbarActivator"}, {&advancements, "advancements"}, {&quick, "quickActions"}, {&spectator, "spectatorHotbar"}};
         for (const auto& [to, name] : all) *to = k.find(std::string("key.") + name);
         for (int i = 0; i < 9; i++) hotbar[i] = k.find("key.hotbar." + std::to_string(i + 1));
@@ -58,6 +58,16 @@ bool ends(const std::string& s, std::string_view tail) { return s.size() >= tail
 bool ownInventory(const std::string& type) {  // HasCustomInventoryScreen: 탄 채로 가방을 열면 서버가 그쪽 창을 연다
     return ends(type, "_chest_boat") || ends(type, "_chest_raft") || ends(type, "horse") || ends(type, "llama") || ends(type, "nautilus") || ends(type, ":donkey") || ends(type, ":mule") || ends(type, ":camel") || ends(type, ":camel_husk");
 }
+
+#if MC >= 260400
+std::function<void(const Component&)> systemChat(WorldView& view) {  // ChatComponent.addClientSystemMessage
+    return [&view](const Component& c) {
+        HudInput::Tag tag;
+        tag.tooltip = tr("chat.tag.system");
+        view.hud.hud.addChat(c, std::move(tag));
+    };
+}
+#endif
 
 }  // namespace
 
@@ -366,12 +376,18 @@ void Play::packet(State state, const Packet& p) {
         packs->pop(r.boolean() ? std::optional<Uuid>(r.uuid()) : std::nullopt);
     }
     if (configuring && p.id == config::UPDATE_TAGS) chat.commands.readTags(Reader(p.body)), recipeBook(view.ui.host).readTags(view.ui.host, Reader(p.body));
+#if MC >= 260400
+    if (configuring && p.id == config::COMMANDS) chat.commands.readTree(Reader(p.body), game.registries);
+#endif
     if (state != State::Play) {
         if (configuring && p.id == config::RESET_CHAT) view.hud.hud.clearChat();
         game.handle(state, p);
         return show(state, p);
     }
     switch (p.id) {  // 엔티티가 움직였다는 것은 엔티티 목록만 본다. 사람과 디스플레이가 많은 서버에서는 틱마다 수백 개가 와서, 아래의 스무 곳에 돌리지 않는다
+#if MC >= 260400
+        case in_::ADD_ENTITY_MOTION:
+#endif
         case in_::MOVE_ENTITY_POS: case in_::MOVE_ENTITY_POS_ROT: case in_::MOVE_ENTITY_ROT: case in_::ENTITY_POSITION_SYNC: case in_::TELEPORT_ENTITY: case in_::ROTATE_HEAD: case in_::SET_ENTITY_MOTION:
             game.handle(state, p);
             return;
@@ -455,6 +471,7 @@ void Play::packet(State state, const Packet& p) {
             view.hud.hud.setOverlayMessage(Component::translatable(sit ? "mount.sit" : "mount.onboard", {shift}));
             break;
         }
+#if MC < 260400  // 그 뒤로는 밀려남이 ADD_ENTITY_MOTION 으로 온다
         case in_::EXPLODE: {
             Reader r(p.body);
             const auto boom = mc::packet::Explode::read(r, game.registries);
@@ -462,6 +479,7 @@ void Play::packet(State state, const Packet& p) {
                 for (std::size_t i = 0; i < 3; i++) me->motion[i] += (*boom.knockback)[i];
             break;
         }
+#endif
         case in_::GAME_EVENT: {
             Reader r(p.body);
             const int event = r.u8();
@@ -549,8 +567,14 @@ void Play::pause() {
     o.worldOptions = [this] { view.ui.open(worldOptions(view.ui.host, [this] { pause(); })); };
     o.social.serverName = target.server.name;
     o.social.skin = [this](const Uuid& id) { return view.skinOf(id); };
+#if MC >= 260400
+    o.social.chat = systemChat(view);
+#endif
     view.ui.open(menus::pause(view.ui.host, std::move(o)));
     view.play.stopDestroy(view.ui.host.send);
+#if MC >= 260400
+    view.play.cancelUse(view.ui.host.send);
+#endif
 }
 
 void Play::spectate(const Entity* e) {  // GameRenderer.checkEntityPostEffect
@@ -636,6 +660,9 @@ void Play::keybinds(InteractionInput& in) {
         menus::SocialOptions o;
         o.serverName = target.server.name;
         o.skin = [this](const Uuid& id) { return view.skinOf(id); };
+#if MC >= 260400
+        o.chat = systemChat(view);
+#endif
         ui.open(menus::social(ui.host, menus, {}, std::move(o)));
     }
     while (keys.consumeClick(k.chat)) openChat("");
@@ -680,7 +707,11 @@ void Play::keybinds(InteractionInput& in) {
     while (keys.consumeClick(k.attack)) in.attack++;
     while (keys.consumeClick(k.use)) in.use++;
     while (keys.consumeClick(k.pick)) in.pick++;
+#if MC >= 260400
+    while (keys.consumeClick(k.spectator)) if (game.spectator()) pick(-1);
+#else
     if (game.spectator()) while (keys.consumeClick(k.spectator)) pick(-1);
+#endif
 }
 
 void Play::updateKey(bool login) {
@@ -744,6 +775,9 @@ void Play::tick() try {
         const bool* board = view.shell.window.keyboard(count);
         in.control = count > 228 && (board[224] || board[228]);
         in.sneak = control.shiftDown();
+#if MC >= 260400
+        in.submerged = me && me->eyeInWater;  // 26.4 는 움직인 뒤에 유체를 다시 보지 않는다. 물속에서 캐는 속도도 틱을 시작할 때의 눈을 따른다
+#endif
         in.busy = me && view.play.rowing(*me);  // 입력과 손은 직전 탑승 틱의 노 젓기를 본다
         in.gameMaster = game.permission >= 2;  // 즉시 건설 능력은 Interaction이 패킷에서 읽는다
         in.attackHeld = keys.isDown(k.attack), in.useHeld = keys.isDown(k.use), in.pickHeld = keys.isDown(k.pick), in.dropHeld = keys.isDown(k.drop), in.swapHeld = keys.isDown(k.swap);
@@ -846,6 +880,9 @@ void Play::frame() try {
     const std::int64_t now = view.shell.millis();
     if (view.shell.window.focused() || !view.shell.options.pauseOnLostFocus || !joined()) unfocused = now;
     else if (now - unfocused > 500 && !view.ui.now()) pause();
+#if MC >= 260400
+    else if (now - unfocused > 500) view.play.cancelUse(view.ui.host.send);  // Minecraft.pauseGame 은 다른 화면이 떠 있어도 쓰던 것을 그만둔다
+#endif
     extensions->frame(double(now) / 1000);
     const Options& o = view.shell.options;
     const auto frameTime = std::chrono::steady_clock::now();

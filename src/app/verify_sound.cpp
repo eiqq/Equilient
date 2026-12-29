@@ -347,7 +347,7 @@ int wmain(int argc, wchar_t** argv) try {
         std::printf("%s 이벤트 %zu, Ogg %zu\n", name.c_str(), ids.size(), stack.files.size());
     }
     lifecycle(first.bank, checks);
-    base.push_back(Pack::open("dev/tools/sound_test"));
+    base.push_back(Pack::open(MC >= 260400 ? "../../dev/tools/sound_test" : "dev/tools/sound_test"));
     const SoundBank alias{Resources(base)};
     for (const auto& kind : {"file", "event"}) {
         const auto choice = alias.choose(std::string("check:") + kind, 0);

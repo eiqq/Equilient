@@ -147,7 +147,9 @@ class LobbyScreen final : public WidgetScreen {
             button.iconWidth = button.iconHeight = 15;
             return button;
         };
-        icon(-34,"friends/friends","gui.friends.open",{}).active = false;
+        auto& friends = icon(-34,"friends/friends","gui.friends.open",{});
+        friends.active = false;
+        if constexpr (MC >= 260400) friends.iconWidth = friends.iconHeight = 16;
         icon(-10,"icon/language","options.language",[this] { options(OptionPage::Language); }).tooltip = tr("options.language.tooltip");
         icon(14,"icon/accessibility","options.accessibility",[this] { options(OptionPage::Accessibility); }).tooltip = tr("options.accessibility.tooltip");
         add<Button>({x-100,y+96,98,20}, tr("menu.options"), [this] { options(OptionPage::Main); });

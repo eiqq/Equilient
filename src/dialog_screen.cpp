@@ -42,6 +42,16 @@ int dimension(const Tag& data, int fallback = 150, const char* key = "width", in
 }
 std::string kind(const Tag& data) { return fullId(data.string("type")); }
 
+#if MC >= 260400
+bool hasEmail(std::string_view text) {  // EMAIL_PREDICATE: \S*\w@\w\S*\.\S+
+    const auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    const auto word = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+    for (std::size_t i = 1; i + 1 < text.size(); ++i) if (text[i] == '@' && word(text[i - 1]) && word(text[i + 1]))
+        for (std::size_t j = i + 2; j + 1 < text.size() && !space(text[j]); ++j) if (text[j] == '.' && !space(text[j + 1])) return true;
+    return false;
+}
+#endif
+
 // 템플릿은 따옴표를 추가하지 않고 양쪽 따옴표를 모두 이스케이프한다.
 std::string escapeText(std::string_view s) {
     std::string out;
@@ -483,6 +493,14 @@ void Dialog::addInput(const Tag& entry) {
         if (limit <= 0 || int(utf16(initial).size()) > limit) throw ProtocolError("대화 상자 글자 수 제한이 잘못됨");
         edit->setMaxLength(limit);
         edit->setValue(initial);
+#if MC >= 260400
+        edit->responder = [edit](const std::string& text) {  // InputControlHandlers.checkForSignsOfPII: 한 번 걸리면 지워도 그대로다
+            if (!hasEmail(text)) return;
+            edit->color = 0xffff0000;
+            edit->tooltip = C::translatable("menu.custom_screen_info.input.tooltip");
+            edit->tooltip->style.color = 0xff5555;
+        };
+#endif
     } else throw ProtocolError("모르는 대화 상자 입력");
     auto* control = children.back().get();
     inputs.push_back({&entry, control, field(entry, "key").text});

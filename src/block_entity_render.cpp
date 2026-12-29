@@ -314,15 +314,28 @@ void conduit(const Render& r) {
     emit("eye", a.hunting ? "open_eye" : "closed_eye");
 }
 
-void wobble(EntityPose& p, float progress) {
+void wobble(EntityPose& p, float progress, [[maybe_unused]] bool positive) {
     if (!(progress >= 0 && progress <= 1)) return;
+    auto turn = [&p](float Quat::*axis, float radians) {
+        const float angle = radians * .5f;
+        const float s = JomlMatrix::sin(angle);
+        const auto center = p.pose.point({.5f,0,.5f});
+        Quat q{0,0,0,JomlMatrix::cosFromSin(s, angle)};
+        q.*axis = s;
+        p.rotate(q);
+        // rotateAround는 회전한 두 성분을 먼저 더하고 한 번만 뺀다.
+        for (int i = 0; i < 3; ++i) p.pose.m[12+i] = center[i] - (p.pose.m[i]*.5f + p.pose.m[8+i]*.5f);
+    };
+#if MC >= 260400
+    if (positive) {
+        const float t = progress * (2 * kPi);
+        turn(&Quat::x, 1.5f * (mth::cos(t) + .5f) * mth::sin(t / 2) * .015625f);
+        turn(&Quat::z, mth::sin(t) * .015625f);
+    } else turn(&Quat::y, mth::sin(progress * 3 * kPi) * .125f * (1-progress));
+#else
     // 26.3의 extract는 진행도만 복사해 style이 null인 회전을 쓴다.
-    const float angle = mth::sin(-progress * 3 * kPi) * .125f * (1-progress) * .5f;
-    const float s = JomlMatrix::sin(angle);
-    const auto center = p.pose.point({.5f,0,.5f});
-    p.rotate({0,s,0,JomlMatrix::cosFromSin(s, angle)});
-    // rotateAround는 회전한 두 성분을 먼저 더하고 한 번만 뺀다.
-    for (int i = 0; i < 3; ++i) p.pose.m[12+i] = center[i] - (p.pose.m[i]*.5f + p.pose.m[8+i]*.5f);
+    turn(&Quat::y, mth::sin(-progress * 3 * kPi) * .125f * (1-progress));
+#endif
 }
 }  // namespace
 
@@ -395,7 +408,7 @@ bool Render::entity() {
         anim[0] = (float((time%100+100)%100)+pt)/100;
         copy("minecraft:banner_patterns", "patterns");
     } else if (type == "decorated_pot") {
-        if (a.wobble >= 0) wobble(pose, t / (a.wobble ? 10.f : 7.f));
+        if (a.wobble >= 0) wobble(pose, t / (a.wobble ? 10.f : 7.f), a.wobble == 0);
         copy("minecraft:pot_decorations", "sherds");
     }
     return special(placement.model, stack, ItemDisplayContext::None, false, nullptr);

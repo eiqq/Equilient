@@ -26,7 +26,7 @@
   <img src="assets/valley.jpg" alt="A valley at sunset on a 26.3 server, rendered by Equilient">
 </p>
 
-Equilient is an unofficial rewrite of the vanilla Minecraft: Java Edition client in C++, with a Vulkan renderer. It joins ordinary 26.3 servers, loads the same resource packs and moves by the same rules. The part it leaves out is Java: the client itself is one 17 MB executable.
+Equilient is an unofficial rewrite of the vanilla Minecraft: Java Edition client in C++, with a Vulkan renderer. It joins ordinary 26.3 and 26.4 servers, loads the same resource packs and moves by the same rules. The part it leaves out is Java: the client itself is one 30 MB executable.
 
 The goal is easy to state. If you can tell Equilient from vanilla by anything other than the frame rate, that is a bug.
 
@@ -38,7 +38,7 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 - **Resource packs load fast.** With a 150 MB pack turned on, it still starts in 5.2 s. Vanilla takes 18.9 s.
 - **Starts in about a second.** The title screen is up after 1.0 s, where vanilla needs 10.3 s.
 - **Several accounts.** Sign in once with each of them and pick one when you play.
-- **Several instances.** Each one has its own icon, settings, server list and resource packs. The game opens in its own window, so you can play with two accounts at once.
+- **Several instances.** Each one has its own Minecraft version, icon, settings, server list and resource packs. The game opens in its own window, so you can play with two accounts at once.
 - **Add-ons, all off at first.** Basic shaders with sun and moon shadows, previews of YouTube, X and Imgur links in chat, and support for servers made for [GCB-mod](https://github.com/eiqq/GCB-mod). You turn them on for each instance. Zoom and a longer chat history are in the options.
 - **Your own add-ons.** Choose an `.eqa` file in the launcher, or [write one in Lua](docs/ADDONS.md). It needs no building. An add-on can read the world, draw in it, use the controls and make a minimap, but it cannot touch your files or your account.
 
@@ -52,8 +52,8 @@ Windows may warn you the first time, because the file is not signed. Equilient i
 
 | Minecraft version | Supported |
 | :-- | :-- |
-| 26.4.1 | Soon |
-| 26.4 | Soon |
+| **26.4.1** | **Yes** |
+| **26.4** | **Yes** |
 | **26.3** | **Yes** |
 | 26.2 and older | No |
 
@@ -170,7 +170,7 @@ Textures, sounds, fonts and language files are not part of Equilient. On first s
 
 ## Building
 
-You need your own copy of Minecraft: Java Edition 26.3, Visual C++, JDK 25 and Python. The steps are in [BUILDING.md](BUILDING.md).
+You need your own copy of Minecraft: Java Edition, Visual C++, JDK 25 and Python. The steps are in [BUILDING.md](BUILDING.md).
 
 ## FAQ
 

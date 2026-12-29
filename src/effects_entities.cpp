@@ -87,7 +87,7 @@ struct Effects::EntitySounds {
     };
     std::unordered_map<int,Timer> timers;
     std::vector<Type> types;
-    std::array<Rule,53> level;
+    std::array<Rule,MC >= 260400 ? 59 : 53> level;  // 1000번부터
     std::array<Sample,Count> samples;
     std::map<std::string,std::string> hurt;
     std::unordered_map<int,Moving> moving;
@@ -353,7 +353,7 @@ struct Effects::EntitySounds {
             owner.game.entities.recordPlaying(p.position, song != nullptr);
             return true;
         }
-        if (p.type < 1000 || p.type > 1052) return false;
+        if (p.type < 1000 || p.type >= 1000+int(level.size())) return false;
         const auto& rule = level[std::size_t(p.type-1000)];
         if (rule.name.empty() || p.global != rule.global) return false;
         if (p.global) {
@@ -447,6 +447,9 @@ bool Effects::entityPacket(int packetId, Reader r) {
     if (damage || event == 3) {
         const auto& voice = damage ? type.hurt : type.death;
         if (voice.draws == 0) return false;
+#if MC >= 260400  // LivingEntity.getHurtSoundForDamage
+        if (damage && game.registries.tagged("minecraft:damage_type","no_hurt_sound",Reader(r).varint())) return true;
+#endif
         // 원격 개체는 서버 패킷으로 듣는다. ClientLevel도 난수는 이미 소비한 뒤 걸러낸다.
         if (e->id != game.playerId) {
             for (int i=0; i<voice.draws; ++i) e->random.nextFloat();

@@ -112,6 +112,7 @@ struct Script {
     }
     void click(int x,int y) {
         MousePress m{double(x),double(y),1};
+        host.input = InputType::Mouse;
         screen->pressed(m);
         screen->released(m);
     }
@@ -122,6 +123,7 @@ struct Script {
         width = g.width();
         height = g.height();
         int mid = width/2;
+        host.input = InputType::Mouse;
         if (name=="title" || name=="tab" || name=="warning") next = titleScreen(host,hooks);
         else if (name=="connect" || name=="cancel") next = connectingScreen(host,{},hooks.options.back,hooks);
         else if (name=="transfer") next = connectingScreen(host,[] { return Component::translatable("connect.transferring"); },hooks.options.back,hooks);
@@ -160,7 +162,12 @@ struct Script {
             require(events.size()==1 && events.front().find("S\tminecraft:ui.button.click\t")==0,"open button sound");
             events.clear();
         }
-        if (name=="tab") screen->key({43,9});
+        if (name=="tab") {
+#if MC >= 260400
+            host.input = InputType::Tab;
+#endif
+            screen->key({43,9});
+        }
         if (name=="edit") {
             screen->key({4,'a',{64}});
             type("B");
@@ -268,13 +275,14 @@ struct Verification {
         cases[name].check(before==errors);
     }
 };
-bool screens() {
-    std::ifstream input("build/lobby/oracle.tsv"), paths("dev/packs.txt");
+bool screens(const char* answers) {
+    std::ifstream input(answers), paths("dev/packs.txt");
     require(input && paths,"missing oracle.tsv or dev/packs.txt");
     std::vector<std::filesystem::path> files;
     for (std::string line;files.size()<3 && std::getline(paths,line);)
         if (!line.empty()) files.push_back(std::filesystem::u8path(split(line).at(1)));
     auto vanilla = Pack::open(files.at(0)), index = Pack::open("build/fonts/assets");
+    index->launcher = true;  // 게임에 든 것 (Pack::fromAssetIndex)
     require(index->has("assets/minecraft/lang/ko_kr.json"),"ko_kr missing");
     auto game = std::make_unique<Game>("data",vanilla);
     Interaction play(*game);
@@ -335,12 +343,12 @@ bool screens() {
 }
 }  // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
     SetDllDirectoryW(std::filesystem::absolute("dev/natives").c_str());
     bool ok = true;
     for (auto check : {verifyLobbyOptions,verifyLobbyServers}) try { check(); }
     catch (const std::exception& e) { ok = false; std::cerr << e.what() << "\n"; }
-    return screens() && ok ? 0 : 1;
+    return screens(argc > 1 ? argv[1] : "build/lobby/oracle.tsv") && ok ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << "verify_lobby " << e.what() << "\n";
     return 1;

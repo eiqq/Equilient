@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <vector>
+#include "version.h"
 
 namespace mc {
 
@@ -21,6 +22,9 @@ struct PhysicsWorld {
     virtual bool loaded(int, int) const { return true; }  // 블록 x,z
     virtual int minY() const { return -64; }
     virtual bool fastLava() const { return false; }
+#if MC >= 260400
+    virtual bool swimmable(int fluid) const { return fluid == 1; }  // FluidTags.SWIMMABLE. 1 물, 2 용암
+#endif
     virtual bool spinHit(const PhysicsBox&) const { return false; }
     virtual std::vector<PhysicsVec> pushers(const PhysicsBox&) const { return {}; }
 };
@@ -85,6 +89,10 @@ public:
     bool sprinting = false, crouching = false, swimming = false, fallFlying = false, autoSpinAttack = false;
     bool inWater = false, inLava = false, underWater = false, inPowderSnow = false;
     double fallDistance = 0;
+#if MC >= 260400
+    double landed = 0;    // 이번 틱에 Block.fallOn 에 넘긴 낙하 거리
+    float waterTop = 0;   // 몸이 닿은 물의 윗면 (Entity.doWaterSplashEffect)
+#endif
 
     PhysicsBox bounds() const;
     bool eyeInWater() const { return eyesWet; }
@@ -121,6 +129,10 @@ private:
     std::uint8_t input = 0, lastInput = 0;
     bool lastGround = false, lastCollision = false, lastSprint = false, autoJumpEnabled = true;
     bool eyesWet = false, firstTick = true, supported = false, groundWithoutBlock = false;
+#if MC >= 260400
+    bool eyesHot = false;  // 눈이 용암에 잠겼다
+    double lifted = 0;     // 틱 밖에서 밀려 움직인 높이 (급류, 셜커). 다음 틱의 낙하 거리에 함께 센다
+#endif
     int supportX = 0, supportY = 0, supportZ = 0;
 };
 

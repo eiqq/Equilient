@@ -39,6 +39,7 @@ public:
     std::uint64_t size(const std::string& path) const;               // 펴기 전에 아는 크기. 없으면 0
     void list(std::string_view prefix, const std::function<void(const std::string&)>& each) const;  // 이름순
     bool filters(std::string_view ns, std::string_view path) const;  // 이 팩이 아래 팩의 이 자원을 가리는가
+    bool launcher = false;  // fromAssetIndex 로 만든 것
 
 private:
     struct Entry { std::filesystem::path file; std::uint32_t offset = 0, packed = 0, size = 0; int method = 0; bool folder = false; };  // folder: 이름이 / 로 끝나는데 내용이 있다
@@ -67,7 +68,7 @@ public:
     std::optional<std::string> read(std::string_view id) const;      // 맨 위 팩의 것
     std::optional<std::string> read(std::string_view id, std::uint64_t most) const;
     std::optional<std::string> readMeta(std::string_view id) const;  // 그 자원의 .mcmeta. 자원보다 아래 팩의 것은 쓰지 않는다
-    std::vector<std::string> readStack(std::string_view id) const;   // 모든 팩의 것, 아래 팩부터
+    std::vector<std::string> readStack(std::string_view id, std::size_t* builtIn = nullptr) const;  // 모든 팩의 것, 아래 팩부터. builtIn: 그 가운데 앞의 몇 개가 게임에 든 것인가 (맨 아래 팩과 런처의 에셋)
     // 모든 이름공간에서 directory 아래의 자원 이름 (끝이 suffix 인 것만, 이름순). .mcmeta 는 suffix 로 달라고 할 때만 나온다
     std::vector<std::string> list(std::string_view directory, std::string_view suffix = {}) const;
     std::size_t namespaces() const;  // 이름공간이 몇 개인가

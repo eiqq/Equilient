@@ -79,8 +79,8 @@ bool same(const Nbt& a, const Nbt& b) {
         if (a.fields[i].first != b.fields[i].first || !same(a.fields[i].second,b.fields[i].second)) return false;
     return true;
 }
-bool changed(ItemStack& previous, const ItemStack& current) {
-    if (previous.count == current.count && previous.item == current.item && previous.components.size() == current.components.size() &&
+bool changed(ItemStack& previous, const ItemStack& current, bool counted = true) {
+    if ((previous.count == current.count || !counted) && previous.item == current.item && previous.components.size() == current.components.size() &&
         std::equal(previous.components.begin(),previous.components.end(),current.components.begin(),
                    [](const auto& a, const auto& b) { return a.first == b.first && same(a.second,b.second); })) return false;
     previous = current;
@@ -126,11 +126,26 @@ struct BeaconButton final : Button {
         if (upgrade) tooltip->extra.push_back(Component::literal(" II"));
     }
     void render(GuiGraphics& g, int, int, float) override {
+#if MC >= 260400
+        if (hovered) g.cursor = active ? 11 : 10;
+#endif
         g.sprite(!active ? "container/beacon/button_disabled" : selected ? "container/beacon/button_selected" :
                  highlighted() ? "container/beacon/button_highlighted" : "container/beacon/button",box.x,box.y,22,22);
         g.sprite(image,box.x+2,box.y+2,18,18);
     }
 };
+
+#if MC >= 260400
+struct MenuControls;
+struct Option final : Button {  // 두루마리 안의 단추 (IconRadioButton, EnchantmentOptionButton, TradeOfferButton)
+    Option(MenuControls& menu, int i);
+    MenuControls& m;
+    int index;
+    void clickSound() override;
+    void activate(InputMods) override;
+    void render(GuiGraphics&, int, int, float) override;
+};
+#endif
 
 struct MenuControls final : WidgetScreen {
     explicit MenuControls(Menu& menu) : WidgetScreen(menu.host), m(menu), inv(menu.inv), random(host.millis ? host.millis() : 0) {
@@ -159,10 +174,36 @@ struct MenuControls final : WidgetScreen {
     std::vector<BeaconButton*> powers;
     BeaconButton *confirm = nullptr, *upgrade = nullptr;
     std::array<ItemStack,5> payments;
+    int shop = 0;
+    bool full = false;
+#if MC >= 260400
+    // ScrollableLayout: 자리(막대까지), 단추의 크기, 한 줄의 수, 막대의 크기
+    GuiRect area{};
+    int cellW = 0, cellH = 0, perRow = 4, barW = 12, barH = 15, turn = -1;
+    double scroll = 0, keptScroll = 0;
+    bool sliding = false, traded = false;
+    std::vector<std::unique_ptr<Option>> choices;
+    Widget bar{host,{}};  // 막대를 쥐면 두루마리가 초점을 받는다
+    int content() const { return (int(choices.size())+perRow-1)/perRow*cellH; }
+    int most() const { return std::max(0,content()-area.h); }
+    bool listed() const { return area.w && (kind != Kind::Merchant || hooks(host).tradeTurn); }  // 거래는 목록이 와야 두루마리가 생긴다 (tradesChanged)
+    bool inView(const Widget& w) const { return w.box.bottom() >= area.y && w.box.y <= area.bottom(); }
+    void move(double to);
+    void build(int count, double to);
+    void choose(int i);
+    bool ring(int i);
+    void paint(GuiGraphics& g, Option& o, int x, int y, float partial);
+    void nodes(std::vector<FocusNode>& out);
+    void reveal(const Widget* w);
+    Widget* press(const MousePress& e);
+    void updateClues();
+    void draw(GuiGraphics& g, int x, int y, float partial) override;
+#else
     std::array<Button*,7> offers{};
-    int row = 0, shop = 0;
+    int row = 0;
     float scroll = 0;
-    bool draggingBar = false, full = false;
+    bool draggingBar = false;
+#endif
     struct Pattern { std::string id, image, key; };
     std::vector<Pattern> patterns;
 
@@ -175,8 +216,12 @@ struct MenuControls final : WidgetScreen {
     bool creative() const { return hooks(host).infinite.value_or(host.game.gameMode == 1); }
     void layout(int width, int height) override;
     void tick() override;
+#if MC < 260400
     bool key(const KeyPress& e) override;
     bool pressed(const MousePress& e) override;
+    int extraRows() const;
+    void moveGrid(float fraction);
+#endif
     bool released(const MousePress& e) override;
     bool dragged(const MousePress& e, double dx, double dy) override;
     bool scrolled(double x, double y, double dx, double dy) override;
@@ -186,13 +231,14 @@ struct MenuControls final : WidgetScreen {
     void updateBeacon();
     void updateGrid();
     void previewPattern(int i);
-    int extraRows() const;
-    void moveGrid(float fraction);
     void grid(GuiGraphics& g, int x, int y, float partial);
     void map(GuiGraphics& g, float partial) const;
     void trade(GuiGraphics& g, int mx, int my, float partial);
+    void drawOffer(GuiGraphics& g, int i, int yy, float partial);
     void tickBook();
+    void readNames(GuiGraphics& g);
     void enchant(GuiGraphics& g, int x, int y, float partial);
+    std::vector<Component> enchantLines(int i) const;
     void enchantTip(GuiGraphics& g, int x, int y) const;
     void tip(GuiGraphics& g, int x, int y) const;
 };
@@ -206,15 +252,30 @@ void MenuControls::layout(int w, int h) {
         GuiRect box{x+62,y+24,103,12};
         if (!edit) {
             edit = &add<EditBox>(box,tr("container.repair"));
-            edit->canLoseFocus = edit->invertHighlight = edit->bordered = false;
+            edit->invertHighlight = edit->bordered = false;
             edit->color = edit->disabledColor = 0xffffffff;
             edit->setMaxLength(50);
             edit->editable = false;
             edit->responder = [this](const std::string& value) { rename(value); };
+#if MC < 260400
+            edit->canLoseFocus = false;
             setFocus(edit);
+#endif
             syncName();
         } else edit->box = box;
     }
+#if MC >= 260400
+    const auto place = [&](GuiRect box, int cw, int ch, int columnCount) { area = box; cellW = cw; cellH = ch; perRow = columnCount; };
+    if (kind == Kind::Stone) place({x+52,y+15,79,54},16,18,4);
+    if (kind == Kind::Loom) place({x+60,y+13,71,56},14,14,4);
+    if (kind == Kind::Merchant) place({x+5,y+18,95,139},88,20,1), barW = 6, barH = 27;
+    if (kind == Kind::Enchant) {
+        place({x+60,y+14,114,57},108,19,1);
+        build(3,0);
+        updateClues();
+    }
+    move(scroll);
+#else
     if (kind == Kind::Merchant) {
         for (int i=0; i<7; ++i) {
             GuiRect box{x+5,y+18+20*i,88,20};
@@ -228,6 +289,7 @@ void MenuControls::layout(int w, int h) {
             }
         }
     }
+#endif
     if (kind == Kind::Beacon) beaconButtons();
 }
 
@@ -254,7 +316,11 @@ void MenuControls::syncName() {
         for (const auto& part : flatten(itemName(last[0]),*host.language)) originalName += widgets::utf8(part.text);
     }
     edit->setValue(originalName);
+#if MC >= 260400
+    if (edit->editable && !host.byKeys() && m.wantFocus) m.wantFocus(edit);
+#else
     setFocus(edit);
+#endif
 }
 
 void MenuControls::rename(const std::string& value) {
@@ -300,12 +366,14 @@ void MenuControls::rename(const std::string& value) {
     sentName = name;
 }
 
+#if MC < 260400
 bool MenuControls::key(const KeyPress& e) {
     if (!edit) return WidgetScreen::key(e);
     if (e.key == 41) return false;
     syncName();
     return edit->key(e) || (edit->editable && edit->focused);
 }
+#endif
 
 void MenuControls::beaconButtons() {
     clearWidgets();
@@ -320,6 +388,7 @@ void MenuControls::beaconButtons() {
             auto& b = add<BeaconButton>({x+24*i,y,22,22},Component{});
             b.active = false;
             b.tier = tier;
+            b.tabGroup = MC >= 260400 ? 3 : 0;
             if (i == int(effects.size())) {
                 upgrade = &b;
                 b.visible = false;
@@ -350,6 +419,7 @@ void MenuControls::beaconButtons() {
     for (bool ok : {true,false}) {
         auto& b = add<BeaconButton>({m.left+(ok ? 164 : 190),m.top+107,22,22},tr(ok ? "gui.done" : "gui.cancel"),[finish,ok] { finish(ok); });
         b.tooltip = b.message;
+        b.tabGroup = MC >= 260400 ? 7 : 0;
         b.image = ok ? "container/beacon/confirm" : "container/beacon/cancel";
         if (ok) confirm = &b;
     }
@@ -376,7 +446,14 @@ void MenuControls::tick() {
     switch (kind) {
     case Kind::Anvil: syncName(); break;
     case Kind::Beacon: updateBeacon(); break;
+#if MC >= 260400
+    case Kind::Enchant: tickBook(); updateClues(); break;
+    case Kind::Merchant:
+#else
     case Kind::Enchant: tickBook(); break;
+#endif
+    case Kind::Stone:
+    case Kind::Loom: updateGrid(); break;
     case Kind::Smith: {
         auto& data = tables();
         auto it = data.smith.find(inv.slot(0).item);
@@ -384,8 +461,6 @@ void MenuControls::tick() {
         for (int i=0; i<2; ++i) icons[i+1].step(it == data.smith.end() ? nullptr : &it->second[i]);
         break;
     }
-    case Kind::Stone:
-    case Kind::Loom: updateGrid(); break;
     default: break;
     }
 }
@@ -404,9 +479,7 @@ void MenuControls::tickBook() {
     flip += speed;
 }
 
-void MenuControls::enchant(GuiGraphics& g, int x, int y, float partial) {
-    const int left = m.left+60, top = m.top+14;
-    picture(host,g,"book",{m.left+14,top,38,31},40,oldOpen+partial*(open-oldOpen),oldFlip+partial*(flip-oldFlip),partial);
+void MenuControls::readNames(GuiGraphics& g) {
     const std::array<int,4> values{inv.data(0),inv.data(1),inv.data(2),inv.data(3)};
     // 같은 시드라도 비용이 0인 줄은 난수를 소비하지 않는다.
     if (lastFont != &g.font || enchantData != values) {
@@ -432,6 +505,16 @@ void MenuControls::enchant(GuiGraphics& g, int x, int y, float partial) {
             while (!text.empty() && g.font.width(c.name)>c.span) text.pop_back();
         }
     }
+}
+
+void MenuControls::enchant(GuiGraphics& g, int x, int y, float partial) {
+    const int left = m.left+60, top = m.top+14;
+    picture(host,g,"book",{m.left+14,top,38,31},40,oldOpen+partial*(open-oldOpen),oldFlip+partial*(flip-oldFlip),partial);
+    readNames(g);
+#if MC >= 260400
+    (void)left, (void)x, (void)y;  // 단추는 paint 가 그린다
+#else
+    const auto& values = enchantData;
     for (int i=0; i<3; ++i) {
         const int yy = top+i*19;
         const bool enabled = values[i] && (creative() || (level(host) >= values[i] && inv.slot(1).count > i));
@@ -445,42 +528,78 @@ void MenuControls::enchant(GuiGraphics& g, int x, int y, float partial) {
         g.text(c.name,left+20,yy+2,!enabled ? 0xff342f25 : hover ? 0xffffff80 : 0xff685e4a,false);
         g.text(c.price,left+20+c.span,yy+9,enabled ? 0xff80ff20 : 0xff407f10);
     }
+#endif
 }
 
-void MenuControls::enchantTip(GuiGraphics& g, int x, int y) const {
+std::vector<Component> MenuControls::enchantLines(int i) const {  // getClue, getTooltip
     const auto& reg = host.game.registries;
+    const int cost = inv.data(i), id = inv.data(4+i), rank = inv.data(7+i);
+    if (cost <= 0 || rank < 0) return {};
+    const auto* entry = reg.value("minecraft:enchantment",id);
+    const auto* desc = entry ? entry->find("description") : nullptr;
+    if (!desc) return {};
+    auto name = Component::fromNbt(*desc);
+    if (!name.style.color) name.style.color = reg.tagged("minecraft:enchantment","curse",id) ? 0xff5555 : 0xaaaaaa;
+    if (rank != 1 || entry->i32("max_level") != 1) {
+        name.extra.push_back(Component::literal(" "));
+        name.extra.push_back(tr("enchantment.level."+std::to_string(rank)));
+    }
+    std::vector<Component> lines;
+    auto addLine = [&](Component line, Color rgb) {
+        line.style.color = rgb;
+        lines.push_back(std::move(line));
+    };
+    addLine(tr("container.enchant.clue",{name}),0xffffff);
+    if (!creative()) {
+        lines.emplace_back();
+        if (level(host) < cost) addLine(tr("container.enchant.level.requirement",{num(cost)}),0xff5555);
+        else {
+            addLine(i ? tr("container.enchant.lapis.many",{num(i+1)}) : tr("container.enchant.lapis.one"),inv.slot(1).count > i ? 0xaaaaaa : 0xff5555);
+            addLine(i ? tr("container.enchant.level.many",{num(i+1)}) : tr("container.enchant.level.one"),0xaaaaaa);
+        }
+    }
+    return lines;
+}
+
+#if MC >= 260400
+void MenuControls::updateClues() {  // tickTooltipAndActiveState
+    for (int i=0; i<int(choices.size()); ++i) {
+        const auto lines = enchantLines(i);
+        auto& o = *choices[i];
+        o.tooltip.reset();
+        if (!lines.empty()) o.tooltip.emplace();
+        for (size_t k=0; k<lines.size(); ++k) {  // CommonComponents.joinLines
+            if (k) o.tooltip->extra.push_back(Component::literal("\n"));
+            o.tooltip->extra.push_back(lines[k]);
+        }
+        o.active = inv.data(i) > 0 && (creative() || (inv.slot(1).count > i && level(host) >= inv.data(i)));
+    }
+}
+#else
+void MenuControls::enchantTip(GuiGraphics& g, int x, int y) const {
     for (int i=0; i<3; ++i) {
-        const int cost = inv.data(i), id = inv.data(4+i), rank = inv.data(7+i);
-        if (cost <= 0 || rank < 0 || !hit(x,y,m.left+59,m.top+13+19*i,110,19)) continue;
-        const auto* entry = reg.value("minecraft:enchantment",id);
-        const auto* desc = entry ? entry->find("description") : nullptr;
-        if (!desc) continue;
-        auto name = Component::fromNbt(*desc);
-        if (!name.style.color) name.style.color = reg.tagged("minecraft:enchantment","curse",id) ? 0xff5555 : 0xaaaaaa;
-        if (rank != 1 || entry->i32("max_level") != 1) {
-            name.extra.push_back(Component::literal(" "));
-            name.extra.push_back(tr("enchantment.level."+std::to_string(rank)));
-        }
+        if (!hit(x,y,m.left+59,m.top+13+19*i,110,19)) continue;
+        const auto text = enchantLines(i);
+        if (text.empty()) continue;
         std::vector<StyledText> lines;
-        auto addLine = [&](Component line, Color rgb) {
-            line.style.color = rgb;
-            lines.push_back(styled(line,g));
-        };
-        addLine(tr("container.enchant.clue",{name}),0xffffff);
-        if (!creative()) {
-            lines.emplace_back();
-            if (level(host) < cost) addLine(tr("container.enchant.level.requirement",{num(cost)}),0xff5555);
-            else {
-                addLine(i ? tr("container.enchant.lapis.many",{num(i+1)}) : tr("container.enchant.lapis.one"),inv.slot(1).count > i ? 0xaaaaaa : 0xff5555);
-                addLine(i ? tr("container.enchant.level.many",{num(i+1)}) : tr("container.enchant.level.one"),0xaaaaaa);
-            }
-        }
+        for (const auto& line : text) lines.push_back(line.style.color ? styled(line,g) : StyledText{});
         g.deferTooltip(std::move(lines),x,y);
         return;
     }
 }
+#endif
 
 void MenuControls::updateGrid() {
+#if MC >= 260400  // containerChanged, tradesChanged: 단추를 다시 만든다
+    if (kind == Kind::Stone && changed(last[0],inv.slot(0),false)) build(int(recipeBook(host).stonecutter(inv.slot(0)).size()),0);
+    if (kind == Kind::Merchant && turn != hooks(host).tradeTurn) {
+        turn = hooks(host).tradeTurn;
+        const int count = int(inv.merchant().offers.size());
+        build(count,scroll);
+        if (shop >= count) shop = 0;
+    }
+    if (kind != Kind::Loom) return;
+#else
     if (kind == Kind::Stone) {
         if (changed(last[0],inv.slot(0))) {
             row = 0;
@@ -488,8 +607,9 @@ void MenuControls::updateGrid() {
         }
         return;
     }
+#endif
     bool dirty = false;
-    for (int i=0; i<3; ++i) if (changed(last[i],inv.slot(i))) dirty = true;
+    for (int i=0; i<3; ++i) if (changed(last[i],inv.slot(i),MC < 260400)) dirty = true;
     if (!dirty) return;
     patterns.clear();
     const auto* layers = last[0].component("minecraft:banner_patterns");
@@ -517,10 +637,15 @@ void MenuControls::updateGrid() {
             for (const auto& child : pattern->list) resolve(child.text);
         }
     }
+#if MC >= 260400
+    if (!choices.empty()) keptScroll = scroll;  // initPatterns: 무늬가 사라졌다가 다시 나와도 밀어 둔 자리로 돌아간다
+    build(int(patterns.size()),keptScroll);
+#else
     if (4*row >= int(patterns.size())) {
         scroll = 0;
         row = 0;
     }
+#endif
 }
 
 void MenuControls::previewPattern(int index) {
@@ -540,6 +665,7 @@ void MenuControls::previewPattern(int index) {
     inv.slot(3) = std::move(out);
 }
 
+#if MC < 260400
 int MenuControls::extraRows() const {
     if (kind == Kind::Merchant) return std::max(0,int(inv.merchant().offers.size())-7);
     if (kind == Kind::Loom) return std::max(0,(int(patterns.size())+3)/4-4);
@@ -550,6 +676,7 @@ void MenuControls::moveGrid(float fraction) {
     scroll = std::clamp(fraction,0.f,1.f);
     row = int(double(scroll*float(extraRows()))+.5);
 }
+#endif
 
 void MenuControls::grid(GuiGraphics& g, int x, int y, float partial) {
     updateGrid();
@@ -559,6 +686,11 @@ void MenuControls::grid(GuiGraphics& g, int x, int y, float partial) {
         static const char* empty[] = {"container/slot/banner","container/slot/dye","container/slot/banner_pattern"};
         for (int i=0; i<3; ++i) if (inv.slot(i).empty()) g.sprite(empty[i],left+m.slots[i].x,top+m.slots[i].y,16,16);
     }
+#if MC >= 260400  // 나머지는 단추가 스스로 그린다
+    if (loom && full) g.sprite("container/loom/error",left+m.slots[3].x-5,top+m.slots[3].y-5,26,26);
+    else if (loom && !inv.slot(3).empty()) picture(host,g,"banner",{left+141,top+8,20,40},1,0,0,partial);
+    (void)x, (void)y;
+#else
     const bool enabled = extraRows() > 0;
     const char* bar = loom ? (enabled ? "container/loom/scroller" : "container/loom/scroller_disabled") :
                             (enabled ? "container/stonecutter/scroller" : "container/stonecutter/scroller_disabled");
@@ -598,8 +730,140 @@ void MenuControls::grid(GuiGraphics& g, int x, int y, float partial) {
         }
         for (int i=0; i<visible; ++i) g.item(recipes[row*4+i],left+52+16*(i%4),top+16+18*(i/4));
     }
+#endif
 }
 
+#if MC >= 260400
+Option::Option(MenuControls& menu, int i) : Button(menu.m.host,{},{}), m(menu), index(i) {}
+void Option::clickSound() { if (!m.ring(index)) Widget::clickSound(); }
+void Option::activate(InputMods) { m.choose(index); }
+void Option::render(GuiGraphics& g, int x, int y, float partial) { m.paint(g,*this,x,y,partial); }
+
+void MenuControls::move(double to) {  // setScrollAmount
+    scroll = std::clamp(to,0.,double(most()));
+    for (auto& o : choices) o->box = {area.x+cellW*(o->index%perRow),area.y-int(scroll)+cellH*(o->index/perRow),cellW,cellH};
+    bar.box = {area.x,area.y,area.w,content()};
+}
+void MenuControls::build(int count, double to) {
+    if (m.wantFocus && (bar.focused || std::any_of(choices.begin(),choices.end(),[](const auto& o) { return o->focused; }))) m.wantFocus(nullptr);
+    choices.clear();
+    for (int i=0; i<count; ++i) choices.push_back(std::make_unique<Option>(*this,i));
+    bar.focusable = false;
+    move(to);
+}
+bool MenuControls::ring(int i) {  // IconRadioButton.playDownSound. 부여대의 단추는 소리가 없다
+    if (kind != Kind::Enchant && kind != Kind::Merchant && i != inv.data(0) && host.sound)
+        host.sound(kind == Kind::Loom ? "minecraft:ui.loom.select_pattern" : "minecraft:ui.stonecutter.select_recipe",.25f,1);
+    return kind != Kind::Merchant;
+}
+void MenuControls::choose(int i) {
+    if (kind == Kind::Merchant) {  // selectTrade
+        shop = i;
+        traded = true;
+        return inv.selectTrade(host.send,shop);
+    }
+    if (kind == Kind::Enchant) {
+        if (inv.slot(0).empty() || inv.data(i) <= 0 || (!creative() && (inv.slot(1).count <= i || level(host) < std::max(i+1,inv.data(i))))) return;
+    } else {
+        if (kind == Kind::Stone && i == inv.data(0)) return;
+        predict(inv,0,i);
+        if (kind == Kind::Loom) previewPattern(i);
+        else inv.slot(1) = {};
+    }
+    host.send(packets::play_out::CONTAINER_BUTTON_CLICK,Writer{}.varint(inv.containerId()).varint(i));
+}
+void MenuControls::paint(GuiGraphics& g, Option& o, int x, int y, float partial) {
+    const int i = o.index, px = o.box.x, py = o.box.y;
+    if (kind == Kind::Merchant) {
+        o.Button::render(g,x,y,partial);
+        return drawOffer(g,i,py+1,partial);
+    }
+    if (o.hovered) g.cursor = o.active ? 11 : 10;
+    const bool hot = o.highlighted(), picked = i == inv.data(0);
+    if (kind == Kind::Enchant) {
+        g.sprite(!o.active ? "container/enchanting_table/enchantment_slot_disabled" :
+                 hot ? "container/enchanting_table/enchantment_slot_highlighted" : "container/enchanting_table/enchantment_slot",px,py,108,19);
+        if (!enchantData[i]) return;
+        const auto& c = clues[i];
+        g.sprite("container/enchanting_table/level_"+std::to_string(i+1)+(o.active ? "" : "_disabled"),px+1,py,16,16);
+        g.text(c.name,px+20,py+2,!o.active ? 0xff342f25 : hot ? 0xffffff80 : 0xff685e4a,false);
+        g.text(c.price,px+20+c.span,py+9,o.active ? 0xff80ff20 : 0xff407f10);
+    } else if (kind == Kind::Stone) {
+        g.sprite(picked ? "container/stonecutter/recipe_selected" : hot ? "container/stonecutter/recipe_highlighted" : "container/stonecutter/recipe",px,py,16,18);
+        const auto& recipes = recipeBook(host).stonecutter(inv.slot(0));
+        if (i < int(recipes.size())) g.item(recipes[i],px,py+1);
+    } else {
+        const auto& p = patterns[i];
+        const auto* dye = inv.slot(1).component("minecraft:dye");
+        o.tooltip = tr(p.key+"."+(dye ? dye->text : "white"));
+        g.sprite(picked ? "container/loom/pattern_selected" : hot ? "container/loom/pattern_highlighted" : "container/loom/pattern",px,py,14,14);
+        g.fill(px+4,py+2,px+9,py+12,0xff474f52);
+        auto& lookup = hooks(host).bannerSprite;
+        if (lookup) if (auto uv = lookup(p.image)) {
+            const float dv = uv->v1-uv->v0, v = uv->v0+dv/64;
+            g.blit("minecraft:banner_patterns",px+4,py+2,px+9,py+12,uv->u0,uv->u0+(uv->u1-uv->u0)*21/64,v,v+dv*40/64);
+        }
+    }
+}
+void MenuControls::draw(GuiGraphics& g, int x, int y, float partial) {  // ScrollableLayout.Container, AbstractScrollArea.extractScrollbar
+    drawWidgets(g,x,y,partial);
+    if (!listed()) return;
+    updateGrid();
+    g.enableScissor(area.x,area.y,area.right(),area.bottom());
+    for (auto& o : choices) if (inView(*o)) o->draw(g,x,y,partial);
+    g.disableScissor();
+    if (kind == Kind::Enchant) return;
+    const std::string sprite = kind == Kind::Loom ? "container/loom/scroller" : kind == Kind::Stone ? "container/stonecutter/scroller" : "container/villager/scroller";
+    const int range = most(), bx = area.right()-barW;
+    g.sprite(range ? sprite : sprite+"_disabled",bx,range ? area.y+int(scroll)*(area.h-barH)/range : area.y,barW,barH);
+    if (x >= bx && x <= bx+barW && y >= area.y && y < area.bottom()) g.cursor = !range ? 10 : sliding ? 8 : 11;
+}
+void MenuControls::nodes(std::vector<FocusNode>& out) {
+    for (auto& w : children) out.push_back({w.get()});
+    if (!listed()) return;
+    updateGrid();
+    FocusNode list{nullptr,area};
+    list.tab = kind == Kind::Merchant ? 3 : 7;
+    list.inside = false;
+    list.content = content();
+    for (auto& o : choices) list.children.push_back({o.get()});
+    list.children.push_back({&bar});
+    out.push_back(std::move(list));
+}
+void MenuControls::reveal(const Widget* w) {  // ScrollableLayout.Container.setFocused
+    for (auto& o : choices) if (o.get() == w) {
+        const int above = w->box.y-area.y, below = w->box.bottom()-area.bottom();
+        if (above < 0) move(scroll+above-cellH);
+        else if (below > 0) move(scroll+below+cellH);
+        return;
+    }
+}
+Widget* MenuControls::press(const MousePress& e) {
+    if (listed() && hit(e.x,e.y,area.x,area.y,area.w,area.h)) {
+        updateGrid();
+        const int bx = area.right()-barW;
+        sliding = most() > 0 && e.button == 1 && e.x >= bx && e.x <= bx+barW;  // updateScrolling
+        for (auto& o : choices) if (o->enabled() && o->contains(e.x,e.y)) if (o->pressed(e)) return o.get();
+        return sliding ? &bar : nullptr;
+    }
+    for (auto& w : children) if (w->enabled() && w->hitTest(e.x,e.y)) return w->pressed(e) ? w.get() : nullptr;
+    return nullptr;
+}
+bool MenuControls::released(const MousePress&) {
+    sliding = false;
+    return false;
+}
+bool MenuControls::dragged(const MousePress& e, double, double dy) {
+    if (!sliding) return false;
+    move(e.y < area.y ? 0. : e.y > area.bottom() ? double(most()) : scroll+dy*(double(std::max(1,most()))/std::max(1,area.h-barH)));
+    return true;
+}
+bool MenuControls::scrolled(double x, double y, double, double dy) {
+    if (!area.w || !most() || !hit(x,y,area.x,area.y,area.w,area.h)) return false;
+    move(scroll-dy*cellH);
+    return true;
+}
+#else
 bool MenuControls::pressed(const MousePress& e) {
     const double x = e.x-m.left, y = e.y-m.top;
     int button = -1;
@@ -659,6 +923,7 @@ bool MenuControls::scrolled(double x, double y, double dx, double dy) {
     }
     return WidgetScreen::scrolled(x,y,dx,dy);
 }
+#endif
 
 void MenuControls::map(GuiGraphics& g, float partial) const {
     const auto& first = inv.slot(0);
@@ -698,11 +963,38 @@ void MenuControls::map(GuiGraphics& g, float partial) const {
 
 bool outOfStock(const Inventory::Offer& offer) { return offer.uses >= offer.maxUses; }
 
+void MenuControls::drawOffer(GuiGraphics& g, int i, int yy, float partial) {
+    const auto& list = inv.merchant().offers;
+    if (i >= int(list.size())) return;
+    const auto& offer = list[i];
+    const int x = m.left;
+    auto item = [&](const ItemStack& stack, int px) {
+        if (stack.empty()) return;
+        g.item(stack,x+px,yy);
+        g.itemDecorations(stack,x+px,yy,inv.cooldownPercent(stack,partial));
+    };
+    const auto& prices = hooks(host).tradePrice;
+    const auto& price = offer.price[0];
+    if (i < int(prices.size()) && prices[i] != price.count) {
+        g.item(price,x+10,yy);
+        float cooldown = inv.cooldownPercent(price,partial);
+        g.itemDecorations(price,x+10,yy,cooldown,std::to_string(prices[i]));
+        g.itemDecorations(price,x+24,yy,cooldown,std::to_string(price.count));
+        g.sprite("container/villager/discount_strikethrough",x+17,yy+12,9,2);
+    } else item(price,10);
+    item(offer.price[1],40);
+    g.sprite(outOfStock(offer) ? "container/villager/trade_arrow_out_of_stock" : "container/villager/trade_arrow",x+60,yy+3,10,9);
+    item(offer.result,73);
+}
+
 void MenuControls::trade(GuiGraphics& g, int mx, int my, float partial) {
     const auto& trader = inv.merchant();
     const auto& list = trader.offers;
     if (list.empty()) return;
     const int x = m.left, y = m.top;
+#if MC >= 260400
+    (void)mx, (void)my, (void)partial;
+#else
     const int steps = extraRows()+1;
     row = std::min(row,steps-1);
     if (steps > 1) {
@@ -713,27 +1005,9 @@ void MenuControls::trade(GuiGraphics& g, int mx, int my, float partial) {
     } else g.sprite("container/villager/scroller_disabled",x+94,y+18,6,27);
     for (int i=0; i<7; ++i) {
         offers[i]->visible = row+i < int(list.size());
-        if (!offers[i]->visible) continue;
-        const auto& offer = list[row+i];
-        int yy = y+19+i*20;
-        auto item = [&](const ItemStack& stack, int px) {
-            if (stack.empty()) return;
-            g.item(stack,x+px,yy);
-            g.itemDecorations(stack,x+px,yy,inv.cooldownPercent(stack,partial));
-        };
-        const auto& prices = hooks(host).tradePrice;
-        const auto& price = offer.price[0];
-        if (row+i < int(prices.size()) && prices[row+i] != price.count) {
-            g.item(price,x+10,yy);
-            float cooldown = inv.cooldownPercent(price,partial);
-            g.itemDecorations(price,x+10,yy,cooldown,std::to_string(prices[row+i]));
-            g.itemDecorations(price,x+24,yy,cooldown,std::to_string(price.count));
-            g.sprite("container/villager/discount_strikethrough",x+17,yy+12,9,2);
-        } else item(price,10);
-        item(offer.price[1],40);
-        g.sprite(outOfStock(offer) ? "container/villager/trade_arrow_out_of_stock" : "container/villager/trade_arrow",x+60,yy+3,10,9);
-        item(offer.result,73);
+        if (offers[i]->visible) drawOffer(g,row+i,y+19+i*20,partial);
     }
+#endif
     if (trader.progress && trader.level < 5) {
         g.sprite("container/villager/experience_bar_background",x+136,y+16,102,5);
         if (trader.level < 1) return;
@@ -750,11 +1024,53 @@ void MenuControls::trade(GuiGraphics& g, int mx, int my, float partial) {
     }
 }
 
+std::string smithHint(const Inventory& inv, int slot) {  // SmithingTemplateItem.getBaseSlotDescription, getAdditionSlotDescription
+    std::string key = "item.minecraft.smithing_template.";
+    key += inv.slot(0).item == "minecraft:netherite_upgrade_smithing_template" ? "netherite_upgrade." : "armor_trim.";
+    return key + (slot == 1 ? "base_slot_description" : "additions_slot_description");
+}
+
 void MenuControls::tip(GuiGraphics& g, int x, int y) const {
     const int px = x-m.left, py = y-m.top;
     auto item = [&](const ItemStack& stack) {
         if (!stack.empty()) drawItemTooltip(g,stack,x,y,advanced(host),&host.game.registries);
     };
+#if MC >= 260400
+    const Option* at = nullptr;
+    for (const auto& o : choices) if (inView(*o) && o->highlighted()) at = o.get();
+    if (kind == Kind::Merchant) {
+        const auto& t = inv.merchant();
+        if (at && at->index < int(t.offers.size())) {  // TradeOfferButton.extractTooltip
+            const auto& o = t.offers[at->index];
+            if (host.byKeys()) {
+                auto count = [&](const ItemStack& stack) {  // countAndItem
+                    Component all;
+                    for (const auto& line : itemTooltip(stack,advanced(host),&host.game.registries)) {
+                        if (!all.extra.empty()) all.extra.push_back(Component::literal(" "));
+                        all.extra.push_back(line);
+                    }
+                    return tr("narration.count_and_item",{num(stack.count),all});
+                };
+                auto text = o.price[1].empty() ? tr("narration.trade_offer.one_cost",{count(o.price[0]),count(o.result)}) :
+                                                 tr("narration.trade_offer.two_costs",{count(o.price[0]),count(o.price[1]),count(o.result)});
+                if (outOfStock(o)) text = tr("narration.trade_offer.out_of_stock",{text});
+                g.deferTooltip({styled(text,g)},x,y,{},0,true,at->box);
+            } else if (px < 25) item(o.price[0]);
+            else if (px > 35 && px < 55) item(o.price[1]);
+            else if (px > 70) item(o.result);
+        }
+        if (shop < int(t.offers.size()) && outOfStock(t.offers[shop]) && t.restock && hit(px,py,185,34,24,23))
+            g.deferTooltip({styled(tr("merchant.deprecated"),g)},x,y);
+    } else if (kind == Kind::Stone && at) {
+        const auto& recipes = recipeBook(host).stonecutter(inv.slot(0));
+        if (at->index >= int(recipes.size())) return;
+        const auto& stack = recipes[at->index];
+        drawItemTip(g,stack,itemTip(g,stack,itemTooltip(stack,advanced(host),&host.game.registries)),x,y,
+                    host.byKeys() ? std::optional<GuiRect>(at->box) : std::nullopt);
+    } else if (kind == Kind::Smith && inv.data(0) > 0 && hit(px,py,64,45,30,23)) {
+        g.deferTooltip(g.font.split(flatten(tr("container.upgrade.error_tooltip"),g.language),115),x,y);
+    }
+#else
     auto hovered = [&](int i) {
         const auto& slot = m.slots[i];
         return hit(px,py,slot.x-1,slot.y-1,18,18);
@@ -781,17 +1097,14 @@ void MenuControls::tip(GuiGraphics& g, int x, int y) const {
         if (inv.slot(0).empty()) {
             if (hovered(0)) key = "container.upgrade.missing_template_tooltip";
         } else if (tables().smith.count(inv.slot(0).item)) {
-            for (int i=1; i<=2; ++i) if (inv.slot(i).empty() && hovered(i)) {
-                key = "item.minecraft.smithing_template.";
-                key += inv.slot(0).item == "minecraft:netherite_upgrade_smithing_template" ? "netherite_upgrade." : "armor_trim.";
-                key += i == 1 ? "base_slot_description" : "additions_slot_description";
-            }
+            for (int i=1; i<=2; ++i) if (inv.slot(i).empty() && hovered(i)) key = smithHint(inv,i);
         }
         if (!key.empty()) g.deferTooltip(g.font.split(flatten(tr(key),g.language),115),x,y);
     } else if (kind == Kind::Crafter && !host.game.spectator() && inv.carried().empty()) {
         for (int i=0; i<9; ++i) if (hovered(i) && inv.data(i) != 1 && inv.slot(i).empty())
             g.deferTooltip({styled(tr("gui.togglable_slot"),g)},x,y);
     }
+#endif
 }
 
 } // namespace
@@ -929,6 +1242,7 @@ void menuPacket(ScreenHost& host, const Packet& packet) {
     case OPEN_SCREEN:
     case CONTAINER_CLOSE:
         hooks(host).tradePrice.clear();
+        hooks(host).tradeTurn = 0;
         hooks(host).mountEntity = -1;
         break;
     case SET_EXPERIENCE:
@@ -966,6 +1280,7 @@ void menuPacket(ScreenHost& host, const Packet& packet) {
         const auto& inv = host.play.inventory;
         if (r.varint() != inv.containerId() || inv.type() != "minecraft:merchant") break;
         auto& prices = hooks(host).tradePrice;
+        ++hooks(host).tradeTurn;
         prices.clear();
         prices.reserve(inv.merchant().offers.size());
         const auto& reg = host.game.registries;
@@ -1000,6 +1315,10 @@ void Menu::init() {
     if (name.find("generic_9x") == 0) {
         k = Kind::Chest;
         h = 114+(inv.size()-36)*2;
+        tex = "generic_54";
+    } else if (name == "jukebox") {  // 26.4: 위에 상자를 둔 주크박스 (JukeboxScreen)
+        k = Kind::Chest;
+        h = 168;
         tex = "generic_54";
     } else if (name == "generic_3x3") {
         tex = "dispenser";
@@ -1180,8 +1499,14 @@ void Menu::foreground(GuiGraphics& g, int x, int y, float partial) {
     if (!controls) return;
     auto& c = controlsOf(*this);
     if (c.kind == Kind::Merchant) c.trade(g,x,y,partial);
+#if MC >= 260400
+}
+void Menu::after(GuiGraphics& g) {
+    if (!controls || controlsOf(*this).kind != Kind::Crafter) return;
+#else
     if (c.kind != Kind::Crafter) return;
     for (int i=0; i<9; ++i) if (x > left+slots[i].x-2 && y > top+slots[i].y-2 && x < left+slots[i].x+17 && y < top+slots[i].y+17) g.cursor = 11;
+#endif
     g.sprite(inv.data(9)==1 ? "container/crafter/powered_redstone" :
                                            "container/crafter/unpowered_redstone",g.width()/2+9,g.height()/2-48,16,16);
 }
@@ -1215,6 +1540,37 @@ std::string Menu::icon(int slot) const {
     }
     return {};
 }
+#if MC >= 260400
+void Menu::focusNodes(std::vector<FocusNode>& out) { if (controls) controlsOf(*this).nodes(out); }
+void Menu::focused(Widget* now) { if (controls) controlsOf(*this).reveal(now); }
+Widget* Menu::press(const MousePress& e) { return controls ? controlsOf(*this).press(e) : nullptr; }
+bool Menu::repeatTrade() {  // MerchantScreen.tryRepeatTrade
+    if (!controls || !controlsOf(*this).traded) return false;
+    auto& c = controlsOf(*this);
+    if (host.sound) host.sound("minecraft:ui.button.click",.25f,1);
+    c.choose(c.shop);
+    return true;
+}
+bool Menu::disabled(int i) const { return controls && controlsOf(*this).kind == Kind::Crafter && i>=0 && i<9 && inv.data(i)==1; }
+std::optional<Component> Menu::hint(int i) const {
+    if (!controls) return {};
+    const auto& c = controlsOf(*this);
+    const bool empty = inv.slot(i).empty();
+    if (c.kind == Kind::Smith && empty && i < 3) {  // createEmptySlotTooltip
+        if (!i) return tr("container.upgrade.missing_template_tooltip");
+        if (tables().smith.count(inv.slot(0).item)) return tr(smithHint(inv,i));
+    }
+    if (c.kind == Kind::Crafter && empty && i < 9 && !disabled(i) && !host.game.spectator() && inv.carried().empty()) return tr("gui.togglable_slot");
+    if (inv.type() == "minecraft:jukebox" && !empty) {  // JukeboxBlockEntity.findNextPlaylistPosition
+        const int start = std::clamp(inv.data(0),-1,27);
+        for (int k=1; k<=27; ++k) if (const int at = (start+k)%27; inv.slot(at).component("minecraft:jukebox_playable")) {
+            if (at == i) return tr("record.playingNext");
+            break;
+        }
+    }
+    return {};
+}
+#endif
 bool Menu::slotOverlay(GuiGraphics& g, int i) {
     if (!controls || controlsOf(*this).kind != Kind::Crafter || i<0 || i>=9 || inv.data(i)!=1) return false;
     g.sprite("container/crafter/disabled_slot",slots[i].x-1,slots[i].y-1,18,18);

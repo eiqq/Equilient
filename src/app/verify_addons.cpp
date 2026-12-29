@@ -44,6 +44,17 @@ std::string hex(const void* data, std::size_t n) {
     for (std::size_t i = 0; i < n; i++) out += "0123456789abcdef"[static_cast<const std::uint8_t*>(data)[i] >> 4], out += "0123456789abcdef"[static_cast<const std::uint8_t*>(data)[i] & 15];
     return out;
 }
+std::string named(const std::string& wire, const Registries& reg, const Blocks& states) {  // 번호를 이름으로 푼 것. 번호는 버전마다 다르다
+    Bytes bytes;
+    for (std::size_t i = 0; i < wire.size(); i += 2) bytes.push_back(std::uint8_t(std::stoi(wire.substr(i, 2), nullptr, 16)));
+    Reader r(bytes);
+    const Particle p = readParticle(r, reg);
+    const BlockType& block = states.type(p.blockState);
+    std::ostringstream out;
+    out << p.type << ' ' << block.name << '+' << p.blockState - block.firstState << ' ' << p.color << ' ' << p.toColor << ' ' << p.scale << ' ' << p.power << ' ' << p.roll << ' '
+        << p.waterBlocks << ' ' << p.ticks << ' ' << p.item.item << '*' << p.item.count << ' ' << r.remaining();
+    return out.str();
+}
 const addons::Host kHost{[](const char* text) { world.logs.push_back(text); },
     [](const char* channel, const void* data, size_t size) {
         std::string text(static_cast<const char*>(data), size);
@@ -76,7 +87,7 @@ int main(int argc, char** argv) try {
     fs::remove_all(home), fs::create_directories(home);
     const auto usual = [&](const std::string& text) { std::ofstream(home / "options.txt", std::ios::binary) << text; return addons::usual(home); };
     check(addons::usual(home / "none").empty() && usual("lang:en_us\r\n").empty() && usual("equilient.linkPreviews:0\r\n").empty(), "처음에는 모두 꺼져 있다");
-    check(usual("version:5023\r\nequilient.linkPreviews:3\r\n") == std::set<std::string>{"previews"}, "쓰던 링크 미리보기는 이어진다");
+    check(usual("version:5023\r\nequilient.linkPreviews:3\r\n").empty(), "링크 미리보기를 쓰던 사람도 꺼진 채로 시작한다 (제작자)");
     fs::remove_all(home);
     check(addons::active().empty(), "개발 판과 시험에서는 모두 꺼져 있다");
     {  // 우리가 더한 글: 한국어 인스턴스에서는 한국어, 나머지 언어에서는 모두 영어
@@ -127,7 +138,14 @@ int main(int argc, char** argv) try {
     say("PERSPECTIVE:NOWHERE"), say("PERSPECTIVE"), say("SKIN"), check(world.looked == 1 && taken().empty(), "모르는 시점은 그대로");
     check(world.leads == 7, "말하는 동안에만, 틱마다 탈것을 앞당겨 그리게 한다");
 
-    // 도형: 원래 모드가 만든 입자와 하나하나 견준다
+    // 도형: 원래 모드가 만든 입자와 하나하나 견준다. 정답은 26.3 에서 뽑아 번호도 26.3 의 것이다
+#if MC >= 260400
+    const Registries before("../../data/registries.tsv", nullptr);
+    const Blocks blocksBefore("../../data/blocks.tsv");
+    const auto alike = [&](const std::string& got, const std::string& right) { return named(got, reg, all) == named(right, before, blocksBefore); };
+#else
+    const auto alike = [](const std::string& got, const std::string& right) { return got == right; };
+#endif
     std::ifstream expected(argv[1]);
     std::string line, text;
     std::vector<std::string> want;
@@ -149,7 +167,7 @@ int main(int argc, char** argv) try {
         bool same = right.size() == world.particles.size();
         for (std::size_t i = 0; same && i < right.size(); i++) {
             const Seen &p = world.particles[i], &q = right[i];
-            same = p.wire == q.wire && p.force == q.force;
+            same = alike(p.wire, q.wire) && p.force == q.force;
             for (int k = 0; k < 6; k++) if (const double off = std::abs(p.v[k] - q.v[k]) / std::max(1.0, std::abs(q.v[k])); off > 1e-9) same = false; else worst = std::max(worst, off);
         }
         if (!want.empty() && want.back() == "틀림") same = world.particles.empty();

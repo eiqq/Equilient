@@ -160,7 +160,7 @@ void sync(EntityView& v, const Entity& e, const EntityScene* scene) {
 }  // namespace
 
 struct GuiPictures::Actors {
-    EntityView player, mount, stand;
+    EntityView player, mount, stand, avatar;
     EntityModel skins[2]{};
     EntityCallbacks cb;
     ScreenHost* host = nullptr;
@@ -271,6 +271,17 @@ void GuiPictures::picture(ScreenHost& host, GuiGraphics& g, const std::string& k
     if (kind == "book") return book(g, box, scale, x, y);
     if (kind == "banner") return banner(g, box, inv.slot(3));
     if (kind == "map") return map(g, box, scale, inv.slot(0));
+#if MC >= 260400
+    if (kind.size() == 22 && kind.compare(0, 6, "avatar") == 0) {  // PlayerOptionsScreen: 이름 뒤에 UUID, partial 은 지난 틱
+        Uuid id;
+        std::copy(kind.begin() + 6, kind.end(), id.begin());
+        auto& v = cast().avatar;
+        const auto p = profile(host.game, id);
+        v.type = "player", v.tickCount = int(partial) - 1;
+        v.skin = p.body, v.cape = p.cape, v.elytra = p.elytra, v.slim = p.slim;
+        return entity(g, box, scale, v, x, y, .0025f);
+    }
+#endif
     if (kind != "armor_stand" && kind != "player" && kind != "mount") return;
     auto& a = cast();
     auto& game = host.game;
@@ -317,10 +328,17 @@ void GuiPictures::picture(ScreenHost& host, GuiGraphics& g, const std::string& k
     entity(g, box, scale, v, x, y);
 }
 
-void GuiPictures::entity(GuiGraphics& g, GuiRect box, float scale, EntityView& v, float x, float y) {
+void GuiPictures::entity(GuiGraphics& g, GuiRect box, float scale, EntityView& v, float x, float y, [[maybe_unused]] float turn) {
     if (v.type != "armor_stand") {
+#if MC >= 260400  // EntityPortraitWidget: 상자의 가운데가 아니라 눈에서 본다
+        const float size = v.scale > 0 ? v.scale : 1;
+        const float eyes = (v.height / size / 2 + (v.type == "player" ? .0625f : .25f) - v.eyeHeight / size) * scale;
+        x = float(std::atan(double((float(box.x + box.right()) / 2 - x) * turn)));
+        y = float(std::atan(double((float(box.y + box.bottom()) / 2 + eyes - y) * turn)));
+#else
         x = float(std::atan(double((float(box.x + box.right()) / 2 - x) / 40)));
         y = float(std::atan(double((float(box.y + box.bottom()) / 2 - y) / 40)));
+#endif
     }
     g.live = true;
     g.picture(box, scale, [this, &v, x, y](Features& out, const Mat4& base) {

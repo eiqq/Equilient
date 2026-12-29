@@ -17,6 +17,13 @@ struct Current {
     Double3 sum{};
     int count = 0;
 
+#if MC >= 260400
+    void add(Double3& total, double scale, bool player) const {
+        if (!count || lengthSq(sum) < 1e-5f) return;
+        const Double3 push = player ? sum : normal(sum);
+        for (std::size_t i = 0; i < 3; ++i) total[i] += (player ? push[i] * (1.0 / count) : push[i]) * scale;
+    }
+#else
     void apply(Entity& e, double scale, bool player) const {
         if (!count || lengthSq(sum) < 1e-5f) return;
         // 플레이어에게는 평균 유속, 나머지에는 일정한 세기로 힘을 준다.
@@ -30,6 +37,7 @@ struct Current {
         }
         for (std::size_t i = 0; i < 3; ++i) e.motion[i] += push[i];
     }
+#endif
 };
 
 Double3 flow(const MotionContext& c, int x, int y, int z, const BlockFacts& s) {
@@ -55,13 +63,25 @@ Double3 flow(const MotionContext& c, int x, int y, int z, const BlockFacts& s) {
     return normal(v);
 }
 
+bool pushes(const Entity& e, const std::string& name) {
+    const bool arrow = name == "minecraft:arrow" || name == "minecraft:spectral_arrow" || name == "minecraft:trident";
+    return pushedByFluid(e) && !(arrow && value<bool>(e, entityField("AbstractArrow.IN_GROUND"))) &&
+           !(name == "minecraft:drowned" && (value<int>(e, entityField("Entity.DATA_SHARED_FLAGS_ID")) & 16));
+}
+
 }  // namespace
 
 void updateFluids(Entity& e, const MotionContext& c) {
+    const auto& name = entityType(e.type).name;
+#if MC >= 260400  // 앞에서 닿았던 유체는 한 번 더 남아 0 을 더한다 (EntityFluidInteraction.Tracker.reset, -0 이 0 이 된다)
+    const bool before = e.inWater || e.inLava;
+    const auto dry = [&] { if (before && pushes(e, name)) for (double& v : e.motion) v += 0.0; };
+#else
+    const auto dry = [] {};
+#endif
     e.inWater = e.inLava = e.eyeInWater = false;
     e.waterDepth = e.lavaDepth = 0;
-    if (!c.blocks) return;
-    const auto& name = entityType(e.type).name;
+    if (!c.blocks) return dry();
     const auto dimensions = size(e);
     const double radius = dimensions.width * 0.5;
     const bool wind = name == "minecraft:wind_charge" || name == "minecraft:breeze_wind_charge";
@@ -72,7 +92,7 @@ void updateFluids(Entity& e, const MotionContext& c) {
         const auto& vehicle = entityType(v->type).name;
         if ((vehicle.find("_boat") != vehicle.npos || vehicle.find("_raft") != vehicle.npos) && v->boatStatus != 1 && v->boatStatus != 2) {
             low = std::max(low, v->pos[1] + size(*v).height);
-            if (low >= top) return;
+            if (low >= top) return dry();
         }
     }
     const int x0 = mth::floor(e.pos[0] - radius + 0.001), x1 = int(std::ceil(e.pos[0] + radius - 0.001)) - 1;
@@ -81,10 +101,8 @@ void updateFluids(Entity& e, const MotionContext& c) {
     // 주변 청크가 빠졌으면 한쪽으로만 흐르는 일이 없게 유체 판정도 건너뛴다.
     if (c.loaded) for (int x = (x0 - 1) >> 4; x <= (x1 + 1) >> 4; ++x)
         for (int z = (z0 - 1) >> 4; z <= (z1 + 1) >> 4; ++z)
-            if (!c.loaded(x * 16, z * 16)) return;
-    const bool arrow = name == "minecraft:arrow" || name == "minecraft:spectral_arrow" || name == "minecraft:trident";
-    const bool pushed = pushedByFluid(e) && !(arrow && value<bool>(e, entityField("AbstractArrow.IN_GROUND"))) &&
-                        !(name == "minecraft:drowned" && (value<int>(e, entityField("Entity.DATA_SHARED_FLAGS_ID")) & 16));
+            if (!c.loaded(x * 16, z * 16)) return dry();
+    const bool pushed = pushes(e, name);
     Current water, lava;
     for (int x = x0; x <= x1; ++x) for (int y = y0; y <= y1; ++y) for (int z = z0; z <= z1; ++z) {
         const auto& b = (*c.blocks)[c.block(x, y, z)];
@@ -95,6 +113,9 @@ void updateFluids(Entity& e, const MotionContext& c) {
         const bool wet = b.fluid == Fluid::Water;
         double& depth = wet ? e.waterDepth : e.lavaDepth;
         depth = std::max(depth, level - bottom);
+#if MC >= 260400
+        if (wet) e.waterTop = float(y) + (above.fluid == b.fluid ? 1.0f : b.fluidHeight);
+#endif
         const double camera = b.is(BlockFacts::FluidSource) && (above.sturdy & 1) ? y + 1.0 : level;
         if (wet && x == mth::floor(e.pos[0]) && z == mth::floor(e.pos[2]) && y <= eye && eye <= camera) e.eyeInWater = true;
         if (!pushed) continue;
@@ -108,8 +129,22 @@ void updateFluids(Entity& e, const MotionContext& c) {
     e.inWater = e.waterDepth > 0;
     e.inLava = e.lavaDepth > 0;
     const bool player = name == "minecraft:player";
+#if MC >= 260400  // EntityFluidInteraction.applyCurrentsTo: 두 유체의 물살을 더한 다음 한 번 민다
+    if (!pushed || !(before || e.inWater || e.inLava)) return;
+    Double3 push{};
+    water.add(push, 0.014, player);
+    lava.add(push, c.fastLava ? 0.007 : 0.0023333333333333335, player);
+    constexpr double minimum = 0.0045000000000000005;
+    const double x = e.motion[0] + push[0], z = e.motion[2] + push[2], strength = std::sqrt(lengthSq(push));
+    if (x * x + z * z < 9e-6 && strength > 1e-5f && strength < minimum) {
+        push = normal(push);
+        for (double& v : push) v *= minimum;
+    }
+    for (std::size_t i = 0; i < 3; ++i) e.motion[i] += push[i];
+#else
     if (e.inWater) water.apply(e, 0.014, player);
     if (e.inLava) lava.apply(e, c.fastLava ? 0.007 : 0.0023333333333333335, player);
+#endif
 }
 
 }  // namespace mc::motion

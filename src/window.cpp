@@ -1,5 +1,7 @@
 #include "window.h"
 
+#include "version.h"
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
@@ -14,11 +16,12 @@ namespace mc {
 
 static std::runtime_error sdlError(const char* what) { return std::runtime_error(std::string(what) + ": " + SDL_GetError()); }
 
-Window::Window(const std::filesystem::path& natives, const std::string& title, int width, int height, bool hide, bool app) : hidden(hide) {
+Window::Window(const std::filesystem::path& natives, const std::string& title, int width, int height, bool hide, bool app, bool fit) : hidden(hide) {
     SetDllDirectoryW(std::filesystem::absolute(natives).c_str());  // SDL3.dll 은 처음 부를 때 여기서 찾는다
     // RenderSystem.initBackendSystem
-    for (const auto& [name, value] : {std::pair{"SDL_NO_SIGNAL_HANDLERS", "1"}, {"SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0"}, {"SDL_QUIT_ON_LAST_WINDOW_CLOSE", "0"}, {"SDL_MOUSE_FOCUS_CLICKTHROUGH", "1"}, {"SDL_ENABLE_SCREEN_KEYBOARD", "0"}, {"SDL_IME_IMPLEMENTED_UI", "composition"}})
+    for (const auto& [name, value] : {std::pair{"SDL_NO_SIGNAL_HANDLERS", "1"}, {"SDL_QUIT_ON_LAST_WINDOW_CLOSE", "0"}, {"SDL_MOUSE_FOCUS_CLICKTHROUGH", "1"}, {"SDL_ENABLE_SCREEN_KEYBOARD", "0"}, {"SDL_IME_IMPLEMENTED_UI", "composition"}})
         SDL_SetHint(name, value);
+    if constexpr (MC < 260400) SDL_SetHint("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");  // 26.4 는 정하지 않는다: 독차지한 전체 화면은 초점을 잃으면 최소화된다
     if (!SDL_Init(SDL_INIT_VIDEO)) throw sdlError("Could not start SDL");
     if (app) {
         const SDL_DisplayID display = SDL_GetPrimaryDisplay();
@@ -30,6 +33,17 @@ Window::Window(const std::filesystem::path& natives, const std::string& title, i
     window = SDL_CreateWindow(title.c_str(), width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!window) throw sdlError("Could not create the window");
     SDL_SetWindowMinimumSize(window, 320, 240);
+    // 게임은 주 모니터의 가운데에 뜬다. 모니터만 한 창은 제목 줄이 화면 밖으로 나가 화면에 꼭 맞는다
+    if (SDL_Rect m{}, room{}; !app && SDL_GetDisplayBounds(SDL_GetPrimaryDisplay(), &m)) {
+        int title = 0, y = m.y + (m.h - height) / 2;
+        if (fit && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &room) && SDL_GetWindowBordersSize(window, &title, nullptr, nullptr, nullptr)) {
+            width = std::min(width, room.w), height = std::min(height, room.h - title);
+            SDL_SetWindowSize(window, width, height);
+            y = std::max(m.y + (m.h - height) / 2, room.y + title);
+        }
+        SDL_SetWindowPosition(window, m.x + (m.w - width) / 2, y);
+    }
+    placement = {width, height, false};
 }
 
 Window::~Window() {
@@ -80,6 +94,7 @@ std::vector<WindowEvent> Window::poll() {
                 WindowEvent m{WindowEvent::Move};
                 m.x = e.motion.x, m.y = e.motion.y;
                 if (focus && !skip) m.dx = grabbed ? e.motion.xrel : e.motion.x - lastX, m.dy = grabbed ? e.motion.yrel : e.motion.y - lastY;
+                m.fresh = skip;
                 lastX = e.motion.x, lastY = e.motion.y, skip = false;
                 out.push_back(std::move(m));
                 break;
@@ -104,6 +119,14 @@ std::vector<WindowEvent> Window::poll() {
                 out.push_back(std::move(c));
                 break;
             }
+            case SDL_EVENT_WINDOW_RESIZED:
+            case SDL_EVENT_WINDOW_MAXIMIZED:
+            case SDL_EVENT_WINDOW_RESTORED:
+                if (const SDL_WindowFlags f = SDL_GetWindowFlags(window); !(f & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
+                    placement.maximized = (f & SDL_WINDOW_MAXIMIZED) != 0;
+                    if (!placement.maximized) std::tie(placement.width, placement.height) = points();
+                }
+                break;
             case SDL_EVENT_WINDOW_MOUSE_ENTER:
             case SDL_EVENT_WINDOW_MOUSE_LEAVE: skip = true; break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focus = true, out.push_back({WindowEvent::FocusGained}); break;
@@ -144,6 +167,12 @@ void Window::textArea(int x, int y, int w, int h) {
     }
 }
 
+std::pair<int, int> Window::desktop() const {
+    SDL_Rect r{};
+    SDL_GetDisplayBounds(SDL_GetPrimaryDisplay(), &r);
+    return {r.w, r.h};
+}
+
 float Window::displayScale() const {
     const float s = SDL_GetWindowDisplayScale(window);
     return s > 0 ? s : 1;
@@ -160,7 +189,11 @@ std::string Window::refreshRate() const {
 
 void Window::setTitle(const std::string& title) { SDL_SetWindowTitle(window, title.c_str()); }
 
-void Window::show() { if (!hidden) SDL_ShowWindow(window); }
+void Window::show(bool maximized) {
+    if (hidden) return;
+    if (maximized) SDL_MaximizeWindow(window);
+    SDL_ShowWindow(window);
+}
 
 void Window::setIcon(const std::vector<Image>& sizes) {
     SDL_Surface* first = nullptr;
@@ -216,7 +249,8 @@ void Window::setFullscreen(bool on, bool exclusive, const std::string& wanted) {
 
 bool Window::resting() const {
     const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
-    return (flags & SDL_WINDOW_MINIMIZED) != 0 || (!focus && (flags & SDL_WINDOW_FULLSCREEN) != 0 && SDL_GetWindowFullscreenMode(window) != nullptr);
+    // 26.4 부터는 최소화했을 때만이다. (FramerateLimitTracker.getThrottleReason)
+    return (flags & SDL_WINDOW_MINIMIZED) != 0 || (MC < 260400 && !focus && (flags & SDL_WINDOW_FULLSCREEN) != 0 && SDL_GetWindowFullscreenMode(window) != nullptr);
 }
 
 void Window::quitShortcuts(bool on) { SDL_SetHint("SDL_WINDOWS_CLOSE_ON_ALT_F4", on ? "1" : "0"); }
@@ -232,6 +266,12 @@ void Window::cursor(int next) {
     SDL_Cursor*& c = made[shape = next];
     if (!c) c = SDL_CreateSystemCursor(SDL_SystemCursor(next));
     SDL_SetCursor(c);
+}
+
+void Window::showCursor(bool on) {
+    if (hidden) return;
+    if (on) SDL_ShowCursor();
+    else SDL_HideCursor();
 }
 
 std::string Window::clipboard() {

@@ -1,5 +1,6 @@
 #include "hud.h"
 #include "random.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -188,10 +189,22 @@ bool Hud::same(const Component& a, const Component& b) {
     return std::equal(a.with.begin(), a.with.end(), b.with.begin(), b.with.end(), same)
         && std::equal(a.extra.begin(), a.extra.end(), b.extra.begin(), b.extra.end(), same);
 }
+#if MC >= 260400
+void Hud::tickHealth(const HudInput& in) {
+    if (!in.cameraPlayer) return;
+    const int hp = int(std::ceil(in.health));
+    if (hp != lastHealth && in.damageCooldown > 0) healthTime = in.millis, blinkUntil = ticks + (hp < lastHealth ? 20 : 10);
+    if (in.millis - healthTime > 1000) displayHealth = hp, healthTime = in.millis;
+    lastHealth = hp;
+}
+#endif
 void Hud::tick(const HudInput& in) {
     if (actionTime > 0) --actionTime;
     if (titleTime > 0 && --titleTime == 0) clearTitles();
     ++ticks;
+#if MC >= 260400
+    tickHealth(in);
+#endif
     vignette += (std::clamp(1 - in.brightness, 0.0f, 1.0f) - vignette) * 0.01f;
     const auto& stack = in.hotbar[std::clamp(in.selected, 0, 8)].stack;
     if (stack.empty()) {
@@ -267,7 +280,9 @@ void Hud::camera(GuiGraphics& g, const HudInput& in) {
         const float gb = b + (1 - b) * k;
         g.blit("minecraft:textures/misc/vignette.png", 0, 0, w, h, 0, 1, 0, 1, rgb(b * (1 - k), gb, gb), "vignette");
     }
+#if MC < 260400
     scope = mth::lerp(0.5f * in.deltaTicks, scope, 1.125f);
+#endif
     if (in.firstPerson && in.scoping) {
         in.moving();
         const int size = mth::floor(float(std::min(w, h)) * scope);
@@ -314,6 +329,7 @@ void Hud::health(GuiGraphics& g, const HudInput& in) {
         const int hp = int(std::ceil(in.health)), absorb = int(std::ceil(in.absorption));
         // 피격 첫 프레임에는 새 깜박임 시각을 적용하지 않는다.
         const bool blink = blinkUntil > ticks && ((blinkUntil - ticks) / 3 % 2) == 1;
+#if MC < 260400
         if (hp != lastHealth && in.damageCooldown > 0) {
             healthTime = in.millis;
             blinkUntil = ticks + (hp < lastHealth ? 20 : 10);
@@ -324,6 +340,7 @@ void Hud::health(GuiGraphics& g, const HudInput& in) {
         }
         in.lasts(healthTime + 1001);
         lastHealth = hp;
+#endif
         LegacyRandom random(std::int32_t(std::uint32_t(ticks) * 312871u));
         const float maximum = std::max(in.maxHealth, float(std::max(displayHealth, hp)));
         const int rows = int(std::ceil((maximum + float(absorb)) / 2 / 10)), spacing = std::max(3, 12 - rows);
@@ -473,18 +490,23 @@ void Hud::bars(GuiGraphics& g, const HudInput& in) {
 }
 
 void Hud::draw(GuiGraphics& g, const HudInput& in, unsigned parts) {
+#if MC >= 260400
+    scope = in.firstPerson && in.scoping ? mth::lerp(0.5f * in.deltaTicks, scope, 1.125f) : 0.5f;  // Hud.update
+#endif
     if (in.loading) return;
     if (!in.hidden) {
         if (parts & Camera) camera(g, in);
         if (parts & Crosshair) crosshair(g, in);
         if (parts & (Hotbar | Health | Bars | Effects)) g.nextStratum();
-        if (parts & Hotbar) {
+        const auto items = [&] {
             if (in.spectator) spectatorMenu(g, in, false);
             else if (in.cameraPlayer) hotbar(g, in);
-        }
+        };
+        if constexpr (MC < 260400) if (parts & Hotbar) items();
         if ((parts & Health) && in.cameraPlayer) health(g, in);
         if (parts & Bars) bars(g, in);
         if (parts & Hotbar) {
+            if constexpr (MC >= 260400) items();  // 26.4 는 체력과 경험치 막대 다음에 그린다
             if (in.spectator) spectatorMenu(g, in, true);
             else if (highlight > 0) {
                 const int w = widthOf(g, heldDisplay);

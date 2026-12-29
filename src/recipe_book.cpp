@@ -616,6 +616,28 @@ struct RecipePanel::Impl : Listener {
     Ids overlayIds;
     GuiRect overlayBox;
     ItemContext fake, player;
+#if MC >= 260400
+    std::function<void(Widget*)>* wantFocus = nullptr;
+    int opener = -1;  // 열린 갈래의 단추
+    Widget* own = nullptr;  // 화면 없이 책만 쓸 때의 초점
+    void focus(Widget* w) {
+        if (*wantFocus) return (*wantFocus)(w);
+        if (own) own->setFocused(false);
+        own = w;
+        if (w) w->setFocused(true);
+    }
+    bool optionFocused() const { return std::any_of(overlay.begin(),overlay.end(),[](const Button& b){return b.focused;}); }
+    bool holdsFocus() const {
+        return search.focused || filter.focused || forward.focused || back.focused || optionFocused() ||
+            std::any_of(tabs.begin(),tabs.end(),[](const Tab& t){return t.button.focused;}) ||
+            std::any_of(buttons.begin(),buttons.end(),[](const PageSlot& b){return b.button.focused;});
+    }
+    void dropOptions(bool toOpener = false) {  // hideOverlay, closeOverlay
+        if (toOpener && opener >= 0 && buttons[opener].button.visible) focus(&buttons[opener].button);
+        else if (optionFocused()) focus(nullptr);
+        overlay.clear();
+    }
+#endif
 
     Impl(ScreenHost& h, RecipeBook& state) :
         host(h), book(state.impl), inv(h.play.inventory),
@@ -693,11 +715,24 @@ struct RecipePanel::Impl : Listener {
             buttons.reserve(20);
             for (int i = 0; i < 20; ++i) buttons.emplace_back(host);
             for (auto& info : tables().tabs[type]) tabs.emplace_back(host,info);
+#if MC >= 260400
+            for (int i = 0; i < 20; ++i) buttons[i].button.onPressWithMods = [this,i](InputMods mods) {
+                const auto& entries = options[buttons[i].group].entries;
+                place(entries[current()%int(entries.size())],mods.shift(),false);
+            };
+            for (auto& tab : tabs) {
+                std::string name = tab.category < 0 ? "gui.recipebook.tab.all" : host.game.registries.name("minecraft:recipe_book_category",tab.category);
+                if (tab.category >= 0) name = "recipe_book_category." + name.replace(name.find(':'),1,".");
+                tab.button.tooltip = Component::translatable(name);
+            }
+#endif
         }
         x = (width-147)/2 - (narrow ? 0 : 86);
         y = (height-166)/2;
         search.box = {x+25,y+13,81,14};
+#if MC < 260400
         search.setFocused(false);
+#endif
         filter.box = {x+110,y+12,26,16};
         forward.box = {x+93,y+137,12,17};
         back.box = {x+38,y+137,12,17};
@@ -709,15 +744,24 @@ struct RecipePanel::Impl : Listener {
         visible = book->settings[type].open = open;
         if (open) init();
         else {
+#if MC >= 260400
+            if (holdsFocus()) focus(nullptr);
+            overlay.clear();
+#else
             overlay.clear();
             search.setFocused(false);
+#endif
         }
         position();
         sendSettings();
     }
     void refresh() override {
         if (!ready || !visible) return;
+#if MC >= 260400
+        dropOptions();  // 갈래가 가리키던 조합법의 번호가 바뀐다
+#else
         overlay.clear();
+#endif
         contents.update(inv,host.game.registries,grid);
         options.resize(book->groups.size());
         for (auto& tab : tabs) tab.groups.clear();
@@ -756,6 +800,12 @@ struct RecipePanel::Impl : Listener {
                 if (shown) tab.button.box = {x-30,y+3+27*row++,35,27};
             }
         }
+#if MC >= 260400
+        if (updateTabs && !tabs[selected].button.visible) {  // updateTabs: 고른 탭이 없어졌으면 첫 탭
+            if (tabs[selected].button.focused) focus(&tabs[0].button);
+            selected = 0;
+        }
+#endif
         updateList();
     }
 
@@ -774,6 +824,12 @@ struct RecipePanel::Impl : Listener {
         hover = -1;
         forward.visible = page+1 < pages;
         back.visible = page > 0;
+#if MC >= 260400
+        if (host.byKeys()) {  // updateArrowButtons
+            if (forward.focused && !forward.visible) focus(&back);
+            else if (back.focused && !back.visible) focus(&forward);
+        }
+#endif
         if (pages > 1 && host.language) {
             auto label = Component::translatable("gui.recipebook.page",{Component::literal(std::to_string(page+1)),Component::literal(std::to_string(pages))});
             pageLabel = visualOrder(flatten(label,*host.language));
@@ -835,7 +891,7 @@ struct RecipePanel::Impl : Listener {
         last = placed = id;
         ghosts.clear();
         if (host.send) host.send(packets::play_out::PLACE_RECIPE,Writer().varint(inv.containerId()).varint(id).boolean(useMaxItems));
-        if (!repeat && narrow) setOpen(false);
+        if ((!repeat || MC >= 260400) && narrow) setOpen(false);
         return true;
     }
 
@@ -847,10 +903,11 @@ struct RecipePanel::Impl : Listener {
         int columns = n <= 16 ? 4 : 5, rows = (n + columns-1)/columns;
         int ox = b.button.box.x, oy = b.button.box.y;
         int dx = ox + std::min(n,columns)*25 - (x+123);
-        int dy = oy + rows*25 - (y+146);
+        constexpr int low = MC >= 260400 ? 144 : 146, high = low - 150;  // 책의 가운데에서 위로 100, 아래로 50
+        int dy = oy + rows*25 - (y+low);
         if (dx > 0) ox -= dx/25*25;
         if (dy > 0) oy -= (dy+24)/25*25;
-        if (oy < y-4) oy += (y-4-oy)/25*25;
+        if (oy < y+high) oy += (y+high-oy)/25*25;
         overlayBox = {ox,oy,std::min(n,columns)*25+8,rows*25+8};
         overlay.clear();
         overlay.reserve(n);
@@ -858,8 +915,21 @@ struct RecipePanel::Impl : Listener {
             auto box = GuiRect{ox+4+25*(i%columns),oy+5+25*(i/columns),24,24};
             auto& button = overlay.emplace_back(host,box,Component{});
             imageButton(button,std::string(type ? "furnace_overlay" : "crafting_overlay")+(craftable[overlayIds[i]] ? "" : "_disabled"));
+#if MC >= 260400
+            button.onPressWithMods = [this,i](InputMods mods) { place(overlayIds[i],mods.shift(),false); };
+#endif
         }
     }
+#if MC >= 260400
+    bool openOptions(int i) {  // RecipeButton.openOverlay, RecipeBookComponent.tryOpenOverlay
+        if (!overlay.empty() || options[buttons[i].group].entries.size() == 1) return false;
+        showOptions(buttons[i]);
+        opener = i;
+        if (!overlay.empty()) focus(&overlay.front());
+        if (host.sound) host.sound("minecraft:ui.button.click",.25f,1);
+        return true;
+    }
+#endif
 
     void drawOptions(GuiGraphics& g, int mx, int my, float partial) {
         if (overlay.empty()) return;
@@ -881,6 +951,89 @@ struct RecipePanel::Impl : Listener {
         }
     }
 
+#if MC >= 260400
+    void draw(GuiGraphics& g, int mouseX, int mouseY, float partial) {
+        if (!visible) return;
+        contexts(partial);
+        if (!control) time += partial;
+        const int mx = overlay.empty() ? mouseX : -1, my = overlay.empty() ? mouseY : -1;  // 갈래가 열려 있으면 뒤의 것은 마우스를 모른다
+        g.blit("textures/gui/recipe_book.png",x,y,x+147,y+166,1.f/256,148.f/256,1.f/256,167.f/256);
+        for (int i = 0; i < int(tabs.size()); ++i) {  // ItemTabButton
+            auto& tab = tabs[i];
+            if (!tab.button.visible) continue;
+            const auto& box = tab.button.box;
+            const bool pop = tab.time > 0;
+            if (pop) {
+                const float cx = float(box.x)+float(box.w)/2, cy = float(box.y)+float(box.h)/2;
+                g.push();
+                g.translate(cx,cy);
+                g.scale(1,1.f + .1f*float(std::sin(double(tab.time/15.f * 3.1415927f))));
+                g.translate(-cx,-cy);
+                tab.time -= partial;
+            }
+            tab.button.highlight = i == selected;
+            if (i == selected) g.push(), g.translate(-2,0);
+            const int cursor = g.cursor;
+            tab.button.draw(g,mx,my,partial);
+            if (i == selected) g.cursor = cursor;
+            g.item(tab.first,box.x+(tab.second.empty() ? 9 : 3),box.y+5,fake);
+            if (!tab.second.empty()) g.item(tab.second,box.x+14,box.y+5,fake);
+            if (i == selected) g.pop();
+            if (pop) g.pop();
+        }
+        search.draw(g,mx,my,partial);
+        filter.draw(g,mx,my,partial);
+        if (pages > 1) g.centeredText(pageLabel,x+73,y+141,0xffffffff);
+        hover = -1;
+        g.enableScissor(x+11,y+31,x+142,y+131);  // RecipeBookPage 의 ScrollableLayout: 칸 125 와 막대 자리 6
+        for (int i = 0; i < 20; ++i) {  // RecipeButton
+            auto& b = buttons[i];
+            if (!b.button.visible) continue;
+            auto& box = b.button.box;
+            bool pop = animate(g,box,b.time,partial,false);
+            b.button.draw(g,mx,my,partial);
+            const bool hot = b.button.highlighted();
+            if (hot) hover = i, g.sprite("recipe_book/slot_highlight_back",box.x,box.y,box.w,box.h);
+            const auto& stack = display(b);
+            bool layered = options[b.group].entries.size() > 1 && b.same;
+            if (layered) owned(g,stack,box.x+5,box.y+5);
+            int offset = layered ? 3 : 4;
+            g.item(stack,box.x+offset,box.y+offset,fake);
+            if (hot) g.sprite("recipe_book/slot_highlight_front",box.x,box.y,box.w,box.h);
+            if (pop) g.pop();
+        }
+        g.disableScissor();
+        back.draw(g,mx,my,partial);
+        forward.draw(g,mx,my,partial);
+        g.nextStratum();
+        drawOptions(g,mouseX,mouseY,partial);
+    }
+
+    bool click(const MousePress& e) {  // RecipeBookComponent.mouseClicked: 눌린 것이 초점을 받는다
+        if (!overlay.empty()) {
+            for (int i = 0; i < int(overlay.size()); ++i) if (overlay[i].contains(e.x,e.y) && e.button == 1) {
+                focus(&overlay[i]);
+                overlay[i].pressed(e);
+                return true;
+            }
+            dropOptions(true);
+            return true;
+        }
+        if (e.button == 1 && e.x >= x+8 && e.x < search.box.x && e.y >= search.box.y && e.y < search.box.bottom()) { focus(&search); return true; }  // 돋보기
+        for (auto& tab : tabs) if (e.button == 1 && tab.button.enabled() && tab.button.contains(e.x,e.y)) { focus(&tab.button); return true; }
+        for (Widget* w : {static_cast<Widget*>(&search),static_cast<Widget*>(&filter),static_cast<Widget*>(&back),static_cast<Widget*>(&forward)})
+            if (w->pressed(e)) { focus(w); return true; }
+        for (int i = 0; i < int(buttons.size()); ++i) {
+            auto& b = buttons[i].button;
+            if (!b.enabled() || !b.contains(e.x,e.y)) continue;
+            if (e.button == 3 && openOptions(i)) return true;
+            if (!b.pressed(e)) return false;
+            if (visible) focus(&b);
+            return true;
+        }
+        return false;
+    }
+#else
     void draw(GuiGraphics& g, int mx, int my, float partial) {
         if (!visible) return;
         contexts(partial);
@@ -960,10 +1113,16 @@ struct RecipePanel::Impl : Listener {
         }
         return false;
     }
+#endif
 };
 
 RecipePanel::RecipePanel(ScreenHost& h) : RecipePanel(h,recipeBook(h)) {}
-RecipePanel::RecipePanel(ScreenHost& h, RecipeBook& state) : Screen(h), impl(std::make_unique<Impl>(h,state)) {}
+RecipePanel::RecipePanel(ScreenHost& h, RecipeBook& state) : Screen(h), impl(std::make_unique<Impl>(h,state)) {
+#if MC >= 260400
+    impl->wantFocus = &wantFocus;
+    impl->toggle.tooltip = Component::translatable("gui.recipebook.tooltip");
+#endif
+}
 RecipePanel::~RecipePanel() = default;
 void RecipePanel::layout(int w, int h) {
     Screen::layout(w,h);
@@ -986,8 +1145,13 @@ int RecipePanel::left() const { return impl->left; }
 bool RecipePanel::covered() const { return impl->narrow && impl->visible; }
 bool RecipePanel::outside(double x, double y) const {
     auto& p = *impl;
+#if MC >= 260400
+    const GuiRect bar{p.x-30,p.y+3,35,27*int(p.tabs.size())};
+    return !p.visible || (!(x > p.left-147 && x < p.left && y > p.y && y < p.y+166) && !(x >= bar.x && x < bar.right() && y >= bar.y && y < bar.bottom()));
+#else
     return !p.visible || (!(x > p.left-147 && x < p.left && y > p.y && y < p.y+166) &&
                          !p.tabs[p.selected].button.highlighted());
+#endif
 }
 void RecipePanel::slotClicked(int index) {
     auto& p = *impl;
@@ -1016,6 +1180,122 @@ void RecipePanel::drawGhost(GuiGraphics& g, const std::vector<GuiRect>& slots, f
     }
 }
 void RecipePanel::draw(GuiGraphics& g, int mx, int my, float partial) { impl->draw(g,mx,my,partial); }
+#if MC >= 260400
+void RecipePanel::tooltip(GuiGraphics& g, int mx, int my, int) {  // 빈 칸의 유령은 칸이 스스로 보인다 (ghost)
+    auto& p = *impl;
+    if (!p.visible) return;
+    if (p.hover >= 0 && p.overlay.empty()) {
+        const auto& b = p.buttons[p.hover];
+        const auto& item = p.display(b);
+        auto lines = itemTooltip(item,containers::advanced(host),&host.game.registries);
+        if (p.options[b.group].entries.size() > 1) lines.push_back(Component::translatable(host.byKeys() ? "gui.recipebook.moreRecipes.keyboard" : "gui.recipebook.moreRecipes"));
+        drawItemTip(g,item,itemTip(g,item,lines),mx,my,host.byKeys() ? std::optional<GuiRect>(b.button.box) : std::nullopt);
+    }
+}
+
+bool RecipePanel::pressed(const MousePress& e) {
+    auto& p = *impl;
+    p.control = e.mods.control();
+    p.shift = e.mods.shift();
+    if (p.visible && !host.game.spectator() && p.click(e)) return true;
+    if (covered()) return true;
+    if (!p.toggle.pressed(e)) return false;
+    p.focus(&p.toggle);
+    return true;
+}
+bool RecipePanel::key(const KeyPress& e) {  // AbstractRecipeBookScreen.keyPressed 의 앞부분
+    auto& p = *impl;
+    p.ignore = false;
+    p.control = e.mods.control();
+    p.shift = e.mods.shift();
+    if (!p.visible || host.game.spectator()) return false;
+    if (e.key == 41) {
+        if (!p.overlay.empty()) { p.dropOptions(true); return true; }
+        if (p.holdsFocus()) p.focus(nullptr);
+        if (p.narrow) { p.setOpen(false); return true; }
+        return false;
+    }
+    if (!containers::Bindings{host.options.keys, e.key}.chat() || p.search.focused || !p.overlay.empty()) return false;
+    p.ignore = true;
+    p.focus(&p.search);
+    return true;
+}
+void RecipePanel::focusNodes(std::vector<FocusNode>& out) {
+    auto& p = *impl;
+    if (p.visible) {
+        FocusNode book{nullptr,{p.x,p.y,147,166}}, bar{nullptr,{p.x-30,p.y+3,35,27*int(p.tabs.size())}};
+        bar.inside = false, bar.entry = &p.tabs[p.selected].button;
+        for (auto& tab : p.tabs) if (tab.button.visible) bar.children.push_back({&tab.button});
+        book.children.push_back(std::move(bar));
+        book.children.push_back({&p.search});
+        book.children.push_back({&p.filter});
+        if (!p.overlay.empty()) {
+            FocusNode options{nullptr,p.overlayBox};
+            options.inside = false, options.trap = true;
+            for (auto& b : p.overlay) options.children.push_back({&b});
+            book.children.push_back(std::move(options));
+        }
+        FocusNode page{nullptr,{p.x+11,p.y+31,125,126}}, grid{nullptr,{p.x+11,p.y+31,131,100}};
+        grid.inside = false, grid.active = p.overlay.empty();
+        for (auto& b : p.buttons) grid.children.push_back({&b.button});
+        page.children.push_back(std::move(grid));
+        page.children.push_back({&p.back});
+        page.children.push_back({&p.forward});
+        book.children.push_back(std::move(page));
+        out.push_back(std::move(book));
+    }
+    out.push_back({&p.toggle});
+    out.back().tab = p.grid == 2 ? 9 : 0;  // InventoryScreen.getRecipeBookButtonTabOrderGroup
+}
+void RecipePanel::focused(Widget* now) {  // TabNavigationBar.setFocused
+    auto& p = *impl;
+    for (int i = 0; i < int(p.tabs.size()); ++i) if (&p.tabs[i].button == now && i != p.selected) {
+        p.selected = i;
+        p.page = 0;
+        if (host.sound) host.sound("minecraft:ui.button.click",.25f,1);
+        p.updateList();
+        return;
+    }
+}
+bool RecipePanel::keyOn(Widget* now, const KeyPress& e) {
+    auto& p = *impl;
+    if (!p.visible || host.game.spectator()) return false;
+    for (auto& tab : p.tabs) if (&tab.button == now) {
+        if (!e.mods.control()) return false;
+        std::vector<int> shown;
+        for (int i = 0; i < int(p.tabs.size()); ++i) if (p.tabs[i].button.visible) shown.push_back(i);
+        const int count = int(shown.size()), at = int(std::find(shown.begin(),shown.end(),p.selected) - shown.begin());
+        int to = -1;
+        if (e.code >= '0' && e.code <= '9') to = (e.code-'0'+9)%10;
+        else if (e.key >= 89 && e.key <= 98) to = e.key-89;
+        else if (e.key == 43) to = (at + (e.mods.shift() ? count-1 : 1)) % count;
+        if (to < 0) return false;
+        p.focus(&p.tabs[shown[std::min(to,count-1)]].button);
+        return true;
+    }
+    const bool select = e.key == 40 || e.key == 44 || e.key == 88;
+    if (select && e.mods.control()) for (int i = 0; i < int(p.buttons.size()); ++i) if (&p.buttons[i].button == now) return p.openOptions(i);
+    return false;
+}
+bool RecipePanel::inOptions(const Widget* now) const {
+    return std::any_of(impl->overlay.begin(),impl->overlay.end(),[now](const Button& b){return &b == now;});
+}
+void RecipePanel::closeOptions() { impl->dropOptions(); }
+bool RecipePanel::repeat(bool useMax) {  // tryRepeatLastRecipe
+    auto& p = *impl;
+    if (!p.visible || host.game.spectator() || p.last == -1) return false;
+    const auto it = p.book->byId.find(p.last);
+    if (it == p.book->byId.end()) return false;
+    if (host.sound) host.sound("minecraft:ui.button.click",.25f,1);
+    p.place(it->second,useMax,true);
+    return true;
+}
+bool RecipePanel::ignoring() const { return impl->ignore; }
+const ItemStack* RecipePanel::ghost(int slot) const {
+    for (const auto& ghost : impl->ghosts) if (ghost.index == slot) return &pick(ghost.items,impl->current());
+    return nullptr;
+}
+#else
 void RecipePanel::tooltip(GuiGraphics& g, int mx, int my, int hoveredSlot) {
     auto& p = *impl;
     if (!p.visible) return;
@@ -1046,9 +1326,6 @@ bool RecipePanel::pressed(const MousePress& e) {
     p.toggle.setFocused(true);
     return true;
 }
-bool RecipePanel::dragged(const MousePress& e, double dx, double dy) {
-    return impl->visible && impl->search.focused && impl->search.dragged(e,dx,dy);
-}
 bool RecipePanel::key(const KeyPress& e) {
     auto& p = *impl;
     p.ignore = false;
@@ -1072,6 +1349,10 @@ bool RecipePanel::key(const KeyPress& e) {
     }
     if (e.code == 9 && !covered()) { p.toggle.setFocused(true); return true; }
     return p.toggle.focused && p.toggle.key(e);
+}
+#endif
+bool RecipePanel::dragged(const MousePress& e, double dx, double dy) {
+    return impl->visible && impl->search.focused && impl->search.dragged(e,dx,dy);
 }
 bool RecipePanel::keyUp(const KeyPress& e) {
     impl->ignore = false;

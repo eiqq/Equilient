@@ -75,7 +75,11 @@ WorldView::WorldView(Shell& s) : shell(s), game("data", s.jar), play(game, "data
         load(extra);
         // 필수 파이프라인만 팩 전체를 실패시킨다. 선택 셰이더는 바닐라도 건너뛴다.
         if (!extra.empty() && !scene->gfx.problems.empty()) {
+#if MC >= 260400
+            for (const auto& info : gpu::PipelineInfo::all()) if (info.required(shell.options.improvedFog, shell.options.improvedTransparency)) {
+#else
             for (const auto& info : gpu::PipelineInfo::all()) if (info.kind == "required") {
+#endif
                 const auto& error = scene->gfx.pipeline(info.name)->error;
                 if (!error.empty()) throw std::runtime_error(error);
             }
@@ -242,11 +246,11 @@ void WorldView::tick() {
 
 void WorldView::above(GuiGraphics& g, float ticks) {  // Gui.extractRenderState
     const std::int64_t now = shell.millis();
-    if (overlay) {
+    if (overlay && overlay->visible(now)) {
         overlay->draw(g, now, waiting ? 0.3f : 1.0f, shell.options.get("darkMojangStudiosBackground") == "true", [&](GuiGraphics& to, LoadingOverlay::Below what) {
-            if (what != LoadingOverlay::Below::Subtitles) ui.draw(to, ticks);
+            if (what != LoadingOverlay::Below::Subtitles) ui.draw(to, ticks, MC < 260400 || what != LoadingOverlay::Below::ScreenAtOrigin);
             ui.host.subtitles(to);
-        });
+        }, ticks);
     } else {
         ui.draw(g, ticks);
     }
@@ -274,7 +278,7 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
         std::exchange(waiting, nullptr)();
         if (!scene) return shell.device.clear(*color, 0, 0, 0, 1);
     }
-    if (overlay && !overlay->visible()) overlay.reset(), ui.overlay = false;
+    if (overlay && !overlay->visible(millis)) overlay.reset(), ui.overlay = false;
     toasts.update(millis);
     const bool paused = ui.now() && ui.now()->pauseMenu();
     if (paused) toasts.tickPause(millis);

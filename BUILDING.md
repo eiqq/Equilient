@@ -4,7 +4,7 @@ For a HUD, a key or a small tool you do not need to build anything. Write it as 
 
 Equilient builds on 64-bit Windows. You need:
 
-- Minecraft: Java Edition 26.3, installed with the official launcher and started once
+- Minecraft: Java Edition 26.3, 26.4 and 26.4.1, each installed with the official launcher and started once
 - Visual Studio 2019 or newer, or its Build Tools, with "Desktop development with C++"
 - [JDK 25](https://adoptium.net/temurin/releases/?version=25)
 - [Python 3.10](https://www.python.org/downloads/) or newer
@@ -13,19 +13,20 @@ Then, in the repository folder:
 
 ```
 python dev/tools/setup.py
-python dev/tools/build.py client
-python dev/tools/dist.py build/client.exe
+python dev/tools/dist.py
 ```
 
-`setup.py` prepares the parts that are not in this repository, all of them from your own copy of the game. It takes the libraries and default assets out of the installation, then runs the game's own classes to write the tables in `data/`, such as block properties, menus and mob shapes.
+`setup.py` prepares the parts that are not in this repository, all of them from your own copy of the game. It takes the libraries and default assets out of the installation, then runs the game's own classes to write the tables in `data/` and `versions/*/data/`, such as block properties, menus and mob shapes.
 
-`build.py` compiles only what changed. `dist.py` packs the program, the tables and the libraries into a single file, `build/dist/Equilient.exe`.
+`dist.py` compiles the client once for every supported version and packs the programs, the tables and the libraries into a single file, `build/dist/Equilient.exe`. The next time it compiles only what changed.
+
+The versions share one source. Where they differ, the code asks for `MC`, which is `260300`, `260400` or `260401`. To compile a single version, set the environment variable `MCV` to `26.3`, `26.4` or `26.4.1` and run `python dev/tools/build.py client`.
 
 ## Signing in from your own build
 
 Signing in needs an app ID that is registered with Microsoft and approved by Mojang. Forks cannot use the one in the official builds. Register your own, put it in `dev/client_id.txt` and run `dist.py` again.
 
-Until it is approved, start your build from the official Minecraft Launcher. Under Installations, edit the 26.3 installation, open More Options and choose your `Equilient.exe` as the Java executable. The official launcher then signs you in.
+Until it is approved, start your build from the official Minecraft Launcher. Under Installations, edit the installation you want to play, open More Options and choose your `Equilient.exe` as the Java executable. The official launcher then signs you in.
 
 ## Forking
 

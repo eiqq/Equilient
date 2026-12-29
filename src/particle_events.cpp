@@ -126,7 +126,12 @@ bool ParticleEngine::handle(int packet, Reader r, const Registries& reg) {
         const int item = r.varint(), target = r.varint();
         r.varint();
         if (const auto e = cb.entity(item)) {
+#if MC >= 260400
+            const auto to = cb.entity(target);
+            if (!e->silent && !(to && to->silent)) {
+#else
             if (!e->silent) {
+#endif
                 const bool xp = e->type == "minecraft:experience_orb";
                 const float pitch = eventPitch(impl->packetRandom) * (xp ? 0.35f : 1.4f) + (xp ? 0.9f : 2.0f);
                 eventSound(cb, xp ? "entity.experience_orb.pickup" : "entity.item.pickup", e->pos, xp ? 0.1f : 0.2f, pitch);
@@ -145,6 +150,12 @@ bool ParticleEngine::handle(int packet, Reader r, const Registries& reg) {
         break;
     }
     case EXPLODE: {
+#if MC >= 260400
+        const auto boom = packet::Explode::read(r, reg);
+        Explosion e{boom.center,boom.radius,boom.blockCount,{}};
+        for (const auto& b : boom.blockParticles) e.particles.push_back({b.value.particle,b.value.scaling,b.value.speed,b.weight});
+        explode(e, boom.particle.value_or(Particle{}), boom.sound ? boom.sound->name : std::string());
+#else
         Explosion e{wire::double3(r),r.f32(),r.i32(),{}};
         if (r.boolean()) wire::double3(r);  // 밀림은 플레이어 쪽에서 따로 읽는다.
         const Particle option = readParticle(r, reg);
@@ -154,6 +165,7 @@ bool ParticleEngine::handle(int packet, Reader r, const Registries& reg) {
         for (int n = wire::count(r); n > 0; --n)
             e.particles.push_back({readParticle(r,reg),r.f32(),r.f32(),r.varint()});
         explode(e, option, r.boolean() ? sound : std::string());
+#endif
         break;
     }
     default: return false;
@@ -181,7 +193,7 @@ void ParticleEngine::explode(const Explosion& e, const Particle& option, std::st
         const float pitch = (1.0f + eventPitch(levelRandom()) * 0.2f) * 0.7f;
         cb.play(sound, e.pos, 4, pitch, false);
     }
-    add(option, e.pos, {1,0,0});
+    if (!option.type.empty()) add(option, e.pos, {1,0,0});  // 26.4 부터 입자 없이 올 수 있다
     if (!e.particles.empty()) impl->explosions.push_back(e);
 }
 
@@ -574,17 +586,18 @@ void ParticleEngine::levelEvent(int id, Int3 pos, int data) {
     } else if (is("SOUND_SPELL_POTION_SPLASH","SOUND_INSTANT_POTION_SPLASH")) {
         sound("entity.splash_potion.break",1,r.nextFloat()*0.1f+0.9f);
     } else if (is("SOUND_EXTINGUISH_FIRE")) {
-        if (data == 0) sound("block.fire.extinguish",0.5f,2.6f+eventPitch(r)*0.8f);
-        if (data == 1) sound("entity.generic.extinguish_fire",0.7f,1.6f+eventPitch(r)*0.4f);
+        if (data == 0 || MC >= 260400) sound("block.fire.extinguish",0.5f,2.6f+eventPitch(r)*0.8f);
+        else if (data == 1) sound("entity.generic.extinguish_fire",0.7f,1.6f+eventPitch(r)*0.4f);
     } else if (is("SOUND_GHAST_WARNING","SOUND_GHAST_FIREBALL","SOUND_DRAGON_FIREBALL","SOUND_BLAZE_FIREBALL",
                   "SOUND_ZOMBIE_WOODEN_DOOR","SOUND_ZOMBIE_IRON_DOOR","SOUND_ZOMBIE_DOOR_CRASH","SOUND_WITHER_BLOCK_BREAK",
                   "SOUND_WITHER_BOSS_SHOOT","SOUND_BAT_LIFTOFF","SOUND_ZOMBIE_INFECTED","SOUND_ZOMBIE_CONVERTED",
-                  "SOUND_ZOMBIE_TO_DROWNED","SOUND_HUSK_TO_ZOMBIE","SOUND_SKELETON_TO_STRAY")) {
+                  "SOUND_ZOMBIE_TO_DROWNED","SOUND_HUSK_TO_ZOMBIE","SOUND_SKELETON_TO_STRAY","SOUND_DROWNED_TO_ZOMBIE")) {
         // 소리 전용 이벤트도 월드 난수를 쓰므로 뒤따르는 입자의 위치가 바뀐다.
         eventPitch(r);
     } else if (is("SOUND_ANVIL_BROKEN","SOUND_ANVIL_USED","SOUND_ANVIL_LAND","SOUND_PORTAL_TRAVEL","SOUND_PHANTOM_BITE",
                   "SOUND_GRINDSTONE_USED","SOUND_PAGE_TURN","SOUND_SMITHING_TABLE_USED","SOUND_POINTED_DRIPSTONE_LAND",
-                  "SOUND_DRIP_LAVA_INTO_CAULDRON","SOUND_DRIP_WATER_INTO_CAULDRON","SOUND_WIND_CHARGE_SHOOT","SOUND_SULFUR_SPIKE_LAND")) {
+                  "SOUND_DRIP_LAVA_INTO_CAULDRON","SOUND_DRIP_WATER_INTO_CAULDRON","SOUND_WIND_CHARGE_SHOOT","SOUND_SULFUR_SPIKE_LAND",
+                  "SOUND_ICICLE_LAND","SOUND_ZOMBIE_TO_FROSTBITE","SOUND_FROSTBITE_TO_ZOMBIE")) {
         r.nextFloat();
     }
 }
@@ -807,9 +820,13 @@ void ParticleEngine::animateBlock(Int3 pos, LegacyRandom& r, int markerState) {
                 }
         } else if (is("BubbleColumnBlock")) {
             const bool drag = prop("drag") == "true";
-            if (drag) add(particleOption("current_down"),{x+0.5,y+0.8,double(z)},{},false,true);
-            else {
-                const auto option = particleOption("bubble_column_up");
+            if (drag) {
+                auto option = particleOption("current_down");
+                if constexpr (MC >= 260400) option.scale = 0.5f;  // WaterCurrentDownParticleOptions.DEFAULT
+                add(option,{x+0.5,y+0.8,double(z)},{},false,true);
+            } else {
+                auto option = particleOption("bubble_column_up");
+                if constexpr (MC >= 260400) option.power = 0.5f;  // BubbleColumnUpParticleOptions.HALF_POP
                 add(option,{x+0.5,double(y),z+0.5},{0,0.04,0},false,true);
                 add(option,{double(x)+r.nextFloat(),double(y)+r.nextFloat(),double(z)+r.nextFloat()},{0,0.04,0},false,true);
             }
@@ -826,6 +843,24 @@ void ParticleEngine::animateBlock(Int3 pos, LegacyRandom& r, int markerState) {
         } else if (is("PointedDripstoneBlock") && prop("vertical_direction") == "down" && prop("thickness") == "tip" && prop("waterlogged") != "true") {
             const float chance = r.nextFloat();
             if (chance <= 0.12f) eventDripstone(*this,pos,chance);
+#if MC >= 260400
+        } else if (is("IcicleBlock") && prop("vertical_direction") == "down" && prop("thickness") == "tip" && prop("waterlogged") != "true") {
+            if (r.nextFloat() <= 0.02f) {
+                const EventBox box = eventBounds(eventShapes(cb,pos,state,true));
+                auto option = particleOption("falling_dust");
+                option.blockState = cb.blocks->defaultState("minecraft:snow");
+                add(option,{x+(box.min[0]+box.max[0])/2,y+0.25,z+(box.min[2]+box.max[2])/2});
+            }
+        } else if (is("IceBlock")) {  // AmbientIceBlockSoundsPlayer
+            if (!r.nextInt(10000) && nameAt(below) == "minecraft:water" && cb.air(above)) {
+                bool all = true;
+                for (int d = 2; d < 6; ++d) for (int i = 1; i <= 8; ++i) all = all && tagged(eventStep(pos,d,i),"minecraft:triggers_ambient_ice_block_sounds");
+                if (all) eventSound(cb,"block.ice.ambient",{double(x),double(y),double(z)},1,1);
+            }
+        } else if (is("IceCrystalBlock")) {
+            if (!r.nextInt(250) && tagged(below,"minecraft:triggers_ambient_ice_crystal_sounds"))
+                eventSound(cb,"block.ice_crystal.ambient",{double(x),double(y),double(z)},1,1);
+#endif
         } else if (is("WetSpongeBlock","CryingObsidianBlock") && (is("WetSpongeBlock") || !r.nextInt(5))) {
             const int d = r.nextInt(6);
             if (d != 1 && !sturdy(eventStep(pos,d),opposite(d))) {
@@ -860,7 +895,7 @@ void ParticleEngine::animateBlock(Int3 pos, LegacyRandom& r, int markerState) {
                     for (int n = far ? 10 : 1; n > 0; --n,--at[1])
                         if (cb.air(eventStep(at,1)) && tagged(at,"minecraft:triggers_ambient_desert_sand_block_sounds")) { ++count; break; }
                 }
-                if (count == 4) eventSound(cb,"block.sand.idle",{double(x),double(y),double(z)},1,1);
+                if (count >= (MC >= 260400 ? 3 : 4)) eventSound(cb,"block.sand.idle",{double(x),double(y),double(z)},1,1);
             }
         } else if (is("LeavesBlock","FallingParticlesLeavesBlock")) {
             if (cb.raining && cb.raining(above) && r.nextInt(15) == 1 && (!flag(below,BlockFacts::SolidRender) || !sturdy(below,1)))
@@ -1078,17 +1113,26 @@ static void eventItemBreak(ParticleEngine& engine, const EventEntity& e, LegacyR
         engine.add(option,p,v);
     }
 }
-static void eventConsume(ParticleEngine& engine, const EventEntity& e, LegacyRandom& r, bool finish, int id) {
+static void eventConsume(ParticleEngine& engine, const EventEntity& e, LegacyRandom& r, bool finish, [[maybe_unused]] int id) {
     const auto* c = e.item.component("minecraft:consumable");
     if (!c) return;
     const int duration = int(std::clamp(float(c->number("consume_seconds",1.6))*20,0.f,2147483520.f));
     if (!finish && (e.state < 0 || e.state%4 || duration-e.state <= int(float(duration)*0.21875f))) return;
     const bool drink = c->string("animation") == "drink";
+#if MC >= 260400  // Consumable.emitParticlesAndSounds: 입자가 먼저고, 소리가 없으면 난수도 뽑지 않는다
+    if (c->i32("has_consume_particles",1)) eventItemBreak(engine,e,r,e.item,false,finish ? 16 : 5);
+    const Nbt* sound = c->find("sound");
+    if (!sound) return;
+    const float volume = drink ? 0.5f : r.next(1) ? 0.5f : 1.0f, pitch = drink ? r.nextFloat()*(1-0.9f)+0.9f : 1+0.2f*eventPitch(r);
+    // 남이 먹는 소리는 서버가 보낸다 (Player.playSound)
+    if (!e.silent && (engine.cb.localPlayer < 0 || id == engine.cb.localPlayer)) engine.cb.play(sound->type == Nbt::String ? sound->text : sound->string("sound_id"),e.pos,volume,pitch,false);
+#else
     const float volume = r.next(1) ? 0.5f : 1.0f, pitch = 1+0.2f*eventPitch(r);
     const float drinkPitch = r.nextFloat()*(1-0.9f)+0.9f;
     if (c->i32("has_consume_particles",1)) eventItemBreak(engine,e,r,e.item,false,finish ? 16 : 5);
     if (!e.silent && (engine.cb.localPlayer < 0 || id == engine.cb.localPlayer))  // 남이 먹는 소리는 서버가 보낸다 (Player.playSound)
         engine.cb.play(c->string("sound","minecraft:entity.generic.eat"),e.pos,drink ? 0.5f : volume,drink ? drinkPitch : pitch,false);
+#endif
 }
 static void eventPanda(ParticleEngine& engine, const EventEntity& e, LegacyRandom& r, float bodyYaw) {
     const double x = e.pos[0], eye = e.pos[1]+e.eyeHeight, z = e.pos[2];
@@ -1142,6 +1186,9 @@ void ParticleEngine::entityEvent(int id, int event) {
     };
     if (is("PROTECTED_FROM_DEATH")) {
         track(id,particleOption("totem_of_undying"),30);
+#if MC >= 260400
+        if (!e.silent)
+#endif
         eventSound(cb,"item.totem.use",e.pos,1,1);
     } else if (is("FIREWORKS_EXPLODE")) {
         firework(e.pos,e.vel,e.fireworks,!e.silent);
@@ -1178,6 +1225,7 @@ void ParticleEngine::entityEvent(int id, int event) {
     } else if (is("DROWN_PARTICLES")) {
         for (int i = 0; i < 8; ++i) {
             auto p = e.pos;
+            if constexpr (MC >= 260400) p[1] += e.eyeHeight;  // 발이 아니라 눈높이에서 (LivingEntity.makeDrownParticles)
             for (double& a : p) a += particleDiffD(r);
             add(particleOption("bubble"),p,e.vel);
         }
@@ -1191,9 +1239,9 @@ void ParticleEngine::entityEvent(int id, int event) {
         eventConsume(*this,e,r,true,id);
     } else if (is("JUMP") && e.type == "minecraft:rabbit") {
         eventSprint(*this,e,r);
-    } else if (is("DEATH") && (e.type == "minecraft:egg" || e.type == "minecraft:snowball")) {
+    } else if (is("DEATH") && (e.type == "minecraft:egg" || e.type == "minecraft:snowball" || (MC >= 260400 && e.type == "minecraft:ice_ball"))) {
         const bool egg = e.type == "minecraft:egg";
-        if (egg && e.item.empty()) return;
+        if ((egg || MC >= 260400) && e.item.empty()) return;  // 26.4 에는 item_snowball 입자가 없다 (ThrowableBallProjectile)
         Particle option = particleOption(e.item.empty() ? "item_snowball" : "item");
         option.item = e.item;
         for (int i = 0; i < 8; ++i) {
@@ -1239,8 +1287,13 @@ void ParticleEngine::entityTick(int id, LegacyRandom& r) {
         const char* splashSound = is("player") ? (speed < 0.25f ? "entity.player.splash" : "entity.player.splash.high_speed") :
                                   is("dolphin") ? "entity.dolphin.splash" : is("axolotl") ? "entity.axolotl.splash" : "entity.generic.splash";
         if (!e.silent) eventSound(cb,splashSound,e.pos,speed,pitch);
+#if MC >= 260400
+        const float surface = e.waterTop;
+#else
+        const float surface = float(mth::floor(y))+1;
+#endif
         for (int splash : {0,1}) for (int i = 0; float(i) < 1+e.width*20; ++i) {
-            const Double3 p{x+(r.nextDouble()*2-1)*e.width,float(mth::floor(y))+1,z+(r.nextDouble()*2-1)*e.width};
+            const Double3 p{x+(r.nextDouble()*2-1)*e.width,surface,z+(r.nextDouble()*2-1)*e.width};
             emit(splash ? "splash" : "bubble",p,{motion[0],splash ? motion[1] : motion[1]-r.nextDouble()*0.2f,motion[2]});
         }
     }
@@ -1279,7 +1332,7 @@ void ParticleEngine::entityTick(int id, LegacyRandom& r) {
     }
     const bool arrow = is("arrow","spectral_arrow","trident");
     const bool flame = is("fireball","small_fireball","wither_skull","dragon_fireball");
-    if (e.inWater && !e.inGround && (arrow || flame || is("wind_charge","breeze_wind_charge","snowball","egg","ender_pearl","experience_bottle","splash_potion","lingering_potion"))) {
+    if (e.inWater && !e.inGround && (arrow || flame || is("wind_charge","breeze_wind_charge","snowball","ice_ball","egg","ender_pearl","experience_bottle","splash_potion","lingering_potion"))) {
         auto motion = v;
         if (arrow) for (double& d : motion) d *= is("trident") ? 0.99f : 0.6f;
         for (int i = 0; i < 4; ++i) emit("bubble",{from[0]-motion[0]*0.25,from[1]-motion[1]*0.25,from[2]-motion[2]*0.25},motion);

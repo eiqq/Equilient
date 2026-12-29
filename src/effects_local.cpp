@@ -163,11 +163,18 @@ const ItemStack& Effects::consumingItem() const {
 }
 
 void Effects::finishedUse() {
-    // FoodProperties의 추가 섭취음과 트림은 서버에서 오지만 음높이 난수는 양쪽에서 쓴다.
+    // FoodProperties의 추가 섭취음과 트림은 서버에서 오지만 음높이 난수는 양쪽에서 쓴다. 26.4 부터는 먹은 사람의 소리를 클라이언트가 낸다.
     const auto& item = consumingItem();
     if (!item.empty() && item.component("minecraft:food") && item.component("minecraft:consumable")) {
-        if (auto* me = game.entities.find(game.playerId))
+        if (auto* me = game.entities.find(game.playerId)) {
+#if MC >= 260400
+            auto& r = me->random;
+            if (const auto id = soundId(*item.component("minecraft:consumable"),"sound"); !id.empty()) emit(id,Source::PLAYERS,me->pos,1,1+0.4f*triangle(r));
+            emit("minecraft:entity.player.burp",Source::PLAYERS,me->pos,0.5f,r.nextFloat()*(1-0.9f)+0.9f);
+#else
             for (int i=0; i<3; ++i) me->random.nextFloat();
+#endif
+        }
     }
     ps->consume = {};
 }
@@ -260,6 +267,7 @@ void Effects::interaction(const InteractionEvent& e) {
                            entitySource(target->type),target->pos,1,target->random.nextFloat()*0.4f+0.8f);
                 return;
             case U::Ignite:
+                if constexpr (MC >= 260400) return;  // 서버가 쓴 사람에게도 들려준다 (FlintAndSteelItem.playSound)
                 seeded("minecraft:item.flintandsteel.use",Source::BLOCKS,center,1,particles.levelRandom().nextFloat()*0.4f+0.8f);
                 return;
             case U::Crop: seeded("minecraft:block.growing_plant.crop",Source::BLOCKS,center,1,1); return;
@@ -315,13 +323,21 @@ void Effects::interaction(const InteractionEvent& e) {
     }
     if (e.state) return;
     if (const auto* c = held.component("minecraft:consumable"); c && play->usingItem()) {
-        // 먹기와 마시기 모두 네 난수를 먼저 쓴다.
         auto& r = me->random;
+#if MC >= 260400  // 소리가 없으면 난수도 뽑지 않고, 먹기와 마시기가 쓰는 난수가 다르다
+        const auto id = soundId(*c,"sound");
+        if (id.empty()) return;
+        const bool drink = c->string("animation") == "drink";
+        const float volume = drink ? 0.5f : r.next(1) ? 0.5f : 1.f, pitch = drink ? r.nextFloat()*(1.f-0.9f)+0.9f : 1.f+0.2f*triangle(r);
+        emit(id,Source::PLAYERS,me->pos,volume,pitch);
+#else
+        // 먹기와 마시기 모두 네 난수를 먼저 쓴다.
         const float volume = r.next(1) ? 0.5f : 1.f;
         const float pitch = 1.f + 0.2f*triangle(r);
         const float drinkPitch = r.nextFloat()*(1.f-0.9f)+0.9f;
         const bool drink = c->string("animation") == "drink";
         emit(soundId(*c,"sound","minecraft:entity.generic.eat"),Source::PLAYERS,me->pos,drink ? 0.5f : volume,drink ? drinkPitch : pitch);
+#endif
     } else if (held.item == "minecraft:spyglass") {
         emit("minecraft:item.spyglass.use",Source::PLAYERS,me->pos,1,1);
         ps->scoping = true;
@@ -402,7 +418,8 @@ void Effects::PlayerSounds::loops(Effects& fx, const Entity& me, const PlayerPhy
         } else if (type == "minecraft:happy_ghast")
             riding[0] = begin("minecraft:entity.happy_ghast.riding",fx.entitySource(ride->type),ride->pos,false);
         else if (type == "minecraft:nautilus" || type == "minecraft:zombie_nautilus")
-            riding[1] = begin("minecraft:entity.nautilus.riding",fx.entitySource(ride->type),ride->pos,false);
+            riding[1] = begin(MC >= 260400 && type == "minecraft:zombie_nautilus" ? "minecraft:entity.zombie_nautilus.riding" : "minecraft:entity.nautilus.riding",
+                              fx.entitySource(ride->type),ride->pos,false);
     }
     const bool cart = riding[0] && riding[1];
     const bool wet = cart ? me.eyeInWater && me.inWater : ride->eyeInWater && ride->inWater;
@@ -429,15 +446,21 @@ void Effects::PlayerSounds::movement(Effects& fx, Entity& me, const PlayerPhysic
     const int x = mth::floor(pos[0]), y = mth::floor(pos[1]-0.2f), z = mth::floor(pos[2]);
     if (p.inWater && !inWater && !first) {
         // 이동 전에 이미 물에 닿았으면 물살을 받기 전의 속도와 위치를 쓴다.
+        // 26.4 는 언제나 이동 전에 보고(Entity.updateFluidInteraction), 거품은 그 물의 윗면에서 난다.
         const int start = world.block(mth::floor(me.pos[0]),mth::floor(me.pos[1]),mth::floor(me.pos[2]));
-        const bool early = blocks[start].fluid == Fluid::Water;
+        const bool early = MC >= 260400 || blocks[start].fluid == Fluid::Water;
         const auto& v = early ? me.motion : delta;
         const auto& origin = early ? me.pos : pos;
         const float speed = waterSpeed(v,0.2f);
         auto& r = me.random;
         fx.emit(speed < 0.25f ? "minecraft:entity.player.splash" : "minecraft:entity.player.splash.high_speed",
                 Source::PLAYERS,origin,speed,1.f+triangle(r)*0.4f);
-        const float width = 0.6f*float(p.attributes.scale), surface = float(mth::floor(origin[1]))+1;
+        const float width = 0.6f*float(p.attributes.scale);
+#if MC >= 260400
+        const float surface = p.waterTop;
+#else
+        const float surface = float(mth::floor(origin[1]))+1;
+#endif
         Particle option;
         for (int pass = 0; pass < 2; ++pass) {
             option.type = pass ? "minecraft:splash" : "minecraft:bubble";
@@ -481,7 +504,11 @@ void Effects::PlayerSounds::movement(Effects& fx, Entity& me, const PlayerPhysic
     const auto& surface = blocks.type(state);
     if (p.inWater || p.effects.slowFalling || p.effects.levitation || p.flying) fall = 0;
     if (p.onGround && !p.inWater) {
+#if MC >= 260400
+        const double distance = p.landed;
+#else
         const double distance = fall - std::min(0.f,float(delta[1]));
+#endif
         if (distance > 0 && surface.name == "minecraft:powder_snow") {
             if (distance >= 4) local(distance < 7 ? "minecraft:entity.player.small_fall" : "minecraft:entity.player.big_fall");
         } else if (distance > 0 && surface.name != "minecraft:slime_block") {
@@ -490,7 +517,7 @@ void Effects::PlayerSounds::movement(Effects& fx, Entity& me, const PlayerPhysic
             if (!p.mayFly) {
                 double height = distance*(1.f-surface.fallDistanceReduction), factor = 1;
                 if (honey || surface.name == "minecraft:hay_block") height = distance, factor = 0.2f;
-                if (surface.name == "minecraft:pointed_dripstone" && fx.particles.cb.property(state,"vertical_direction") == "up" &&
+                if ((surface.name == "minecraft:pointed_dripstone" || (MC >= 260400 && surface.name == "minecraft:icicle")) && fx.particles.cb.property(state,"vertical_direction") == "up" &&
                     fx.particles.cb.property(state,"thickness") == "tip") height = distance+2.5, factor = 2;
                 const double damage = std::floor((height+1e-6-me.attribute("minecraft:safe_fall_distance",3))*factor*
                                                   me.attribute("minecraft:fall_damage_multiplier",1));

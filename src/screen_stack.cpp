@@ -22,9 +22,27 @@ std::pair<double, double> ScreenStack::mouse() const {
     return scaled(double(x), double(y));
 }
 
+#if MC >= 260400
+void ScreenStack::setInput(InputType type) {  // Minecraft.setLastInputType, MouseHandler.onInputTypeChanged
+    const bool keys = host.byKeys();
+    host.input = type;
+    if (keys == host.byKeys()) return;
+    window.showCursor(keys);
+    if (!keys) anchor = window.mouse();
+}
+#endif
+
 void ScreenStack::open(std::unique_ptr<Screen> next) {
     if (host.spare) host.spare(0, false);
+#if MC >= 260400
+    if (!screen && !lifted) {  // Gui.setScreen
+        setInput(InputType::Mouse);
+        if (next && playable && host.send) host.play.stopDestroy(host.send);
+    }
+    lifted = false;
+#else
     if (!screen && !std::exchange(lifted, false)) host.input = InputType::Mouse;  // Gui.setScreen
+#endif
     if (screen) {
         window.textInput(false);
         Screen* old = screen.get();
@@ -34,11 +52,20 @@ void ScreenStack::open(std::unique_ptr<Screen> next) {
     if (!next && fallback) next = fallback();
     screen = std::move(next);
     if (screen) {
+#if MC >= 260400
+        const bool held = window.mouseGrabbed();
+        window.grabMouse(false);
+        if (held) anchor = window.mouse();
+        host.options.keys.releaseAll();
+        screen->layout(width, height);
+        if (host.byKeys()) screen->initialFocus();
+#else
         window.grabMouse(false);
         host.options.keys.releaseAll();
         screen->layout(width, height);
         // ponytail: 되돌아온 화면은 새로 만든 것이라도 초점이 없다. Esc 만 안다. "완료"를 Enter 로 누른 것까지 가리려면 부르는 쪽이 알려야 한다
         if (host.input != InputType::Mouse && !escaping) screen->initialFocus();
+#endif
     } else if (playable) {
         host.options.keys.restoreToggleStatesOnScreenClosed();
         grab();
@@ -71,11 +98,14 @@ void ScreenStack::layout(int w, int h) {
     if (w == width && h == height) return;
     width = w, height = h;
     if (screen) screen->layout(w, h);
+#if MC >= 260400
+    if (screen && host.byKeys()) screen->initialFocus();
+#endif
 }
 
-void ScreenStack::draw(GuiGraphics& g, float partial) {
+void ScreenStack::draw(GuiGraphics& g, float partial, bool pointer) {
     if (!screen) return;
-    const auto [x, y] = mouse();
+    const auto [x, y] = pointer ? mouse() : std::pair{-1.0, -1.0};
     screen->draw(g, int(x), int(y), partial);
     g.extractDeferredElements();
 }
@@ -89,7 +119,11 @@ void ScreenStack::grab() {
 }
 
 void ScreenStack::button(const WindowEvent& e, bool down) {
+#if MC >= 260400
+    if (screen) setInput(InputType::Mouse);
+#else
     if (screen) host.input = InputType::Mouse;
+#endif
     active = down ? e.key : 0;
     if (overlay) return;
     InputMods mods{e.mods};
@@ -124,9 +158,13 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
     const InputMods mods{e.mods};
     keys.shiftDown = mods.shift();
     const bool modifier = keys.isDown(kModifier);
+#if MC >= 260400
+    if (screen) if (const auto type = inputType({e.key, e.code, mods, e.repeat}, screen->inputCaptured())) setInput(*type);
+#else
     escaping = e.key == 41;
     if (screen && e.code == 9) host.input = InputType::Tab;  // KeyboardHandler.keyPress: 뗄 때도 본다
     if (screen && e.code >= 1073741903 && e.code <= 1073741906) host.input = InputType::Arrow;
+#endif
     if (down && !e.repeat && !modifier && global && (!screen || screen->allowGlobalShortcut()) && global(e.key, mods.control())) return;
     if (screen) {
         const KeyPress press{e.key, e.code, mods, e.repeat};
@@ -162,8 +200,20 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
             case WindowEvent::KeyUp: key(e, false); break;
             case WindowEvent::ButtonDown: button(e, true); break;
             case WindowEvent::ButtonUp: button(e, false); break;
-            case WindowEvent::Move: window.moved(e), movedX += double(e.dx), movedY += double(e.dy); break;
+            case WindowEvent::Move:
+                window.moved(e), movedX += double(e.dx), movedY += double(e.dy);
+#if MC >= 260400
+                if (e.fresh) anchor = {e.x, e.y};
+                else if (screen && host.byKeys() && !window.mouseGrabbed()) {
+                    const auto [dx, dy] = scaled(double(e.x - anchor.first), double(e.y - anchor.second));
+                    if (dx * dx + dy * dy > 49) setInput(InputType::Mouse);
+                }
+#endif
+                break;
             case WindowEvent::Wheel: {
+#if MC >= 260400
+                setInput(InputType::Mouse);
+#endif
                 if (overlay) break;
                 const Options& o = host.options;
                 auto amount = [&](float v) { return double(o.discreteMouseScroll ? float((v > 0) - (v < 0)) : v) * o.mouseWheelSensitivity; };

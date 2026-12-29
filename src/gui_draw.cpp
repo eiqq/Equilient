@@ -57,16 +57,22 @@ int GuiGraphics::wrappedText(const Component& value, int x, int y, int w, Color 
     return y;
 }
 
-void GuiGraphics::tooltip(const std::vector<TooltipLine>& lines, int x, int y, const std::string& style, bool gap) {
+void GuiGraphics::tooltip(const std::vector<TooltipLine>& lines, int x, int y, const std::string& style, int gap, const std::optional<GuiRect>& around) {
     if (lines.empty()) return;
-    int w = 0, h = gap && lines.size() > 1 ? 0 : -2;
+    int w = 0, h = gap > 0 && gap < int(lines.size()) ? 0 : -2;
     for (const auto& line : lines) {
         w = std::max({w, line.width, font.width(line.text)});
         h += line.height;
     }
-    x += 12;
-    if (x + w > width()) x = std::max(x - 24 - w, 4);
-    y = std::min(y - 12, height() - h - 3);
+    if (around) {
+        x = around->x + 3, y = around->bottom() + 4;
+        if (y + h + 3 > height()) y = around->y - h - 4;
+        if (x + w > width()) x = std::max(around->right() - w - 3, 4);
+    } else {
+        x += 12;
+        if (x + w > width()) x = std::max(x - 24 - w, 4);
+        y = std::min(y - 12, height() - h - 3);
+    }
     std::string prefix = "tooltip/";
     if (!style.empty()) {
         const auto id = splitId(style);
@@ -80,7 +86,7 @@ void GuiGraphics::tooltip(const std::vector<TooltipLine>& lines, int x, int y, c
             if (images) {
                 if (line.image) line.image(*this, x, top, w, h);
             } else text(line.text, x, top, 0xffffffff);
-            top += line.height + (gap && &line == &lines.front() ? 2 : 0);
+            top += line.height + (gap && &line == &lines[std::size_t(gap) - 1] ? 2 : 0);
         }
     }
     pop();

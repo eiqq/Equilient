@@ -226,7 +226,15 @@ bool sameText(const Component& want, const Nbt& have) {
 // 바닐라의 코덱은 기본값과 같은 칸을 적지 않는다 (optionalFieldOf). 팩이 그 값을 굳이 적어도 같은 것으로 보려고 기본값을 적어 둔다. 0, false, 빈 것은 뺐다
 const Json* usualOf(const std::string& type) {
     static const Json all = Json::parse(R"({
-        "consumable": {"consume_seconds": 1.6, "animation": "eat", "sound": "entity.generic.eat", "has_consume_particles": true, "show_particles": true, "probability": 1},
+        "consumable": {"consume_seconds": 1.6, "animation": "eat", )"
+#if MC >= 260400  // 소리는 기본값이 없어졌고, tooltip_display 에 split_lines 가 생겼다
+        R"("has_consume_particles": true, "show_particles": true, "probability": 1}, "tooltip_display": {"split_lines": true},
+        "equippable": {"dispensable": true, "swappable": true, "damage_on_hurt": true},)"
+#else
+        R"("sound": "entity.generic.eat", "has_consume_particles": true, "show_particles": true, "probability": 1},
+        "equippable": {"equip_sound": "item.armor.equip_generic", "dispensable": true, "swappable": true, "damage_on_hurt": true, "shearing_sound": "item.shears.snip"},)"
+#endif
+        R"(
         "death_protection": {"show_particles": true, "probability": 1},
         "potion_contents": {"show_particles": true},
         "suspicious_stew_effects": {"duration": 160},
@@ -237,7 +245,6 @@ const Json* usualOf(const std::string& type) {
         "piercing_weapon": {"deals_knockback": true},
         "use_effects": {"interact_vibrations": true, "speed_multiplier": 0.2},
         "swing_animation": {"type": "whack", "duration": 6},
-        "equippable": {"equip_sound": "item.armor.equip_generic", "dispensable": true, "swappable": true, "damage_on_hurt": true, "shearing_sound": "item.shears.snip"},
         "blocks_attacks": {"disable_cooldown_scale": 1, "horizontal_blocking_angle": 90, "item_damage": {"threshold": 1, "base": 0, "factor": 1}, "damage_reductions": [{"horizontal_blocking_angle": 90, "base": 0, "factor": 1}]},
         "attribute_modifiers": {"slot": "any", "display": {"type": "default"}},
         "lodestone_tracker": {"tracked": true}

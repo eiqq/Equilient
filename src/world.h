@@ -49,6 +49,10 @@ public:
     }
     void set(int cell, int state);
     void read(Reader& r, int stateCount);
+#if MC >= 260400
+    void readBiomes(Reader& r, int count);           // 바이옴도 칸마다 온다 (Strategy.createForBiomes)
+    int only() const { return bits ? -1 : palette[0]; }  // 한 가지뿐이면 그것
+#endif
     const std::vector<std::uint16_t>& states() const { return palette; }  // 비었으면 칸에 상태 번호가 바로 든다
     void copy(int cell, int count, std::uint16_t* out) const {  // cell 부터 count 칸. 둘 다 짝수
         const std::uint16_t* const names = palette.data();
@@ -68,7 +72,11 @@ private:
 
 struct Section {
     BlockStorage blocks;
+#if MC >= 260400
+    BlockStorage biomes;                     // 칸마다. 경계를 흔드는 셈(BiomeManager)은 서버가 다 해서 보낸다
+#else
     std::array<std::uint16_t, 64> biomes{};  // 4칸 단위 [x + z*4 + y*16]
+#endif
     int nonEmpty = 0, fluids = 0;            // 공기가 아닌 칸 수, 유체 칸 수. 처음 값은 서버가 준다
     bool onlyAir() const { return nonEmpty == 0; }  // 참이면 바닐라는 안의 값을 보지 않고 공기로 친다
 };
@@ -98,14 +106,21 @@ struct Region {
     SectionPos at;
     std::array<std::shared_ptr<const Section>, 27> sections;  // [x + y*3 + z*9]. 공기뿐이거나 청크가 없으면 비어 있음
     std::array<Light, 27> blockLight, skyLight;
+#if MC >= 260400
+    std::array<std::shared_ptr<const Section>, 18> climate;   // 바이옴을 볼 구역 [x + z*3], 바로 아래층은 +9. 공기뿐인 구역도 든다. 청크가 없으면 비어 있고 plains 로 친다
+    int plains = 0;
+#else
     std::array<std::uint16_t, 600> biomes{};                  // 4칸 단위 [x+3 + (z+3)*10 + (y+1)*100]: 가운데 구역에서 가로 -3~6, 세로 -1~4
     std::int64_t biomeSeed = 0;
+#endif
     bool netherShade = false;                                 // 면의 밝기를 네더 표로 (dimension_type 의 cardinal_light)
     std::vector<std::uint16_t> blockEntities;                 // 가운데 구역에서 블록 엔티티가 있는 칸, 오름차순
 };
 
+#if MC < 260400
 // 4칸 단위 바이옴을 블록 자리로 옮기는 흔들림 (BiomeManager)
 std::array<double, 3> biomeFiddle(std::int64_t seed, int quartX, int quartY, int quartZ);
+#endif
 
 struct Dimension {
     std::string name;  // "minecraft:overworld"
@@ -113,7 +128,9 @@ struct Dimension {
     int minY = 0, height = 0;
     bool skyLight = false, netherShade = false, fastLava = false;
     float ambientLight = 0;
+#if MC < 260400
     std::int64_t biomeSeed = 0;
+#endif
 };
 
 class LightEngine;
@@ -143,7 +160,7 @@ public:
 
     int block(int x, int y, int z) const;               // 상태 번호. 없는 청크와 높이 밖은 0 (공기)
     int biome(int x, int y, int z) const;               // minecraft:worldgen/biome 번호
-    int noiseBiome(int quartX, int quartY, int quartZ) const;
+    int noiseBiome(int quartX, int quartY, int quartZ) const;  // 4칸 단위. 26.4 부터는 그 가운데 칸의 것 (SpatialAttributeInterpolator.sampleBiomes)
     int blockLight(int x, int y, int z) const;
     int skyLight(int x, int y, int z) const;
     int skySection(SectionPos s) const;  // 하늘빛 없음 -1, 블록과 빛 0, 빛만 1, 비었음 2

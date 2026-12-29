@@ -272,13 +272,14 @@ void wolf(const Render& r) {
     const auto& armor = v.item("body");
     if (!v.baby && !armor.empty()) {
         const auto shell = model("wolf_armor");
-        equipmentLayers(r, shell, armor, "wolf_body", 1);
+        const int above = equipmentLayers(r, shell, armor, "wolf_body", 1);
         const auto damage = armor.component("minecraft:damage"), maxDamage = armor.component("minecraft:max_damage");
         if (damage && maxDamage && maxDamage->i32() && !armor.component("minecraft:unbreakable")) {
             const float fraction = float(maxDamage->i32() - damage->i32()) / float(maxDamage->i32());
             if (fraction < .95f) {
                 const std::string cracks = fraction < .32f ? "high" : fraction < .69f ? "medium" : "low";
-                r.draw(shell, r.pose, "textures/entity/wolf/wolf_armor_crackiness_" + cracks + ".png", "armor_translucent", v.light, kNoOverlay, 0xffffffff, nullptr, {}, 1);
+                r.draw(shell, r.pose, "textures/entity/wolf/wolf_armor_crackiness_" + cracks + ".png", "armor_translucent", v.light, kNoOverlay, 0xffffffff, nullptr, {},
+                       MC >= 260400 ? above : 1);  // WolfArmorLayer: 26.4 는 염색한 층 위에 금을 그린다
             }
         }
     }

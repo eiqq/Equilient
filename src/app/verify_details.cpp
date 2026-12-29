@@ -82,7 +82,7 @@ int weatherCases(const std::string& path) {
         std::memcpy(&bits,&t,4);
         expect(bits==expected && kind==(!wet ? 0 : t>=0.15f ? 1 : 2),path,++n);
     }
-    expect(in.eof() && n==4288,path,n);
+    expect(in.eof() && n==(MC >= 260400 ? 4352 : 4288),path,n);
     return n;
 }
 

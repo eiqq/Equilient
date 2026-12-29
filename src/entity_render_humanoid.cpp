@@ -572,6 +572,11 @@ void customHead(const EntityModel& m, const Render& r) {
     if (t == "piglin" || t == "piglin_brute" || t == "zombified_piglin") p.scale(1.0019531f, 1, 1.0019531f);
     m.apply(p, sulfur ? "cube" : "head");
     if (t == "copper_golem") p.translate(0, 0.125f, 0).scale(1.0625f, 1.0625f, 1.0625f);
+    if constexpr (MC >= 260400) {  // HeadedModel.getCustomHeadLayerScale
+        const float s = !r.v.baby ? 1 : villager ? 0.85f : t == "piglin" || t == "zombified_piglin" ? 0.9f :
+                        t == "zombie" || t == "husk" || t == "drowned" || t == "frostbite" ? 0.75f : 1;
+        if (s != 1) p.scale(s, s, s);
+    }
     struct Head { std::string_view name; std::string texture; };
     static const Head heads[] = {
         {"skeleton_skull", "textures/entity/skeleton/skeleton.png"}, {"wither_skeleton_skull", "textures/entity/skeleton/wither_skeleton.png"},
@@ -694,9 +699,10 @@ static void trimLayer(const Render& r, const EntityModel& model, const EntityPos
     }
 }
 
-static void drawEquipment(const Render& r, const EntityModel& model, const EntityPose& p, const ItemStack& stack, const Json& info, const std::string& type, int order) try {
+// 다음에 쓸 번호를 돌려준다.
+static int drawEquipment(const Render& r, const EntityModel& model, const EntityPose& p, const ItemStack& stack, const Json& info, const std::string& type, int order) try {
     const auto* set = layers(info, type);
-    if (!set) return;
+    if (!set) return order;
     const auto& v = r.v;
     const auto* dye = stack.component("minecraft:dyed_color");
     const auto* enchant = stack.component("minecraft:enchantments");
@@ -720,14 +726,16 @@ static void drawEquipment(const Render& r, const EntityModel& model, const Entit
         r.draw(model, p, texture, glint ? "armor_cutout_no_cull_glint" : "armor_cutout_no_cull", v.light, kNoOverlay, color, handle, glint ? armorGlint(r) : Mat4{}, order++);
         glint = false;
     }
-    if (trim) trimLayer(r, model, p, type, info, *trim, foil, order);
+    if (!trim) return order;
+    trimLayer(r, model, p, type, info, *trim, foil, order);
+    return order + (foil ? 2 : 1);
 } catch (const JsonError&) {
-    // 잘못된 팩 하나가 다른 장비까지 가리지 않도록 한다.
+    return order;  // 잘못된 팩 하나가 다른 장비까지 가리지 않도록 한다.
 }
 
-void equipmentLayers(const Render& r, const EntityModel& model, const ItemStack& stack, const std::string& equipmentType, int order) {
+int equipmentLayers(const Render& r, const EntityModel& model, const ItemStack& stack, const std::string& equipmentType, int order) {
     const auto* eq = stack.component("minecraft:equippable");
-    if (eq && !stack.empty()) drawEquipment(r, model, r.pose, stack, equipment(r, eq->string("asset_id")), equipmentType, order);
+    return eq && !stack.empty() ? drawEquipment(r, model, r.pose, stack, equipment(r, eq->string("asset_id")), equipmentType, order) : order;
 }
 
 }  // namespace entity

@@ -32,6 +32,9 @@ Double3 lpVec3(Reader& r) {  // LpVec3: 축마다 15비트 비율과 함께 쓰�
 VecDelta vecDelta(Reader& r, int steps) {
     if (steps <= 0) return {i16(r), i16(r), i16(r), {}};
     VecDelta d;
+#if MC >= 260400
+    d.immediate = r.boolean();
+#endif
     for (int i = 0; i < steps; i++) {
         const int ticks = r.varint();
         d.steps.push_back({i16(r), i16(r), i16(r), ticks});
@@ -45,6 +48,9 @@ PositionPath positionPath(Reader& r) {
     p.steps = wire::list(r, [&] { return PositionStep{double3(r), r.varint()}; });
     if (p.steps.empty()) throw ProtocolError("지나온 자리가 비어 있음");
     p.end = p.steps.back().position;
+#if MC >= 260400
+    p.immediate = r.boolean();
+#endif
     return p;
 }
 
@@ -63,10 +69,14 @@ SpawnInfo spawnInfo(Reader& r, const Registries& reg) {
     SpawnInfo s;
     s.dimensionType = wire::index(r, reg, "minecraft:dimension_type");
     s.dimension = wire::id(r);
+#if MC < 260400
     s.seed = r.i64();
+#endif
     s.gameMode = choice(r, "GameType");
     if (const int previous = r.varint(); previous != 0) s.previousGameMode = wire::enumId("GameType", previous - 1);
+#if MC < 260400
     s.debug = r.boolean();
+#endif
     s.flat = r.boolean();
     s.lastDeath = wire::optional(r, [&] { return wire::globalPos(r); });
     s.portalCooldown = r.varint();
@@ -134,6 +144,9 @@ PositionPath VecDelta::decode(const Double3& base) const {
         return Double3{axis(from[0], dx), axis(from[1], dy), axis(from[2], dz)};
     };
     PositionPath p{base, {}};
+#if MC >= 260400
+    p.immediate = immediate;
+#endif
     if (steps.empty()) p.end = moved(base, x, y, z);
     for (const Step& s : steps) p.steps.push_back({p.end = moved(p.end, s.x, s.y, s.z), s.ticks});
     return p;
@@ -163,7 +176,11 @@ MoveEntity MoveEntity::readRot(Reader& r, const Registries&) {
     const float yRot = degrees(r), xRot = degrees(r);
     return {id, {}, yRot, xRot, onGround, true, false};
 }
+#if MC >= 260400
+EntityPositionSync EntityPositionSync::read(Reader& r, const Registries&) { return {r.varint(), positionPath(r), r.f32(), r.f32(), r.f32(), r.boolean()}; }
+#else
 EntityPositionSync EntityPositionSync::read(Reader& r, const Registries&) { return {r.varint(), positionPath(r), r.f32(), r.f32(), r.boolean()}; }
+#endif
 TeleportEntity TeleportEntity::read(Reader& r, const Registries&) { return {r.varint(), moveRotation(r), relativeBits(r), r.boolean()}; }
 RotateHead RotateHead::read(Reader& r, const Registries&) { return {r.varint(), degrees(r)}; }
 SetEntityMotion SetEntityMotion::read(Reader& r, const Registries&) { return {r.varint(), lpVec3(r)}; }
@@ -319,8 +336,13 @@ LevelParticles LevelParticles::read(Reader& r, const Registries& reg) {
 LevelEvent LevelEvent::read(Reader& r, const Registries&) { return {r.i32(), blockPos(r), r.i32(), r.boolean()}; }
 Explode Explode::read(Reader& r, const Registries& reg) {
     auto particle = [&] { return BlockParticle{readParticle(r, reg), r.f32(), r.f32()}; };
+#if MC >= 260400
+    return {double3(r), r.f32(), r.i32(), wire::optional(r, [&] { return readParticle(r, reg); }), wire::optional(r, [&] { return soundEvent(r, reg); }),
+            wire::list(r, [&] { return Weighted{particle(), r.varint()}; })};
+#else
     return {double3(r), r.f32(), r.i32(), wire::optional(r, [&] { return double3(r); }), readParticle(r, reg), soundEvent(r, reg),
             wire::list(r, [&] { return Weighted{particle(), r.varint()}; }), r.boolean()};
+#endif
 }
 BlockEvent BlockEvent::read(Reader& r, const Registries& reg) { return {blockPos(r), r.u8(), r.u8(), wire::name(r, reg, "minecraft:block", "air")}; }
 BlockDestruction BlockDestruction::read(Reader& r, const Registries&) { return {r.varint(), blockPos(r), r.u8()}; }

@@ -57,6 +57,9 @@ public:
     bool canSprint() const;
     bool destroying() const { return breaking; }
     void stopDestroy(const Send& send, const Notify& notify = {});
+#if MC >= 260400
+    void cancelUse(const Send& send);  // 일시 정지하면 먹던 것, 당기던 활을 그만둔다 (LocalPlayer.cancelUsingItem)
+#endif
     float destroyProgress() const { return progress; }
     int destroyStage() const { return progress > 0 ? int(progress * 10) : -1; }
     int sequence() const { return seq; }

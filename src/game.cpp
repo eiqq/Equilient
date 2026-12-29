@@ -409,11 +409,18 @@ const EntitySize& Game::playerSize(const Entity& me) const {
     return localSize;
 }
 
+#if MC >= 260400
+bool Game::belowWorld(float partial) const {
+    const Entity* me = entities.find(playerId);
+    return me && me->at(partial)[1] + playerSize(*me).eyeHeight < world.dimension().minY;
+}
+#else
 bool Game::darkDisc(float partial) const {
     const Entity* me = entities.find(playerId);
     if (!me || (playerPhysics ? playerPhysics->underWater : me->eyeInWater)) return false;
     return me->at(partial)[1] + playerSize(*me).eyeHeight < (flat ? world.dimension().minY : 63);
 }
+#endif
 
 void Game::tick() {
     if (!environment) return;
@@ -431,7 +438,8 @@ void Game::tick() {
         eyeHeight += (entityType(e->type).size(pose ? *pose : standing).eyeHeight * e->scale() - eyeHeight) * 0.5f;
     }
     const Camera c = camera(1);
-    environment->tick(c.position[0], c.position[1], c.position[2], [this](int x, int y, int z) { return world.noiseBiome(x, y, z); });
+    environment->tick(c.position[0], c.position[1], c.position[2], [this](int x, int y, int z) { return world.noiseBiome(x, y, z); },
+                      MC >= 260400 ? world.biome(mth::floor(c.position[0]), mth::floor(c.position[1]), mth::floor(c.position[2])) : 0);
     running_ = sight.timing.tick();
     if (ready) {
         dying = health <= 0 ? std::min(dying + 1, 20) : 0;

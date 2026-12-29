@@ -77,6 +77,10 @@ Particle particleOf(const Nbt& n, const Blocks& blocks) {
     p.scale = std::clamp(float(n.number("scale", 1)), 0.01f, 4.f);
     p.power = float(n.number("power", n.number("burst_impulse_base", 1)));
     p.roll = float(n.number("roll"));
+#if MC >= 260400  // readParticle 과 같은 칸에 담는다
+    if (p.type == "minecraft:current_down") p.scale = float(n.number("radius"));
+    if (p.type == "minecraft:bubble_column_up") p.power = float(n.number("pop_chance"));
+#endif
     p.waterBlocks = n.i32("water_blocks");
     p.ticks = n.i32("duration", n.i32("delay", n.i32("arrival_in_ticks")));
     if (const Nbt* t = n.find("target"); t && t->list.size() == 3)
@@ -356,8 +360,12 @@ struct Ambience::Impl {
     }
 
     const BiomeEffects& at(Int3 p) const {
-        // 환경음과 입자는 경계 흔들림과 공간 보간을 적용하지 않는다.
+        // 환경음과 입자는 경계 흔들림과 공간 보간을 적용하지 않는다. 26.4 부터는 바로 그 칸의 바이옴을 본다 (EnvironmentAttributeSystem.BiomeLayer).
+#if MC >= 260400
+        const int id = game.world.biome(p[0], p[1], p[2]);
+#else
         const int id = game.world.noiseBiome(p[0] >> 2, p[1] >> 2, p[2] >> 2);
+#endif
         return std::size_t(id) < layers.size() ? layers[std::size_t(id)] : layers.back();
     }
 
@@ -546,6 +554,7 @@ struct Ambience::Impl {
             r.attenuation = Attenuation::NONE;
             current = song->id;
             playing = play(std::move(r));
+            if constexpr (MC >= 260400) if (!playing) current.clear();  // MusicManager.startPlaying 의 NOT_STARTED
             delay = std::numeric_limits<int>::max();
         }
     }

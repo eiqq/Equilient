@@ -1,6 +1,7 @@
 #include "options.h"
 #include "addons/addons.h"
 #include "json.h"
+#include "version.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -116,6 +117,9 @@ struct OptionTable {
         FLAG(chatColors); FLAG(chatLinks); FLAG(chatLinksPrompt); FLAG(onlyShowSecureChat); FLAG(saveChatDrafts);
         FLAG(invertXMouse); FLAG(invertYMouse); FLAG(highContrast); FLAG(highContrastBlockOutline);
         FLAG(backgroundForChatOnly); FLAG(advancedItemTooltips); FLAG(pauseOnLostFocus); FLAG(allowServerListing);
+#if MC >= 260400
+        FLAG(improvedFog);
+#endif
 #undef FLAG
         at("hideLightningFlashes").flag = &Options::hideLightningFlash;
         at("discrete_mouse_scroll").flag = &Options::discreteMouseScroll;
@@ -251,6 +255,9 @@ Options::Options() {
 
 void Options::assign(const std::string& name, const std::string& value) {
     if (name == "fullscreenResolution") { fullscreenResolution = value; return; }
+#if MC >= 260400
+    if (name == "key_key.socialInteractions") return assign("key_key.otherPlayers", value);  // DataFixers: Rename socialInteractions setting
+#endif
     auto f = table().lookup(name);
     if (!f) { unknown.push_back(name + ":" + value); return; }
     if (f->key >= 0) { keys.bind(f->key, KeyBinds::parse(value)); return; }

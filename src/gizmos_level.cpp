@@ -14,7 +14,7 @@ void Gizmos::level(const Game& game, ModelDrawer& drawer, const DebugScreen& deb
             const int px = mth::floor(me->pos[0]), py = mth::floor(me->pos[1]), pz = mth::floor(me->pos[2]);
             const auto& r = game.registries;
             const bool still = r.tagged("minecraft:fluid", "water", r.id("minecraft:fluid", "water"));
-            const bool flow = r.tagged("minecraft:fluid", "water", r.id("minecraft:fluid", "flowing_water"));
+            const bool flow = r.tagged("minecraft:fluid", "water", r.id("minecraft:fluid", MC >= 260400 ? "water" : "flowing_water"));
             for (int z = pz - 10; z <= pz + 10; ++z) for (int y = py - 10; y <= py + 10; ++y) for (int x = px - 10; x <= px + 10; ++x) {
                 const auto& b = game.blocks[world.block(x, y, z)];
                 if (b.fluid != Fluid::Water || !(b.is(BlockFacts::FluidSource) ? still : flow)) continue;

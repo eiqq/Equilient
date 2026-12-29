@@ -1,6 +1,7 @@
 #pragma once
 // 하늘판, 노을, 해·달·별, 엔드 하늘 (바닐라 SkyRenderer)
 #include "render_context.h"
+#include "version.h"
 
 namespace mc {
 
@@ -11,7 +12,13 @@ struct SkyState {
     Float4 sunrise{};
     int moonPhase = 0;
     Float3 color{};
+#if MC >= 260400
+    bool occluder = false;  // 아래쪽 하늘을 안개색으로 가린다 (visual/has_sky_occluder). 시선의 높이가 start 도에서 end 도로 내려가며 짙어진다
+    float occluderStart = 0, occluderEnd = 0;
+    Float4 fog{};
+#else
     bool darkDisc = false;
+#endif
     float endFlash = 0, endFlashX = 0, endFlashY = 0;
 };
 

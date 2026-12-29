@@ -54,8 +54,7 @@ const Addon& previews() {
             {S::Header, "videos", 0, 0, 0, 0, {"", ""}, nullptr, popup},
             {S::Toggle, "videoAutoplay", 0, 0, 1, 1, {"", ""}, nullptr, popup},
             {S::Slider, "videoVolume", 50, 0, 100, 5, {"%", "%"}, nullptr, popup},
-        },
-        "equilient.linkPreviews:"};
+        }};
     return addon;
 }
 static const Listed listed(previews());

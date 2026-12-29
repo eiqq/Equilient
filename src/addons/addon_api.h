@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,7 @@ struct Addon {
     std::function<std::unique_ptr<ChatGuest>(const ChatPlace& at)> chat = nullptr;  // 채팅과 게임 화면에 붙는 것 (chat_guest.h)
     std::vector<Setting> settings = {};
     const char* before = nullptr;                              // 애드온이 되기 전부터 쓰던 사람의 options.txt 에 있는 줄의 머리. 그 뒤가 0 이 아니면 켜 둔다
+    std::set<std::string> without = {};                        // 되지 않는 마인크래프트 버전 (version.h 의 kVersions). 그 버전의 인스턴스에서는 켤 수 없다
     std::unique_ptr<SceneLook> (*look)(RenderContext& gfx) = nullptr;   // 월드의 빛 (scene_look.h). 켠 것 가운데 하나만
 };
 struct Listed { explicit Listed(const Addon& a); };  // 애드온의 .cpp 에 static const Listed 하나를 두면 런처의 목록에 오른다
@@ -82,7 +84,7 @@ struct Package {
 };
 // 그런 것을 읽는 쪽 (lua/). .cpp 에 static const Loader 하나를 둔다. 그 폴더가 없으면 읽는 쪽도 없고 패키지도 없다
 struct Loader {
-    using Read = std::vector<std::shared_ptr<Package>> (*)(const std::filesystem::path& folder);  // 폴더에 든 것을 파일 이름 순으로. addon.json 만 읽는다
+    using Read = std::vector<std::shared_ptr<Package>> (*)(const std::filesystem::path& folder, const std::string& version);  // 파일 이름 순으로 addon.json 만 읽는다
     using Again = void (*)();                                                                     // 자원을 다시 읽는다 (F3+T). 다음 장면부터 새것으로 돈다
     Read read;
     Again again;

@@ -200,7 +200,11 @@ struct CommandReader {
         const int start = pos;
         const bool integral = kind == "block_pos" || kind == "column_pos";
         const int count = kind == "vec3" || kind == "block_pos" ? 3 : 2;
+#if MC >= 260400
+        const bool local = kind != "rotation" && peek() == '^';  // LocalCoordinates.parseXZ: 둘짜리에도 ^ 를 쓴다
+#else
         const bool local = count == 3 && peek() == '^';
+#endif
         for (int n = 0; n < count; ++n) {
             if (n && !take(' ')) return fail(count == 3 ? "argument.pos3d.incomplete" :
                 kind == "rotation" ? "argument.rotation.incomplete" : "argument.pos2d.incomplete", start);
@@ -362,69 +366,106 @@ bool Commands::handle(int packet, Reader r, const Game& game) {
         result.pending = false;
         finish();
         ++revision;
-    } else if (packet == COMMANDS) {
-        const int total = countOf(r);
-        if (!total || std::size_t(total) > r.remaining()/2) throw ProtocolError("명령어 노드 수 오류");
-        std::vector<Node> tree(total);
-        std::vector<int> edges;
-        auto index = [&] {
-            const int n = r.varint();
-            if (n < 0 || n >= total) throw ProtocolError("명령어 노드 번호 오류");
-            return n;
-        };
-        for (auto& n : tree) {
-            n.flags = r.u8();
-            n.first = int(edges.size());
-            n.count = countOf(r);
-            for (int i = 0; i < n.count; ++i) edges.push_back(index());
-            if (n.flags & 8) n.redirect = index();
-            if (n.kind() == 1 || n.kind() == 2) n.name = r.utf();
-            if (n.kind() != 2) continue;
-            n.parser = game.registries.name("minecraft:command_argument_type",r.varint());
-            if (n.parser.empty()) throw ProtocolError("모르는 명령어 인수 형식");
-            if (starts(n.parser,"minecraft:")) n.parser.erase(0,10);
-            const auto& p = n.parser;
-            if (p == "brigadier:string") n.options = r.varint();
-            else if (p == "entity" || p == "score_holder") n.options = r.u8();
-            else if (p == "time") n.minValue = r.i32();
-            else if (starts(p,"brigadier:") && p != "brigadier:bool") {
-                n.options = r.u8();
-                if (p == "brigadier:integer" || p == "brigadier:long") {
-                    auto value = [&] { return p == "brigadier:integer" ? std::int64_t(r.i32()) : r.i64(); };
-                    if (n.options & 1) n.minValue = value();
-                    if (n.options & 2) n.maxValue = value();
-                } else {
-                    auto value = [&] { return p == "brigadier:float" ? double(r.f32()) : r.f64(); };
-                    if (n.options & 1) n.low = value();
-                    if (n.options & 2) n.high = value();
-                }
-            } else if (starts(p,"resource") && p != "resource_location") n.registry = fullId(r.utf());
-            if (n.flags & 16) n.provider = fullId(r.utf());
-        }
-        const int top = index();
-        if (tree[top].kind() != 0 || r.remaining()) throw ProtocolError("명령어 뿌리 노드 오류");
-        // 자식만 따라가거나 리다이렉트만 따라가서 순환하면 트리를 만들 수 없다.
-        std::vector<int> degree(total), queue;
-        for (int pass = 0; pass < 2; ++pass) {
-            auto visit = [&](const Node& n, auto fn) {
-                if (!pass) { for (int i = 0; i < n.count; ++i) fn(edges[n.first+i]); }
-                else if (n.redirect >= 0) fn(n.redirect);
-            };
-            for (auto& n : tree) visit(n, [&](int v) { ++degree[v]; });
-            queue.clear();
-            for (int i = 0; i < total; ++i) if (!degree[i]) queue.push_back(i);
-            for (std::size_t i = 0; i < queue.size(); ++i)
-                visit(tree[queue[i]], [&](int v) { if (!--degree[v]) queue.push_back(v); });
-            if (int(queue.size()) != total) throw ProtocolError("명령어 트리 순환");
-        }
-        nodes.swap(tree);
-        children.swap(edges);
-        root = top;
-        parsed = {};
-        result = {};
-        input.clear();
-    } else return false;
+    } else if (packet == COMMANDS) readTree(r, game.registries);
+    else return false;
     return true;
+}
+
+void Commands::readTree(Reader r, const Registries& reg) {
+    const int total = countOf(r);
+    if (!total || std::size_t(total) > r.remaining()/2) throw ProtocolError("명령어 노드 수 오류");
+    std::vector<Node> tree(total);
+    std::vector<int> edges;
+    auto index = [&] {
+        const int n = r.varint();
+        if (n < 0 || n >= total) throw ProtocolError("명령어 노드 번호 오류");
+        return n;
+    };
+    for (auto& n : tree) {
+        n.flags = r.u8();
+        n.first = int(edges.size());
+        n.count = countOf(r);
+        for (int i = 0; i < n.count; ++i) edges.push_back(index());
+        if (n.flags & 8) n.redirect = index();
+        if (n.kind() == 1 || n.kind() == 2) n.name = r.utf();
+        if (n.kind() != 2) continue;
+        n.parser = reg.name("minecraft:command_argument_type",r.varint());
+        if (n.parser.empty()) throw ProtocolError("모르는 명령어 인수 형식");
+        if (starts(n.parser,"minecraft:")) n.parser.erase(0,10);
+        const auto& p = n.parser;
+#if MC >= 260400  // SerializableArgumentTypes. 브리가디어의 것들도 마인크래프트의 이름으로 온다. 앞 버전의 이름으로 바꿔 두고 나머지를 함께 쓴다
+        if (p == "word" || p == "quoted_string" || p == "greedy_string") {
+            n.options = p == "word" ? 0 : p == "quoted_string" ? 1 : 2;
+            n.parser = "brigadier:string";
+        } else if (hasWord("bool integer long float double",p)) n.parser.insert(0,"brigadier:");
+        else if (p == "vec2" || p == "vec3") r.boolean();  // 칸의 가운데로 맞출지. 서버만 본다
+        else if (p == "slot_source" || starts(p,"loot_") || starts(p,"context_")) r.varint();  // LootContextParamSets 의 번호. 서버만 본다
+        else if (p == "pattern") {
+            const auto text = utf16(r.utf());
+            if (r.boolean()) n.patternError = C::fromNbt(Nbt::read(r));
+            // ponytail: 자바의 정규식 가운데 ECMAScript 에 없는 것((?i), (?<=, \p{..}, *+ 따위)은 못 읽어 낱말 하나로 친다. 바닐라의 명령은 이 형식을 쓰지 않는다 → 쓰는 서버가 나오면 자바 문법을 옮긴다
+            try { n.pattern = std::make_shared<const std::wregex>(text.begin(),text.end()); } catch (const std::regex_error&) {}
+        }
+#endif
+        if (p == "brigadier:string") {
+#if MC < 260400
+            n.options = r.varint();
+#endif
+        } else if (p == "entity" || p == "score_holder") n.options = r.u8();
+#if MC < 260400
+        else if (p == "time") n.minValue = r.i32();
+        else if (starts(p,"brigadier:") && p != "brigadier:bool") {
+            n.options = r.u8();
+            if (p == "brigadier:integer" || p == "brigadier:long") {
+#else
+        else if (p == "time" || (starts(p,"brigadier:") && p != "brigadier:bool")) {
+            n.options = r.u8();
+            if (p == "time") {
+                n.minValue = n.options & 1 ? r.i32() : std::numeric_limits<int>::min();
+                n.maxValue = n.options & 2 ? r.i32() : std::numeric_limits<int>::max();
+            } else if (p == "brigadier:integer" || p == "brigadier:long") {
+#endif
+                auto value = [&] { return p == "brigadier:integer" ? std::int64_t(r.i32()) : r.i64(); };
+                if (n.options & 1) n.minValue = value();
+                if (n.options & 2) n.maxValue = value();
+            } else {
+                auto value = [&] { return p == "brigadier:float" ? double(r.f32()) : r.f64(); };
+                if (n.options & 1) n.low = value();
+                if (n.options & 2) n.high = value();
+            }
+        } else if (starts(p,"resource") && p != "resource_location") n.registry = fullId(r.utf());
+#if MC >= 260400  // SerializableSuggestionTypes
+        if (n.flags & 16) {
+            n.provider = reg.name("minecraft:command_suggestion_type",r.varint());
+            if (n.provider.empty()) throw ProtocolError("모르는 명령어 제안 형식");
+            if (n.provider == "minecraft:literal") for (int i = countOf(r); i > 0; --i) n.literals.push_back(r.utf());
+        }
+#else
+        if (n.flags & 16) n.provider = fullId(r.utf());
+#endif
+    }
+    const int top = index();
+    if (tree[top].kind() != 0 || r.remaining()) throw ProtocolError("명령어 뿌리 노드 오류");
+    // 자식만 따라가거나 리다이렉트만 따라가서 순환하면 트리를 만들 수 없다.
+    std::vector<int> degree(total), queue;
+    for (int pass = 0; pass < 2; ++pass) {
+        auto visit = [&](const Node& n, auto fn) {
+            if (!pass) { for (int i = 0; i < n.count; ++i) fn(edges[n.first+i]); }
+            else if (n.redirect >= 0) fn(n.redirect);
+        };
+        for (auto& n : tree) visit(n, [&](int v) { ++degree[v]; });
+        queue.clear();
+        for (int i = 0; i < total; ++i) if (!degree[i]) queue.push_back(i);
+        for (std::size_t i = 0; i < queue.size(); ++i)
+            visit(tree[queue[i]], [&](int v) { if (!--degree[v]) queue.push_back(v); });
+        if (int(queue.size()) != total) throw ProtocolError("명령어 트리 순환");
+    }
+    nodes.swap(tree);
+    children.swap(edges);
+    root = top;
+    parsed = {};
+    result = {};
+    input.clear();
 }
 
 struct Commands::Engine {
@@ -599,14 +640,36 @@ struct Commands::Engine {
             if (p == "angle" && r.take('~') && (!r.peek() || r.peek() == ' ')) return true;
             double v = 0;
             std::int64_t i = 0;
+#if MC >= 260400
+            if (!r.number(p == "time" ? "double" : "float",v,i)) return false;
+#else
             if (!r.number("float",v,i)) return false;
+#endif
             if (p == "angle") return std::isfinite(v) || r.fail("argument.angle.invalid");
             const auto unit = r.read(plain);
             const float mul = unit == "d" ? 24000.f : unit == "s" ? 20.f : unit == "t" || unit.empty() ? 1.f : 0.f;
             if (!mul) return r.fail("argument.time.invalid_unit");
+#if MC >= 260400
+            const double exact = std::floor(v*mul+.5);
+            const auto told = [&](std::int64_t limit) { return std::vector<C>{lit(std::to_string(limit)),lit(std::to_string(std::int64_t(std::clamp(exact,-9223372036854774784.,9223372036854774784.))))}; };
+            if (exact < double(n.minValue)) return r.fail("argument.time.tick_count_too_low",r.pos,told(n.minValue));
+            return exact <= double(n.maxValue) || r.fail("argument.time.tick_count_too_high",r.pos,told(n.maxValue));
+#else
             const double ticks = std::floor(double(float(v)*mul)+.5);
             return ticks >= double(n.minValue) || r.fail("argument.time.tick_count_too_low",r.pos,{lit(std::to_string(n.minValue)),lit(std::to_string(std::int64_t(std::max(-2147483648.,ticks))))});
+#endif
         }
+#if MC >= 260400
+        if (p == "pattern") {  // Matcher.lookingAt: 여기서부터 맞는 만큼 먹는다
+            if (!n.pattern) { r.token(); return true; }
+            const std::wstring rest(r.text.begin()+start,r.text.end());
+            std::wsmatch m;
+            if (std::regex_search(rest,m,*n.pattern,std::regex_constants::match_continuous)) { r.pos += int(m.length()); return true; }
+            r.fail("argument.pattern.not_matched",start);
+            if (n.patternError) r.error = *n.patternError;
+            return false;
+        }
+#endif
         if (p == "swizzle") {
             unsigned axes = 0;
             while (r.peek() && r.peek() != ' ') {
@@ -663,15 +726,23 @@ struct Commands::Engine {
         }
         if (p == "resource_selector") {
             const auto pattern = fullId(r.read([](char16_t c) { return idChar(c) || c == '*' || c == '?'; }));
+#if MC >= 260400
+            return true;  // 맞는 것이 있는지는 서버가 실행할 때 본다
+#else
             for (int i = 0; i < game.registries.size(n.registry); ++i)
                 if (wildcard(pattern,game.registries.name(n.registry,i))) return true;
             return r.fail("argument.resource_selector.not_found",r.pos,{lit(pattern),lit(n.registry)});
+#endif
         }
         if (p == "dimension" || p == "resource_location" || p == "function" || !n.registry.empty()) {
             const bool tag = (p == "function" || starts(p,"resource_or_tag")) && r.take('#');
             const auto id = fullId(r.read(idChar));
             if (id.find(':') != id.rfind(':')) return r.fail("argument.id.invalid",start);
+#if MC >= 260400
+            if ((p == "resource" || p == "resource_or_tag") && game.registries.size(n.registry)) {  // 서버만 아는 것은 무엇이든 받는다 (PlaceholderRegistries.ACCEPT_ALL)
+#else
             if (p == "resource" || p == "resource_or_tag") {
+#endif
                 if (tag ? !game.registries.tag(n.registry,id) : game.registries.id(n.registry,id)<0)
                     return r.fail(tag ? "argument.resource_tag.not_found" : "argument.resource.not_found",r.pos,{lit(id),lit(n.registry)});
             }
@@ -1065,6 +1136,10 @@ struct Commands::Engine {
                 for (const auto& sound : commands.sounds) b.resource(sound);
             } else if (n.provider == "minecraft:post_effects") {
                 for (const auto& effect : commands.postEffects) b.resource(effect);
+#if MC >= 260400
+            } else if (n.provider == "minecraft:literal") {
+                for (const auto& value : n.literals) b.suggest(value);
+#endif
             } else if (n.provider == "minecraft:summonable_entities") {
                 eachWord(words("summonable_entities"),[&](Str id) { b.resource(id,{},"entity.minecraft."+std::string(id.substr(10))); });
             } else b.result.pending = true;

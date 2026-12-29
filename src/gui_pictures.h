@@ -23,7 +23,7 @@ public:
     static void sign(GuiGraphics&, const std::string& wood, bool hanging, bool wall);
 
     // 별도 화면에서도 쓴다. view는 제출이 끝날 때까지 살아 있어야 한다.
-    void entity(GuiGraphics&, GuiRect, float scale, EntityView& view, float x, float y);
+    void entity(GuiGraphics&, GuiRect, float scale, EntityView& view, float x, float y, float turn = .025f);  // turn: 마우스를 따라 도는 정도 (26.4)
     void skin(GuiGraphics&, GuiRect, const PlayerSkin&, float rotationX = -5, float rotationY = 30);
     static void dragSkin(float& rotationX, float& rotationY, double dx, double dy);
     PlayerSkin profile(const Game&, const Uuid&) const;

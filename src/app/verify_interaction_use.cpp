@@ -370,21 +370,29 @@ struct InteractionCheck {
         const auto chest=[&](const std::string& block,const std::string& type,const char* facing="north") {
             return a.property(a.property(g.blocks.defaultState("minecraft:"+block),"facing",facing),"type",type);
         };
-        const BlockPos p{4,5,4},east{5,5,4};
-        const auto want=[&](int old,int next,int result) {
-            g.world.setBlock(east,old);
+        const BlockPos p{4,5,4},east{5,5,4},below{4,4,4};
+        const auto look=[&](BlockPos q,int old,int next) {
+            g.world.setBlock(q,old);
             a.predict(p,next);
-            const int s=g.world.block(east.x,east.y,east.z);
-            for (auto at:{p,east}) g.world.setBlock(at,0);
+            const int s=g.world.block(q.x,q.y,q.z);
+            for (auto at:{p,q}) g.world.setBlock(at,0);
             a.pending.clear();
-            if (s!=result) throw ProtocolError("이웃의 모양: "+g.blocks.type(old).name);
+            return s;
         };
-        want(chest("chest","single"),chest("chest","left"),chest("chest","right"));
-        want(chest("chest","single","south"),chest("chest","left"),chest("chest","single","south"));
-        want(chest("trapped_chest","single"),chest("chest","left"),chest("trapped_chest","single"));
-        want(chest("copper_chest","single"),chest("exposed_copper_chest","left"),chest("exposed_copper_chest","right"));
+        const auto want=[&](BlockPos q,int old,int next,int result) { if (look(q,old,next)!=result) throw ProtocolError("이웃의 모양: "+g.blocks.type(old).name); };
+        want(east,chest("chest","single"),chest("chest","left"),chest("chest","right"));
+        want(east,chest("chest","single","south"),chest("chest","left"),chest("chest","single","south"));
+        want(east,chest("trapped_chest","single"),chest("chest","left"),chest("trapped_chest","single"));
+        want(east,chest("copper_chest","single"),chest("exposed_copper_chest","left"),chest("exposed_copper_chest","right"));
         g.world.setBlock(p,chest("chest","left"));
-        want(chest("chest","right"),0,chest("chest","single"));
+        want(east,chest("chest","right"),0,chest("chest","single"));
+#if MC >= 260400  // JukeboxBlock.updateShape
+        const int box=g.blocks.defaultState("minecraft:jukebox"),list=a.property(box,"playlist_mode","true");
+        want(below,box,chest("chest","single"),list);
+        want(below,list,chest("chest","left"),box);
+        g.world.setBlock(p,chest("chest","single"));
+        want(below,list,0,box);
+#endif
         changes.clear(),nudged.clear();
     }
     // 4x5x4 칸에 진짜 updateShape 들이 만든 결과와 견준다 (oracle.sh InteractionUse build/uses shapes)

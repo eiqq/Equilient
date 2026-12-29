@@ -113,7 +113,11 @@ void DebugScreen::draw(GuiGraphics& g, const Input& in) {
             h = py / debugScale;
         }
     }
+#if MC >= 260400
+    drawGroups(g, in, w, h);
+#else
     drawLines(g, in, w);
+#endif
     g.nextStratum();
     if (overlay_ && chart_ != Chart::None) drawCharts(g, in, w, h);
     if (overlay_ && profiler_ && pie_) drawPie(g, w, h - (chart_ == Chart::Fps || (chart_ == Chart::Network && in.connected) ? 69 : 10));
@@ -121,15 +125,21 @@ void DebugScreen::draw(GuiGraphics& g, const Input& in) {
 }
 
 void DebugScreen::drawCharts(GuiGraphics& g, const Input& in, int w, int h) {
+#if MC < 260400
     if (chart_ == Chart::Lightmap) {
         int x = w - 66, y = h - 66;
         g.fill(x - 1, y - 1, x + 65, y + 65, 0xff000000);
         g.blit(lightmapTexture, x, y, x + 64, y + 64, 0, 1, 1, 0);
         return;
     }
+#endif
     if (chart_ == Chart::Network && !in.connected) return;
 
+#if MC >= 260400
+    std::size_t slot = texts_;
+#else
     std::size_t slot = lines_.left.size() + lines_.right.size();
+#endif
     auto label = [&](std::string_view str, int x, int y, int align = 0, bool shade = true) {
         if (slot == lineCache_.size()) lineCache_.emplace_back();
         auto& line = lineCache_[slot++];

@@ -235,7 +235,7 @@ struct GuiGpu::Impl {
     gpu::Slice flat, block;
     const bool plainVignette;  // 팩이 비네트의 셰이더를 바꾸지 않았다
 
-    explicit Impl(Assets assets) : a(std::move(assets)), gfx(a.gfx), device(gfx.device), plainVignette(gfx.untouched({"core/position_tex_color.vsh", "core/position_tex_color.fsh"})) {
+    explicit Impl(Assets assets) : a(std::move(assets)), gfx(a.gfx), device(gfx.device), plainVignette(gfx.untouched({"core/position_tex_color.vsh", "core/position_tex_color.fsh"}) && (MC < 260400 || gfx.untouched({"include/dynamictransforms.glsl", "include/projection.glsl"}))) {
         white = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 0);
         device.clear(*white, 1, 1, 1, 1);
     }

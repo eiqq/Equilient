@@ -4,6 +4,7 @@
 #include "instances.h"
 #include "json.h"
 #include "pack.h"
+#include "update.h"
 #include "version.h"
 #include "words.h"
 
@@ -174,16 +175,17 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     } catch (const std::exception&) {
         return std::nullopt;
     }
-    const auto id = bundle->read("bundle.txt"), about = bundle->read("version.tsv");
+    const auto id = bundle->read("bundle.txt"), about = bundle->read("data/" MC_NAME "/version.tsv");
     if (!id || !about) return std::nullopt;
 
     Files f;
-    f.root = exe.parent_path(), f.tools = f.root / "bin" / fs::u8path(*id);
+    const fs::path all = exe.parent_path() / "bin" / fs::u8path(*id);  // 버전마다 한 폴더
+    f.root = exe.parent_path(), f.tools = all / MC_NAME;
     f.jar = f.root / "versions/" MC_NAME "/" MC_NAME ".jar", f.assets = f.root / "assets";
     f.client = bundle->read("client_id.txt").value_or("");
     while (!f.client.empty() && f.client.back() <= ' ') f.client.pop_back();
     // 런처와 게임이 함께 켜져도 한 번에 하나씩 준비한다. 도중에 죽어도 윈도우가 차례를 넘긴다
-    const std::unique_ptr<void, BOOL(WINAPI*)(HANDLE)> turn(CreateMutexW(nullptr, FALSE, Instances::mark(f.tools).c_str()), CloseHandle);
+    const std::unique_ptr<void, BOOL(WINAPI*)(HANDLE)> turn(CreateMutexW(nullptr, FALSE, Instances::mark(all).c_str()), CloseHandle);
     WaitForSingleObject(turn.get(), INFINITE);
     migrate(f.root);
     if (!used(f.root) && (fs::exists(f.root / "accounts.json") || fs::exists(f.root / "instances")))  // 모양이 같은 다른 런처의 폴더. 그 계정 파일을 덮어쓰지 않게
@@ -193,14 +195,21 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     if (e) throw std::runtime_error(phrase("This folder cannot be written to. Move the exe to another folder: ", "이 폴더에는 저장할 수 없습니다. exe를 다른 폴더로 옮겨 주세요: ") + f.root.u8string());
 
     // 묶음 풀기. 다 풀면 표시를 남긴다
-    if (const fs::path mark = f.tools / "cppclient.ready"; !fs::exists(mark)) {
-        bundle->list("", [&](const std::string& name) {  // Pack 은 맨 위와 data 아래만 읽는다. DLL 은 맨 위에 묶었다
+    if (const fs::path mark = all / "cppclient.ready"; !fs::exists(mark)) {
+        bundle->list("", [&](const std::string& name) {  // Pack 은 맨 위와 data 아래만 읽는다: 모든 버전이 함께 쓰는 DLL 과, data/<버전>/ 의 표
+            if (name.find(".exe") != name.npos) return;  // 다른 버전의 본체는 켤 때 꺼낸다
             const auto data = bundle->read(name);
-            store(f.tools / (name.find(".dll") != name.npos ? "dev/natives" : "") / fs::u8path(name), data->data(), data->size());
+            const std::size_t file = name.rfind('/') + 1;
+            if (file) return store(all / fs::u8path(name.substr(5, file - 6)) / "data" / fs::u8path(name.substr(file)), data->data(), data->size());
+            const auto at = [&](const char* v) { return all / v / "dev/natives" / fs::u8path(name); };
+            if (name.find(".dll") != name.npos) for (const char* v : kVersions) {  // 하나만 적고 나머지는 이어 둔다
+                fs::create_directories(at(v).parent_path());
+                if (v == kVersions[0] || !CreateHardLinkW(at(v).c_str(), at(kVersions[0]).c_str(), nullptr)) store(at(v), data->data(), data->size());
+            }
         });
         store(mark, "", 0);
         for (const auto& old : fs::directory_iterator(f.root / "bin", e))  // 우리가 풀었던 지난 판만 치운다
-            if (const fs::path gone = old.path().wstring() + L".old"; old.path() != f.tools && fs::exists(old.path() / "cppclient.ready"))  // 켜 둔 게임이 아직 쓰는 폴더는 이름이 바뀌지 않는다. 다음에 치운다
+            if (const fs::path gone = old.path().wstring() + L".old"; old.path() != all && fs::exists(old.path() / "cppclient.ready"))  // 켜 둔 게임이 아직 쓰는 폴더는 이름이 바뀌지 않는다. 다음에 치운다
                 if (fs::rename(old.path(), gone, e); !e) fs::remove_all(gone, e);
     }
 
@@ -253,6 +262,16 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     if (!p.error.empty()) throw std::runtime_error(p.error);
     if (p.stop) throw Cancelled();
     return f;
+}
+
+fs::path body(const fs::path& exe, const std::string& version) {
+    if (version == MC_NAME) return exe;
+    const auto fresh = Pack::open(exe)->read("data/" + version + "/" APP_NAME ".exe");
+    if (!fresh) throw std::runtime_error(phrase("This " APP_NAME " cannot run Minecraft ", "이 " APP_NAME "에서는 켤 수 없는 버전입니다: ") + version);
+    const fs::path at = exe.parent_path() / "versions" / fs::u8path(version) / APP_NAME ".exe";
+    if (slurp(at) != *fresh) update::swap(at, {fresh->begin(), fresh->end()});
+    update::sweep(at);
+    return at;
 }
 
 fs::path report(const fs::path& home, const std::string& text) {

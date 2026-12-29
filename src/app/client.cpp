@@ -32,6 +32,8 @@ extern "C" __declspec(dllimport) HRESULT WINAPI SetCurrentProcessExplicitAppUser
 #pragma comment(lib, "user32")
 #pragma comment(lib, "psapi")
 #pragma comment(lib, "shell32")
+#pragma comment(lib, "shlwapi")
+extern "C" __declspec(dllimport) wchar_t* __stdcall PathGetArgsW(const wchar_t*);  // shlwapi.h 는 다른 머리글과 부딪친다
 
 #include <chrono>
 #include <ctime>
@@ -122,6 +124,17 @@ std::shared_ptr<Pack> userPack(const std::vector<fs::path>& folders, const std::
     return nullptr;
 }
 
+unsigned long run(const fs::path& program, const std::wstring& args, bool wait = false) {  // wait: 꺼질 때까지 기다려 그 답을 돌려준다
+    std::wstring line = L"\"" + program.wstring() + L"\"" + args;
+    STARTUPINFOW how{sizeof how};
+    PROCESS_INFORMATION child{};
+    if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, wait, 0, nullptr, wait ? nullptr : program.parent_path().c_str(), &how, &child)) throw std::runtime_error(phrase("Could not start ", "켜지 못했습니다: ") + program.u8string());
+    AllowSetForegroundWindow(child.dwProcessId);
+    unsigned long code = 0;
+    if (wait) WaitForSingleObject(child.hProcess, INFINITE), GetExitCodeProcess(child.hProcess, &code);
+    return CloseHandle(child.hThread), CloseHandle(child.hProcess), code;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) try {
@@ -139,6 +152,8 @@ int wmain(int argc, wchar_t** argv) try {
     Account account{"Player", {}, {}};
     std::string address;
     fs::path home, official;
+    fs::path exe;       // 런처인 exe. 다른 버전의 본체로 켜졌으면 --launcher 가 알려 준다
+    std::string asked;  // 공식 런처에서 고른 버전
     Uuid chosen{};  // 런처가 고른 계정. 토큰은 명령줄에 싣지 않고 게임이 accounts.json 에서 읽는다
     int width = 1280, height = 720, distance = 0;
     std::vector<fs::path> extra;
@@ -159,6 +174,8 @@ int wmain(int argc, wchar_t** argv) try {
             else chosen = id;
         } else if (a == "--quickPlayMultiplayer") address = next();
         else if (a == "--gameDir") official = fs::u8path(next());
+        else if (a == "--launcher") exe = fs::u8path(next());
+        else if (a == "--version") asked = next();
         else if (a == "--home") home = fs::absolute(fs::u8path(next()));
         else if (a == "--addons") {  // 개발 판: 켤 것들을 쉼표로 (gcb,previews). 이것을 주면 <home>/addons 의 패키지도 읽는다 (비워서 "" 로 주어도)
             std::istringstream all(next());
@@ -186,9 +203,12 @@ int wmain(int argc, wchar_t** argv) try {
         else if (a == "-cp" || (a.compare(0, 2, "--") == 0 && a.find('=') == std::string::npos)) i++;  // 모르는 것은 값째로 넘긴다 (--이름=값 은 그것만)
         else if (a[0] != '-' && a.compare(0, 14, "net.minecraft.") != 0) address = a;
     }
-    wchar_t self[1024];
-    GetModuleFileNameW(nullptr, self, 1024);
-    const fs::path exe = self;
+    if (exe.empty()) {
+        wchar_t self[1024];
+        GetModuleFileNameW(nullptr, self, 1024), exe = self;
+        // 공식 런처가 다른 버전을 켰으면 그 버전의 본체에 그대로 넘기고 꺼질 때까지 기다린다
+        if (asked != MC_NAME && std::find(std::begin(kVersions), std::end(kVersions), asked) != std::end(kVersions)) return int(run(install::body(exe, asked), L" --launcher \"" + exe.wstring() + L"\" " + PathGetArgsW(GetCommandLineW()), true));
+    }
     const auto settings = std::make_shared<LauncherSettings>();
     settings->load(exe.parent_path() / "launcher.json"), korean = settings->korean;  // 게임이면 설정을 읽은 다음부터 그 인스턴스의 언어를 따른다
     if (removing && install::uninstall(exe)) return 0;
@@ -211,7 +231,7 @@ int wmain(int argc, wchar_t** argv) try {
         bell = {h, CloseHandle};
         if (already) return AllowSetForegroundWindow(ASFW_ANY), SetEvent(h), 0;
     }
-    if (home.empty()) home = !installed ? fs::absolute("run") : plain ? installed->root : Instances(installed->root / "instances", "26.3").latest().home;
+    if (home.empty()) home = !installed ? fs::absolute("run") : plain ? installed->root : Instances(installed->root / "instances", MC_NAME).latest().home;
     for (const char* folder : {"logs", "crash-reports", "resourcepacks", "addons"}) if (!plain || *folder == 'l' || *folder == 'c') fs::create_directories(home / folder);
     if (!watched) {
         FILE* f = nullptr;
@@ -232,8 +252,12 @@ int wmain(int argc, wchar_t** argv) try {
 
     const auto start = Clock::now();
     auto seconds = [&] { return std::chrono::duration<double>(Clock::now() - start).count(); };
+    const fs::path sizeFile = home / "equilient_window.txt";  // 마지막 창 크기 (제작자). 크기를 정해 두지 않았으면 그대로 연다
+    bool fit = false, maximized = false;
+    if (int w = 0, h = 0, m = 0; !plain && !scripted && !sized && std::ifstream(sizeFile) >> w >> h >> m && w >= 320 && h >= 240) width = w, height = h, maximized = m != 0, fit = true;
     if (const Instance chosenOnes = installed && !plain ? Instances::at(home) : Instance(); installed) {
         addons::enable(chosenOnes.addons);
+        if (chosenOnes.size.first && !sized) std::tie(width, height) = chosenOnes.size, fit = maximized = false;
         if (!plain) addons::load(home / "addons", chosenOnes.off);  // 런처는 어느 인스턴스의 것도 돌리지 않는다
     } else if (extras) addons::enable(wanted), addons::load(home / "addons", {});
     Options options;
@@ -242,7 +266,7 @@ int wmain(int argc, wchar_t** argv) try {
         options.load((home / "options.txt").u8string()), korean = options.lang == "ko_kr";
         if (distance) options.renderDistance = distance;
     }
-    if (const int w = std::atoi(options.get("overrideWidth").c_str()), h = std::atoi(options.get("overrideHeight").c_str()); w > 0 && h > 0 && !sized) width = w, height = h;
+    if (const int w = std::atoi(options.get("overrideWidth").c_str()), h = std::atoi(options.get("overrideHeight").c_str()); w > 0 && h > 0 && !sized) width = w, height = h, fit = maximized = false;
     const bool testing = scripted;
     profiling = scripted;
     auto saveOptions = [&] { if (!testing && !plain) options.save((home / "options.txt").u8string()); };
@@ -254,7 +278,7 @@ int wmain(int argc, wchar_t** argv) try {
     if (!plain) SetCurrentProcessExplicitAppUserModelID(L"" APP_NAME ".Game");  // 작업 표시줄에서 런처와 묶이지 않게
     // 런처는 보통 앱처럼 알맞은 크기의 창이고, 키우는 것은 최대화까지다. 전체 화면은 게임에만 있다 (제작자)
     const bool app = plain && !sized && !scripted;
-    Window window(fs::absolute("dev/natives"), plain ? APP_NAME : APP_NAME " " MC_NAME, app ? 1120 : width, app ? 640 : height, scripted && (capped || hidden), app);
+    Window window(fs::absolute("dev/natives"), plain ? APP_NAME : APP_NAME " " MC_NAME, app ? 1120 : width, app ? 640 : height, scripted && (capped || hidden), app, fit);
     if (!plain) {  // 게임 창은 바닐라의 아이콘 (IconSet.RELEASE). 우리 exe 에 넣지 않고 받아 둔 게임 파일에서 읽는다
         std::vector<Image> icons;
         for (const char* size : {"256x256", "128x128", "48x48", "32x32", "16x16"})
@@ -262,7 +286,7 @@ int wmain(int argc, wchar_t** argv) try {
                 if (auto image = Image::decode(png->data(), png->size())) icons.push_back(std::move(*image));
         window.setIcon(icons);
     }
-    window.show();
+    window.show(maximized);
     if (away) SetWindowPos(static_cast<HWND>(window.handle()), HWND_BOTTOM, -4000, -4000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0, Window::vulkanExtensions());
     device.threaded = true;
@@ -325,7 +349,7 @@ int wmain(int argc, wchar_t** argv) try {
     }
     // 우리가 로그인하는 계정들. 공식 런처가 계정을 주었거나 개발 판이면 없다
     const auto accounts = installed && !named ? std::make_shared<Accounts>(installed->root / "accounts.json", chosen) : nullptr;
-    const auto instances = plain ? std::make_shared<Instances>(installed->root / "instances", "26.3") : nullptr;
+    const auto instances = plain ? std::make_shared<Instances>(installed->root / "instances", kVersions[0]) : nullptr;
     const auto owned = installed && !plain ? Instances::hold(home) : nullptr;  // 런처의 목록에 켜 둔 것으로 보인다
     std::unique_ptr<login::SignIn> renewing;                 // 하루가 지난 토큰을 뒤에서 다시 받는 중
     std::optional<ServerData> postponed;                         // 그동안 들어가기를 미룬 서버
@@ -342,13 +366,9 @@ int wmain(int argc, wchar_t** argv) try {
     auto servers = std::make_shared<ServerList>();
     if (!plain) servers->load(home / "servers.dat");
     bool quit = false, shot = false;
-    const auto spawn = [&](const std::wstring& args) {  // 이 exe 를 하나 더 켠다: 런처가 게임을, 게임이 런처를
-        std::wstring line = L"\"" + exe.wstring() + L"\"" + args;
+    const auto spawn = [&](std::wstring line, const std::string& version = kVersions[0]) {  // 하나 더 켠다: 런처가 게임을, 게임이 런처를
         if (wchar_t next[4096]; scripted) line += L" --lobby --do \"" + std::wstring(GetEnvironmentVariableW(L"EQUILIENT_NEXT", next, 4096) ? next : L"3 quit") + L"\"";  // 시험이면 새것도 창 없이 떴다가 꺼진다
-        STARTUPINFOW how{sizeof how};
-        PROCESS_INFORMATION child{};
-        if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, exe.parent_path().c_str(), &how, &child)) throw std::runtime_error(phrase("Could not start ", "켜지 못했습니다: ") + exe.u8string());
-        AllowSetForegroundWindow(child.dwProcessId), CloseHandle(child.hThread), CloseHandle(child.hProcess);
+        run(version == kVersions[0] ? exe : install::body(exe, version), L" --launcher \"" + exe.wstring() + L"\"" + line);
     };
     const fs::path note = installed ? installed->root / "launcher.note" : fs::path();  // 게임이 런처에 전하는, 로그인이 안 된 까닭
     const auto toLauncher = [&](std::optional<login::Why> why) {  // 로그인을 다시 해야 한다. 런처를 부르고 이 창은 닫는다
@@ -371,15 +391,17 @@ int wmain(int argc, wchar_t** argv) try {
     SoundHandle sampling = 0;
     std::string sampled;
     const auto sample = [&](const std::string& category) {
-        static const std::map<std::string, const char*> kSounds{{"record", "block.note_block.guitar"}, {"weather", "entity.lightning_bolt.thunder"}, {"block", "block.grass.place"}, {"hostile", "entity.zombie.ambient"},
-            {"neutral", "entity.cow.ambient"}, {"player", "entity.generic.eat"}, {"ambient", "ambient.cave"}, {"ui", "ui.button.click"}};
+        using S = SoundSource;
+        static const std::map<std::string, std::pair<const char*, S>> kSounds{{"record", {"block.note_block.guitar", S::RECORDS}}, {"weather", {"entity.lightning_bolt.thunder", S::WEATHER}},
+            {"block", {"block.grass.place", S::BLOCKS}}, {"hostile", {"entity.zombie.ambient", S::HOSTILE}}, {"neutral", {"entity.cow.ambient", S::NEUTRAL}}, {"player", {"entity.generic.eat", S::PLAYERS}},
+            {"ambient", {"ambient.cave", S::AMBIENT}}, {"ui", {"ui.button.click", S::UI}}};
         if (play || !lobby || !lobby->scene) return;
         SoundEngine& sound = lobby->scene->sound;
         if (sampled != category) sampled = category, sound.stop(sampling);
         const auto it = kSounds.find(category);
         if (it == kSounds.end() || sound.active(sampling)) return;
         SoundRequest r;
-        r.id = std::string("minecraft:") + it->second, r.source = SoundSource::UI, r.volume = float(std::atof(options.get("soundCategory_" + category).c_str())), r.relative = true, r.attenuation = Attenuation::NONE;
+        r.id = std::string("minecraft:") + it->second.first, r.source = MC >= 260400 ? it->second.second : S::UI /* SimpleSoundInstance.forPreview */, r.volume = float(std::atof(options.get("soundCategory_" + category).c_str())), r.relative = true, r.attenuation = Attenuation::NONE;
         r.seed = Clock::now().time_since_epoch().count();
         sampling = sound.play(std::move(r));
     };
@@ -454,11 +476,11 @@ int wmain(int argc, wchar_t** argv) try {
         if (p->fresh() && !plain) judge();
     };
     const auto openLauncher = [&](std::optional<login::Why> failed) {
-        LauncherHooks h{accounts, instances, settings, updater, installed->client, window.displayScale()};
+        LauncherHooks h{accounts, instances, settings, updater, installed->client, window.displayScale(), window.desktop()};
         h.play = [&](const Instance& i) {
             std::wstring who;
             for (const std::uint8_t b : accounts->active()->id) who += L"0123456789abcdef"[b >> 4], who += L"0123456789abcdef"[b & 15];
-            spawn(L" --home \"" + i.home.wstring() + L"\" --account " + who), instances->touch(i.home);
+            spawn(L" --home \"" + i.home.wstring() + L"\" --account " + who, i.version), instances->touch(i.home);
         };
         h.texture = [&](const std::string& id, const Image& image) { if (lobby && lobby->scene) lobby->scene->renderer.parts().textures.add(id, image, {true, true, false, false}); };
         h.chooseFile = [&](bool addon) -> std::optional<fs::path> {  // 시험 중에는 창을 띄우지 않고 MC_CHOOSE 의 파일을 고른 것으로 한다
@@ -850,6 +872,7 @@ int wmain(int argc, wchar_t** argv) try {
             reported = shown;
         }
     }
+    if (const auto& p = window.placement; !plain && !scripted) std::ofstream(sizeFile) << p.width << ' ' << p.height << ' ' << p.maximized << '\n';
     device.waitIdle();
     return 0;
 } catch (const install::Cancelled&) {

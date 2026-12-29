@@ -16,7 +16,7 @@ bool skeleton(const std::string& t) {
 }
 
 bool zombie(const std::string& t) {
-    return t == "zombie" || t == "zombie_villager" || t == "husk" || t == "drowned" || t == "zombified_piglin" || t == "giant";
+    return t == "zombie" || t == "zombie_villager" || t == "husk" || t == "drowned" || t == "frostbite" || t == "zombified_piglin" || t == "giant";
 }
 
 bool aggressive(const EntityView& v) {
@@ -160,7 +160,9 @@ void biped(Render& r) {
     auto m = r.models.bake(layer);
     r.livingStart();
     const bool converting = v.i("isConverting", v.i(t == "zombie_villager" ? "DATA_CONVERTING_ID" : "DATA_DROWNED_CONVERSION_ID")) != 0;
-    r.rotations(90, bones ? v.i("isShaking", v.i("DATA_STRAY_CONVERSION_ID")) != 0 : converting);
+    // AbstractZombieRenderer: 26.4 는 얼어 프로스트바이트가 되는 동안에도 떤다. 26.3 에는 이 칸이 없다.
+    const bool freezing = t != "zombie_villager" && v.i("DATA_FROSTBITE_CONVERSION_ID") != 0;
+    r.rotations(90, bones ? v.i("isShaking", v.i("DATA_STRAY_CONVERSION_ID")) != 0 : converting || freezing);
     if (t == "drowned" && r.swim > 0) {
         const float pivot = v.height / 2 / v.scale;
         r.pose.translate(0, pivot, 0).rotateX(mth::lerp(r.swim, 0.f, -10.f - r.xRot) * kDegToRad).translate(0, -pivot, 0);
@@ -171,10 +173,10 @@ void biped(Render& r) {
     r.body(m, base + (t == "giant" ? "zombie" : layer) + ".png", pig ? "entity_translucent" : "entity_cutout");
     humanoidLayers(m, r, layer);
     if (t == "zombie_villager") profession(m, r, layer);
-    if (!v.invisible && (t == "stray" || t == "bogged" || t == "drowned")) {
+    if (!v.invisible && (t == "stray" || t == "bogged" || t == "drowned" || (t == "frostbite" && !v.baby))) {
         auto outer = r.models.bake(layer + "#outer");
         setupHumanoid(outer, r);
-        r.draw(outer, r.pose, base + (bones ? t + "_overlay" : "drowned_outer_layer" + suffix) + ".png", "entity_cutout", v.light, r.overlay, 0xffffffff, nullptr, {}, 1);
+        r.draw(outer, r.pose, base + (bones ? t + "_overlay" : t + "_outer_layer" + suffix) + ".png", "entity_cutout", v.light, r.overlay, 0xffffffff, nullptr, {}, 1);
     }
 }
 

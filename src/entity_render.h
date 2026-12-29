@@ -200,6 +200,6 @@ bool mobs(Render& r);
 bool other(Render& r);
 void setupHumanoid(EntityModel& model, const Render& r);
 void humanoidLayers(const EntityModel& model, const Render& r, const std::string& armorLayer);
-void equipmentLayers(const Render& r, const EntityModel& model, const ItemStack& stack, const std::string& equipmentType, int order);
+int equipmentLayers(const Render& r, const EntityModel& model, const ItemStack& stack, const std::string& equipmentType, int order);
 }  // namespace entity
 }  // namespace mc

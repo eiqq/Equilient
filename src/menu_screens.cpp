@@ -31,11 +31,11 @@ struct Constants {
 };
 const Constants& constants() { static const Constants c; return c; }
 
-void backdrop(ScreenHost& host, GuiGraphics& g, bool world, bool panorama) {
+void backdrop(ScreenHost& host, GuiGraphics& g, bool world, bool panorama, bool blur = true) {
     g.nextStratum();
     if (panorama && host.panorama) host.panorama(g);
     if (panorama) g.blit("textures/gui/title/background/panorama_overlay.png", 0, 0, g.width(), g.height(), 0, 1, 0, 1);
-    if (host.options.menuBackgroundBlurriness > 0) g.blurBeforeThisStratum();
+    if (blur && host.options.menuBackgroundBlurriness > 0) g.blurBeforeThisStratum();
     g.blit(world ? "textures/gui/inworld_menu_background.png" : "textures/gui/menu_background.png",
            0, 0, g.width(), g.height(), 0, g.width() / 32.f, 0, g.height() / 32.f);
     g.nextStratum();
@@ -112,6 +112,13 @@ public:
     }
     void tick() override { if (delay > 0 && --delay == 0) enable(); }
     void close() override { answer(false); }
+#if MC >= 260400
+    Action escape;  // DeathScreen.TitleConfirmScreen: Esc 는 답이 아니라 앞 화면으로 돌아간다
+    bool key(const KeyPress& e) override {
+        if (e.key == 41 && escapeCloses && escape) { escape(); return true; }
+        return WidgetScreen::key(e);
+    }
+#endif
     void draw(GuiGraphics& g, int x, int y, float a) override {
         if (deathStyle) red(g);
         else background(host, g, world);
@@ -165,6 +172,13 @@ public:
                 s.send(packets::play_out::CLIENT_COMMAND, Writer().varint(0));
                 s.open(nullptr);
             };
+#if MC >= 260400
+            q->escape = [&s = host, t = title, points = score, why = cause] {
+                auto again = std::make_unique<Death>(s);
+                again->title = t, again->score = points, again->cause = why;
+                s.open(std::move(again));
+            };
+#endif
             host.open(std::move(q));
         }).active = false;
         heading = visualOrder(flatten(title, *host.language));
@@ -182,7 +196,7 @@ public:
     }
     bool pressed(const MousePress& e) override {
         measure();
-        auto s = style(int(e.x), int(e.y));
+        auto s = MC >= 260400 && e.button != 1 ? nullptr : style(int(e.x), int(e.y));
         if (s && s->clickEvent && s->clickEvent->string("action") == "open_url") return chatClick(host, *s) >= 0;
         return WidgetScreen::pressed(e);
     }
@@ -233,12 +247,27 @@ public:
             auto& b = add<Button>({x + 56 + 24 * i, y, 20, 20}, tr(label), action);
             b.kind = Button::Icon, b.sprite = id, b.iconOnly = true, b.iconWidth = b.iconHeight = 15;
             b.active = bool(action);
-            if (i != 2) b.tooltip = b.message;
+            if (i != (MC >= 260400 ? 0 : 2)) b.tooltip = b.message;
+            return &b;
         };
+#if MC >= 260400  // 친구, 다른 플레이어, 버그, 의견
+        auto size = [](Button* b, int n) { b->iconWidth = b->iconHeight = n; };
+        size(icon(0, "friends/friends", "gui.friends.open", {}), 16);
+        size(icon(1, "pause_menu/other_players", "menu.other_players", [this] {
+            auto behind = opts;
+            behind.topmost = false;
+            auto o = opts.social;
+            o.below = pause(host, std::move(behind));
+            host.open(social(host, opts.session, back(), std::move(o)));
+        }), 16);
+        size(icon(2, "pause_menu/bug", "menu.reportBugs", constants().bugs.empty() ? Action{} : Action([this] { link(constants().bugs); })), 13);
+        size(icon(3, "pause_menu/feedback", "menu.sendFeedback", [this] { link(constants().feedback); }), 20);
+#else
         icon(0, "pause_menu/bug", "menu.reportBugs", constants().bugs.empty() ? Action{} : Action([this] { link(constants().bugs); }));
         icon(1, "pause_menu/social_interactions", "menu.sendFeedback", [this] { link(constants().feedback); });
         icon(2, "friends/friends", "gui.friends.open", {});
         icon(3, "pause_menu/player_reporting", "menu.playerReporting", [this] { host.open(social(host, opts.session, back(), opts.social)); });
+#endif
         y += 24;
         if (extra) {
             auto& b = add<Button>({x, y, 204, 20}, extra->first, [this, id = extra->second] {
@@ -256,7 +285,7 @@ public:
         });
     }
     void draw(GuiGraphics& g, int x, int y, float a) override {
-        if (opts.showMenu) background(host, g);
+        if (opts.showMenu) backdrop(host, g, true, false, opts.topmost);
         else { g.nextStratum(); g.nextStratum(); }
         drawWidgets(g, x, y, a);
         g.text(title, titleX, opts.showMenu ? 40 : 10, white);
@@ -765,7 +794,12 @@ ScreenPtr restrictions(ScreenHost& host, Action back, Action settings) {
             line("receive_player_messages", messages);
             permissions = &add<TextLabel>({x - 129, y + 30, 258, 0}, std::move(list), true, true);
             reason->showBorder = permissions->showBorder = false;
+#if MC >= 260400
+            add<Button>({x - 154, h - 26, 150, 20}, tr("options.online.xboxSettings"), [this] { if (host.link) host.link("https://aka.ms/MinecraftJavaXboxPrivacyAndSafety"); });
+            add<Button>({x + 4, h - 26, 150, 20}, tr("gui.done"), previous);
+#else
             add<Button>({x - 100, h - 26, 200, 20}, tr("gui.done"), previous);
+#endif
         }
         void draw(GuiGraphics& g, int x, int y, float a) override {
             background(host, g);

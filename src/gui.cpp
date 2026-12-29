@@ -282,11 +282,11 @@ void GuiGraphics::resolvedItem(const ItemRender& model, int x, int y, const Item
 void GuiGraphics::picture(GuiRect box, float scale, Submit submit) {
     if (box.w > 0 && box.h > 0 && submit) impl->add(box, &Node::pictures, Picture{box, scale, std::move(submit)});
 }
-void GuiGraphics::deferTooltip(std::vector<StyledText> lines, int x, int y, std::string style, bool gap, bool replace) {
+void GuiGraphics::deferTooltip(std::vector<StyledText> lines, int x, int y, std::string style, int gap, bool replace, const std::optional<GuiRect>& around) {
     if (lines.empty() || (impl->deferred && !replace)) return;
     std::vector<TooltipLine> parts;
     for (auto& line : lines) parts.push_back({std::move(line)});
-    impl->deferred = [this, parts = std::move(parts), x, y, style = std::move(style), gap] { tooltip(parts, x, y, style, gap); };
+    impl->deferred = [this, parts = std::move(parts), x, y, style = std::move(style), gap, around] { tooltip(parts, x, y, style, gap, around); };
 }
 void GuiGraphics::extractDeferredElements() {
     if (impl->deferred) {

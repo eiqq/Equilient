@@ -18,6 +18,68 @@ constexpr int kSize = 2048;
 constexpr float kNear = 64, kFar = 168;
 constexpr float kEye = 0.35f;
 
+constexpr const char* kSolidFragment = R"(#version 450
+void main() {}
+)";
+
+#if MC >= 260400
+// 지형의 면과 모양은 각각 두 텍셀, 여덟 텍셀이다 (mesher.h)
+const std::string kTerrain = R"(#version 450
+layout(location = 0) in ivec3 ChunkPosition;
+layout(location = 1) in float ChunkVisibility;
+layout(location = 2) in ivec2 BufferStartOffsets;
+uniform usamplerBuffer TerrainVertexBuffer;
+layout(std140) uniform Globals { ivec3 CameraBlockPos; vec3 CameraOffset; };
+
+vec3 position(out vec2 uv, out vec2 light) {
+    int face = BufferStartOffsets.x + (gl_VertexIndex / 4) * 2;
+    int i = gl_VertexIndex & 3;
+    uvec4 a = texelFetch(TerrainVertexBuffer, face);
+    uvec4 b = texelFetch(TerrainVertexBuffer, face + 1);
+    int corner = BufferStartOffsets.y + int(b.y) * 8 + i * 2;
+    vec4 v = uintBitsToFloat(texelFetch(TerrainVertexBuffer, corner));
+    uv = vec2(v.w, uintBitsToFloat(texelFetch(TerrainVertexBuffer, corner + 1).x));
+    uint levels = (i < 2 ? a.w : b.x) >> ((i & 1) * 16);
+    light = vec2(levels & 255u, (levels >> 8) & 255u);
+    ivec3 at = ivec3((a.xxx >> uvec3(0, 8, 16)) & 255u);
+    return v.xyz + vec3(at - 7) / 15.0 + (ChunkPosition - CameraBlockPos) + CameraOffset;
+}
+)";
+
+const std::string kSolidVertex = kTerrain + R"(
+layout(std140) uniform LightView { mat4 lightClip; };
+
+void main() {
+    vec2 uv, light;
+    gl_Position = lightClip * vec4(position(uv, light), 1.0);
+}
+)";
+
+const std::string kCutoutVertex = kTerrain + R"(
+layout(std140) uniform LightView { mat4 lightClip; };
+layout(location = 0) out vec4 mask;
+
+void main() {
+    vec2 uv, light;
+    gl_Position = lightClip * vec4(position(uv, light), 1.0);
+    mask = vec4(uv, 1.0, 1.0);
+}
+)";
+
+const std::string kGroundVertex = kTerrain + R"(
+layout(std140) uniform CameraView { mat4 proj; mat4 view; };
+layout(location = 0) out vec3 p;
+layout(location = 1) out vec3 levels;
+
+void main() {
+    vec2 uv, light;
+    p = position(uv, light);
+    gl_Position = proj * view * vec4(p, 1.0);
+    float fade = mix(1.0, ChunkVisibility, clamp((length(p) - 16.0) / 16.0, 0.0, 1.0));
+    levels = vec3(light / 240.0, fade);
+}
+)";
+#else
 constexpr const char* kSolidVertex = R"(#version 450
 layout(location = 0) in vec3 Position;
 layout(location = 4) in ivec3 ChunkPosition;
@@ -28,10 +90,6 @@ void main() {
     vec3 p = Position + (ChunkPosition - CameraBlockPos) + CameraOffset;
     gl_Position = lightClip * vec4(p, 1.0);
 }
-)";
-
-constexpr const char* kSolidFragment = R"(#version 450
-void main() {}
 )";
 
 constexpr const char* kCutoutVertex = R"(#version 450
@@ -49,6 +107,7 @@ void main() {
     mask = vec4(UV0, Color.a, 1.0);
 }
 )";
+#endif
 
 constexpr const char* kModelVertex = R"(#version 450
 layout(location = 0) in vec3 Position;
@@ -95,6 +154,7 @@ void main() {
 }
 )";
 
+#if MC < 260400
 constexpr const char* kGroundVertex = R"(#version 450
 layout(location = 0) in vec3 Position;
 layout(location = 3) in ivec2 UV2;
@@ -112,6 +172,7 @@ void main() {
     levels = vec3(vec2(UV2) / 240.0, fade);
 }
 )";
+#endif
 
 constexpr const char* kObjectVertex = R"(#version 450
 layout(location = 0) in vec3 Position;
@@ -314,7 +375,7 @@ constexpr gpu::SamplerInfo kLeaves{true, false, false, false, 1, 2};
 
 enum class Pass { Shadow, Surface, Leaves, Map, Screen };
 
-gpu::PipelinePtr build(RenderContext& gfx, const char* base, const char* vertex, const char* fragment, Pass pass) {
+gpu::PipelinePtr build(RenderContext& gfx, const char* base, const std::string& vertex, const char* fragment, Pass pass) {
     gpu::PipelineInfo info = gpu::PipelineInfo::get(base);
     info.name = info.vertexShader = info.fragmentShader = "shaders/" + std::to_string(int(pass)) + "/" + base;
     info.defines.clear();
@@ -579,7 +640,7 @@ const Addon addon{"shaders", {"Basic shaders", "기본 쉐이더"}, {"Sun and mo
     {{"key.equilient.shaders", "Shaders On/Off", "쉐이더 켜기/끄기"}, {"options.equilient.shading", "Basic Shaders", "기본 쉐이더"}, {"options.equilient.shaders", "Shaders", "쉐이더"}, {"options.equilient.shadersKey", "Turn on/off key", "켜고 끄는 키"}},
     nullptr, nullptr,
     {{Setting::Header, "shading"}, {Setting::Toggle, "shaders", 1, 0, 1, 1, {"", ""}, "key.equilient.shaders"}, {Setting::KeyRow, "shadersKey", 0, 0, 0, 0, {"", ""}, "key.equilient.shaders"}},
-    nullptr, [](RenderContext& gfx) -> std::unique_ptr<SceneLook> { return std::make_unique<Shaders>(gfx); }};
+    nullptr, {}, [](RenderContext& gfx) -> std::unique_ptr<SceneLook> { return std::make_unique<Shaders>(gfx); }};
 const Listed listed(addon);
 
 }  // namespace

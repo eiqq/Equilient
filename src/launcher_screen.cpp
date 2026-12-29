@@ -2,6 +2,7 @@
 #include "picture_file.h"
 #include "app_name.h"
 #include "json.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -68,6 +69,8 @@ class LauncherScreen final : public WidgetScreen {
     std::uint32_t statusColor = 0xffffffff;
     std::string typed, failed, done;   // 적던 이름, 안 된 까닭, 된 일
     std::string icon;                  // 이름을 적는 화면에서 고른 아이콘 (Instance::icon)
+    std::string version;               // 이름을 적는 화면에서 고른 버전
+    std::pair<int, int> size{};        // 고치는 화면에서 고른 창의 크기
     std::set<std::string> equipped;    // 고치는 화면에서 켠 애드온
     std::vector<std::shared_ptr<const addons::Package>> packs;  // 그 인스턴스의 addons 폴더에 든 것. 이름 순. 목록에서 함께 빌드한 것 다음에 온다
     std::set<std::string> off;         // 그 가운데 끈 것
@@ -113,22 +116,23 @@ class LauncherScreen final : public WidgetScreen {
 
     void show(Mode next) {
         mode = next, failed.clear(), done.clear(), hooks.failed.reset();
-        typed = next == Mode::Edit ? one().name : next == Mode::Copy ? hooks.instances->fresh(one().name) : hooks.instances->suggestion();
-        icon = next == Mode::Edit || next == Mode::Copy ? one().icon : "", picture.reset(), equipped = one().addons, off = one().off;
+        version = next == Mode::Create ? kVersions[0] : one().version;
+        typed = next == Mode::Edit ? one().name : hooks.instances->fresh(next == Mode::Copy ? one().name : version);
+        icon = next == Mode::Edit || next == Mode::Copy ? one().icon : "", picture.reset(), equipped = one().addons, off = one().off, size = one().size;
         if (next == Mode::Edit) scan();
         layout(width, height);
     }
     void scan() {  // addon.json 만 읽는다
-        packs = addons::packages(one().home / "addons");
+        packs = addons::packages(one().home / "addons", version);
         std::stable_sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return _stricmp(a->addon.name.now(), b->addon.name.now()) < 0; });
     }
     const addons::Package* pack(int row) const { return std::size_t(row) < addons::all().size() ? nullptr : packs[std::size_t(row) - addons::all().size()].get(); }
     void toggle(int row) {
         const addons::Package* p = pack(row);
-        if (p && !p->problem.empty()) return;  // 쓸 수 없는 것은 켜지 못한다
+        const addons::Addon& a = p ? p->addon : *addons::all()[std::size_t(row)];
+        if ((p && !p->problem.empty()) || a.without.count(version)) return;  // 쓸 수 없는 것은 켜지 못한다
         std::set<std::string>& chosen = p ? off : equipped;
-        const std::string id = p ? p->addon.id : addons::all()[std::size_t(row)]->id;
-        if (!chosen.erase(id)) chosen.insert(id);
+        if (!chosen.erase(a.id)) chosen.insert(a.id);
     }
     void refresh() {
         running.clear();
@@ -178,13 +182,13 @@ class LauncherScreen final : public WidgetScreen {
         try {
             const auto dress = [icon = icon, picture = picture](Instances& to, std::size_t at) { to.dress(at, icon, picture ? &*picture : nullptr); };
             if (was == Mode::Create) {
-                picked = all()[hooks.instances->create(wanted)].home;
+                picked = all()[hooks.instances->create(wanted, version)].home;
                 dress(*hooks.instances, std::size_t(index()));
             } else if (was == Mode::Edit) {
                 hooks.instances->rename(std::size_t(index()), wanted);
                 std::set<std::string> rest;  // 지금 있는 패키지의 것만 남긴다. 지웠다가 다시 넣은 것은 새것이라 켜진다
                 for (const auto& p : packs) if (off.count(p->addon.id)) rest.insert(p->addon.id);
-                hooks.instances->equip(std::size_t(index()), equipped, rest);
+                hooks.instances->equip(std::size_t(index()), equipped, version, std::move(rest), size);
                 dress(*hooks.instances, std::size_t(index())), loaded.erase("equilient:icon/of/" + one().home.u8string());
             }
             else if (was == Mode::Delete) hooks.instances->remove(std::size_t(index()));
@@ -237,8 +241,34 @@ class LauncherScreen final : public WidgetScreen {
                 });
                 b.texture = texture, b.value = value, b.chosen = icon == value, at += 26;
             }
-            add<Button>({x - 100, middle + 24, edit ? 98 : 200, 20}, say("Choose file...", "파일 선택..."), [this] { if (const auto file = hooks.chooseFile(false)) pick(*file); });
-            if (edit) add<Button>({x + 2, middle + 24, 98, 20}, say("Open folder", "폴더 열기"), [this] { hooks.folder(one().home); });
+            const bool versions = mode != Mode::Copy;  // 복사본은 버전도 같다
+            const int parts = 1 + versions + 2 * edit, wide = parts == 1 ? 200 : std::min(98, (width - 8) / parts - 4);
+            GuiRect part{x - (parts * (wide + 4) - 4) / 2, middle + 24, wide, 20};
+            const auto next = [&] { return GuiRect{std::exchange(part.x, part.x + wide + 4), part.y, wide, 20}; };
+            if (versions) {
+                std::vector<Component> names;
+                for (const char* v : kVersions) names.push_back(Component::literal(v));
+                add<CycleButton>(next(), say("Version", "버전"), std::move(names), int(std::find(std::begin(kVersions), std::end(kVersions), version) - std::begin(kVersions)) % int(std::size(kVersions)), [this](int i) {
+                    const bool untouched = mode == Mode::Create && name->value() == hooks.instances->fresh(version);  // 이름을 고치지 않았으면 따라 바꾼다
+                    version = kVersions[i];
+                    if (mode == Mode::Edit) {
+                        scan();
+                        extras->setCount(int(addons::all().size() + packs.size()));
+                        extras->selected = extras->hoveredRow = -1;
+                    }
+                    if (untouched) name->setValue(hooks.instances->fresh(version));
+                });
+            }
+            if (edit) {  // 공식 런처가 고르게 해 주는 크기들. 모니터보다 큰 것은 빼고 모니터만 한 것을 더한다
+                std::vector<std::pair<int, int>> sizes{{0, 0}};
+                for (const auto s : {std::pair{800, 600}, {1024, 768}, {1280, 1024}, {1366, 768}, {1600, 900}, {1920, 1080}, {2560, 1440}}) if (s.first <= hooks.desktop.first && s.second <= hooks.desktop.second) sizes.push_back(s);
+                for (const auto s : {hooks.desktop, size}) if (std::find(sizes.begin(), sizes.end(), s) == sizes.end()) sizes.push_back(s);
+                std::vector<Component> names;
+                for (const auto& [w, h] : sizes) names.push_back(w ? Component::literal(std::to_string(w) + "x" + std::to_string(h)) : say("Last size", "마지막 크기"));
+                add<CycleButton>(next(), say("Window", "해상도"), std::move(names), int(std::find(sizes.begin(), sizes.end(), size) - sizes.begin()), [this, sizes](int i) { size = sizes[std::size_t(i)]; });
+            }
+            add<Button>(next(), say("Choose file...", "파일 선택..."), [this] { if (const auto file = hooks.chooseFile(false)) pick(*file); });
+            if (edit) add<Button>(next(), say("Open folder", "폴더 열기"), [this] { hooks.folder(one().home); });
             if (edit) {  // 애드온: 한 줄에 하나씩, 체크 상자와 이름과 설명 (제작자). 함께 빌드한 것 다음에 addons 폴더에 넣은 것 (.eqa 나 폴더를 창에 끌어다 놓아도 된다)
                 const auto& all = addons::all();
                 const int rows = int(all.size() + packs.size());
@@ -252,11 +282,15 @@ class LauncherScreen final : public WidgetScreen {
                 extras->drawRow = [this, names](GuiGraphics& g, int i, GuiRect r, int, int, float) {
                     const addons::Package* p = pack(i);
                     const addons::Addon& a = p ? p->addon : *addons::all()[std::size_t(i)];
-                    const bool broken = p && !p->problem.empty(), on = p ? !broken && !off.count(a.id) : equipped.count(a.id) != 0;
-                    const bool hot = !broken && (extras->hoveredRow == i || (extras == focused() && extras->selected == i));
+                    const bool broken = p && !p->problem.empty(), locked = a.without.count(version) != 0;
+                    const bool on = !broken && !locked && (p ? !off.count(a.id) : equipped.count(a.id) != 0);
+                    const bool hot = !broken && !locked && (extras->hoveredRow == i || (extras == focused() && extras->selected == i));
                     const int y = r.y + (r.h - 8) / 2, left = r.x + 27 + names + 14;
                     if (!broken) g.sprite(on ? hot ? "widget/checkbox_selected_highlighted" : "widget/checkbox_selected" : hot ? "widget/checkbox_highlighted" : "widget/checkbox", r.x + 3, r.y + (r.h - 17) / 2, 17, 17);
-                    if (!p) return g.text(say(a.name.now()), r.x + 27, y, 0xffffffff), g.text(say(a.about.now()), left, y, 0xffa0a0a0);
+                    if (!p) {
+                        g.text(say(a.name.now()), r.x + 27, y, locked ? 0xff808080 : 0xffffffff);
+                        return g.text(locked ? Component::literal(phrase("Not available for ", "쓸 수 없는 버전: ") + version) : say(a.about.now()), left, y, locked ? 0xff808080 : 0xffa0a0a0);
+                    }
                     const Component about = say(broken ? p->problem.c_str() : a.about.now()), by = say((p->version + (p->version.empty() || p->author.empty() ? "" : "  ") + p->author).c_str());
                     const int room = r.right() - 4 - widgets::width(host, by);  // 판과 만든 사람은 자리가 남을 때만
                     g.enableScissor(r.x, r.y, left - 6, r.bottom()), g.text(say(a.name.now()), r.x + 27, y, broken ? 0xffa0a0a0 : 0xffffffff), g.disableScissor();
@@ -324,15 +358,15 @@ public:
             const int up = wide ? 1 : 4;
             g.blit(textureOf(it), r.x + 5, r.y + up, r.x + 21, r.y + up + 16, 0, 1, 0, 1);
             g.text(Component::literal(it.name), r.x + 27, r.y + (wide ? 5 : 3), 0xffffffff);
-            std::string when = phrase("Never played", "플레이한 적 없음");
+            std::string when = phrase("never played", "플레이한 적 없음");
             if (const std::time_t t = std::time_t(it.played); t) {
                 std::tm local{};
                 char at[24];
                 localtime_s(&local, &t);
-                std::strftime(at, sizeof at, "%Y-%m-%d %H:%M", &local), when = phrase("Last played ", "마지막 플레이 ") + std::string(at);
+                std::strftime(at, sizeof at, "%Y-%m-%d %H:%M", &local), when = phrase("last played ", "마지막 플레이 ") + std::string(at);
             }
             const bool on = std::size_t(i) < running.size() && running[std::size_t(i)];
-            const Component note = say(on ? phrase("Running", "실행 중") : when.c_str());
+            const Component note = Component::literal(it.version + ", " + (on ? phrase("running", "실행 중") : when.c_str()));
             g.text(note, wide ? r.right() - 6 - widgets::width(host, note) : r.x + 27, r.y + (wide ? 5 : 13), on ? 0xff55ff55 : 0xff808080);
         };
         list->onClick = [this](int i, const MousePress& e) {

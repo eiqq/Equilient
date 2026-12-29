@@ -96,7 +96,7 @@ float defaultShadow(const EntityView& v) {
         {0.25f, " bat "},
         {0.3f, " chicken vex frog parrot rabbit cod endermite silverfish "},
         {0.4f, " cat allay ocelot fox bee salmon armadillo "},
-        {0.5f, " zombie zombie_villager drowned husk skeleton wither_skeleton bogged stray parched creeper enderman villager wandering_trader "
+        {0.5f, " zombie zombie_villager drowned husk frostbite skeleton wither_skeleton bogged stray parched creeper enderman villager wandering_trader "
                "wolf piglin piglin_brute zombified_piglin blaze pillager witch vindicator evoker illusioner strider axolotl copper_golem snow_golem guardian breeze "},
         {0.56f, " cave_spider "},
         {0.6f, " creaking "},
@@ -206,8 +206,10 @@ void names(const Render& r, EntityPose p, double distSq, bool isAvatar) {
     const double range = v.f("minecraft:name_tag_distance", v.f("nameTagDistance", 64));
     const double below = v.f("minecraft:below_name_distance", v.f("belowNameDistance", 10));
     const bool discrete = v.i("isDiscrete", v.i("DATA_SHARED_FLAGS_ID") & 2) != 0;
-    const bool show = distSq < range*range && v.i("showName", visibleName(v, discrete, distSq));
-    if (!show) return;  // 점수도 이름표의 부착 위치가 있어야 보인다
+    // 26.3 은 점수도 이름표의 부착 위치가 있어야 보이고, 26.4 는 두 거리를 따로 본다. (EntityRenderer.extractNameTags)
+    const bool near = distSq < range*range;
+    if (!near && (MC < 260400 || distSq >= below*below)) return;
+    if (!v.i("showName", visibleName(v, discrete, distSq))) return;
     const int offset = isAvatar && v.i("showExtraEars", v.type == "player" && v.name == "deadmau5") ? -10 : 0;
     auto tag = [&](const std::string& name) {
         auto q = p;
@@ -224,7 +226,7 @@ void names(const Render& r, EntityPose p, double distSq, bool isAvatar) {
         }
     }
     const auto& text = label(v, "nameTag", v.name);
-    if (!text.empty()) tag(text);
+    if (near && !text.empty()) tag(text);
 }
 }  // namespace
 

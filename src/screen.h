@@ -5,6 +5,7 @@
 #include "gui.h"
 #include "interaction.h"
 #include "options.h"
+#include "version.h"
 
 namespace mc {
 
@@ -17,7 +18,14 @@ struct InputMods {
 };
 struct KeyPress { int key = 0; int code = 0; InputMods mods; bool repeat = false; };  // key: SDL_Scancode (자리), code: SDL_Keycode (글자. 단축키는 이것으로 본다)
 struct MousePress { double x = 0, y = 0; int button = 0; InputMods mods; bool twice = false; };  // GUI 좌표. button: SDL (1 왼쪽, 2 가운데, 3 오른쪽)
-enum class InputType { Mouse, Arrow, Tab };  // 마지막으로 화면을 다룬 것 (client.InputType. NONE 은 Mouse 와 같게 다룬다)
+enum class InputType { Mouse, Arrow, Tab, Selection };  // 마지막으로 화면을 다룬 것. Selection 은 26.4 부터
+inline std::optional<InputType> inputType(const KeyPress& e, bool captured) {  // 이 키를 누르면 무엇으로 바뀌나 (KeyboardHandler.keyPress). captured: Screen::inputCaptured
+    if (e.key == 43) return InputType::Tab;
+    if (captured || e.repeat) return {};
+    if (e.key == 40 || e.key == 44 || e.key == 88) return InputType::Selection;
+    if (e.key >= 79 && e.key <= 82) return InputType::Arrow;
+    return {};
+}
 struct Preedit { std::string text; int caret = 0, selected = 0; };                                // 한글처럼 조합 중인 글자. caret, selected 는 코드 포인트
 
 class Screen;
@@ -54,6 +62,7 @@ struct ScreenHost {
     std::shared_ptr<containers::Hooks> containerHooks;
     std::optional<Preedit> lastPreedit;  // 입력란을 옮겨도 한글 조합은 이어진다
     InputType input = InputType::Mouse;  // Minecraft.lastInputType
+    bool byKeys() const { return input != InputType::Mouse; }
     void transparentBackground(GuiGraphics& g) const {
         g.fillGradient(0, 0, g.width(), g.height(), 0xc0101010, 0xd0101010);
         if (subtitles) subtitles(g);
@@ -77,6 +86,7 @@ public:
     virtual bool showsActiveEffects() const { return false; }
     virtual bool pauseMenu() const { return false; }
     virtual bool allowGlobalShortcut() const { return true; }
+    virtual bool inputCaptured() const { return false; }                                         // 글자 칸이 키를 받는 중이다 (isInputCaptured)
     virtual void initialFocus() {}                                                               // 키보드로 열었으면 layout 다음에 부른다 (setInitialFocus)
     enum class Portal { Close, Keep, Container };
     virtual Portal inPortal() const { return Portal::Close; }                                    // 네더 차원문 안에서 닫힌다, 남는다, 서버에 알리고 닫힌다 (isAllowedInPortal)

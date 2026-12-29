@@ -63,6 +63,7 @@ GuiRect grid(GuiRect area, int i, int n, int w, int h, int gapX, int gapY) {
 void scrollingText(GuiGraphics& g, const Component& text, GuiRect b, Color color, std::int64_t time, int margin) {
     scrolling(g, text, {b.x + margin, b.y, b.w - margin * 2, b.h}, color, time, (b.x + b.right()) / 2);
 }
+void tooltip(GuiGraphics& g, const Widget& w, int x, int y) { widgetTooltip(g, w, x, y); }
 void highlight(GuiGraphics& g, int x0, int y0, int x1, int y1, bool invert) {
     if (invert) g.fill(x0, y0, x1, y1, 0xffffffff, "gui_invert");
     g.fill(x0, y0, x1, y1, 0xff0000ff, "gui_text_highlight");
@@ -81,10 +82,18 @@ void Widget::setFocused(bool state) { focused = state; }
 void Widget::draw(GuiGraphics& g, int x, int y, float partial) {
     if (!visible) return;
     hovered = contains(x, y) && g.containsPointInScissor(x, y);
+#if MC >= 260400
+    hovered = hovered && !host.byKeys();
+    render(g, x, y, partial);
+    if (!tooltip || !highlighted()) return hoverTime.reset();
+    if (!hoverTime) hoverTime = now();
+    if (now() - *hoverTime >= tooltipDelay) widgetTooltip(g, *this, x, y);
+#else
     render(g, x, y, partial);
     if (!tooltip || !(hovered || (focused && keyboardFocus))) hoverTime.reset();
     else if (!hoverTime) hoverTime = now();
     else if (now() - *hoverTime > tooltipDelay) widgetTooltip(g, *this, x, y);
+#endif
 }
 
 Widget& WidgetScreen::addWidget(std::unique_ptr<Widget> child) {
@@ -126,11 +135,12 @@ bool WidgetScreen::pressed(const MousePress& e) {
         if (!w->enabled() || !w->hitTest(e.x, e.y)) continue;
         Widget* hit = pressing = w.get();
         // 누른 콜백 안에서 화면이 위젯을 다시 만들 수 있다. 새 위젯이 같은 주소에 놓이기도 해서 주소를 찾아보는 것으로는 모른다
-        if (hit->pressed(e) && pressing == hit && hit->focusable) {
+        const bool took = hit->pressed(e);
+        if (took && pressing == hit && hit->focusable) {
             setFocus(hit);
             if (e.button == 1) dragging = true;
         }
-        return true;
+        return took || MC < 260400;
     }
     return false;
 }
@@ -147,6 +157,96 @@ bool WidgetScreen::scrolled(double x, double y, double dx, double dy) {
     return false;
 }
 
+#if MC >= 260400
+bool FocusNode::holds(const Widget* w) const {
+    return w && (leaf ? leaf == w : std::any_of(children.begin(), children.end(), [w](const FocusNode& c) { return c.holds(w); }));
+}
+namespace {
+// 화살표의 방향: 가로인가, 커지는 쪽인가 (ScreenDirection). 아래 셋은 ScreenRectangle 의 것
+struct Way { bool across, up; };
+int near(const GuiRect& r, bool across) { return across ? r.x : r.y; }
+int far(const GuiRect& r, bool across) { return across ? r.right() - 1 : r.bottom() - 1; }
+int side(const GuiRect& r, Way way) { return way.up ? far(r, way.across) : near(r, way.across); }      // getBoundInDirection
+GuiRect edge(const GuiRect& r, Way way) {                                                             // getBorder
+    const int at = side(r, way) + (way.up ? 1 : -1);
+    return way.across ? GuiRect{at, r.y, 1, r.h} : GuiRect{r.x, at, r.w, 1};
+}
+GuiRect rectOf(const FocusNode& n) { return n.leaf ? n.leaf->box : n.box; }
+GuiRect edgeOf(const FocusNode& n, const Widget* focused, Way way) {  // getBorderForArrowNavigation
+    if (!n.leaf) for (const FocusNode& c : n.children) if (c.holds(focused)) return edgeOf(c, focused, way);
+    GuiRect r = rectOf(n);
+    if (!n.leaf && n.content) r.h = n.content;
+    return edge(r, way);
+}
+Widget* advance(const FocusNode& n, Widget* focused, int code, bool back, const GuiRect* from);
+Widget* toward(const FocusNode& n, const GuiRect& start, Way way, const FocusNode* skip, Widget* focused, int code, const GuiRect* from) {
+    const Way against{way.across, !way.up};
+    const auto after = [&](int a, int b) { return way.up ? a > b : b > a; };
+    std::vector<const FocusNode*> found;
+    for (const FocusNode& c : n.children) {  // nextFocusPathInDirection: 같은 줄에 있는 것부터
+        const GuiRect r = rectOf(c);
+        if (&c == skip || std::max(near(r, !way.across), near(start, !way.across)) > std::min(far(r, !way.across), far(start, !way.across))) continue;
+        const int a = side(r, against), b = side(start, against);
+        if (after(a, b) || (a == b && after(side(r, way), side(start, way)))) found.push_back(&c);
+    }
+    std::stable_sort(found.begin(), found.end(), [&](const FocusNode* a, const FocusNode* b) {
+        const GuiRect x = rectOf(*a), y = rectOf(*b);
+        const int p = side(x, against), q = side(y, against);
+        return p != q ? after(q, p) : near(x, !way.across) < near(y, !way.across);
+    });
+    for (const FocusNode* c : found) if (Widget* w = advance(*c, focused, code, false, from)) return w;
+    std::vector<std::pair<std::int64_t, const FocusNode*>> vague;  // nextFocusPathVaguelyInDirection: 그쪽에 있는 가까운 것
+    const auto middle = [&](const GuiRect& r) { return (near(r, !way.across) + far(r, !way.across)) / 2; };
+    for (const FocusNode& c : n.children) {
+        const GuiRect r = rectOf(c);
+        if (&c == skip || !after(side(r, against), side(start, way))) continue;
+        const std::int64_t dx = side(r, against) - side(start, way), dy = middle(r) - middle(start);
+        vague.push_back({dx * dx + dy * dy, &c});
+    }
+    std::stable_sort(vague.begin(), vague.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& c : vague) if (Widget* w = advance(*c.second, focused, code, false, from)) return w;
+    return nullptr;
+}
+Widget* advance(const FocusNode& n, Widget* focused, int code, bool back, const GuiRect* from) {
+    if (n.leaf) return n.leaf->enabled() && n.leaf->focusable && n.leaf != focused ? n.leaf : nullptr;
+    if (!n.active) return nullptr;
+    const auto held = std::find_if(n.children.begin(), n.children.end(), [&](const FocusNode& c) { return c.holds(focused); });
+    const FocusNode* in = held == n.children.end() || (held->leaf && !held->leaf->focusable) ? nullptr : &*held;  // 막대를 쥔 두루마리는 초점이 없는 것과 같다
+    if (code == 9 && !n.inside) {
+        if (in) return nullptr;
+        back = false;
+    }
+    if (!in && n.entry) return n.entry;
+    if (in) if (Widget* w = advance(*in, focused, code, back, from)) return w;
+    if (code == 9) {
+        std::vector<const FocusNode*> sorted;
+        for (const FocusNode& c : n.children) sorted.push_back(&c);
+        const auto order = [](const FocusNode* c) { return c->leaf && !c->tab ? c->leaf->tabGroup : c->tab; };
+        std::stable_sort(sorted.begin(), sorted.end(), [&](const FocusNode* a, const FocusNode* b) { return order(a) < order(b); });
+        const int count = int(sorted.size());
+        int i = in ? int(std::find(sorted.begin(), sorted.end(), in) - sorted.begin()) + (back ? -1 : 1) : back ? count - 1 : 0;
+        for (; i >= 0 && i < count; i += back ? -1 : 1) if (Widget* w = advance(*sorted[i], focused, code, back, nullptr)) return w;
+        return nullptr;
+    }
+    const Way way{code == 1073741903 || code == 1073741904, code == 1073741903 || code == 1073741905};
+    if (in) {
+        const GuiRect start = edgeOf(*in, focused, way);
+        Widget* w = toward(n, start, way, in, focused, code, &start);
+        return w || !n.trap ? w : focused;
+    }
+    const GuiRect start = from ? *from : edgeOf(n, nullptr, {way.across, !way.up});
+    return toward(n, start, way, nullptr, focused, code, from);
+}
+}
+Widget* nextFocus(const FocusNode& root, Widget* focused, int code, bool back) { return advance(root, focused, code, back, nullptr); }
+
+FocusNode WidgetScreen::focusTree() {
+    FocusNode root{nullptr, {0, 0, width, height}};
+    for (auto& w : children) root.children.push_back({w.get()});
+    return root;
+}
+Widget* WidgetScreen::nextFocus(int code, bool reverse) { return mc::nextFocus(focusTree(), focus, code, reverse); }
+#else
 Widget* WidgetScreen::nextFocus(int code, bool reverse) {
     Widget* best = nullptr;
     if (code == 9) {
@@ -191,6 +291,7 @@ Widget* WidgetScreen::nextFocus(int code, bool reverse) {
     }
     return best;
 }
+#endif
 bool WidgetScreen::key(const KeyPress& e) {
     if (e.key == 41 && escapeCloses) { close(); return true; }
     bool nav = e.code == 9 || (e.code >= 1073741903 && e.code <= 1073741906);
@@ -210,7 +311,7 @@ bool WidgetScreen::key(const KeyPress& e) {
     return false;
 }
 void WidgetScreen::initialFocus() {
-    if (!focus) if (Widget* first = nextFocus(9, false)) setFocus(first, true, host.input == InputType::Tab);
+    if (!focus) if (Widget* first = nextFocus(9, false)) setFocus(first, true, MC >= 260400 || host.input == InputType::Tab);
 }
 bool WidgetScreen::keyUp(const KeyPress& e) { return focus && focus->keyUp(e); }
 bool WidgetScreen::typed(std::uint32_t c) { return focus && focus->typed(c); }
@@ -275,8 +376,9 @@ void Checkbox::activate(InputMods) {
 }
 void Checkbox::render(GuiGraphics& g, int, int, float) {
     if (hovered) g.cursor = active ? 11 : 10;
-    g.sprite(selected ? (focused ? "widget/checkbox_selected_highlighted" : "widget/checkbox_selected")
-                      : (focused ? "widget/checkbox_highlighted" : "widget/checkbox"), box.x, box.y, 17, 17, white(alpha));
+    const bool hot = MC >= 260400 ? highlighted() : focused;
+    g.sprite(selected ? (hot ? "widget/checkbox_selected_highlighted" : "widget/checkbox_selected")
+                      : (hot ? "widget/checkbox_highlighted" : "widget/checkbox"), box.x, box.y, 17, 17, white(alpha));
     int y = box.y + 8 - int(lines.size()) * 9 / 2;
     for (const auto& line : lines) { g.text(line, box.x + 21, y, white(alpha)); y += 9; }
 }
@@ -303,7 +405,12 @@ Slider::Slider(ScreenHost& h, GuiRect b, Component text, double initial, std::fu
     : Widget(h,b,std::move(text)), value(initial), onChange(std::move(change)) {}
 void Slider::setFocused(bool state) {
     Widget::setFocused(state);
+#if MC >= 260400
+    if (!state) adjusting = false;
+    else if (host.input == InputType::Mouse || host.input == InputType::Tab) adjusting = true;
+#else
     adjusting = state && (!keyboardFocus || tabFocus);
+#endif
 }
 void Slider::update(double v) {
     v = std::clamp(v,0.,1.);
@@ -334,8 +441,9 @@ bool Slider::key(const KeyPress& e) {
 }
 void Slider::render(GuiGraphics& g, int, int, float) {
     if (hovered) g.cursor = !active ? 10 : dragging ? 7 : 11;
-    g.sprite(active && focused && !adjusting ? "widget/slider_highlighted" : "widget/slider", box.x, box.y, box.w, box.h, white(alpha));
-    g.sprite(active && (hovered || adjusting) ? "widget/slider_handle_highlighted" : "widget/slider_handle",
+    const bool keys = MC < 260400 || host.byKeys();
+    g.sprite(active && focused && !adjusting && keys ? "widget/slider_highlighted" : "widget/slider", box.x, box.y, box.w, box.h, white(alpha));
+    g.sprite(active && (hovered || (adjusting && keys)) ? "widget/slider_handle_highlighted" : "widget/slider_handle",
              box.x + int(value * (box.w - 8)), box.y, 8, box.h, white(alpha));
     widgets::scrollingText(g, message, box, labelColor(*this), now());
 }

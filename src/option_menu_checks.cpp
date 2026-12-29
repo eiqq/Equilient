@@ -49,7 +49,7 @@ std::shared_ptr<mc::Pack> menuPack(const std::vector<std::pair<std::string, std:
 
 void verifyLobbyPackHooks(mc::OptionHooks& hooks) {
     static const auto vanilla = [] {
-        std::ifstream input("dev/ref/mc/pack.png", std::ios::binary);
+        std::ifstream input(MC >= 260400 ? "../../dev/ref/mc/pack.png" : "dev/ref/mc/pack.png", std::ios::binary);  // 어느 그림이든 된다. 버전 폴더에는 없다
         if (!input) throw std::runtime_error("dev/ref/mc/pack.png");
         return menuPack({{"pack.png", std::string(std::istreambuf_iterator<char>(input), {})}});
     }();
@@ -82,7 +82,8 @@ void verifyLobbyMenus(mc::ScreenHost& base) {
     check(icon.has_value(), "아이콘 원본");
     auto pack = menuPack({
         {"assets/pack.mcmeta", R"({"language":{"en_us":{"name":"English","region":"US"},"ko_kr":{"name":"한국어","region":"Korea"}}})"},
-        {"assets/minecraft/resourcepacks/high_contrast/pack.mcmeta", R"({"pack":{"description":"Contrast","min_format":[97,1],"max_format":97}})"},
+        {"assets/minecraft/resourcepacks/high_contrast/pack.mcmeta", MC >= 260400 ? R"({"pack":{"description":"Contrast","min_format":[104,0],"max_format":104}})"
+                                                                                  : R"({"pack":{"description":"Contrast","min_format":[97,1],"max_format":97}})"},  // 지금 버전의 것이라야 경고가 없다
         {"assets/minecraft/resourcepacks/high_contrast/pack.png", *icon},
         {"assets/minecraft/resourcepacks/programmer_art/pack.mcmeta", R"({"pack":{"description":"Old","pack_format":4}})"}
     });
@@ -170,14 +171,15 @@ void verifyLobbyMenus(mc::ScreenHost& base) {
     check(opts.mouseSensitivity == 0, "감도 최솟값");
     page(OptionPage::Video);
     check(opts.renderDistance == 12, "시야 거리 초깃값");
-    click(331, 249);
+    click(331, MC >= 260400 ? 274 : 249);  // 26.4 는 위에 한 줄(Prefer DXGI Present)이 더 있다
     check(opts.renderDistance == 12, "시야 거리 갱신 지연");
     escape();
     check(opts.renderDistance == 2 && opts.get("graphicsPreset") == "\"custom\"", "닫기 전 슬라이더 적용");
     opts.fullscreen = false;
     page(OptionPage::Video);
     opts.fullscreen = true;  // F11
-    screen->key({43, 9});  // Tab: 그릴 때처럼 줄을 다시 맞춘다
+    if constexpr (MC >= 260400) screen->tick();
+    else screen->key({43, 9});  // Tab: 그릴 때처럼 줄을 다시 맞춘다
     click(170, 138);
     check(!opts.fullscreen, "F11 뒤의 전체 화면 줄");
     int clicks = 0;

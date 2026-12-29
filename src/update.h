@@ -18,6 +18,7 @@ std::optional<Release> parse(const std::string& answer, const std::string& asset
 std::int64_t builtAt(const std::filesystem::path& exe);                              // 링크한 때 (exe 에 적혀 있다)
 bool newer(const Release& release, const std::filesystem::path& exe);                // 파일이 다르고, 지금 것을 만든 뒤에 올라왔다. 손수 만든 더 새것을 옛것으로 되돌리지 않는다
 void replace(const std::filesystem::path& exe, const Release& release, const Bytes& fresh);  // 맞는 파일인지 보고 바꾼다. 틀리거나 못 바꾸면 던지고, 쓰던 것은 그대로 남는다
+void swap(const std::filesystem::path& exe, const Bytes& fresh);                      // 켜져 있어도 바꾼다. 없으면 만든다. 안 되면 옛것을 그대로 두고 예외
 void sweep(const std::filesystem::path& exe);                                        // 지난번에 바꾸고 남은 옛 파일을 지운다
 
 // 화면이 들여다보는 것. 묻고 받는 일은 뒤에서 하고, 그사이 꺼도 기다리지 않는다

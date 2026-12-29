@@ -7,6 +7,10 @@
 
 namespace {
 
+// 정답 도구(Lobby --options)가 뽑은 줄 수. 26.4 에 설정 셋(improvedFog ...), 키 하나(repeatRecipeOrTrade)가 늘었다
+constexpr bool kNew = MC >= 260400;
+constexpr int kFields = kNew ? 197 : 194, kVanillaKeys = kNew ? 63 : 62, kPresets = kNew ? 57 : 54, kValidations = kNew ? 194 : 190;
+
 void expectSetting(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error("options: " + message);
 }
@@ -29,7 +33,7 @@ int checkSave(const mc::Options& options, const std::string& name, const std::st
         line[tab] = ':';
         body += line + "\r\n";
     }
-    expectSetting(count == 194 && options.save(path) && settingsFile(path) == body, name + " save");
+    expectSetting(count == kFields && options.save(path) && settingsFile(path) == body, name + " save");
     mc::Options copy;
     expectSetting(copy.load(path) && copy.save(path) && settingsFile(path) == body, name + " round trip");
     return count;
@@ -57,7 +61,7 @@ int checkKeys(mc::KeyBinds& keys) {
             if (down) keys.click(keys[i].key);
         }
         std::string states;
-        for (int i = 0; i < 62; ++i) {  // 그 뒤는 우리 것
+        for (int i = 0; i < kVanillaKeys; ++i) {  // 그 뒤는 우리 것
             if (i) states += ',';
             states += keys.isDown(i) ? '+' : '-';
             states += std::to_string(keys[i].clicks);
@@ -102,7 +106,7 @@ int checkOptionCodecs() {
         expectSetting(got == expected, name + " " + raw + " -> " + got + " != " + expected);
         ++count;
     }
-    expectSetting(count == 190, "validation count");
+    expectSetting(count == kValidations, "validation count");
     return count;
 }
 
@@ -116,7 +120,7 @@ void verifyLobbyOptions() {
     int fields = checkSave(o, "options", path);
     int vanilla = 0;
     for (int i = 0; i < o.keys.size(); ++i) vanilla += o.keys[i].category != "key.category.equilient";
-    expectSetting(vanilla == 62 && o.keys.size() == 63, "bindings");  // 줌은 우리 것. 애드온의 키는 켰을 때만 있다
+    expectSetting(vanilla == kVanillaKeys && o.keys.size() == kVanillaKeys + 1, "bindings");  // 줌은 우리 것. 애드온의 키는 켰을 때만 있다
     for (int i = 0; i < o.keys.size(); ++i) expectSetting(o.keys.conflicts(i).empty(), o.keys[i].name);
     std::ifstream codes("data/lobby_codes.tsv");
     int n, names = 0;
@@ -138,7 +142,7 @@ void verifyLobbyOptions() {
             expectSetting(o.get(field) == expected, "preset " + field);
         }
     }
-    expectSetting(presets == 54, "preset count");
+    expectSetting(presets == kPresets, "preset count");
     o.set("ao", "false");
     std::vector<std::string> changes;
     o.applyPreset("fabulous", false, [&](const std::string& key) { changes.push_back(key); });

@@ -354,7 +354,7 @@ bool projectile(const Render& r) {
         uv.translate(std::fmod(r.age * 0.03f, 1.0f), 0, 0);
         static const std::string texture = "textures/entity/projectiles/wind_charge.png";
         r.draw(m, p, texture, "breeze_wind", v.light, kNoOverlay, 0xffffffff, nullptr, uv);
-    } else if (t == "egg" || t == "snowball" || t == "ender_pearl" || t == "experience_bottle" || t == "eye_of_ender" ||
+    } else if (t == "egg" || t == "snowball" || t == "ice_ball" || t == "ender_pearl" || t == "experience_bottle" || t == "eye_of_ender" ||
                t == "fireball" || t == "small_fireball" || t == "splash_potion" || t == "lingering_potion" || t == "firework_rocket") {
         const float s = t == "fireball" ? 3.0f : t == "small_fireball" ? 0.75f : 1.0f;
         p.scale(s, s, s).rotate(v.cameraRotation);

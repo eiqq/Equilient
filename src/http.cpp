@@ -7,14 +7,14 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <winhttp.h>
-#include <shlwapi.h>
 
+#include <algorithm>
 #include <fstream>
 #include <memory>
+#include <optional>
 
 #pragma comment(lib, "winhttp")
 #pragma comment(lib, "bcrypt")
-#pragma comment(lib, "shlwapi")
 
 namespace mc {
 namespace {
@@ -27,39 +27,88 @@ std::wstring wide(const std::string& s) {
 
 [[noreturn]] void fail(const std::string& what) { throw std::runtime_error("Download failed: " + what + " (" + std::to_string(GetLastError()) + ")"); }
 
+// 자바의 URL 이 읽는 그대로 읽고, 바닐라가 보내는 그대로 보낸다. 윈도우의 것(WinHttpCrackUrl, 저절로 넘어가기)은 # 을 보내고 /../ 를 줄이고 빈칸에서 멈춘다
+struct Url { std::string scheme, host, path, query; int port = 0; bool asked = false; };  // asked: ? 가 있었다
+std::optional<Url> parse(const std::string& given, const Url* from = nullptr) {  // from: 넘겨준 주소. 나머지를 여기서 잇는다
+    std::size_t start = 0, end = given.size();
+    while (end > 0 && static_cast<unsigned char>(given[end - 1]) <= ' ') end--;
+    while (start < end && static_cast<unsigned char>(given[start]) <= ' ') start++;
+    std::string s = given.substr(start, end - start);
+    const auto lower = [](std::string x) { for (char& c : x) if (c >= 'A' && c <= 'Z') c += 32; return x; };
+    if (lower(s.substr(0, 4)) == "url:") s.erase(0, 4);
+    Url u;
+    if (const auto colon = s.find_first_of(":/#"); colon != s.npos && s[colon] == ':')
+        if (const std::string name = lower(s.substr(0, colon)); !name.empty() && name[0] >= 'a' && name[0] <= 'z' && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.+-") == name.npos) u.scheme = name, s.erase(0, colon + 1);
+    if (u.scheme.empty() && !from) return std::nullopt;
+    if (u.scheme.empty()) u = *from;
+    if (u.scheme != "http" && u.scheme != "https") return std::nullopt;
+    if (const auto mark = s.find('#'); mark != s.npos) s.resize(mark);
+    if (s.empty() && from) return u;  // 조각뿐이거나 비었으면 같은 곳
+    const auto mark = s.find('?');
+    u.asked = mark != s.npos, u.query = u.asked ? s.substr(mark + 1) : std::string();
+    if (u.asked) s.resize(mark);
+    if (s.compare(0, 2, "//") == 0 && s.compare(0, 4, "////") != 0) {
+        const auto slash = std::min(s.find('/', 2), s.size());
+        std::string host = s.substr(2, slash - 2);
+        s.erase(0, slash);
+        if (const auto at = host.find('@'); at != host.npos) host = at == host.rfind('@') ? host.substr(at + 1) : std::string();
+        const auto colon = host.find(':', host[0] == '[' ? std::min(host.find(']'), host.size()) : 0);
+        u.port = 0;
+        if (colon != host.npos) {
+            const std::string port = host.substr(colon + 1);
+            if (port.size() > 5 || port.find_first_not_of("0123456789") != port.npos) return std::nullopt;
+            u.port = std::atoi(port.c_str()), host.resize(colon);
+        }
+        u.host = host, u.path.clear();
+    }
+    if (s.empty()) { if (u.asked && from) u.path = u.path.substr(0, u.path.rfind('/') + 1); return u; }
+    if (s[0] == '/' || u.path.empty()) return u.path = (s[0] == '/' ? "" : "/") + s, u;
+    std::string& p = u.path;
+    p = p.substr(0, p.rfind('/') + 1) + s;  // 이어 붙인 길만 다듬는다
+    for (std::size_t i; (i = p.find("/./")) != p.npos;) p.erase(i, 2);
+    for (std::size_t i = 0; (i = p.find("/../", i)) != p.npos;) {
+        const auto before = i ? p.rfind('/', i - 1) : p.npos;
+        if (before != p.npos && p.compare(before, 4, "/../") != 0) p.erase(before, i + 3 - before), i = 0;
+        else i += 3;
+    }
+    while (p.size() >= 3 && p.compare(p.size() - 3, 3, "/..") == 0) {
+        const auto i = p.find("/.."), before = i ? p.rfind('/', i - 1) : p.npos;
+        if (before == p.npos) break;
+        p.resize(before + 1);
+    }
+    if (p.size() >= 2 && p.compare(p.size() - 2, 2, "/.") == 0) p.pop_back();
+    return u;
+}
+
 struct Close { void operator()(void* h) const { WinHttpCloseHandle(h); } };
 using Handle = std::unique_ptr<void, Close>;
 
 }  // namespace
 
-bool validHttpUrl(const std::string& url) {
-    if (url.empty() || url.find_first_of("\r\n\0", 0, 3) != std::string::npos) return false;
-    const auto address = wide(url);
-    URL_COMPONENTS parts{sizeof(URL_COMPONENTS)};
-    parts.dwHostNameLength = DWORD(-1);
-    return WinHttpCrackUrl(address.c_str(), 0, 0, &parts) && parts.lpszHostName && parts.dwHostNameLength && parts.dwHostNameLength < 256 &&
-           (parts.nScheme == INTERNET_SCHEME_HTTP || parts.nScheme == INTERNET_SCHEME_HTTPS);
-}
+bool validHttpUrl(const std::string& url) { return parse(url).has_value(); }  // ClientCommonPacketListenerImpl.parseResourcePackUrl
 
 namespace {
 
 // GET 이거나, body 가 있으면 JSON 을 POST 한다. 상태와 내용을 돌려준다
-int ask(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string* body, std::size_t limit, Bytes& out, const char* method = nullptr, const HttpProgress& progress = {}, int hops = 0) {
-    const std::wstring address = wide(url);
-    URL_COMPONENTS parts{sizeof(URL_COMPONENTS)};
-    wchar_t host[256];
-    parts.lpszHostName = host, parts.dwHostNameLength = 256;
-    parts.dwUrlPathLength = parts.dwExtraInfoLength = DWORD(-1);
-    if (!WinHttpCrackUrl(address.c_str(), 0, 0, &parts)) fail("bad address");
-    std::wstring path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-    path.resize(std::min(path.size(), path.find(L'#')));  // 조각은 보내지 않는다. 서버들이 리소스팩 주소 끝에 #해시 를 붙여 둔다
+int ask(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string* body, std::size_t limit, Bytes& out, const char* method = nullptr, const HttpProgress& progress = {}, int hops = 0, bool again = false) {
+    const auto to = parse(url);
+    const std::string file = to ? (to->path.empty() ? "/" : to->path) + (to->asked ? "?" + to->query : "") : "\n";
+    if (file.find('\n') != file.npos || to->host.empty()) fail("bad address");
+    const bool secure = to->scheme == "https";
+    std::wstring path;
+    for (const char c : file) {  // 자바는 빈칸과 한글을 날것으로 보낸다. 받는 쪽에는 %XX 와 같다
+        wchar_t hex[4];
+        if (const auto b = static_cast<unsigned char>(c); b > 32 && b < 127 && b != '\\') path += wchar_t(b);
+        else swprintf_s(hex, L"%%%02X", b), path += hex;
+    }
     static const HINTERNET session = WinHttpOpen(L"Minecraft Java/" MC_NAME, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);  // 하나만 두면 같은 서버와의 연결을 이어 쓴다. 끌 때 닫지 않는다 (뒤에서 쓰는 중일 수 있다)
     if (!session) fail("start");
-    static const bool patient = WinHttpSetTimeouts(session, 0, 60000, 60000, 300000);  // 물어봐야 그때 팩을 묶는 서버가 있다. 자바는 끝없이 기다린다
-    (void)patient;
-    const Handle connection(WinHttpConnect(session, host, parts.nPort, 0));
+    [[maybe_unused]] static const bool patient = WinHttpSetTimeouts(session, 0, 60000, 60000, 300000);  // 물어봐야 그때 팩을 묶는 서버가 있다. 자바는 끝없이 기다린다
+    static DWORD both = TRUE;  // IPv6 가 막힌 집에서 1분씩 기다리지 않게. 자바는 IPv4 부터 해 본다
+    [[maybe_unused]] static const bool quick = WinHttpSetOption(session, WINHTTP_OPTION_IPV6_FAST_FALLBACK, &both, sizeof both);
+    const Handle connection(WinHttpConnect(session, wide(to->host).c_str(), INTERNET_PORT(to->port ? to->port : secure ? 443 : 80), 0));
     if (!connection) fail("connect");
-    const Handle request(WinHttpOpenRequest(connection.get(), method ? wide(method).c_str() : body ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
+    const Handle request(WinHttpOpenRequest(connection.get(), method ? wide(method).c_str() : body ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, (secure ? WINHTTP_FLAG_SECURE : 0) | WINHTTP_FLAG_ESCAPE_DISABLE | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY));
     if (!request) fail("request");
     // 옮겨 간 주소는 우리가 따라간다. WinHTTP 는 그 주소의 # 을 떼지 않고 보내서 Dropbox 가 400 을 준다. 자바처럼 쿠키도 보내지 않는다
     DWORD off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
@@ -68,24 +117,29 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
     for (const auto& [name, value] : headers) WinHttpAddRequestHeaders(request.get(), wide(name + ": " + value).c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     if (body && !method) WinHttpAddRequestHeaders(request.get(), L"Content-Type: application/json; charset=utf-8", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     const DWORD length = body ? DWORD(body->size()) : 0;
-    if (!WinHttpSendRequest(request.get(), nullptr, 0, body ? const_cast<char*>(body->data()) : nullptr, length, length, 0) || !WinHttpReceiveResponse(request.get(), nullptr)) fail("응답");
+    if (!WinHttpSendRequest(request.get(), nullptr, 0, body ? const_cast<char*>(body->data()) : nullptr, length, length, 0) || !WinHttpReceiveResponse(request.get(), nullptr)) {
+        if (!again && (!body || body->empty())) return ask(url, headers, body, limit, out, method, progress, hops, true);  // 이어 쓴 연결을 서버가 말없이 끊어 두었을 수 있다. 자바처럼 한 번 더
+        fail("응답");
+    }
     DWORD status = 0, size = sizeof status;
     WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size, nullptr);
-    if (DWORD n = 0; !body && status > 300 && status < 309 && hops < 20 && !WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_LOCATION, nullptr, nullptr, &n, nullptr) && n) {
-        std::wstring next(n / sizeof(wchar_t), L'\0'), full(address.size() + next.size() + 16, L'\0');
-        DWORD room = DWORD(full.size());
-        WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_LOCATION, nullptr, next.data(), &n, nullptr), next.resize(n / sizeof(wchar_t));
-        if (!PathIsURLW(next.c_str()) && UrlCombineW(address.c_str(), next.c_str(), full.data(), &room, 0) == S_OK) next.assign(full, 0, room);
-        const auto starts = [&](const wchar_t* with) { return _wcsnicmp(next.c_str(), with, wcslen(with)) == 0; };
-        if (starts(L"https://") || (starts(L"http://") && parts.nScheme == INTERNET_SCHEME_HTTP)) return ask(std::filesystem::path(next).u8string(), headers, body, limit, out, method, progress, hops + 1);
+    if (!body && hops < 20 && status >= 300 && status <= 308 && (status < 304 || status > 306)) {  // HttpURLConnection.followRedirect. 308 과 http 에서 https 로 가는 것은 자바는 따라가지 않지만, 따라가면 받아진다
+        std::optional<std::string> next;
+        std::wstring text(1 << 16, L'\0');
+        for (DWORD at = 0, n; n = DWORD(text.size() * sizeof(wchar_t)), WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_LOCATION, nullptr, text.data(), &n, &at);) next = std::filesystem::path(text.substr(0, n / sizeof(wchar_t))).u8string();  // 여럿이면 마지막 것
+        auto there = next ? parse(*next) : std::nullopt;
+        if (next && !there) there = parse(*next, &*to);
+        if (there && (there->scheme == "https" || !secure))
+            return ask(there->scheme + "://" + there->host + (there->port ? ":" + std::to_string(there->port) : "") + there->path + (there->asked ? "?" + there->query : ""), headers, body, limit, out, method, progress, hops + 1);
     }
-    if (!body && status != 200) return int(status);
+    if (!body && status >= 400) return int(status);
     std::int64_t total = -1;
-    if (DWORD length2 = 0, size2 = sizeof length2; progress && WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &length2, &size2, nullptr)) total = length2;
+    if (DWORD length2 = 0, size2 = sizeof length2, none = 0; !WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_TRANSFER_ENCODING, nullptr, nullptr, &none, nullptr) && GetLastError() == ERROR_WINHTTP_HEADER_NOT_FOUND && WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &length2, &size2, nullptr)) total = length2;
     if (progress) progress(0, total);
     for (;;) {
         DWORD ready = 0, got = 0;
         if (!WinHttpQueryDataAvailable(request.get(), &ready)) fail("read");
+        if (ready == 0 && total > std::int64_t(out.size()) && status != 304) throw std::runtime_error("Download failed: it stopped halfway");
         if (ready == 0) return int(status);
         if (out.size() + ready > limit) throw std::runtime_error("Download failed: too large");
         const std::size_t at = out.size();
@@ -100,7 +154,7 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
 
 Bytes httpGet(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, std::size_t limit, const HttpProgress& progress) {
     Bytes out;
-    if (const int status = ask(url, headers, nullptr, limit, out, nullptr, progress); status != 200) throw std::runtime_error("Download failed: the server answered " + std::to_string(status));
+    if (const int status = ask(url, headers, nullptr, limit, out, nullptr, progress); status >= 400) throw std::runtime_error("Download failed: the server answered " + std::to_string(status));
     return out;
 }
 

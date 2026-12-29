@@ -36,6 +36,9 @@ private:
     bool loaded(int x, int z) const override { return game.world.loaded(x >> 4, z >> 4); }
     int minY() const override { return game.world.dimension().minY; }
     bool fastLava() const override { return game.world.dimension().fastLava; }
+#if MC >= 260400
+    bool swimmable(int fluid) const override { return game.registries.tagged("minecraft:fluid", "swimmable", game.registries.id("minecraft:fluid", fluid == 1 ? "water" : "lava")); }
+#endif
     PhysicsBox border() const override;
     std::vector<PhysicsBox> movingPiston(int x, int y, int z) const override { return game.world.pistonShape({x, y, z}); }
     void beforeSend(PlayerPhysics& player) const override;

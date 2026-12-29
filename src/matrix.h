@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <xmmintrin.h>
+#include "version.h"
 
 namespace mc {
 
@@ -18,12 +19,23 @@ inline const std::array<float, 65536>& sinTable() {
     static const std::array<float, 65536> table = [] {
         std::array<float, 65536> t;
         for (int i = 0; i < 65536; i++) t[std::size_t(i)] = float(std::sin(i / 10430.378350470453));
+#if MC >= 260400
+        t[0] = t[32768] = 0, t[16384] = 1, t[49152] = -1;
+#endif
         return t;
     }();
     return table;
 }
+#if MC >= 260400  // 표에서 버리지 않고 반올림해 찾고, 음수는 양수의 것을 뒤집는다 (Mth.sin, Mth.cos)
+inline float sin(double v) {
+    const float s = sinTable()[std::size_t(std::int64_t(std::abs(v) * 10430.378350470453 + 0.5) & 65535)];
+    return v >= 0 ? s : -s;
+}
+inline float cos(double v) { return sinTable()[std::size_t(std::int64_t(std::abs(v) * 10430.378350470453 + 16384.0 + 0.5) & 65535)]; }
+#else
 inline float sin(double v) { return sinTable()[std::size_t(std::int64_t(v * 10430.378350470453) & 65535)]; }
 inline float cos(double v) { return sinTable()[std::size_t(std::int64_t(v * 10430.378350470453 + 16384.0) & 65535)]; }
+#endif
 inline float lerp(float a, float from, float to) { return from + a * (to - from); }
 inline double lerp(double a, double from, double to) { return from + a * (to - from); }
 inline float clampedLerp(float a, float from, float to) { return a < 0 ? from : a > 1 ? to : lerp(a, from, to); }

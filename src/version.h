@@ -13,3 +13,8 @@
 #else
 #error "모르는 버전"
 #endif
+
+namespace mc {
+// 인스턴스마다 고르는 버전, 새것부터. 맨 앞의 본체가 런처를 겸하고 나머지 본체는 그 exe 안에 담긴다 (dev/tools/dist.py 도 이 줄을 읽는다)
+inline constexpr const char* kVersions[]{"26.4.1", "26.4", "26.3"};
+}

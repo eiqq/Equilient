@@ -262,7 +262,11 @@ Nbt componentTypes(In& in) {  // 순서 있는 집합
         if (std::none_of(out.list.begin(), out.list.end(), [&](const Nbt& seen) { return seen.text == t.text; })) out.list.push_back(std::move(t));
     return out;
 }
-Nbt tooltipDisplay(In& in) { return Obj(in).def("hide_tooltip", boolean, 0).some("hidden_components", componentTypes); }
+Nbt tooltipDisplay(In& in) {
+    Obj o(in);
+    if constexpr (MC >= 260400) o.def("split_lines", boolean, 1);
+    return o.def("hide_tooltip", boolean, 0).some("hidden_components", componentTypes);
+}
 Nbt food(In& in) { return Obj(in).add("nutrition", varint).add("saturation", float32).def("can_always_eat", boolean, 0); }
 
 Nbt amplifier(In& in) { return whole(Nbt::Byte, std::int8_t(std::clamp(in.r.varint(), 0, 255))); }  // UNSIGNED_BYTE
@@ -287,8 +291,11 @@ Nbt consumeEffect(In& in) {
     return o;
 }
 Nbt consumable(In& in) {
-    return Obj(in).def("consume_seconds", float32, 1.6f).defName("animation", named<kUseAnimation>, "eat").defName("sound", sound, "minecraft:entity.generic.eat")
-        .def("has_consume_particles", boolean, 1).some("on_consume_effects", list<consumeEffect>);
+    Obj o(in);
+    o.def("consume_seconds", float32, 1.6f).defName("animation", named<kUseAnimation>, "eat");
+    if constexpr (MC >= 260400) o.opt("sound", sound);  // 26.4 부터 소리가 없으면 정말 없는 것이다
+    else o.defName("sound", sound, "minecraft:entity.generic.eat");
+    return o.def("has_consume_particles", boolean, 1).some("on_consume_effects", list<consumeEffect>);
 }
 Nbt useCooldown(In& in) { return Obj(in).add("seconds", float32).opt("cooldown_group", id); }
 Nbt damageResistant(In& in) { return Obj(in).add("types", holders<kDamageType>); }
@@ -303,9 +310,13 @@ Nbt attackRange(In& in) {
 }
 Nbt enchantable(In& in) { return Obj(in).add("value", varint); }
 Nbt equippable(In& in) {
-    return Obj(in).add("slot", named<kSlot>).defName("equip_sound", sound, "minecraft:item.armor.equip_generic").opt("asset_id", id).opt("camera_overlay", id)
-        .opt("allowed_entities", holders<kEntityType>).def("dispensable", boolean, 1).def("swappable", boolean, 1).def("damage_on_hurt", boolean, 1).def("equip_on_interact", boolean, 0)
-        .def("can_be_sheared", boolean, 0).defName("shearing_sound", sound, "minecraft:item.shears.snip");
+    Obj o(in);
+    o.add("slot", named<kSlot>);
+    if constexpr (MC >= 260400) o.opt("equip_sound", sound);
+    else o.defName("equip_sound", sound, "minecraft:item.armor.equip_generic");
+    o.opt("asset_id", id).opt("camera_overlay", id).opt("allowed_entities", holders<kEntityType>).def("dispensable", boolean, 1).def("swappable", boolean, 1).def("damage_on_hurt", boolean, 1)
+        .def("equip_on_interact", boolean, 0).def("can_be_sheared", boolean, 0);
+    return MC >= 260400 ? o.opt("shearing_sound", sound) : o.defName("shearing_sound", sound, "minecraft:item.shears.snip");
 }
 Nbt repairable(In& in) { return Obj(in).add("items", holders<kItem>); }
 Nbt deathProtection(In& in) { return Obj(in).some("death_effects", list<consumeEffect>); }
@@ -424,6 +435,9 @@ const std::map<std::string_view, Read>& readers() {
         {"painting/variant", holder<kPainting, painting>}, {"llama/variant", named<kLlama>}, {"axolotl/variant", named<kAxolotl>}, {"cat/variant", ref<kCat>},
         {"cat/sound_variant", ref<kCatSound>}, {"cat/collar", named<kDye>}, {"sheep/color", named<kDye>}, {"shulker/color", named<kDye>}, {"provides_pottery_pattern", ref<kPotPattern>},
         {"sign_text_front", signText}, {"sign_text_back", signText}, {"waxed", unit}, {"cushion/color", named<kDye>},
+#if MC >= 260400
+        {"dispense_behavior", tag},  // 통신 코덱이 따로 없어 NBT 로 온다
+#endif
     };
     return all;
 }

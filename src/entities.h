@@ -50,7 +50,11 @@ struct DisplayState {
 struct Glide {
     enum Kind : std::uint8_t { Direct, Linear, Stepped } kind = Direct;  // 바로 옮김, steps 틱에 나눠 옮김, 지나온 자리들을 차례로 밟음(살아 있는 것)
     struct Point { Double3 pos{}; float yRot = 0, xRot = 0; };
+#if MC >= 260400
+    struct Step : Point { float ticks = 0; };  // 남은 무게. 틱 수로 시작해 지나간 만큼 준다
+#else
     struct Step : Point { int ticks = 0; };
+#endif
     int steps = 0;
     Point target;
     int remaining = 0;                 // Linear
@@ -60,8 +64,14 @@ struct Glide {
     float head = 0;                    // 머리가 돌아가는 곳
     int headSteps = 0;
 
+#if MC >= 260400
+    float ticksLeft = 0;               // Stepped: 다 밟을 때까지의 틱. last 는 지금 자리, left 는 남은 무게의 합이다
+    bool active() const { return kind == Linear ? remaining > 0 : ticksLeft > 0; }
+    void cancel() { remaining = 0, path.clear(), left = 0, ticksLeft = 0; }
+#else
     bool active() const { return kind == Linear ? remaining > 0 : !path.empty(); }
     void cancel() { remaining = 0, path.clear(), left = 0, speed = 1; }
+#endif
 };
 
 struct CartMotion {
@@ -119,6 +129,9 @@ struct Entity {
     float bobOffset = 0;
     LegacyRandom random{0};
     double waterDepth = 0, lavaDepth = 0;
+#if MC >= 260400
+    float waterTop = 0;  // 몸이 닿은 물의 윗면 (Entity.doWaterSplashEffect)
+#endif
     bool eyeInWater = false;
     std::int64_t gameTime = 0;
 

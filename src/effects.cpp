@@ -41,7 +41,7 @@ struct EffectType {
         player = n == "player";
         constexpr std::string_view animated[] = {
             "area_effect_cloud","arrow","spectral_arrow","trident","fireball","small_fireball","dragon_fireball",
-            "wither_skull","wind_charge","breeze_wind_charge","snowball","egg","ender_pearl","experience_bottle",
+            "wither_skull","wind_charge","breeze_wind_charge","snowball","ice_ball","egg","ender_pearl","experience_bottle",
             "splash_potion","lingering_potion","firework_rocket","shulker_bullet","eye_of_ender","llama_spit",
             "evoker_fangs","tnt","tnt_minecart","furnace_minecart","enderman","endermite","blaze","glow_squid",
             "dolphin","guardian","elder_guardian","phantom","slime","magma_cube","sulfur_cube","ravager",
@@ -246,6 +246,10 @@ void Effects::Binding::pickup(EntityView& view, Double3 offset) const {
     if (!models || !features || !camera) return;
     view.prevPos=view.pos=offset;
     view.camera={};
+    if constexpr (MC >= 260400) {  // ItemPickupParticleGroup: 그림자를 날아가는 자리에서 다시 구하므로 세계의 자리가 있어야 한다
+        view.camera=camera->position;
+        for (int i=0;i<3;++i) view.prevPos[i]=view.pos[i]=offset[i]+camera->position[i];
+    }
     view.cameraRotation=camera->rotation;
     view.partialTick=partial;
     renderEntity(*models,view,features,draw);
@@ -334,7 +338,7 @@ void Effects::Binding::callbacks() {
         auto v=std::make_shared<EntityView>();
         mc::tick(*v,*e);
         v->light=pe.cb.light(cell(e->pos));
-        v->shadowFrom={e->pos,camera?squared(e->pos,camera->position):0};  // ItemPickupParticle: 그림자는 줍는 순간의 것이 따라간다
+        if constexpr (MC < 260400) v->shadowFrom={e->pos,camera?squared(e->pos,camera->position):0};  // ItemPickupParticle: 그림자는 줍는 순간의 것이 따라간다
         return [this,v](Double3 p){ pickup(*v,p); };
     };
     cb.pickupModel=[this](int id,Double3 p){
@@ -378,6 +382,7 @@ void Effects::Binding::particleSound(std::string id, Double3 p, float volume, fl
     else if (name=="block.firefly_bush.idle" || name=="block.eyeblossom.idle" || name=="block.sand.idle" ||
              name=="block.dry_grass.ambient" || name=="block.deadbush.idle" || name=="block.poplar_leaves.ambient" ||
              name=="block.pale_hanging_moss.idle" || name=="block.potent_sulfur.noxious_gas" ||
+             name=="block.ice.ambient" || name=="block.ice_crystal.ambient" ||
              name.substr(0,23)=="entity.firework_rocket.") src=SS::AMBIENT;
     SoundRequest s;
     if (name=="block.dry_grass.ambient") {
@@ -452,6 +457,10 @@ std::optional<PE::Entity> Effects::Binding::entity(int id) {
     if (const auto it=ages.find(id);it!=ages.end()) {
         const auto& a=it->second;
         out.enteredWater=current==e && id!=g.playerId && e->age>1 && e->inWater && !a.wet;
+#if MC >= 260400  // AreaEffectCloud.doWaterSplashEffect 와 ExperienceOrb.onEnterFluid 는 비어 있다
+        if (out.type=="minecraft:area_effect_cloud" || out.type=="minecraft:experience_orb") out.enteredWater=false;
+        out.waterTop=e->waterTop;
+#endif
         out.landed=e->onGround && !a.ground;
     }
     return out;
@@ -727,11 +736,24 @@ Effects::Effects(Game& g, PE& p, SoundEngine& s, const Interaction* interactionS
     const auto read=[&](const char* file,bool byState) {
         Rows input(data/file);
         if (!input) throw ProtocolError(file);
+#if MC >= 260400
+        for (std::string line;getline(input,line);) {
+            Rows row{std::string_view(line)};
+            int i=-1;
+            row>>i;
+#else
         for (int i;input>>i;) {
+#endif
             if (!byState && i!=int(blockSounds.size())) throw ProtocolError(file);
             if (byState) binding->soundIndex.at(i)=static_cast<unsigned short>(blockSounds.size());
             auto& b=blockSounds.emplace_back();
+#if MC >= 260400
+            if (!(row>>b.volume>>b.pitch>>b.destroy>>b.step>>b.place>>b.hit>>b.fall)) throw ProtocolError(file);
+            for (auto* s:{&b.destroy,&b.step,&b.place,&b.hit,&b.fall}) if (*s=="minecraft:intentionally_empty") s->clear();
+            row>>b.set;  // 아홉째 칸은 없을 수도 있다. 그러면 게임에 든 값 그대로다
+#else
             if (!(input>>b.volume>>b.pitch>>b.destroy>>b.step>>b.place>>b.hit>>b.fall)) throw ProtocolError(file);
+#endif
         }
     };
     blockSounds.reserve(g.blocks.types.size()+32);
@@ -775,6 +797,7 @@ SoundHandle Effects::start(SoundRequest request, int delay) {
 }
 
 void Effects::emit(std::string id, SS source, Double3 pos, float volume, float pitch, bool delay, bool relative) {
+    if constexpr (MC >= 260400) if (id.empty()) return;  // BlockSoundSet 에 없는 소리는 난수도 뽑지 않는다
     SoundRequest s;
     s.id=std::move(id); s.source=source; s.position=pos;
     s.volume=volume; s.pitch=pitch; s.relative=relative;
@@ -796,6 +819,21 @@ void Effects::sync() {
     b.ages.clear(); b.players.clear(); b.emitters.clear(); b.pending.clear();
     b.playerTicked=false;
     particles.camera=game.camera(1).position;
+#if MC >= 260400
+    for (auto& s:blockSounds) if (!s.set.empty()) {  // BlockStateBase.getSounds: 레지스트리에 없는 이름은 BlockSoundSet.EMPTY
+        static const std::string kSets="minecraft:block_sound_set";
+        static const Nbt kEmpty;
+        const Nbt* set=game.registries.value(kSets,game.registries.id(kSets,s.set));
+        if (!set) set=&kEmpty;
+        const auto sound=[&](const char* key) {
+            const Nbt* n=set->find(key);
+            return !n ? std::string() : n->type==Nbt::String ? n->text : n->string("sound_id");
+        };
+        s.volume=float(set->number("volume",1)); s.pitch=float(set->number("pitch",1));
+        s.destroy=sound("break_sound"); s.step=sound("step_sound"); s.place=sound("place_sound");
+        s.hit=sound("hit_sound"); s.fall=sound("fall_sound");
+    }
+#endif
     for (int i=0;i<int(b.types.size());++i) b.types[i].raider=game.registries.tagged("minecraft:entity_type","raiders",i);
     // 팩을 바꿀 때 이미 도착해 있던 청크도 한 번 등록한다.
     if (game.world.dimension().type>=0)

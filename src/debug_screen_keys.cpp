@@ -471,7 +471,11 @@ DebugKeyResult DebugKeys::key(ScreenHost& host, DebugScreen& debug, const KeyPre
     if (match(b.pie)) debug.toggleProfiler(), result.handled = true;
     if (match(b.fps)) debug.toggleChart(DebugScreen::Chart::Fps), result.handled = true;
     if (match(b.network)) debug.toggleChart(DebugScreen::Chart::Network), result.handled = true;
+#if MC >= 260400
+    if (match(b.lightmap)) debug.toggleLightmap(), result.handled = true;
+#else
     if (match(b.lightmap)) debug.toggleChart(DebugScreen::Chart::Lightmap), result.handled = true;
+#endif
     if (match(b.transparency)) {
         toggleOption(options.improvedTransparency, "debug.improvedTransparency.on", "debug.improvedTransparency.off");
         action(Result::Transparency);

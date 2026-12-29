@@ -72,6 +72,13 @@ Double3 unit(Double3 a) {
 
 }  // namespace
 
+// Entity.setSynchronizedRandomSeed: 서버와 같은 난수를 쓴다
+void syncRandom(LegacyRandom& random, const Entity& e, const MotionContext& c) {
+    std::uint64_t low = 0;
+    for (std::size_t i = 8; i < 16; ++i) low = low << 8 | e.uuid[i];
+    random.setSeed(std::int64_t(low ^ std::uint64_t(c.gameTime)));
+}
+
 void projectileVelocity(Entity& e) {
     if (isArrow(entityType(e.type).name) && squared(e.motion) > 0) e.data[std::size_t(fields().ground)] = false;
 }
@@ -211,6 +218,14 @@ bool entityHit(Entity& e, const MotionContext& c, Double3& to, bool arrow = fals
     struct Hit { int id; double distance; Double3 point; };
     std::vector<Hit> hits;
     c.entities.eachActor([&](const Entity& target) {
+#if MC >= 260400  // 겨눌 수 없는 주인과 그 일행도 본다 (Projectile.isOutsideOwnerCollisionRange)
+        if (owner >= 0 && left && rootVehicle(c.entities, &target) == owner) {
+            const Box b = bounds(target);
+            bool near = true;
+            for (std::size_t i = 0; i < 3; ++i) if (area.max[i] <= b.min[i] || area.min[i] >= b.max[i]) near = false;
+            if (near) left = false;
+        }
+#endif
         if (e.id == target.id || !alive(target)) return;
         const auto& name = entityType(target.type).name;
         if (!pickable(target) && !(n == "minecraft:fishing_bobber" && name == "minecraft:item")) return;
@@ -389,9 +404,9 @@ void firework(Entity& e, const MotionContext& c) {
 }
 
 void hook(Entity& e, const MotionContext& c) {
-    std::uint64_t low = 0;
-    for (std::size_t i = 8; i < 16; ++i) low = low << 8 | e.uuid[i];
-    e.hookRandom.setSeed(std::int64_t(low ^ std::uint64_t(c.gameTime)));
+#if MC < 260400  // 26.4 는 입질이 물을 당길 때만 다시 맞춘다
+    syncRandom(e.hookRandom, e, c);
+#endif
     const bool wet = e.inWater;
     updateFluids(e, c);
     if (e.inWater && !wet && e.age > 1) {
@@ -433,6 +448,9 @@ void hook(Entity& e, const MotionContext& c) {
         if (std::abs(force) < 0.01 && force != 0) force += std::copysign(0.1, force);
         v[0] *= 0.9, v[1] -= force * e.random.nextFloat() * 0.2, v[2] *= 0.9;
         if (liquid > 0 && value<bool>(e, f.biting)) {
+#if MC >= 260400
+            syncRandom(e.hookRandom, e, c);
+#endif
             const float first = e.hookRandom.nextFloat();
             v[1] += -0.1 * first * e.hookRandom.nextFloat();
         }
@@ -487,7 +505,7 @@ bool projectile(Entity& e, const MotionContext& c) {
         } else {
             const bool potion = n == "minecraft:splash_potion" || n == "minecraft:lingering_potion";
             const bool bottle = n == "minecraft:experience_bottle";
-            if (!potion && !bottle && n != "minecraft:ender_pearl" && n != "minecraft:egg" && n != "minecraft:snowball") return false;
+            if (!potion && !bottle && n != "minecraft:ender_pearl" && n != "minecraft:egg" && n != "minecraft:snowball" && n != "minecraft:ice_ball") return false;
             if (e.age == 1) bubbles(e, c, true);
             if (!noGravity(e)) e.motion[1] -= potion ? 0.05 : bottle ? 0.07 : 0.03;
             e.motion = times(e.motion, e.inWater ? 0.8f : 0.99f);

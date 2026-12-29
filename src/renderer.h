@@ -65,6 +65,9 @@ public:
     bool ready(int x, int y, int z) const { return terrain && terrain->compiled(x, y, z); }  // 이 블록이 있는 구역을 그릴 준비가 됐나
     Terrain::Stats terrainStats() { return terrain ? terrain->stats() : Terrain::Stats{}; }
     int drawnSections = 0;  // F3 이 볼 때만 센다 (Terrain::drawn)
+#if MC >= 260400
+    std::vector<std::pair<bool, std::uint32_t>> terrainColumns() const { return terrain ? terrain->columns(game.world) : std::vector<std::pair<bool, std::uint32_t>>(); }
+#endif
     std::function<std::vector<Box>()> obstacles;  // F3 의 충돌 상자. 내 몸을 셈하는 쪽이 알려 준다
     std::pair<bool, bool> shortcuts() const { return {used.skyLast, used.faint}; }  // 검사용
     std::string featureSummary() const { return features.summary(); }
@@ -122,12 +125,24 @@ private:
     gpu::TexturePtr lightmap, overlay, outline;
     std::unique_ptr<SceneLook> look;
     bool useLook = false;
+#if MC >= 260400
+    // 개선된 투명도 (LevelRenderer.executeOit): 깊이의 범위, 막힌 것을 뺀 범위, 깊이 칸마다의 흡수 둘, 색의 합
+    struct { gpu::TexturePtr bounds, culled, coeff[2], sum; } mix;
+    struct { gpu::TexturePtr sky, clouds, cloudDepth, waterMask; } apart;  // 땅보다 먼저 따로 그려 두는 것: 안개가 녹아들 하늘(개선된 안개), 구름(개선된 투명도), 배의 물막이가 있는 깊이
+#else
     // 개선된 투명도 (LevelRenderer.executeOit): 깊이의 범위, 막힌 것을 뺀 범위, 비침의 계수 둘, 색의 합, 구름과 지형이 따로 쓰는 깊이
     struct { gpu::TexturePtr bounds, culled, coeff[2], sum, clouds, terrain; } mix;
+#endif
     struct { bool skyLast = false, faint = false; } used;  // 지난 프레임에 지름길을 썼나: 하늘을 땅 다음에, 비침의 깊이 범위 두 단계 빼기
     bool plainGround = false;  // 팩이 땅의 셰이더를 바꾸지 않았다
     bool plainComposite = false, plainBounds = false;  // 개선된 투명도의 셰이더를 팩이 바꾸지 않았다: 합성에 드는 것, 깊이 범위에 드는 것
+#if MC >= 260400
+    void drawMixed(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Camera& camera, const gpu::SamplerInfo& chunkSampler, bool cloudy, const std::string& ground);  // ground: 지형 파이프라인 이름의 꼬리
+    void fit(gpu::TexturePtr& t, VkFormat format, const gpu::Texture& screen);  // 화면과 같은 크기로. 이미 그러면 그대로 둔다
+    void lend(gpu::RenderPass& pass) const;                                     // apart 를 지형의 셰이더에
+#else
     void drawMixed(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Camera& camera, const gpu::SamplerInfo& chunkSampler, bool cloudy);
+#endif
     int epoch = -1, viewDistance = 0;
     float flicker = 0;
     bool lightmapDirty = true;
@@ -135,6 +150,9 @@ private:
     std::string lastSpectated;
     bool effectsReady = false;
 
+#if MC >= 260400
+    Fluid lastFluid = Fluid::None;  // 지난 프레임의 카메라가 있던 곳
+#endif
     Fluid fluidAt(const Camera& camera) const;
     Sight::Fog fog(const Camera& camera, Fluid fluid, float partial, float deltaTicks);
     void updateLightmap();

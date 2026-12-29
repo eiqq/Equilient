@@ -23,6 +23,7 @@ struct LauncherHooks {
     std::shared_ptr<update::Updater> updater;
     std::string client;                            // 마이크로소프트에 등록한 우리 앱의 번호. 비었으면 로그인 단추가 눌리지 않는다
     float display = 1;                             // 윈도우의 화면 배율 (150% 면 1.5)
+    std::pair<int, int> desktop{};                 // 주 모니터의 크기
     std::function<void(const Instance&)> play;     // 고른 계정과 이 인스턴스로 게임을 새 창에 켠다. 켜지 못하면 예외
     std::function<void(const std::filesystem::path&)> folder;  // 탐색기로 연다
     std::function<void(const std::string& id, const Image& image)> texture;         // 이 이름으로 그릴 수 있게 올린다

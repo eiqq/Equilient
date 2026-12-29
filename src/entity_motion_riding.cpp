@@ -74,6 +74,9 @@ constexpr RiderFacts riders[] = {
     {0, -1}, // firework_rocket
     {39, 75, 0.5f, {0.36f,0.42000002f,0.34375f}, {0.0,0.0,0.0}, {{0.0,0.375,0.0}}}, // fox
     {295, 5}, // frog
+#if MC >= 260400  // 좀비의 크기를 그대로 물려받는다
+    {35, 75, 0.5f, {0.49f,0.98f,0.775f}, {0.0,0.1875,0.0}, {{0.0,0.9800000190734863,0.0}}}, // frostbite
+#endif
     {1, -1}, // furnace_minecart
     {3, 75}, // ghast
     {39, 75, 0.2375f, {0.95f,0.95f,0.46875f}, {0.0,-0.11874999850988388,0.0}, {{0.0,0.949999988079071,0.4037499949336052},{-0.4037499949336052,0.949999988079071,0.0},{0.0,0.949999988079071,-0.4037499949336052},{0.4037499949336052,0.949999988079071,0.0}}}, // happy_ghast
@@ -86,6 +89,9 @@ constexpr RiderFacts riders[] = {
     {1, -1}, // hopper_minecart
     {47, 75, 0.5f, {0.97753906f,1.12f,1.064f}, {0.0,0.0,0.0}, {{0.0,1.03249999910593,0.0}}}, // horse
     {35, 75, 0.5f, {0.49f,0.98f,0.825f}, {0.0,0.1875,0.0}, {{0.0,0.9800000190734863,0.0}}}, // husk
+#if MC >= 260400
+    {0, -1}, // ice_ball
+#endif
     {35, 75}, // illusioner
     {1, -1}, // interaction
     {35, 75}, // iron_golem
@@ -536,7 +542,7 @@ void placeRider(Entity& r, const Entity& v, std::size_t seat) {
         float y = v.yRot;
         if ((rf & Animal) && v.passengers.size() == capacity) y += r.id % 2 ? 270.0f : 90.0f;
 
-        if (name == "minecraft:armor_stand") r.oldBodyYRot = r.oldYRot = r.oldHeadYRot = r.headYRot = y;
+        if (name == "minecraft:armor_stand") (MC >= 260400 ? r.bodyYRot : r.oldYRot) = r.oldBodyYRot = r.oldHeadYRot = r.headYRot = y;  // 26.4: ArmorStand.snapToYRot
         else if (rf & Living) r.bodyYRot = y;
         if (isMob(r)) {
             r.yRot = y;

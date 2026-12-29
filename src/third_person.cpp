@@ -109,12 +109,12 @@ double intersectVisual(const Blocks& blocks, int state, const Int3& cell, const 
 }
 
 // 먼저 맞은 면의 번호와 유체는 필요 없다. 모서리를 지날 때는 Z, Y, X 순서다.
-float clipped(const Game& game, const Double3& eye, const Float3& forward, int corner,
+float clipped(const Game& game, const Double3& eye, const Float3& forward, int corner, float jitter,
               float distance, double bottom, bool descending) {
     Double3 from, delta, next, step;
     Int3 cell, sign;
     for (int i=0; i<3; ++i) {
-        from[i] = eye[i] + ((corner >> i & 1) ? .1f : -.1f);
+        from[i] = eye[i] + ((corner >> i & 1) ? jitter : -jitter);
         const double to = from[i] + double(forward[i]) * -distance;
         delta[i] = to - from[i];
         const double a = mth::lerp(-1e-7,from[i],to), d = mth::lerp(-1e-7,to,from[i]) - a;
@@ -130,7 +130,8 @@ float clipped(const Game& game, const Double3& eye, const Float3& forward, int c
         if (state) {
             const double t = intersectVisual(game.blocks,state,cell,from,delta,bottom,descending);
             if (t < 1) {
-                for (int i=0; i<3; ++i) delta[i] = from[i] + t*delta[i] - eye[i];
+                const Double3& start = MC >= 260400 ? from : eye;  // 26.4 는 쏜 자리에서 잰다
+                for (int i=0; i<3; ++i) delta[i] = from[i] + t*delta[i] - start[i];
                 const float d = float(lengthSquared(delta));
                 return d < distance*distance ? std::sqrt(d) : distance;
             }
@@ -157,12 +158,12 @@ void ThirdPerson::move(Camera& camera, float forward, float up, float right) {
     for (int i=0; i<3; ++i) camera.position[i] += offset[i];
 }
 
-float ThirdPerson::getMaxZoom(const Game& game, const Camera& camera, float distance, bool descending) {
+float ThirdPerson::getMaxZoom(const Game& game, const Camera& camera, float distance, bool descending, float corner) {
     const auto* e = game.cameraEntity();
     const double bottom = e ? e->pos[1] : camera.position[1];
     const auto forward = camera.rotation.rotate({0,0,-1});
     for (int i=0; i<8 && distance > 0; ++i)
-        distance = clipped(game,camera.position,forward,i,distance,bottom,descending);
+        distance = clipped(game,camera.position,forward,i,corner,distance,bottom,descending);
     return distance;
 }
 
@@ -192,7 +193,7 @@ Camera ThirdPerson::setup(const Game& game, float partial) const {
         const bool shift = e->id == game.playerId ? (game.entities.context.keys & PlayerPhysics::Shift) != 0 : (motion::value<int>(*e,flags) & 2) != 0;
         float d = zoom(*e);
         if (mount && living(*mount)) d = std::max(d,zoom(*mount));
-        move(c,-getMaxZoom(game,c,d,shift),0,0);
+        move(c,-getMaxZoom(game,c,d,shift,corner),0,0);
     } else if (const auto* bed = sleeping(*e)) {
         const int dir = bedDirection(game,*bed);
         c.look(pos,dir == 3 ? -180.0f : dir == 4 ? -90.0f : dir == 5 ? 90.0f : 0.0f,0);

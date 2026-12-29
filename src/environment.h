@@ -34,15 +34,15 @@ public:
 
     Environment(const Registries& registries, int dimensionType, bool weatherHere, const Clocks& clocks, const Weather& weather);
 
-    void tick(double x, double y, double z, const BiomeAt& biomeAt);  // 매 틱, 카메라 위치로
+    void tick(double x, double y, double z, const BiomeAt& biomeAt, int standing = 0);  // 매 틱, 카메라 위치로. standing: 그 칸의 바이옴. 공간 보간을 안 하는 값이 본다
     Float4 get(const std::string& attribute, float partial);          // "visual/sky_color" 등. 색은 r,g,b,a
     float number(const std::string& attribute, float partial) { return get(attribute, partial)[0]; }
     std::pair<Float4, Float4> ends(const std::string& attribute) { return {get(attribute, 0), get(attribute, 1)}; }  // 지난 틱과 이번 틱의 값
     Float3 rgb(const std::string& attribute, float partial) { const Float4 v = get(attribute, partial); return {v[0], v[1], v[2]}; }
 
 private:
-    enum class Kind { Float, Angle, Rgb, Argb, MoonPhase };
-    enum class Op { Override, AlphaBlend, Add, Subtract, Multiply, BlendToGray, Minimum, Maximum };
+    enum class Kind { Float, Angle, Rgb, Argb, MoonPhase, Flag };
+    enum class Op { Override, AlphaBlend, Add, Subtract, Multiply, BlendToGray, Minimum, Maximum, And, Nand, Or, Nor, Xor, Xnor };
     struct Modifier { Op op = Op::Override; Float4 argument{}; };
     struct Track { Op op = Op::Override; std::vector<std::pair<int, Float4>> frames; Float4 bezier{}; bool curved = false, constant = false; int period = 0, clock = 0; };
     struct Attribute { Kind kind; Float4 value; float min, max; bool spatial; };
@@ -61,6 +61,7 @@ private:
     std::vector<std::map<std::string, Modifier>> biomes;  // 바이옴 번호 순
     std::map<std::string, std::vector<Track>> timelines;
     std::vector<std::pair<int, double>> biomeWeights;     // 처음 나온 순서
+    int here = 0;                                         // 카메라가 있는 칸의 바이옴
     std::map<std::string, Probe> probes;
 
     Float4 compute(const std::string& name, const Attribute& a) const;

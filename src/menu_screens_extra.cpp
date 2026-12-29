@@ -1,4 +1,5 @@
 #include "menu_screens.h"
+#include "container_screen.h"
 #include "widgets.h"
 #include "item_codec.h"
 #include "item_tooltip.h"
@@ -389,12 +390,14 @@ struct TreeTab {
         }
         fade = hovered < 0 ? std::max(0.f, fade - .12f) : std::min(.3f, fade + .06f);
     }
+    void center() {
+        if (centered) return;
+        scrollX = 117 - (maxX + minX) / 2;
+        scrollY = 56 - (maxY + minY) / 2;
+        centered = true;
+    }
     void draw(GuiGraphics& g, const std::vector<Node>& nodes, int left, int top) {
-        if (!centered) {
-            scrollX = 117 - (maxX + minX) / 2;
-            scrollY = 56 - (maxY + minY) / 2;
-            centered = true;
-        }
+        center();
         const int dx = x(), dy = y();
         g.enableScissor(left, top, left + 234, top + 113);
         g.push();
@@ -489,7 +492,10 @@ class Advancements final : public Submenu {
                 tab.append(n, i, parent[i]);
                 parent[i] = int(tab.tasks.size()) - 1;
             }
-            for (auto& tab : tabs) tab.arrange();
+            for (auto& tab : tabs) {
+                tab.arrange();
+                if constexpr (MC >= 260400) tab.center();  // centerIfNeeded: 처음 볼 때가 아니라 만들 때
+            }
         }
         current = -1;
         if (!reset) for (int i = 0; i < int(tabs.size()); ++i)
@@ -546,7 +552,7 @@ public:
     }
     bool scrolled(double, double, double dx, double dy) override {
         if (current < 0) return false;
-        tabs[current].scroll(dx * 16, dy * 16);
+        tabs[current].scroll((MC >= 260400 ? -dx : dx) * 16, dy * 16);
         return true;
     }
     void draw(GuiGraphics& g, int x, int y, float partial) override {
@@ -769,7 +775,7 @@ class Statistics final : public Submenu {
         static const char* icons[] = {"statistics/block_mined", "statistics/item_broken", "statistics/item_crafted",
                                       "statistics/item_used", "statistics/item_picked_up", "statistics/item_dropped"};
         const int x = b.x + 2, y = b.y + 2;
-        const bool focusRow = lists[1]->focused && lists[1]->selected == i && lists[1]->keyboardFocus;
+        const bool focusRow = lists[1]->focused && lists[1]->selected == i && lists[1]->byKeys();
         if (i == 0) {
             for (int c = 0; c < 6; ++c) {
                 auto& button = *sortButtons[c];
@@ -785,9 +791,16 @@ class Statistics final : public Submenu {
         const auto& row = items[i - 1];
         g.sprite("container/slot", x, y, 18, 18);
         g.item(row.icon, x + 1, y + 1);
+#if MC >= 260400  // ItemDisplayWidget: 테가 없어지고, 키보드로 골라도 설명이 뜬다
+        const bool over = !host.byKeys() && mx >= x && mx < x + 18 && my >= y && my < y + 18 && g.containsPointInScissor(mx, my);
+        if (over || focusRow)
+            drawItemTip(g, row.icon, itemTip(g, row.icon, itemTooltip(row.icon, containers::advanced(host), &host.game.registries)), mx, my,
+                        over ? std::nullopt : std::optional<GuiRect>(GuiRect{x, y, 18, 18}));
+#else
         if (focusRow) g.outline(x, y, 18, 18, white);
         if (mx >= x && mx < x + 18 && my >= y && my < y + 18 && g.containsPointInScissor(mx, my))
             drawItemTooltip(g, row.icon, x + 18, y + 18, false, &host.game.registries);
+#endif
         for (int c = 0; c < 6; ++c) row.labels[c].right(g, x + 75 + 40 * c, y + 5, i % 2 ? gray : white);
     }
     TabBar* bar = nullptr;
@@ -843,8 +856,9 @@ class Statistics final : public Submenu {
         lists[2]->drawRow = [this](GuiGraphics& g, int i, GuiRect b, int, int, float) {
             const auto& row = mobs[i];
             g.text(row.name, b.x + 4, b.y + 3, white);
-            g.text(row.kills, b.x + 14, b.y + 12, row.hasKills ? gray : dark);
-            g.text(row.deaths, b.x + 14, b.y + 21, row.hasDeaths ? gray : dark);
+            constexpr int gap = MC >= 260400 ? 13 : 12;
+            g.text(row.kills, b.x + 14, b.y + gap, row.hasKills ? gray : dark);
+            g.text(row.deaths, b.x + 14, b.y + gap + 9, row.hasDeaths ? gray : dark);
         };
         choose(available(page) ? page : 0);
     }
@@ -965,6 +979,402 @@ const std::string& defaultFace(const Uuid& id) {
     const int n = int(faces.size());
     return faces[(std::int32_t(hash) % n + n) % n];
 }
+#if MC >= 260400
+std::string faceOf(const SocialOptions& options, const Uuid& id) {
+    auto face = options.skin ? options.skin(id) : std::string{};
+    return face.empty() ? defaultFace(id) : face;
+}
+void drawFace(GuiGraphics& g, const std::string& skin, int x, int y) {  // PlayerFaceWidget
+    g.fill(x, y, x + 26, y + 26, black);
+    g.blit(skin, x + 1, y + 1, x + 25, y + 25, .125f, .25f, .125f, .25f);
+    g.blit(skin, x + 1, y + 1, x + 25, y + 25, .625f, .75f, .125f, .25f);
+}
+void blurred(ScreenHost& host, GuiGraphics& g) {  // Screen.extractBackground. 뒤이어 그리는 것도 같은 층이다
+    g.nextStratum();
+    if (host.options.menuBackgroundBlurriness > 0) g.blurBeforeThisStratum();
+    g.blit("textures/gui/inworld_menu_background.png", 0, 0, g.width(), g.height(), 0, float(g.width()) / 32, 0, float(g.height()) / 32);
+}
+Component presence(bool online, bool muted) {  // PresenceStatusWidget
+    auto text = tr(online ? "gui.friends.presence.status.online" : "gui.friends.presence.status.offline");
+    if (muted) text = Component::translatable("gui.player_options.status.muted", {text});
+    text.style.color = online ? 0x00ff00 : 0xa0a0a0;
+    return text;
+}
+
+// 플레이어 하나를 고른 화면 (PlayerOptionsScreen). 친구와 신고는 없으므로 그 단추는 늘 꺼져 있다
+class PlayerOptions final : public Submenu {
+    Uuid id;
+    std::string name;
+    SocialOptions options;
+    Button* mute = nullptr;
+    Component status;
+    int x = 0, y = 0, ticks = 0;
+
+    void refresh() {
+        const bool muted = hidden(session, id);
+        mute->message = tr(muted ? "gui.player_options.unmute" : "gui.player_options.mute");
+        mute->tooltip = tr(muted ? "gui.player_options.unmute.tooltip" : "gui.player_options.mute.tooltip");
+        status = presence(host.game.players.count(id) != 0, muted);
+        widgets::width(host, status);
+    }
+public:
+    PlayerOptions(ScreenHost& h, MenuSession data, Action back, SocialOptions args, const Uuid& who, std::string label)
+        : Submenu(h, std::move(data), std::move(back)), id(who), name(std::move(label)), options(std::move(args)) {}
+    void layout(int w, int h) override {
+        Screen::layout(w, h);
+        clearWidgets();
+        x = (w - 320) / 2, y = 21 + (h - 214) / 2;
+        const int left = x + 120, top = y + 21;
+        const auto label = Component::literal(name);
+        auto& copy = add<Button>({left + 31, top + 4, widgets::width(host, label), 9}, label, [this] { if (host.copy) host.copy(name); });
+        copy.kind = Button::Link;
+        copy.tooltip = tr("chat.copy");
+        for (const auto& text : {presence(false, false), tr("gui.player_options.title")}) widgets::width(host, text);  // 바닐라가 만들며 재는 차례(PlayerStatus.DEFAULT, 제목)대로 글자판에 붙는다
+        add<Button>({left, top + 46, 200, 20}, tr("gui.player_options.send_request")).active = false;
+        mute = &add<Button>({left, top + 72, 200, 20}, Component{}, [this] {
+            const bool show = session->hidden.erase(id) != 0;
+            if (!show) session->hidden.insert(id);
+            if (options.chat) options.chat(Component::translatable(show ? "gui.player_options.unmute.feedback" : "gui.player_options.mute.feedback", {Component::literal(name)}));
+            refresh();
+        });
+        auto& report = add<Button>({left, top + 98, 200, 20}, tr("gui.player_options.report"));
+        report.active = false;
+        report.tooltip = tr("gui.player_options.report.tooltip.disabled");
+        add<Button>({(w - 200) / 2, h - 26, 200, 20}, tr("gui.done"), [this] { close(); });
+        refresh();
+    }
+    void tick() override { ++ticks; }
+    void draw(GuiGraphics& g, int mx, int my, float partial) override {
+        blurred(host, g);
+        const float u = float(width) / 32, v = float(height - 33) / 32;  // extractMenuBackground
+        g.blit("textures/gui/inworld_menu_list_background.png", 0, 21, width, height - 33, u, u * 2, v, v + float(height - 54) / 32);
+        g.nextStratum();
+        const auto title = tr("gui.player_options.title");
+        g.text(title, (width - widgets::width(host, title)) / 2, 6, white);
+        containers::picture(host, g, "avatar" + std::string(id.begin(), id.end()), {x, y, 110, 160}, 72, float(mx), float(my), float(ticks));
+        drawFace(g, faceOf(options, id), x + 120, y + 21);
+        for (auto& w : children) {
+            w->draw(g, mx, my, partial);
+            if (w == children.front()) g.text(status, x + 151, y + 36, white);
+        }
+        g.blit("textures/gui/inworld_header_separator.png", 0, 19, width, 21, 0, u, 0, 1);
+        g.blit("textures/gui/inworld_footer_separator.png", 0, height - 33, width, height - 31, 0, u, 0, 1);
+    }
+};
+
+// 다른 플레이어 (SocialInteractionsScreen, SocialInteractionsPlayerList, PlayerInteractionsTab, PlayerEntry)
+class OtherPlayers final : public Submenu {
+public:
+    struct Kept {  // 플레이어 설정에 다녀와도 남는 것
+        int page = 0, sort = 0;
+        std::string search;
+        std::array<double, 3> scroll{};
+    };
+private:
+    struct Page final : Button {  // FriendsOverlayTabButton. 초점을 받으면 골라진다
+        using Button::Button;
+        bool selected = false;
+        void clickSound() override {}
+        bool pressed(const MousePress& e) override { return Widget::pressed(e); }
+        bool key(const KeyPress&) override { return false; }
+        void setFocused(bool on) override {
+            Widget::setFocused(on);
+            if (on) onPress();
+        }
+        void render(GuiGraphics& g, int, int, float) override {
+            const bool hot = highlighted();
+            g.sprite(selected ? hot ? "friends/tab_focused" : "friends/tab_selected" : hot ? "friends/tab_highlighted" : "friends/tab", box.x, box.y, box.w, box.h);
+            const int w = std::min(widgets::width(host, message), box.w - 4), left = box.x + (box.w - w) / 2;
+            if (selected) g.fill(left, box.bottom() - 2, left + w, box.bottom() - 1, white);
+            const int down = selected ? 0 : 1;
+            widgets::scrollingText(g, message, {box.x, box.y + down, box.w, box.h - down}, white, now(), 1);
+            if (hovered) g.cursor = 11;
+        }
+    };
+    struct Sort final : CycleButton {  // SpriteIconCycleButton
+        using CycleButton::CycleButton;
+        void render(GuiGraphics& g, int, int, float) override {
+            if (hovered) g.cursor = 11;
+            tooltip = values[index];
+            g.sprite(highlighted() ? "widget/button_highlighted" : "widget/button", box.x, box.y, box.w, box.h);
+            g.sprite(index ? "friends/sort_alphabetical" : "friends/sort_presence", box.x + 2, box.y + 2, 16, 16);
+        }
+    };
+    struct Row {
+        Uuid id;
+        std::string name, key;
+        bool online = false, odd = false;
+        int rank = 1;
+        GuiRect box{};
+        std::unique_ptr<Button> button{};  // 얼굴 위의 단추
+    };
+    struct People final : ScrollArea {  // 두루마리
+        using ScrollArea::ScrollArea;
+        std::function<void(GuiGraphics&, int, int, float)> paint;
+        bool pressed(const MousePress& e) override { return ScrollArea::pressed(e) && scrolling; }
+        bool key(const KeyPress&) override { return false; }
+        void render(GuiGraphics& g, int mx, int my, float partial) override {
+            setScroll(scroll);
+            g.enableScissor(box.x, box.y, box.right(), box.bottom());
+            paint(g, mx, my, partial);
+            g.disableScissor();
+            drawScrollbar(g, mx, my);
+        }
+    };
+    SocialOptions options;
+    std::shared_ptr<Kept> kept;
+    std::vector<Row> rows;
+    std::array<Page*, 3> pages{};
+    Sort* sort = nullptr;
+    EditBox* search = nullptr;
+    People* list = nullptr;
+    std::unique_ptr<TextLabel> note;  // 아무도 없을 때의 글
+    std::string filter;
+    std::size_t lastUpdate = 0;
+    int left = 0;
+    Component title;
+
+    bool matches(const std::string& key) const { return key.find(filter) != std::string::npos; }
+    Row row(const Uuid& id, const std::string& name, bool online) {
+        Row r;
+        r.id = id, r.name = name, r.key = lowerName(name), r.online = online;
+        const char c = r.key.empty() ? ' ' : r.key.front();
+        r.odd = c != '_' && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9');
+        r.rank = (id[6] >> 4) == 2 ? 2 : 1;
+        r.button = std::make_unique<Button>(host, GuiRect{}, Component{}, [this, id, name] {
+            keep();
+            host.open(std::make_unique<PlayerOptions>(host, session, [&h = host, s = session, b = onBack, o = options, k = kept] {
+                h.open(std::make_unique<OtherPlayers>(h, s, b, o, k));
+            }, options, id, name));
+        });
+        r.button->kind = Button::Image;
+        r.button->sprite = "friends/profile";
+        r.button->spriteHighlighted = "friends/profile_highlighted";
+        r.button->tooltip = tr("gui.friends.player_options");
+        return r;
+    }
+    void keep() { kept->scroll[kept->page] = list->scroll; }
+    void count() {  // updateAllTabCount
+        auto all = session->seen;
+        for (const auto& [id, info] : host.game.players) all.emplace(id, std::string{});
+        pages[0]->message = Component::translatable("gui.player_interactions.tab_all", {number(int(all.size() - all.count(host.game.myUuid)))});
+    }
+    void dropFocus() {
+        for (const auto& r : rows) if (focused() == r.button.get()) return setFocus(nullptr);
+        if (note && focused() == note.get()) setFocus(nullptr);
+    }
+    void say(const char* key) {  // showEmpty
+        const std::string url = "https://aka.ms/javablocking";  // CommonLinks.BLOCKING_HELP
+        auto link = tr("gui.player_interactions.empty_blocked.link");
+        link.style.underlined = true, link.style.color = 0xaaaaaa;
+        link.style.clickEvent = std::make_shared<const Nbt>(parseSnbt("{action:\"open_url\",url:\"" + url + "\"}"));
+        auto text = kept->page == 2 ? Component::translatable(key, {link}) : tr(key);
+        text.style.color = 0xaaaaaa;
+        note = std::make_unique<TextLabel>(host, GuiRect{left + 6, 0, 208, 0}, std::move(text), true, true);
+        note->showBorder = note->fillBackground = false;
+        note->onClick = [this, url](const Style&, bool) {
+            if (host.link) host.link(url);
+            return true;
+        };
+    }
+    void refresh() {  // showPage, updatePlayerList
+        lastUpdate = session->playerUpdates;
+        dropFocus();
+        rows.clear();
+        note.reset();
+        const auto& online = host.game.players;
+        for (const auto& [id, info] : online)
+            if (id != host.game.myUuid && (!kept->page || (kept->page == 1 && hidden(session, id)))) rows.push_back(row(id, info.profile.string("name"), true));
+        if (!kept->page) for (const auto& [id, name] : session->seen) if (id != host.game.myUuid && !online.count(id)) rows.push_back(row(id, name, false));
+        static constexpr const char* empty[] = {"gui.player_interactions.empty", "gui.player_interactions.empty_muted", "gui.player_interactions.empty_blocked"};
+        if (rows.empty()) say(empty[kept->page]);
+        else {
+            rows.erase(std::remove_if(rows.begin(), rows.end(), [this](const Row& r) { return !matches(r.key); }), rows.end());
+            const bool byName = kept->sort == 1;
+            std::stable_sort(rows.begin(), rows.end(), [byName](const Row& a, const Row& b) {
+                const bool x = !byName && !a.online, y = !byName && !b.online;
+                return std::tie(a.rank, a.odd, x, a.key) < std::tie(b.rank, b.odd, y, b.key);
+            });
+            if (rows.empty()) say("gui.player_interactions.search.no_results");
+        }
+        for (int i = 0; i < 3; ++i) pages[i]->selected = i == kept->page;
+        arrange();
+    }
+    void follow() {  // onAddPlayer, onRemovePlayer: 줄의 차례는 그대로 두고 새 사람은 끝에 붙인다
+        lastUpdate = session->playerUpdates;
+        const auto& online = host.game.players;
+        for (auto& r : rows) r.online = online.count(r.id) != 0;
+        for (const auto& [id, info] : online) {
+            if (id == host.game.myUuid || (kept->page && !hidden(session, id)) || std::any_of(rows.begin(), rows.end(), [&id = id](const Row& r) { return r.id == id; })) continue;
+            auto added = row(id, info.profile.string("name"), true);
+            if (!matches(added.key)) continue;
+            rows.push_back(std::move(added));
+            dropFocus();
+            note.reset();
+        }
+        count();
+        arrange();
+    }
+    void arrange() {
+        list->contentHeight = note ? note->box.h : 3 + 29 * int(rows.size());
+        list->setScroll(list->scroll);
+        int y = list->box.y - int(list->scroll);
+        if (note) note->box.y = y + int(std::floor(.5f * float(list->box.h - note->box.h) + .5f));
+        for (int i = 0; i < int(rows.size()); ++i) {
+            rows[i].box = {left + 6, y + 3 + 29 * i, 208, 29};
+            rows[i].button->box = {left + 7, y + 5 + 29 * i, 24, 24};
+        }
+    }
+    void drawRow(GuiGraphics& g, Row& r, int mx, int my, float partial) {
+        const GuiRect& b = r.box;
+        const bool over = !host.byKeys() && mx >= b.x && mx < b.right() && my >= b.y && my < b.bottom() && g.containsPointInScissor(mx, my);
+        drawFace(g, faceOf(options, r.id), b.x, b.y + 1);
+        if (!r.online) g.fill(b.x + 1, b.y + 2, b.x + 25, b.y + 26, 0xbe000000);
+        g.text(r.name, b.x + 31, b.y + 5, white);
+        if (over || (host.byKeys() && r.button->focused)) {
+            g.fill(b.x + 1, b.y + 2, b.x + 25, b.y + 26, 0xa0909090);
+            r.button->draw(g, mx, my, partial);
+        }
+        const auto status = presence(r.online, hidden(session, r.id));
+        if (widgets::width(host, status) > 175) widgets::scrollingText(g, status, {b.x + 31, b.y + 16, 175, 9}, white, host.millis ? host.millis() : 0);
+        else g.text(status, b.x + 31, b.y + 16, white);
+        if (r.button->focused) g.outline(b.x - 1, b.y, b.w + 1, b.h - 1, white);
+        else if (over) g.outline(b.x - 1, b.y, b.w + 1, b.h - 1, dark);
+    }
+    void choose(int i) {  // TabManager.setCurrentTab
+        if (i == kept->page) return;
+        keep();
+        kept->page = i;
+        if (host.sound) host.sound("minecraft:ui.button.click", .25f, 1);
+        list->scroll = kept->scroll[i];
+        refresh();
+    }
+    FocusNode focusTree() override {
+        arrange();
+        FocusNode root{nullptr, {0, 0, width, height}}, bar{nullptr, {left, 19, 220, 20}}, area{nullptr, list->box};
+        bar.inside = false, bar.entry = pages[kept->page];
+        for (auto* p : pages) bar.children.push_back({p});
+        area.content = list->contentHeight;
+        if (note) area.children.push_back({note.get()});
+        for (auto& r : rows) {
+            FocusNode entry{nullptr, r.box};
+            entry.children.push_back({r.button.get()});
+            area.children.push_back(std::move(entry));
+        }
+        root.children.push_back(std::move(bar));
+        root.children.push_back({sort});
+        root.children.push_back({search});
+        root.children.push_back(std::move(area));
+        return root;
+    }
+public:
+    OtherPlayers(ScreenHost& h, MenuSession data, Action back, SocialOptions args, std::shared_ptr<Kept> state)
+        : Submenu(h, std::move(data), std::move(back)), options(std::move(args)), kept(std::move(state)) {
+        title = options.serverName.empty() ? Component::translatable("gui.player_interactions.title", {Component{}}) :
+                                             Component::translatable("gui.player_interactions.title.full", {Component::literal(options.serverName)});
+    }
+    void layout(int w, int h) override {
+        if (list) keep();
+        Screen::layout(w, h);
+        dropFocus();
+        clearWidgets();
+        if (options.below) options.below->layout(w, h);
+        left = (w - 220) / 2;
+        static constexpr const char* labels[] = {"gui.player_interactions.tab_all", "gui.player_interactions.tab_muted", "gui.player_interactions.tab_blocked"};
+        for (int i = 0; i < 3; ++i) pages[i] = &add<Page>({left + (i ? 1 + 73 * i : 0), 19, i ? 73 : 74, 20}, tr(labels[i]), [this, i] { choose(i); });
+        sort = &add<Sort>({left + 6, 52, 20, 20}, tr("gui.friends.sort"), std::vector<Component>{tr("gui.friends.sort.presence"), tr("gui.friends.sort.alphabetical")}, kept->sort, [this](int i) {
+            kept->sort = i;
+            refresh();
+        });
+        search = &add<EditBox>({left + 29, 52, 185, 20}, tr("gui.player_interactions.search"));
+        search->hint = search->message;
+        search->setValue(kept->search);
+        const auto trimmed = [](const std::string& text) {
+            const auto from = text.find_first_not_of(" \t"), to = text.find_last_not_of(" \t");
+            return from == std::string::npos ? std::string{} : lowerName(text.substr(from, to - from + 1));
+        };
+        filter = trimmed(kept->search);
+        search->responder = [this, trimmed](const std::string& text) {
+            kept->search = text;
+            auto key = trimmed(text);
+            if (filter != key) { filter = std::move(key); refresh(); }
+        };
+        list = &add<People>({left, 79, 220, h - 97});
+        list->scrollRate = 10;
+        list->scroll = kept->scroll[kept->page];
+        list->paint = [this](GuiGraphics& g, int mx, int my, float partial) {
+            arrange();
+            if (note) note->draw(g, mx, my, partial);
+            for (auto& r : rows) if (r.box.bottom() >= list->box.y && r.box.y <= list->box.bottom()) drawRow(g, r, mx, my, partial);
+        };
+        count();
+        refresh();
+        list->setScroll(kept->scroll[kept->page]);
+    }
+    void tick() override { if (session->playerUpdates != lastUpdate) follow(); }
+    bool pressed(const MousePress& e) override {
+        arrange();
+        const auto& area = list->box;
+        const auto within = [&e](const GuiRect& b) { return e.x >= b.x && e.x < b.right() && e.y >= b.y && e.y < b.bottom(); };
+        if (e.button == 1 && within(area)) {
+            if (note && within(note->box)) { setFocus(note.get()); return note->pressed(e); }
+            for (auto& r : rows) if (within(r.box)) {
+                Button& button = *r.button;
+                setFocus(&button);
+                button.pressed(e);
+                return true;
+            }
+        }
+        if (WidgetScreen::pressed(e)) return true;
+        if (e.button != 1 || within({left - 8, 39, 236, height - 49})) return false;
+        close();
+        return true;
+    }
+    bool key(const KeyPress& e) override {
+        static const int other = host.options.keys.find("key.otherPlayers");
+        if (!inputCaptured() && e.key && e.key == host.options.keys[other].key) { close(); return true; }
+        if (e.mods.control()) {  // TabNavigationBar.keyPressed
+            int to = -1;
+            if (e.code >= '0' && e.code <= '9') to = (e.code - '0' + 9) % 10;
+            else if (e.key >= 89 && e.key <= 98) to = e.key - 89;
+            else if (e.code == 9) to = (kept->page + (e.mods.shift() ? 2 : 1)) % 3;
+            if (to >= 0) {
+                to = std::min(to, 2);
+                const bool onBar = std::any_of(pages.begin(), pages.end(), [this](Page* p) { return p == focused(); });
+                if (onBar) setFocus(pages[to], true, true);
+                else choose(to);
+                return true;
+            }
+        }
+        Widget* before = focused();
+        const bool took = WidgetScreen::key(e);
+        if (focused() != before && host.byKeys()) for (const auto& r : rows) if (focused() == r.button.get()) {  // ScrollableLayout.Container.setFocused
+            const int above = r.box.y - list->box.y, below = r.box.bottom() - list->box.bottom();
+            if (above < 0) list->setScroll(list->scroll + above - 10);
+            else if (below > 0) list->setScroll(list->scroll + below + 10);
+            break;
+        }
+        return took;
+    }
+    void draw(GuiGraphics& g, int mx, int my, float partial) override {
+        tick();
+        if (options.below) {
+            options.below->draw(g, -1, -1, partial);
+            g.nextStratum();
+            if (host.options.menuBackgroundBlurriness > 0) g.blurBeforeThisStratum();
+        } else blurred(host, g);
+        g.sprite("friends/background", left - 8, 39, 236, height - 48);
+        g.sprite("friends/background_light", left, 47, 220, 30);
+        g.nextStratum();
+        g.text(title, (width - widgets::width(host, title)) / 2, 6, white);
+        for (auto& w : children) {
+            if (w.get() == list) g.sprite("friends/list_separator_top", left, 77, 220, 2);
+            w->draw(g, mx, my, partial);
+        }
+        search->drawPreedit(g);
+    }
+};
+#else
 class Social final : public Submenu {
     struct Player {
         Uuid id;
@@ -1151,9 +1561,14 @@ public:
         search->drawPreedit(g);
     }
 };
+#endif
 }  // namespace
 
 ScreenPtr social(ScreenHost& h, MenuSession session, Action back, SocialOptions options) {
+#if MC >= 260400
+    return std::make_unique<OtherPlayers>(h, std::move(session), std::move(back), std::move(options), std::make_shared<OtherPlayers::Kept>());
+#else
     return std::make_unique<Social>(h, std::move(session), std::move(back), std::move(options));
+#endif
 }
 }  // namespace mc::menus

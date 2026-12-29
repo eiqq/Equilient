@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <set>
 
 namespace mc {
 
@@ -347,7 +348,7 @@ ItemTransform parseTransform(const Json& j) {
 
 int nearest(const Float3& v) {  // Direction.getApproximateNearest
     int best = int(Direction::North);
-    float highest = 1.4e-45f;
+    float highest = MC >= 260400 ? -1e38f : 1.4e-45f;  // 26.4 부터는 -무한대에서 시작한다: 길이가 0 이면 북쪽이 아니라 아래
     for (int i = 0; i < 6; i++)
         if (const float dot = v[0] * kNormals[i][0] + v[1] * kNormals[i][1] + v[2] * kNormals[i][2]; dot > highest) highest = dot, best = i;
     return best;
@@ -471,13 +472,37 @@ void bakeLayer(const Sprite& sprite, int layer, const ModelState& state, bool uv
         q.layer = layerOf(sprite.transparency), q.tintIndex = layer;
         out.push_back(q);
     };
-    add({0, 0, 7.5f}, {16, 16, 8.5f}, {0, 0, 16, 16}, Direction::South);
-    add({0, 0, 7.5f}, {16, 16, 8.5f}, {16, 0, 0, 16}, Direction::North);
+    constexpr float inset = MC >= 260400 ? 0.01f : 0;  // 26.4 는 앞뒤 면이 옆면보다 0.01 안쪽에 있다
+    add({0, 0, 7.5f + inset}, {16, 16, 8.5f - inset}, {0, 0, 16, 16}, Direction::South);
+    add({0, 0, 7.5f + inset}, {16, 16, 8.5f - inset}, {16, 0, 0, 16}, Direction::North);
 
     const int w = sprite.width, h = sprite.height;
     const float sx = 16.0f / float(w), sy = 16.0f / float(h);
     const std::vector<int> frames = sprite.uniqueFrames();
     const auto clear = [&](int frame, int x, int y) { return x < 0 || y < 0 || x >= w || y >= h || sprite.clearAt(frame, x, y); };
+#if MC >= 260400  // 이어진 변을 한 면으로 잇고, 층마다 0.001 씩 바깥으로 민다. 프레임마다 모은 면을 합친다 (getSideFaces)
+    const float gap = 0.001f * float(layer), z0 = 7.5f - gap, z1 = 8.5f + gap;
+    std::set<std::array<int, 4>> sides;  // 위 아래 왼쪽 오른쪽, 줄, 시작, 끝
+    for (const int f : frames)
+        for (int side = 0; side < 4; side++)
+            for (int line = 0; line < (side < 2 ? h : w); line++)
+                for (int i = 0, length = side < 2 ? w : h, start = -1; i <= length; i++) {
+                    const int x = side < 2 ? i : line, y = side < 2 ? line : i;
+                    const bool edge = i < length && !clear(f, x, y) && clear(f, x + (side == 3) - (side == 2), y + (side == 1) - (side == 0));
+                    if (edge && start < 0) start = i;
+                    if (!edge && start >= 0) sides.insert({side, line, start, i - 1}), start = -1;
+                }
+    for (const auto& [side, line, first, last] : sides) {
+        const float a0 = float(first), a1 = float(last), b = float(line);
+        if (side < 2) {
+            const float x0 = a0 * sx, x1 = (a1 + 1) * sx, y = 16.0f - (side == 0 ? b * sy - gap : (b + 1) * sy + gap);
+            add({x0, y, z0}, {x1, y, z1}, {(a0 + 0.01f) * sx, (b + 0.01f) * sy, (a1 + 1.0f - 0.01f) * sx, (b + 1.0f - 0.01f) * sy}, side == 0 ? Direction::Up : Direction::Down);
+        } else {
+            const float x = side == 2 ? b * sx - gap : (b + 1) * sx + gap, y0 = 16.0f - a0 * sy, y1 = 16.0f - (a1 + 1) * sy;
+            add({x, y0, z0}, {x, y1, z1}, {(b + 0.01f) * sx, (a1 + 1.0f - 0.01f) * sy, (b + 1.0f - 0.01f) * sx, (a0 + 0.01f) * sy}, side == 2 ? Direction::East : Direction::West);
+        }
+    }
+#else
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             bool up = false, down = false, left = false, right = false;
@@ -493,6 +518,7 @@ void bakeLayer(const Sprite& sprite, int layer, const ModelState& state, bool uv
             if (left) add({x0, y0, 7.5f}, {x0, y1, 8.5f}, {u0, far * sy, u1, near * sy}, Direction::East);
             if (right) add({x1, y0, 7.5f}, {x1, y1, 8.5f}, {u0, far * sy, u1, near * sy}, Direction::West);
         }
+#endif
 }
 
 }  // namespace

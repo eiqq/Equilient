@@ -8,6 +8,7 @@
 #include "../key_binds.h"
 #include "../particles.h"
 #include "../scene_look.h"
+#include "../version.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -53,7 +54,10 @@ std::set<std::string> usual(const std::filesystem::path& home) {
     return out;
 }
 
-void enable(const std::set<std::string>& ids) { chosen = ids; }
+void enable(const std::set<std::string>& ids) {
+    chosen = ids;
+    for (const Addon* a : all()) if (a->without.count(MC_NAME)) chosen.erase(a->id);
+}
 bool on(std::string_view id) { return chosen.count(std::string(id)) != 0; }
 std::vector<const Addon*> active() {
     std::vector<const Addon*> out;
@@ -67,14 +71,14 @@ std::unique_ptr<SceneLook> look(RenderContext& gfx) {
     return {};
 }
 
-std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path& folder) {
+std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path& folder, const std::string& version) {
     std::vector<std::shared_ptr<const Package>> out;
     std::error_code none;
     if (loaders().empty() || !std::filesystem::is_directory(folder, none)) return out;
     std::set<std::string> taken;
     for (const Addon* a : all()) taken.insert(a->id);
     for (const Loader* l : loaders())
-        for (auto& p : l->read(folder)) {
+        for (auto& p : l->read(folder, version)) {
             if (p->problem.empty() && !taken.insert(p->addon.id).second) p->problem = phrase("addon.json: another add-on already uses the id ", "addon.json: 다른 애드온이 이미 쓰는 id입니다: ") + std::string(p->addon.id);
             out.push_back(std::move(p));
         }

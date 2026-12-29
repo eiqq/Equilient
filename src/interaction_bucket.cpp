@@ -77,7 +77,15 @@ Interaction::Result Interaction::bucket(int hand, bool creative, bool sneak, Int
             }
             const int source=g.blocks.defaultState(water?"minecraft:water":"minecraft:lava");
             feedback.pos=p;
+#if MC >= 260400  // 물 태그가 아니라 물이고, 세계의 높이 밖이면 아무 일도 없다
+            const auto& dim=g.world.dimension();
+            if (water && evaporates(g,p)) {
+                if (p.y<dim.minY || p.y>=dim.minY+dim.height) return Fail;
+                feedback.use=Use::Evaporate;
+            }
+#else
             if (RayContext::water(g,g.blocks[source]) && evaporates(g,p)) feedback.use=Use::Evaporate;
+#endif
             else {
                 if (water && (flags&4)) {
                     if (target.fill) predict(p,target.fill);

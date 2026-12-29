@@ -23,12 +23,12 @@ enum UseItem {
 };
 enum SpecialTag {
     Duplicates=1, Fishes=2, ParrotFood=4, Poison=8, Igniters=16, Fuel=32, Swallow=64,
-    WolfDyes=128, CatDyes=256, PiglinLoved=512, Antenna=1024, NautilusTame=2048, NautilusBucket=4096
+    WolfDyes=128, CatDyes=256, PiglinLoved=512, Antenna=1024, NautilusTame=2048, NautilusBucket=4096, WoolDyes=8192
 };
 constexpr const char* specialTags[] = {
     "duplicates_allays", "fishes", "parrot_food", "parrot_poisonous_food", "creeper_igniters",
     "furnace_minecart_fuel", "sulfur_cube_swallowable", "wolf_collar_dyes", "cat_collar_dyes",
-    "piglin_loved", "shearable_from_copper_golem", "nautilus_taming_items", "nautilus_bucket_food"
+    "piglin_loved", "shearable_from_copper_golem", "nautilus_taming_items", "nautilus_bucket_food", "sheep_wool_dyes"
 };
 constexpr std::string_view foods[] = {
     "armadillo", "axolotl", "bee", "camel", "camel_husk", "cat", "chicken", "cow", "fox",
@@ -393,12 +393,13 @@ Interaction::Result Interaction::interactEntity(int hand, Entity& e, const HitRe
             } else ++it;
         }
         if (dropped) return Swing;
-        if ((flags&Mob) && !sneak && (kind==Wolf?mine:!riding)) {
+        const bool trader=MC>=260400 && (kind==Villager || kind==Wandering);  // AbstractVillager.canShearEquipment
+        if ((flags&Mob) && !sneak && !trader && (kind==Wolf?mine:!riding)) {
             constexpr const char* order[]={"mainhand","offhand","feet","legs","chest","head","body","saddle"};
             for (auto slot:order) {
                 const auto& stack=wearing(e,slot);
                 auto* eq=stack.component("minecraft:equippable");
-                if (eq && eq->i32("can_be_sheared") && (g.gameMode==1 || !bound(reg,stack))) {
+                if (eq && eq->i32("can_be_sheared") && (MC<260400 || eq->string("slot")==slot) && (g.gameMode==1 || !bound(reg,stack))) {
                     setEquipment(e,slot,{});
                     return Swing;
                 }
@@ -446,7 +447,7 @@ Interaction::Result Interaction::interactEntity(int hand, Entity& e, const HitRe
     // interactLivingEntity는 엔티티가 PASS를 돌려주면 플레이어가 한 번 더 시도한다.
     auto fallback=[&] {
         if (canEquip() || named) return Swing;
-        if (action==Dye && kind==Sheep) {
+        if constexpr (MC<260400) if (action==Dye && kind==Sheep) {
             static const int woolField=entityField("Sheep.DATA_WOOL_ID");
             int wool=meta<int>(e,woolField);
             auto* dye=held.component("minecraft:dye");
@@ -590,6 +591,17 @@ Interaction::Result Interaction::interactEntity(int hand, Entity& e, const HitRe
     }
     case Sheep:
         if (action==Shears) return Consume;
+#if MC >= 260400  // 염료 아이템이 아니라 양이 태그로 받는다. 같은 색이면 다른 손으로 넘어가지 않는다
+        if (tags&WoolDyes) {
+            static const int woolField=entityField("Sheep.DATA_WOOL_ID");
+            const int wool=meta<int>(e,woolField);
+            const auto* dye=held.component("minecraft:dye");
+            if (wool&16) break;
+            if (!dye || wire::enumName("DyeColor",wool&15)==dye->text) return Consume;
+            feedback.use=Use::Dye;
+            return Swing;
+        }
+#endif
         break;
     case Mooshroom:
         if (!baby) {
@@ -733,7 +745,12 @@ Interaction::Result Interaction::interactEntity(int hand, Entity& e, const HitRe
                 auto* dye=held.component("minecraft:dye");
                 if (dye && dye->text!=wire::enumName("DyeColor",meta<int>(e,collar))) {
                     for (int i=0;i<16;++i) if (wire::enumName("DyeColor",i)==dye->text) change(e,collar,i);
+                    if constexpr (MC>=260400) feedback.use=Use::Dye;
                     return take();
+                }
+                if constexpr (MC>=260400) {  // 같은 색이면 앉고 일어선다
+                    auto result=animal();
+                    return result==Pass?Swing:result;
                 }
             } else {
                 if (!baby && equipBody()) return Swing;

@@ -138,6 +138,9 @@ void EditBox::insertText(const std::string& text) {
     if (int(add.size()) > room) add.resize(room - int(!multi && pairAt(add,room)));
     auto textCopy = chars;
     textCopy.replace(start,count,add);
+#if MC >= 260400  // canChangeValueTo: 한도가 없어도 잰다. 재는 순서대로 글리프가 글자판에 붙는다
+    if (const int w = multi ? 0 : width(host.font,textCopy); w > maxPixels && w > width(host.font,chars)) return;
+#endif
     replace(std::move(textCopy),start + int(add.size()));
 }
 int EditBox::word(int from, int dir) const {
@@ -154,16 +157,27 @@ int EditBox::word(int from, int dir) const {
 }
 void EditBox::setFocused(bool state) {
     if (!canLoseFocus && !state) return;
+#if MC >= 260400
+    if (!multi && state != focused) editing = !state || !keyboardFocus || tabFocus;  // nextFocusPath: 화살표로 왔으면 아직 쓰지 않는다
+    if (state && !focused && editing && host.lastPreedit) preedit(host.lastPreedit);
+#else
     if (state && !focused && host.lastPreedit) preedit(host.lastPreedit);
+#endif
     Widget::setFocused(state);
     if (state) focusTime = now();
     else composition.reset();
+}
+void EditBox::edit() {
+    if (!focused || editing) return;
+    editing = true;
+    if (host.lastPreedit) preedit(host.lastPreedit);
 }
 int EditBox::clicked(double x) const {
     return first + fit(host.font,Units(chars).substr(first),std::min(innerWidth(),int(std::floor(x))-textX()));
 }
 bool EditBox::pressed(const MousePress& e) {
     if (!enabled() || e.button != 1 || !contains(e.x,e.y)) return false;
+    edit();
     int index = clicked(e.x);
     if (e.twice) {
         moveCursorTo(word(index,-1));
@@ -178,6 +192,11 @@ bool EditBox::dragged(const MousePress& e, double, double) {
 }
 bool EditBox::key(const KeyPress& e) {
     if (!enabled() || !focused) return false;
+    if (!editing) {
+        if (e.key != 40 && e.key != 44 && e.key != 88) return false;
+        edit();
+        return true;
+    }
     bool ctrl = e.mods.control(), shift = e.mods.shift();
     if (ctrl && !shift && !e.mods.alt()) {
         if (e.code == 'a') { moveCursorTo(length()); setHighlightPos(0); return true; }
@@ -204,7 +223,7 @@ bool EditBox::key(const KeyPress& e) {
     return true;
 }
 bool EditBox::typed(std::uint32_t c) {
-    if (!enabled() || !focused || !editable || !allowed(c) || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) return false;
+    if (!enabled() || !writing() || !editable || !allowed(c) || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) return false;
     std::u16string s;
     if (c <= 65535) s += char16_t(c);
     else { c -= 65536; s += char16_t(0xd800 + (c >> 10)); s += char16_t(0xdc00 + (c & 1023)); }
@@ -212,7 +231,7 @@ bool EditBox::typed(std::uint32_t c) {
     return true;
 }
 std::optional<GuiRect> EditBox::textArea() const {
-    if (!enabled() || !focused || !editable) return {};
+    if (!enabled() || !writing() || !editable) return {};
     if (composition && imeArea.h) return imeArea;
     return caret.h ? caret : box;
 }
@@ -248,7 +267,7 @@ void EditBox::drawPreedit(GuiGraphics& g) {
 }
 void EditBox::render(GuiGraphics& g, int, int, float) {
     if (hovered) g.cursor = editable ? 1 : 10;
-    if (bordered) border(g,box,focused);
+    if (bordered) border(g,box,MC >= 260400 ? writing() || highlighted() : focused);
     auto ink = editable ? color : disabledColor;
     int end = displayedEnd(), origin = textX(), x = origin, y = box.y + (bordered ? (box.h-8)/2 : 0);
     bool visibleCursor = pos >= first && pos <= end;
@@ -263,14 +282,14 @@ void EditBox::render(GuiGraphics& g, int, int, float) {
     if (!visibleCursor) x = origin + (pos > first ? box.w : 0);
     else if (inserting) --x;
     if (visibleCursor && pos < end) show(pos,end);
-    if (hint && first == end && !focused) g.text(*hint,x,y,hint->style == Style{} ? 0xff555555 : ink);
+    if (hint && first == end && !writing()) g.text(*hint,x,y,hint->style == Style{} ? 0xff555555 : ink);
     if (!inserting && suggestion) g.text(*suggestion,x-1,y,0xff808080,textShadow);
     int selection = std::clamp(mark,first,end);
     if (selection != pos) {
         int sx = origin + width(&g.font,Units(chars).substr(first,selection-first));
         widgets::highlight(g,std::min(x,box.right()),y-1,std::min(sx-1,box.right()),y+10,invertHighlight);
     }
-    if (focused && visibleCursor && (now()-focusTime)/300%2 == 0) {
+    if (writing() && visibleCursor && (now()-focusTime)/300%2 == 0) {
         if (inserting) cursorBar(g,x,y,ink);
         else g.text("_",x,y,ink,textShadow);
     }
@@ -338,14 +357,15 @@ bool MultiLineEditBox::dragged(const MousePress& e, double, double dy) {
     if (scrolling) {
         int full = int(rows.size())*9+8;
         int bar = std::min(box.h-8,std::max(32,box.h*box.h/full));
-        scroll = e.y < box.y ? 0 : e.y > box.bottom() ? full-box.h : scroll+dy*std::max(1.,double(full-box.h)/(box.h-bar));
+        const double drag = MC >= 260400 ? double(std::max(1,full-box.h))/std::max(1,box.h-bar) : std::max(1.,double(full-box.h)/(box.h-bar));
+        scroll = e.y < box.y ? 0 : e.y > box.bottom() ? full-box.h : scroll+dy*drag;
         scrolled(0,0,0,0);
     } else seek(e.x,e.y,true);
     return true;
 }
 bool MultiLineEditBox::scrolled(double, double, double, double dy) {
     scroll = std::clamp(scroll-dy*4,0.,double(std::max(0,int(rows.size())*9+8-box.h)));
-    return visible;
+    return visible && (MC < 260400 || int(rows.size())*9+8 > box.h);
 }
 bool MultiLineEditBox::key(const KeyPress& e) {
     if (!enabled() || !focused) return false;
@@ -373,7 +393,7 @@ bool MultiLineEditBox::key(const KeyPress& e) {
 void MultiLineEditBox::render(GuiGraphics& g, int, int, float) {
     if (hovered) g.cursor = 1;
     wrap();
-    if (bordered) border(g,box,focused);
+    if (bordered) border(g,box,MC >= 260400 ? highlighted() : focused);
     g.enableScissor(box.x+1,box.y+1,box.right()-1,box.bottom()-1);
     g.push();
     g.translate(0,-float(scroll));

@@ -180,7 +180,10 @@ struct SoundBank::Data {
         const auto it = events.find(id);
         if (it == events.end()) return {};
         SoundChoice result;
-        if (id != "minecraft:intentionally_empty") result = selectSound(events, it->second, random, 0);
+#if MC < 260400
+        if (id != "minecraft:intentionally_empty")
+#endif
+            result = selectSound(events, it->second, random, 0);
         result.subtitle = it->second.subtitle;
         return result;
     }
@@ -793,7 +796,8 @@ struct SoundEngine::Impl {
             std::numeric_limits<float>::infinity() : p.maxDistance;
     }
     bool start(Instance& s, SoundHandle handle, const Subtitle& subtitle) {
-        if ((mixer && mixer->mono <= 0) || !s.locate()) return false;
+        const bool deaf = mixer && mixer->mono <= 0;  // 소리 장치를 못 열었다
+        if ((MC < 260400 && deaf) || !s.locate()) return false;
         auto& r = s.request;
         auto& p = s.p;
         p = {};
@@ -803,6 +807,7 @@ struct SoundEngine::Impl {
         if (p.sound.file.empty()) return false;
         params(p, r, s.volume());
         if (subtitle && p.sound.subtitle) subtitle(p, r.position);
+        if (deaf) return false;  // SoundEngine.play: 26.4 부터는 장치가 없어도 자막까지는 나온다
         if (p.gain == 0 && !r.canStartSilent && r.source != SoundSource::MUSIC) return false;
         const auto pools = limits();
         int slots = p.sound.stream ? pools.streaming : pools.fixed;

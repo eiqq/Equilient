@@ -374,6 +374,14 @@ class SettingsPanel final : public MenuScreen {
             locked.tooltip = literal(phrase(APP_NAME " always renders with Vulkan.", APP_NAME "는 언제나 Vulkan으로 그립니다."));
             return locked;
         }
+#if MC >= 260400
+        if (spec.name == "preferDXGIPresent" && hooks.vulkanOnly) {
+            auto& locked = add<Button>(box, literal(phrase("DXGI Present: Not Supported", "DXGI Present: 지원하지 않음")), std::function<void()>());
+            locked.active = false;
+            locked.tooltip = literal(phrase(APP_NAME " presents directly with Vulkan.", APP_NAME "는 Vulkan으로 바로 화면에 내보냅니다."));
+            return locked;
+        }
+#endif
         if (spec.kind == "unit" || spec.kind == "slider") {
             auto& slider = add<ChoiceSlider>(box, Component{});
             sliders.push_back(&slider);
@@ -618,9 +626,14 @@ void SettingsPanel::content() {
         add<Button>(slot(1), label(tr("options.allowFriendRequests"), tr("options.off"))).active = false;
         offset += 25;
         option(slot(), data.specs.at("inGameNotification")).active = false;
+#if MC >= 260400  // 접속 상태 알리기는 친구 목록 화면으로 갔다
+        button(slot(1), "options.online.xboxSettings", [this] { if (host.link) host.link("https://aka.ms/MinecraftJavaXboxPrivacyAndSafety"); });
+        offset += 25;
+#else
         option(slot(1), data.specs.at("sharePresence")).active = false;
         offset += 25;
         button(big(), "options.online.xboxSettings", [this] { if (host.link) host.link("https://aka.ms/MinecraftJavaXboxPrivacyAndSafety"); });
+#endif
         header("options.online.servers.header");
         option(big(), data.specs.at("allowServerListing"));
         header("options.online.realms.header");
@@ -696,6 +709,9 @@ void SettingsPanel::updateKeys() {
         if (i == selectedKey) surround(true);
         row.change->message = std::move(text);
     }
+#if MC >= 260400
+    if (reset) reset->active = canReset;  // updateResetAllButton
+#endif
 }
 
 void SettingsPanel::bind(int value) {
@@ -761,7 +777,9 @@ void SettingsPanel::layout(int w, int h) {
 }
 
 void SettingsPanel::arrange() {
+#if MC < 260400
     for (auto& c : cycles) if (c.spec->name == "fullscreen") syncCycle(*c.widget, *c.spec);  // 이 화면에서 F11 을 눌러도 줄이 따라간다 (updateFullscreenButton)
+#endif
     if (!area || lastScroll == int(area->scroll)) return;
     lastScroll = int(area->scroll);
     for (auto& row : rows) row.widget->box.y = row.y - lastScroll;
@@ -805,6 +823,9 @@ void SettingsPanel::tick() {
         if (at < children.size()) setFocus(children[at].get());
     }
     if (anisotropy) anisotropy->active = opts.textureFiltering == 2;
+#if MC >= 260400
+    for (auto& c : cycles) if (c.spec->name == "fullscreen" || c.spec->name == "exclusiveFullscreen") syncCycle(*c.widget, *c.spec);  // updateFullscreenButton: F11
+#endif
     restartNotice();
 }
 void SettingsPanel::restartNotice() {
@@ -830,6 +851,9 @@ void SettingsPanel::close() {
 bool SettingsPanel::key(const KeyPress& e) {
     control = e.mods.control() || e.key == 224 || e.key == 228;
     if (selectedKey >= 0) {
+#if MC >= 260400
+        if (!e.key) return true;  // 모르는 키는 받지 않고 기다린다
+#endif
         bind(e.code == 27 || e.key == 41 ? 0 : e.key);
         if (host.millis) lastKeySelection = host.millis();
         return true;
@@ -945,6 +969,9 @@ struct LanguagePanel final : MenuScreen {
         }
     }
     void filter(const std::string& query) {
+#if MC >= 260400
+        const int chosen = list->selected >= 0 && list->selected < int(matches.size()) ? matches[list->selected] : -1;
+#endif
         matches.clear();
         auto q = lower(query);
         for (int i = 0; i < int(languages.size()); ++i) {
@@ -954,6 +981,9 @@ struct LanguagePanel final : MenuScreen {
         }
         list->select(-1);
         list->setCount(int(matches.size()));
+#if MC >= 260400  // 거른 뒤에도 남아 있으면 고른 것이 이어진다
+        if (const auto it = std::find(matches.begin(), matches.end(), chosen); it != matches.end()) list->select(int(it - matches.begin()));
+#endif
     }
     void done() {
         if (list->selected >= 0) {
@@ -1231,6 +1261,13 @@ void PackPanel::drawPack(int side, int i, GuiGraphics& g, GuiRect box, int mx, i
     auto& list = *col.list;
     int narrower = list.maxScroll() > 0 ? 6 : 0;
     box.w -= narrower;
+#if MC >= 260400
+    const auto outline = [&g](GuiRect b, bool strong) {
+        g.fill(b.x, b.y, b.right(), b.bottom(), strong ? 0xffffffff : 0xff808080);
+        g.fill(b.x + 1, b.y + 1, b.right() - 1, b.bottom() - 1, 0xff000000);
+    };
+    if (const GuiRect head{box.x, list.box.y + 2 - int(list.scroll), box.w, 13}; i == 0 && !host.byKeys() && list.contains(mx, my) && mx >= head.x && mx < head.right() && my >= head.y && my < head.bottom()) outline(head, false);  // 제목도 목록의 한 줄이다
+#endif
     if (i == 0) g.centeredText(col.title, box.x + box.w / 2, list.box.y + 4 - int(list.scroll), 0xffffffff);
     if (col.filtered.empty()) return;
     int id = col.filtered[i];
@@ -1241,6 +1278,9 @@ void PackPanel::drawPack(int side, int i, GuiGraphics& g, GuiRect box, int mx, i
         g.fill(box.x, box.y, box.right(), box.bottom(), list.focused ? 0xffffffff : 0xff808080);
         g.fill(box.x + 1, box.y + 1, box.right() - 1, box.bottom() - 1, 0xff000000);
     }
+#if MC >= 260400
+    else if (list.hoveredRow == i && mx < box.right()) outline(box, false);
+#endif
     if (!pack.reason.empty()) g.fill(x - 1, y - 1, box.right() - 1, box.bottom() - 1, 0xff770000);
     g.blit(pack.texture, x, y, x + 32, y + 32, 0, 1, 0, 1);
     bool hover = (list.hoveredRow == i && mx < box.right()) || (selected && list.focused);

@@ -99,7 +99,12 @@ PostEffects::Chain PostEffects::load(const std::string& id, const std::string& t
                 pass.uniforms.emplace_back(name, uniformBlock(values));
             }
         const std::vector<std::uint8_t> ones = Std140().vec4({1, 1, 1, 1}).data;
-        pass.copies = info.vertexShader == "minecraft:core/screenquad" && info.fragmentShader == "minecraft:post/blit" && gfx.untouched({"core/screenquad.vsh", "post/blit.fsh"}) && pass.output == kMain && pass.inputs.size() == 1 &&
+#if MC >= 260400
+        const bool plain = info.vertexShader == "minecraft:core/screentriangle" && info.fragmentShader == "minecraft:post/blit" && gfx.untouched({"core/screentriangle.vsh", "include/fullscreen_triangle.glsl", "post/blit.fsh"});
+#else
+        const bool plain = info.vertexShader == "minecraft:core/screenquad" && info.fragmentShader == "minecraft:post/blit" && gfx.untouched({"core/screenquad.vsh", "post/blit.fsh"});
+#endif
+        pass.copies = plain && pass.output == kMain && pass.inputs.size() == 1 &&
                       !pass.inputs[0].texture && !pass.inputs[0].depth && !pass.inputs[0].linear && pass.inputs[0].target != kMain && pass.uniforms.size() == 1 && pass.uniforms[0].second.data == ones;
         pass.pipeline = gfx.build(info);
         if (!pass.pipeline->error.empty()) return chain.error = pass.pipeline->error, chain;

@@ -15,7 +15,8 @@ public:
     void tick(const Game& game, const PlayerPhysics* physics = nullptr);
     Camera setup(const Game& game, float partial) const;
     static void move(Camera& camera, float forward, float up, float right);
-    static float getMaxZoom(const Game& game, const Camera& camera, float distance, bool descending = false);
+    static float getMaxZoom(const Game& game, const Camera& camera, float distance, bool descending = false, float corner = .1f);
+    float corner = .1f;  // 벽에 닿는지 볼 때 카메라의 둘레를 이만큼 벌린다. 26.4 부터는 화면 모서리까지의 거리라 시야각이 넓으면 커진다 (render 가 정한다)
 
     // EntityScene::submit의 카메라 제외 조건을 대신한다. 나의 거리 판정도 여기서 한다.
     bool shouldRender(const Game& game, const Entity& e, const Camera& camera, double viewScale = 1) const;

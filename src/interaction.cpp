@@ -2,7 +2,6 @@
 #include "item_enchantments.h"
 #include "gen/packet_ids.h"
 #include "rows.h"
-#include "version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -398,6 +397,14 @@ void Interaction::stopDestroy(const Send& send, const Notify& notify) {
         Tick{*this,g,inventory,*me,{},send,notify,{},false,false}.stopDestroy();
 }
 
+#if MC >= 260400
+void Interaction::cancelUse(const Send& send) {
+    if (!usingItem()) return;
+    stopUsing();
+    send(packets::play_out::PLAYER_ACTION,Writer().varint(7).i64(0).u8(0).varint(0));  // CANCEL_USE_ITEM
+}
+#endif
+
 void Interaction::Tick::stopDestroy() {
     if (!a.breaking) return;
     if (a.onDestroyBlock) a.onDestroyBlock(state(a.digging),-1);
@@ -422,7 +429,7 @@ bool Interaction::Tick::startAttack() {
     if (min && float(a.charge)/float(1./me.attribute("minecraft:attack_speed",4)*20)<float(min->number())) return false;
     if (held.component("minecraft:piercing_weapon")) {
         inv.sync(send);
-        action(8);
+        action(MC >= 260400 ? 9 : 8);  // STAB
         a.charge=0;  // 찌르기는 손을 내리지 않는다
         swing(0,true,false,false);
         event(InteractionEvent::UseSound);
@@ -525,7 +532,7 @@ Interaction::Result Interaction::Tick::interact(int hand, Entity& e) {
     w.varint(e.id).varint(hand);
     relative(w,hit.location,interactionPosition(g,e));
     send(packets::play_out::INTERACT,w.boolean(keys.sneak));
-    if (g.spectator()) return Pass;
+    if (g.spectator() || (MC>=260400 && inv.cooling(inv.hand(hand)))) return Pass;  // 26.4: 식는 중인 것으로는 엔티티도 못 누른다
     auto feedback=useEvent(hand);
     auto result=a.interactEntity(hand,e,hit,keys.sneak,creative,keys.gameMaster,feedback);
     if (success(result) && feedback.use!=Use::Default && notify) notify(feedback);
@@ -643,8 +650,10 @@ void Interaction::tick(const Send& send, const InteractionInput& input, const No
             }
             used=current;
             if (auto c=used.component("minecraft:consumable"); c && duration-remaining>int(float(duration)*.21875f) && remaining%4==0) {
+                const auto crumbs=[&]{ if (c->i32("has_consume_particles",1)) t.event(InteractionEvent::UseParticles,{},0,usingHand); };
+                if constexpr (MC >= 260400) crumbs();  // Consumable.emitParticlesAndSounds: 26.4 부터 입자가 먼저다
                 t.event(InteractionEvent::UseSound,{},0,usingHand);
-                if (c->i32("has_consume_particles",1)) t.event(InteractionEvent::UseParticles,{},0,usingHand);
+                if constexpr (MC < 260400) crumbs();
             }
             // 소비 완료는 서버의 메타데이터로 확정한다.
             --remaining;

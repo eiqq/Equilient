@@ -1,6 +1,7 @@
 #include "key_binds.h"
 #include "addons/addons.h"
 #include "component.h"
+#include "version.h"
 #include <algorithm>
 #include <charconv>
 #include <fstream>
@@ -161,6 +162,9 @@ void KeyBinds::setToggle(int i, bool toggle) {
 }
 
 void KeyBinds::set(int key, bool down) {
+#if MC >= 260400
+    if (!key) return;  // forAllKeyMappings: 모르는 키는 비워 둔 조작을 부르지 않는다
+#endif
     auto it = std::lower_bound(byKey.begin(), byKey.end(), key, [this](int i, int k) { return mappings[i].key < k; });
     for (; it != byKey.end() && mappings[*it].key == key; ++it) {
         auto& m = mappings[*it];
@@ -170,6 +174,9 @@ void KeyBinds::set(int key, bool down) {
 }
 
 void KeyBinds::click(int key) {
+#if MC >= 260400
+    if (!key) return;
+#endif
     auto it = std::lower_bound(byKey.begin(), byKey.end(), key, [this](int i, int k) { return mappings[i].key < k; });
     for (; it != byKey.end() && mappings[*it].key == key; ++it) ++mappings[*it].clicks;
 }
