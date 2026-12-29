@@ -1,6 +1,7 @@
 #include "addons.h"
 
 #include "addon_gcb.h"
+#include "addon_previews.h"
 #include "entity_motion.h"
 #include "game.h"
 #include "gen/packet_ids.h"
@@ -9,24 +10,26 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 
 namespace mc::addons {
 namespace {
-std::set<std::string> chosen{"previews"};
+std::set<std::string> chosen;
 }  // namespace
 
 const std::vector<const Addon*>& all() {
-    static const Addon previews{"previews", {"Link previews", "링크 미리보기"}, {"Thumbnails and videos for YouTube, X and Imgur links in chat.", "채팅에 올라온 유튜브, X, Imgur 링크의 그림과 영상을 보여 줍니다."}, {}, {}, nullptr};
-    static const std::vector<const Addon*> list{&gcb(), &previews};
+    static const std::vector<const Addon*> list{&gcb(), &previews()};
     return list;
 }
 
 std::set<std::string> usual(const std::filesystem::path& home) {
+    std::set<std::string> out;
     std::ifstream in(home / "options.txt");
     for (std::string line; std::getline(in, line);)
-        if (line.compare(0, 23, "equilient.linkPreviews:") == 0 && line.compare(23, 1, "0") != 0) return {"previews"};
-    return {};
+        for (const Addon* a : all())
+            if (const std::size_t n = a->before ? std::strlen(a->before) : 0; n && line.compare(0, n, a->before) == 0 && line.compare(n, 1, "0") != 0) out.insert(a->id);
+    return out;
 }
 
 void enable(const std::set<std::string>& ids) { chosen = ids; }

@@ -10,6 +10,8 @@
 
 namespace mc {
 
+struct Options;
+
 struct HudInput {
     enum class Attack { Off, Crosshair, Hotbar };
     struct Slot {
@@ -149,8 +151,10 @@ public:
     void chatVisibility(int visibility);
     int chatLimit = 100;  // 두는 말의 수이자 보이는 줄의 수
     LinkPreviews previews;
-    struct PreviewOptions { int mode = 0, lines = 8, size = 250, x = 75, y = 50, seconds = 30; bool sound = true, autoplay = false; };  // Options::linkPreviews 부터
+    struct PreviewOptions { int mode = 0, lines = 8, size = 250, x = 75, y = 50, seconds = 30; bool sound = true, autoplay = false; };
     void previewOptions(const PreviewOptions& o);
+    void previewOptions(const Options& options);                // 애드온의 설정에서 (addon_previews.cpp)
+    bool previewKeys(Options& options);                         // 켜고 끄는 키와 닫는 키. 설정이 바뀌었으면 참
     std::function<void()> chime;                                // 링크가 올라왔을 때의 소리
     void hoverPreview(GuiGraphics& g, int row, int x, int y);   // 채팅창에서 맨 아래에서 row 번째 줄을 가리킬 때
     const LinkPreviews::Link* pictureOn(int row);               // 그 줄이 채팅에 끼워 넣은 그림이면 그 링크
@@ -158,7 +162,7 @@ public:
     bool dragPopup(double x, double y);                         // 머리줄을 잡은 채 움직인다
     void dropPopup() { grabbed.reset(); }
     bool playVideo(const LinkPreviews::Link& link);             // 유튜브면 팝업에서 재생한다. 한 번에 하나. 재생할 수 없는 것이면 거짓
-    struct Video { std::string id; int start; GuiRect box; };   // start: 초
+    struct Video { std::string id; int start, volume; GuiRect box; };  // start: 초
     std::optional<Video> video();                               // 지금 재생할 유튜브 영상과 자리
     void videoOver(bool failed);                                // 끝났거나 못 띄웠다. 썸네일로 돌아간다
     void closePopup();
@@ -221,6 +225,7 @@ private:
     std::pair<int, int> grip;                    // 잡은 자리에서 가운데까지
     std::set<std::string> unplayable;            // 퍼가기를 막아 둔 영상
     PreviewOptions shown;
+    int previewed = 3, videoVolume = 50;         // 키로 끈 것을 다시 켤 때의 방식. 처음에는 팝업
     std::int64_t clock = 0;                      // 마지막으로 그린 때
     const LinkPreviews::Preview* preview(Message& m);
     void announce(Message& m);

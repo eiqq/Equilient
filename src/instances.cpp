@@ -174,13 +174,6 @@ void Instances::dress(std::size_t index, const std::string& icon, const Image* p
 
 void Instances::equip(std::size_t index, std::set<std::string> on) {
     Instance& i = list.at(index);
-    if (on.count("previews") && !i.addons.count("previews")) {  // 처음 켜면 팝업으로. 방식은 게임의 설정에서 바꾼다
-        const fs::path file = i.home / "options.txt";
-        std::ifstream in(file, std::ios::binary);
-        const std::string text{std::istreambuf_iterator<char>(in), {}};
-        in.close();
-        if (text.find("equilient.linkPreviews:") == text.npos) std::ofstream(file, std::ios::binary | std::ios::app) << "equilient.linkPreviews:3\r\n";
-    }
     i.addons = std::move(on);
     write(i);
 }

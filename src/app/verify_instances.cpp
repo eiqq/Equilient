@@ -67,9 +67,8 @@ int main(int argc, char** argv) try {
 
     check(all.list[all.indexOf(copied)].addons.empty(), "애드온은 처음에 모두 꺼져 있다");
     all.equip(all.indexOf(copied), {"gcb", "previews"});
-    std::ifstream options(copied / "options.txt", std::ios::binary);
-    check(Instances::at(copied).addons == std::set<std::string>{"gcb", "previews"} && std::string(std::istreambuf_iterator<char>(options), {}).find("equilient.linkPreviews:3") != std::string::npos, "인스턴스마다 켠다. 미리보기는 처음 켜면 팝업으로");
-    options.close(), all.equip(all.indexOf(copied), {}), all.load();
+    check(Instances::at(copied).addons == std::set<std::string>{"gcb", "previews"}, "인스턴스마다 켠다");
+    all.equip(all.indexOf(copied), {}), all.load();
     check(all.list[all.indexOf(copied)].addons.empty() && Instances::at(copied).name == "Renamed", "다시 끈다");
     const auto refused = [&](std::size_t at) {
         try { all.remove(at); } catch (const std::exception&) { return true; }

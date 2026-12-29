@@ -19,7 +19,7 @@ namespace addons {
 
 const std::vector<const Addon*>& all();
 std::set<std::string> usual(const std::filesystem::path& home);  // 아직 정한 적이 없는 인스턴스에서 켜 둘 것: 애드온이 되기 전부터 쓰던 것만
-void enable(const std::set<std::string>& ids);                   // 게임을 켤 때 설정을 읽기 전에 한 번. 부르지 않으면 (개발 판, 시험) 링크 미리보기만 켜져 있다
+void enable(const std::set<std::string>& ids);                   // 게임을 켤 때 설정을 읽기 전에 한 번. 부르지 않으면 (개발 판, 시험) 모두 꺼져 있다
 bool on(std::string_view id);
 std::vector<const Addon*> active();                              // 켠 것들
 

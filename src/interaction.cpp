@@ -2,6 +2,7 @@
 #include "item_enchantments.h"
 #include "gen/packet_ids.h"
 #include "rows.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -325,8 +326,11 @@ void Interaction::Tick::destroy(BlockPos p) {
     if (f.is(BlockFacts::Air) || !a.adventure(inv.hand(),p,true) || (a.blocks[f.block].master && !(keys.gameMaster && creative))) return;
     auto c=inv.hand().component("minecraft:tool");
     if ((creative && c && !c->i32("can_destroy_blocks_in_creative",1)) || inv.hand().item=="minecraft:debug_stick") return;
-    event(InteractionEvent::BreakSound,p,s);
-    event(InteractionEvent::BreakParticles,p,s);
+    const auto& name=g.blocks.types[f.block].name;
+    if (MC>=260400 || (name!="minecraft:fire" && name!="minecraft:soul_fire")) {  // 26.3 의 BaseFireBlock.spawnDestroyByEntityParticles 는 비어 있다. 꺼지는 소리는 서버가 보낸다
+        event(InteractionEvent::BreakSound,p,s);
+        event(InteractionEvent::BreakParticles,p,s);
+    }
     a.predict(p,a.states[s].fluid,true);
 }
 

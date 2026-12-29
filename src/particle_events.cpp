@@ -1078,7 +1078,7 @@ static void eventItemBreak(ParticleEngine& engine, const EventEntity& e, LegacyR
         engine.add(option,p,v);
     }
 }
-static void eventConsume(ParticleEngine& engine, const EventEntity& e, LegacyRandom& r, bool finish) {
+static void eventConsume(ParticleEngine& engine, const EventEntity& e, LegacyRandom& r, bool finish, int id) {
     const auto* c = e.item.component("minecraft:consumable");
     if (!c) return;
     const int duration = int(std::clamp(float(c->number("consume_seconds",1.6))*20,0.f,2147483520.f));
@@ -1087,7 +1087,7 @@ static void eventConsume(ParticleEngine& engine, const EventEntity& e, LegacyRan
     const float volume = r.next(1) ? 0.5f : 1.0f, pitch = 1+0.2f*eventPitch(r);
     const float drinkPitch = r.nextFloat()*(1-0.9f)+0.9f;
     if (c->i32("has_consume_particles",1)) eventItemBreak(engine,e,r,e.item,false,finish ? 16 : 5);
-    if (!e.silent)
+    if (!e.silent && (engine.cb.localPlayer < 0 || id == engine.cb.localPlayer))  // 남이 먹는 소리는 서버가 보낸다 (Player.playSound)
         engine.cb.play(c->string("sound","minecraft:entity.generic.eat"),e.pos,drink ? 0.5f : volume,drink ? drinkPitch : pitch,false);
 }
 static void eventPanda(ParticleEngine& engine, const EventEntity& e, LegacyRandom& r, float bodyYaw) {
@@ -1188,7 +1188,7 @@ void ParticleEngine::entityEvent(int id, int event) {
         option.blockState = cb.blocks->defaultState("minecraft:honey_block");
         for (int i = 0; i < (is("HONEY_SLIDE") ? 5 : 10); ++i) add(option,e.pos);
     } else if (is("USE_ITEM_COMPLETE") && e.type == "minecraft:player") {
-        eventConsume(*this,e,r,true);
+        eventConsume(*this,e,r,true,id);
     } else if (is("JUMP") && e.type == "minecraft:rabbit") {
         eventSprint(*this,e,r);
     } else if (is("DEATH") && (e.type == "minecraft:egg" || e.type == "minecraft:snowball")) {
@@ -1267,7 +1267,7 @@ void ParticleEngine::entityTick(int id, LegacyRandom& r) {
         add(effect,eventEntityPoint(e,r,0.5),{1,1,1});
     }
     // use_item 은 사용 중 남은 틱, 판다는 재채기·먹기 카운터를 사용한다.
-    if (e.action == "use_item") eventConsume(*this,e,r,false);
+    if (e.action == "use_item") eventConsume(*this,e,r,false,id);
     if (is("panda")) eventPanda(*this,e,r,body);
     if (is("illusioner") && e.invisible && (e.state == 1 || !(e.age%1200))) {
         for (int i = 0; i < 4; ++i) {

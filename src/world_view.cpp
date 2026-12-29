@@ -328,8 +328,8 @@ void WorldView::playVideo() {
     if (!player) {
         player = std::make_unique<VideoPlayer>(shell.window.handle(), "dev/natives/WebView2Loader.dll", std::filesystem::temp_directory_path() / APP_NAME / "webview2");
     }
-    if (videoId != wanted->id) player->play(videoId = wanted->id, wanted->start, shell.options.videoVolume);
-    player->setVolume(shell.options.videoVolume);
+    if (videoId != wanted->id) player->play(videoId = wanted->id, wanted->start, wanted->volume);
+    player->setVolume(wanted->volume);
     if (const std::string url = player->takeLink(); !url.empty() && ui.host.link) ui.host.link(url);
     const auto [w, h] = shell.window.size();
     const int scale = Renderer::guiScale(w, h, shell.options);

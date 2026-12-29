@@ -37,14 +37,14 @@ int playerScore(const Game& game) {
 }
 
 struct Keys {  // options.keys 의 번호. 이름은 한 번만 찾는다
-    int attack, use, pick, forward, back, left, right, jump, sneak, sprint, drop, inventory, chat, command, social, toggleGui, perspective, shaders, swap, save, load, advancements, quick, spectator, zoom, previews, closePopup, hotbar[9];
+    int attack, use, pick, forward, back, left, right, jump, sneak, sprint, drop, inventory, chat, command, social, toggleGui, perspective, shaders, swap, save, load, advancements, quick, spectator, zoom, hotbar[9];
     explicit Keys(const KeyBinds& k) {
         const std::pair<int*, const char*> all[] = {{&attack, "attack"}, {&use, "use"}, {&pick, "pickItem"}, {&forward, "forward"}, {&back, "back"}, {&left, "left"}, {&right, "right"}, {&jump, "jump"}, {&sneak, "sneak"},
             {&sprint, "sprint"}, {&drop, "drop"}, {&inventory, "inventory"}, {&chat, "chat"}, {&command, "command"}, {&social, "socialInteractions"}, {&toggleGui, "toggleGui"}, {&perspective, "togglePerspective"}, {&shaders, "toggleSpectatorShaderEffects"}, {&swap, "swapOffhand"},
             {&save, "saveToolbarActivator"}, {&load, "loadToolbarActivator"}, {&advancements, "advancements"}, {&quick, "quickActions"}, {&spectator, "spectatorHotbar"}};
         for (const auto& [to, name] : all) *to = k.find(std::string("key.") + name);
         for (int i = 0; i < 9; i++) hotbar[i] = k.find("key.hotbar." + std::to_string(i + 1));
-        zoom = k.find("key.equilient.zoom"), previews = k.find("key.equilient.previews"), closePopup = k.find("key.equilient.closePopup");
+        zoom = k.find("key.equilient.zoom");
     }
 };
 
@@ -661,14 +661,7 @@ void Play::keybinds(InteractionInput& in) {
         which.text = it->second.size() == 1 ? game.registries.name("minecraft:dialog", it->second.front()) : "minecraft:quick_actions";
         ui.host.dialog(which);
     }
-    while (keys.consumeClick(k.previews)) {
-        int& mode = view.shell.options.linkPreviews;
-        if (mode) previewed = std::exchange(mode, 0);
-        else mode = previewed;
-        view.shell.save();
-        view.hud.hud.setOverlayMessage(Component::translatable("options.generic_value", {Component::translatable("options.equilient.linkPreviews"), Component::translatable(mode ? "options.equilient.linkPreviews." + std::to_string(mode) : "options.off")}));
-    }
-    while (keys.consumeClick(k.closePopup)) view.hud.hud.closePopup();
+    if (view.hud.hud.previewKeys(view.shell.options)) view.shell.save();
     while (keys.consumeClick(k.swap)) if (!game.spectator()) in.swap++;
     while (keys.consumeClick(k.drop)) if (!game.spectator()) in.drop++;
     while (keys.consumeClick(k.attack)) in.attack++;

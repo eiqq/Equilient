@@ -1,4 +1,5 @@
 #include "options.h"
+#include "addons.h"
 #include "json.h"
 #include <algorithm>
 #include <charconv>
@@ -16,7 +17,7 @@ struct Field {
     std::string name, initial, kind, caption;
     std::vector<std::string> choices, presets;
     std::size_t index = 0;
-    bool ours = false;  // 바닐라에 없는 것
+    bool ours = false, extra = false;  // 바닐라에 없는 것, 그 가운데 애드온의 것 (Options::extras)
     int mask = 0, sound = -1, key = -1, toggle = -1;
     int Options::*integer = nullptr;
     float Options::*real = nullptr;
@@ -72,14 +73,14 @@ struct OptionTable {
         };
         for (int i = 0; i < keys.size(); i++) if (!ids.count("key_" + keys[i].name)) ours("key_" + keys[i].name, KeyBinds::name(keys[i].defaultKey)).key = i;  // 애드온이 더한 키
         ours("equilient.moreChatHistory", "false").flag = &Options::moreChatHistory;
-        ours("equilient.videoAutoplay", "false").flag = &Options::videoAutoplay;
-        ours("equilient.previewSound", "true").flag = &Options::previewSound;
-        struct Number { const char* name; int Options::*value; const char* initial, * least, * most; };
-        const Number numbers[] = {{"zoom", &Options::zoomStrength, "4", "2", "10"}, {"linkPreviews", &Options::linkPreviews, "0", "0", "3"}, {"previewLines", &Options::previewLines, "8", "3", "16"},
-                {"popupSize", &Options::popupSize, "250", "100", "400"}, {"popupX", &Options::popupX, "75", "0", "100"}, {"popupY", &Options::popupY, "50", "0", "100"}, {"popupTime", &Options::popupTime, "30", "3", "180"}, {"videoVolume", &Options::videoVolume, "50", "0", "100"}};
-        for (const Number& n : numbers) {
-            Field& f = ours(std::string("equilient.") + n.name, n.initial);
-            f.integer = n.value, f.kind = "int", f.choices = {n.least, n.most};
+        Field& zoom = ours("equilient.zoom", "4");
+        zoom.integer = &Options::zoomStrength, zoom.kind = "int", zoom.choices = {"2", "10"};
+        for (const addons::Addon* a : addons::active()) for (const addons::Setting& s : a->settings) {
+            if (s.kind == addons::Setting::Header || s.kind == addons::Setting::KeyRow) continue;
+            const bool two = s.kind == addons::Setting::Toggle;
+            Field& f = ours(std::string("equilient.") + s.id, two ? s.initial ? "true" : "false" : std::to_string(s.initial));
+            f.extra = true;
+            if (!two) f.kind = "int", f.choices = {std::to_string(s.least), std::to_string(s.most)};
         }
         readTable("controls", [&](const auto& row) {
             auto& f = at(row.at(0));
@@ -263,7 +264,8 @@ void Options::assign(const std::string& name, const std::string& value) {
             return;
         }
         auto v = normalized(*f, value);
-        if (f->integer) this->*f->integer = std::stoi(v);
+        if (f->extra) extras[name.substr(10)] = v == "true" ? 1 : v == "false" ? 0 : std::stoi(v);  // equilient. 뒤
+        else if (f->integer) this->*f->integer = std::stoi(v);
         else if (f->real) this->*f->real = asFloat(*f, v);
         else if (f->number) this->*f->number = std::stod(v);
         else if (f->flag) this->*f->flag = v == "true";
@@ -290,6 +292,7 @@ std::string Options::get(const std::string& name) const {
     if (f->mask) return boolean((modelParts & f->mask) != 0);
     if (f->sound >= 0) return decimal(soundVolumes.at(f->sound));
     if (f->toggle >= 0) return boolean(keys[f->toggle].toggle);
+    if (f->extra) return f->kind.empty() ? boolean(extra(name.substr(10)) != 0) : std::to_string(extra(name.substr(10)));
     if (f->flag) return boolean(this->*f->flag);
     if (f->integer) return std::to_string(this->*f->integer);
     if (f->number) return decimal(this->*f->number);

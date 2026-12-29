@@ -1,6 +1,8 @@
 // 채팅에 올라온 링크의 썸네일 (바닐라에는 없다): 가리킬 때, 채팅 안에, 팝업으로.
 // 모양과 조작은 Modrinth 의 Imgur Preview 모드를 따른다: 머리줄에 그 말과 Close, 그림, 남은 시간 막대. 머리줄을 잡아 끌어 옮긴다
+#include "addons.h"
 #include "hud.h"
+#include "options.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -51,6 +53,26 @@ int startOf(const std::string& url) {  // ?t=43, &start=43, t=43s
 const Preview* Hud::preview(Message& m) {
     if (!m.link) m.link = LinkPreviews::find(m.text, *chatLanguage);
     return m.link->key.empty() ? nullptr : &previews.get(m.link->key);
+}
+
+bool Hud::previewKeys(Options& options) {
+    KeyBinds& keys = options.keys;
+    static const int turn = keys.find("key.equilient.previews"), close = keys.find("key.equilient.closePopup");
+    while (keys.consumeClick(close)) closePopup();
+    bool changed = false;
+    for (; keys.consumeClick(turn); changed = true) {
+        int& mode = options.extras["linkPreviews"];
+        if (mode) previewed = std::exchange(mode, 0);
+        else mode = previewed;
+        setOverlayMessage(Component::translatable("options.generic_value", {Component::translatable("options.equilient.linkPreviews"), Component::translatable(mode ? "options.equilient.linkPreviews." + std::to_string(mode) : "options.off")}));
+    }
+    return changed;
+}
+
+void Hud::previewOptions(const Options& options) {
+    const auto at = [&](const char* id) { return options.extra(id); };
+    videoVolume = at("videoVolume");
+    previewOptions(PreviewOptions{at("linkPreviews"), at("previewLines"), at("popupSize"), at("popupX"), at("popupY"), at("popupTime"), at("previewSound") != 0, at("videoAutoplay") != 0});
 }
 
 void Hud::previewOptions(const PreviewOptions& o) {
@@ -238,7 +260,7 @@ bool Hud::playVideo(const LinkPreviews::Link& link) {
 std::optional<Hud::Video> Hud::video() {
     const Popup* p = playing();
     if (!p || !p->picture.w || clock - p->appeared < kFade) return std::nullopt;  // 다 커진 다음에
-    return Video{p->link.key.substr(8), startOf(p->link.url), p->picture};
+    return Video{p->link.key.substr(8), startOf(p->link.url), videoVolume, p->picture};
 }
 
 void Hud::videoOver(bool failed) {

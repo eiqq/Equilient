@@ -1,4 +1,5 @@
 // 바닐라에 없는 옵션: 안 쓰면 설정 파일이 바닐라와 같은지, 긴 채팅 기록이 맞고 빠른지, 링크를 바르게 알아보고 그림의 자리를 두는지
+#include "../addons.h"
 #include "../gui.h"
 #include "../hud.h"
 #include "../link_previews.h"
@@ -32,14 +33,14 @@ static void settings() {
     Options o;
     const int zoom = o.keys.find("key.equilient.zoom");
     const auto before = saved(o);
-    check(zoom >= 0 && o.keys[zoom].key == 0 && !o.moreChatHistory && !o.linkPreviews, "처음에는 모두 꺼져 있다");
+    check(zoom >= 0 && o.keys[zoom].key == 0 && !o.moreChatHistory && o.extra("linkPreviews") == 3 && o.extra("previewSound") == 1 && o.extra("popupX") == 75, "처음 값");
     check(o.get("key_key.equilient.previews") == "key.keyboard.minus", "미리보기를 켜고 끄는 키는 처음부터 -");
     for (const auto& l : before) check(l.find("equilient") == l.npos, "안 쓰면 설정 파일에 없다");
-    o.keys.bind(zoom, KeyBinds::parse("key.keyboard.c")), o.moreChatHistory = true, o.zoomStrength = 7, o.linkPreviews = 2;
-    check(saved(o).size() == before.size() + 4, "바꾼 것만 적는다");
+    o.keys.bind(zoom, KeyBinds::parse("key.keyboard.c")), o.moreChatHistory = true, o.zoomStrength = 7, o.extras["linkPreviews"] = 2, o.extras["previewSound"] = 0;
+    check(saved(o).size() == before.size() + 5, "바꾼 것만 적는다");
     Options again;
-    check(again.load(file) && again.moreChatHistory && again.zoomStrength == 7 && again.linkPreviews == 2 && again.keys[zoom].key == o.keys[zoom].key && again.keys[zoom].key != 0, "다시 읽는다");
-    again.keys.reset(), again.moreChatHistory = false, again.set("equilient.zoom", "99"), again.set("equilient.linkPreviews", "0");  // 없는 배율이면 기본값
+    check(again.load(file) && again.moreChatHistory && again.zoomStrength == 7 && again.extra("linkPreviews") == 2 && again.extra("previewSound") == 0 && again.keys[zoom].key == o.keys[zoom].key && again.keys[zoom].key != 0, "다시 읽는다");
+    again.keys.reset(), again.moreChatHistory = false, again.set("equilient.zoom", "99"), again.set("equilient.linkPreviews", "9"), again.set("equilient.previewSound", "true");  // 없는 배율이면 기본값
     check(saved(again) == before, "되돌리면 바닐라의 파일이다");
     std::remove(file.c_str());
 }
@@ -201,6 +202,7 @@ int main(int argc, char**) try {
     SetConsoleOutputCP(CP_UTF8);
     if (argc > 1) return network();
     SetDllDirectoryW(L"dev\\natives");
+    addons::enable({"previews"});  // 설정의 표를 만들기 전에
     settings(), links(), history();
     std::printf("%d/%d\n", count - bad, count);
     return bad ? 1 : 0;

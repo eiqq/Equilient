@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -39,6 +40,16 @@ struct Text {  // 게임에 더하는 글. 한국어 인스턴스에서는 한�
     constexpr Text(const char* k, const char* english, const char* hangul) : key(k), words(english, hangul) {}
 };
 
+using Values = std::function<int(const char* id)>;  // 애드온 설정의 지금 값
+struct Setting {  // 게임의 Equilient 설정에 더하는 줄. 화면과 저장은 본체가 한다
+    enum Kind { Header, Toggle, Choice, Slider, KeyRow } kind;
+    const char* id;                                  // options.txt 에는 equilient.<id>. 글은 options.equilient.<id>, 설명은 그 뒤에 .tooltip, 고를 것은 .0 .1 ... (없으면 꺼짐, 켜짐)
+    int initial = 0, least = 0, most = 1, step = 1;
+    Words unit{"", ""};                              // Slider 의 숫자 뒤에
+    const char* key = nullptr;                       // KeyRow: keys 에 더한 어느 키
+    bool (*shown)(const Values& at) = nullptr;       // 언제 보이나. 없으면 늘
+};
+
 enum Event { Join, Leave, Dimension };  // 월드에 들어왔다, 다시 설정하러 나갔다(다음 서버일 수 있다), 차원이 바뀌었다
 
 struct Session;
@@ -48,6 +59,8 @@ struct Addon {
     std::vector<Key> keys;
     std::vector<Text> texts;
     std::unique_ptr<Session> (*open)(const Host& host);  // 서버와 이어졌다. 없으면 켜고 끄는 것만 있고 속은 본체에 있다
+    std::vector<Setting> settings = {};
+    const char* before = nullptr;                              // 애드온이 되기 전부터 쓰던 사람의 options.txt 에 있는 줄의 머리. 그 뒤가 0 이 아니면 켜 둔다
 };
 struct Session {  // 서버 하나와 이어진 동안
     virtual ~Session() = default;

@@ -116,7 +116,7 @@ void verifyLobbyOptions() {
     int fields = checkSave(o, "options", path);
     int vanilla = 0;
     for (int i = 0; i < o.keys.size(); ++i) vanilla += o.keys[i].category != "key.category.equilient";
-    expectSetting(vanilla == 62 && o.keys.size() == 65, "bindings");  // 줌, 미리보기, 팝업 닫기는 우리 것
+    expectSetting(vanilla == 62 && o.keys.size() == 63, "bindings");  // 줌은 우리 것. 애드온의 키는 켰을 때만 있다
     for (int i = 0; i < o.keys.size(); ++i) expectSetting(o.keys.conflicts(i).empty(), o.keys[i].name);
     std::ifstream codes("data/lobby_codes.tsv");
     int n, names = 0;

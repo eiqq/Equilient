@@ -565,7 +565,7 @@ void SettingsPanel::content() {
             return row(name, option(place(), spec));
         };
         const auto key = [&](const std::string& name, const char* id) {
-            const int i = opts.keys.find(std::string("key.equilient.") + id);
+            const int i = opts.keys.find(id);
             auto& change = button(place(), "", [this, i] { selectedKey = i; updateKeys(); });
             keyRows.push_back({i, &change, nullptr, {}});
             row(name, change);
@@ -573,20 +573,19 @@ void SettingsPanel::content() {
         header("options.equilient.chat");
         toggle("chatHistory", &Options::moreChatHistory).tooltip = text("chatHistory.tooltip");
         header("options.equilient.zooming");
-        key("zoomKey", "zoom");
+        key("zoomKey", "key.equilient.zoom");
         slide("zoom", 2, 10, 1, "x").tooltip = text("zoom.tooltip");
-        if (!addons::on("previews")) break;
-        header("options.equilient.previews");
-        choose("linkPreviews", {tr("options.off"), text("linkPreviews.1"), text("linkPreviews.2"), text("linkPreviews.3")}, opts.linkPreviews, [this](int i) { opts.linkPreviews = i, regroup = true; }).tooltip = text("linkPreviews.tooltip");
-        key("previewsKey", "previews");
-        if (opts.linkPreviews >= 2) toggle("previewSound", &Options::previewSound);
-        if (opts.linkPreviews == 2) slide("previewLines", 3, 16, 1, " lines");
-        if (opts.linkPreviews == 3) {
-            slide("popupSize", 100, 400, 10, " px"), slide("popupX", 0, 100, 5, "%"), slide("popupY", 0, 100, 5, "%"), slide("popupTime", 3, 180, 1, phrase(" s", "초"));
-            key("closePopupKey", "closePopup");
-            header("options.equilient.videos");
-            choose("video", {text("video.click"), text("video.auto")}, opts.videoAutoplay, [this](int i) { opts.videoAutoplay = i == 1; }).tooltip = text("video.tooltip");
-            slide("videoVolume", 0, 100, 5, "%");
+        const auto known = [&](const std::string& name) { return host.language->entries.count("options.equilient." + name) != 0; };
+        for (const addons::Addon* a : addons::active()) for (const addons::Setting& s : a->settings) {  // 애드온이 적어 둔 줄들
+            using S = addons::Setting;
+            const std::string id = s.id;
+            if (s.shown && !s.shown([this](const char* other) { return opts.extra(other); })) continue;
+            if (s.kind == S::Header) { header("options.equilient." + id); continue; }
+            if (s.kind == S::KeyRow) { key(id, s.key); continue; }
+            std::vector<Component> choices;
+            if (s.kind != S::Slider) for (int i = s.least; i <= s.most; i++) choices.push_back(known(id + "." + std::to_string(i)) ? text(id + "." + std::to_string(i)) : tr(i ? "options.on" : "options.off"));
+            Widget& w = s.kind == S::Slider ? slide(id, s.least, s.most, s.step, s.unit.now()) : choose(id, std::move(choices), opts.extra(id) - s.least, [this, &s](int i) { opts.extras[s.id] = i + s.least, regroup = true; });
+            if (known(id + ".tooltip")) w.tooltip = text(id + ".tooltip");
         }
         break;
     }

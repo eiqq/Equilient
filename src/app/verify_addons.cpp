@@ -78,7 +78,7 @@ int main(int argc, char** argv) try {
     check(addons::usual(home / "none").empty() && usual("lang:en_us\r\n").empty() && usual("equilient.linkPreviews:0\r\n").empty(), "처음에는 모두 꺼져 있다");
     check(usual("version:5023\r\nequilient.linkPreviews:3\r\n") == std::set<std::string>{"previews"}, "쓰던 링크 미리보기는 이어진다");
     fs::remove_all(home);
-    check(addons::on("previews") && !addons::on("gcb"), "개발 판과 시험");
+    check(addons::active().empty(), "개발 판과 시험에서는 모두 꺼져 있다");
     {  // 우리가 더한 글: 한국어 인스턴스에서는 한국어, 나머지 언어에서는 모두 영어
         addons::enable({"gcb", "previews"});
         const Resources vanilla({Pack::open("dev/ref/vanilla")});
