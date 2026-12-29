@@ -96,11 +96,11 @@ int main(int argc, char** argv) try {
         const auto en = Language::load(vanilla, "en_us").entries, ko = Language::load(vanilla, "ko_kr").entries, ja = Language::load(vanilla, "ja_jp").entries;
         const auto hangul = [](const std::string& s) { for (std::size_t i = 0; i + 2 < s.size(); i++) if (std::uint8_t(s[i]) >= 0xea && std::uint8_t(s[i]) <= 0xed) return true; return false; };
         std::set<std::string> ours, plain;  // 우리 키들, 한국어에서도 한글이 없는 것
-        for (const auto& [key, text] : ko) if (key.find("equilient") != key.npos || key.find("gcb") != key.npos || key == "key.keyboard.z" || key == "key.keyboard.0") {
+        for (const auto& [key, text] : ko) if (key.find("equilient") != key.npos || key.find("gcb") != key.npos || key.find("imgurpreview") != key.npos || key == "key.keyboard.z" || key == "key.keyboard.0") {
             ours.insert(key), check(!hangul(en.at(key)) && ja.at(key) == en.at(key), key + ": 한국어가 아니면 영어로");
             if (!hangul(text)) plain.insert(key);
         }
-        check(ours.size() > 30 && plain == std::set<std::string>{"key.category.equilient", "options.equilient"}, "한국어에서는 한국어로 " + std::to_string(ours.size()));
+        check(ours.size() > 30 && plain == std::set<std::string>{"category.imgurpreview", "imgurpreview.toggle.message", "key.category.equilient", "options.equilient"}, "한국어에서는 한국어로 " + std::to_string(ours.size()) + [&] { std::string s; for (const auto& k : plain) s += " " + k; return s; }());
         for (const addons::Addon* a : addons::all()) {
             const auto shown = [&] { return std::string(a->name.now()) + a->about.now(); };
             korean = true, check(hangul(shown()), std::string(a->id) + ": 런처가 한국어면 한국어로"), korean = false, check(!hangul(shown()), std::string(a->id) + ": 처음에는 영어로");

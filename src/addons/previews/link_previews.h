@@ -1,12 +1,12 @@
 #pragma once
-// 채팅에 올라온 유튜브, X, Imgur 링크의 썸네일 (바닐라에는 없다).
-// 정해 둔 사이트만 본다: 링크의 주소를 그대로 열면, 올린 사람이 자기 서버로 보는 사람들의 IP 를 모을 수 있다.
-// 그래서 링크에서는 번호만 꺼내고, 여는 주소는 모두 여기서 짓는다
+// 말 속 주소는 열지 않는다. 번호만 꺼내 여기서 주소를 짓고, 응답 속 주소와 리디렉션도 검사한다.
+#include "preview_config.h"
 #include "../../bytes.h"
 #include "../../component.h"
 #include "../../image.h"
 
-#include <cstdint>
+#include <atomic>
+#include <deque>
 #include <functional>
 #include <future>
 #include <map>
@@ -15,36 +15,94 @@ namespace mc {
 
 class LinkPreviews {
 public:
-    struct Link { std::string key, url, text; };  // "youtube/dQw4w9WgXcQ", 누르면 열 주소, 링크가 든 말
-    struct Picture { Image image; Bytes file; };  // file: 받은 그대로
+    struct Link {
+        std::string key, url, text, thumbnail, original;
+        int start = 0;
+        std::string token;
+        bool youtube() const { return key.compare(0, 8, "youtube/") == 0; }
+    };
+    struct History {
+        Link link;
+        std::string server;
+        std::int64_t timestamp;
+        bool matches(const std::string& query) const;
+    };
+    using File = std::shared_ptr<const Bytes>;
+    struct Library {
+        PreviewConfig config;
+        std::deque<History> history;
+        std::map<std::string, File> cache;
+        std::deque<std::string> order;
+        std::size_t bytes = 0;
+        unsigned generation = 0;
+        void clearCache();
+        void keep(const std::string& key, File raw);
+        std::vector<History> search(const std::string& query) const;
+    };
+    static std::shared_ptr<Library> library(const std::filesystem::path& home, const Options& options);
+    struct Picture {
+        File file;
+        std::vector<Image> frames;
+        std::vector<int> ends;  // 처음부터 이 프레임이 끝날 때까지 (ms)
+        int index(std::int64_t now) const;
+        std::size_t bytes() const;
+    };
+    struct Progress {
+        std::atomic<bool> cancelled{false}, gif{false};
+    };
+    using Network = std::function<Bytes(const std::string&)>;
+    using Upload = std::function<void(const std::string&, const Image&)>;
     struct Preview {
-        enum State { Loading, Ready, Failed } state = Loading;
+        enum State { Loading, Ready, Failed, TimedOut } state = Loading;
         std::string texture;
         int width = 0, height = 0;
+        std::int64_t completed = 0;
+        bool retry = false;
+        std::shared_ptr<Progress> progress;
+        std::shared_ptr<const Picture> picture;
+        const char* status() const;
+        bool failed() const { return state == Failed || state == TimedOut; }
     };
-    LinkPreviews();
-    static Link find(const Component& message, const Language& language);  // 미리 볼 수 있는 첫 링크. 없으면 key 가 비어 있다
-    static std::string keyOf(std::string_view url);
-    const Preview& get(const std::string& key);  // 처음 부르면 받기 시작한다. 앞에 + 를 붙이면 큰 것
-    const Picture* large(const std::string& key) const;  // 다 받은 큰 것. 저장하고 복사할 때
-    std::filesystem::path folder;                        // 저장할 곳
-    bool busy() const { return pending; }
-    bool poll(const std::function<void(const std::string& id, const Image& image)>& upload);  // busy 인 동안 프레임마다. 달라진 것이 있으면 참
-    void clear();                                // 텍스처가 모두 버려졌을 때
-    std::function<std::optional<Picture>(const std::string& key)> download;  // 다른 스레드에서 부른다
+    explicit LinkPreviews(std::shared_ptr<Library> library = std::make_shared<Library>()) : book(std::move(library)) {}
+    static Link find(const Component&, const Language&, const PreviewConfig& = {});
+    static Link parse(std::string_view text, const PreviewConfig& = {});
+    static std::string keyOf(std::string_view url) { return parse(url).key; }
+    static bool allowed(std::string_view url);
+    static std::shared_ptr<Picture> decode(File file, int size, bool still, const Progress& progress);
+    static std::shared_ptr<Picture> fetch(const Link&, bool large, bool still, File cached, Progress&, const Network&);
+    const Preview& get(const Link&, std::int64_t now, bool large = false, bool fresh = false);
+    const Preview* lookup(const Link& link, bool large = false) const;
+    const Preview& visible(const Link&, std::int64_t now, bool large = false, bool poster = false);
+    bool poll(std::int64_t now);
+    bool busy() const { return pending || !jobs.empty(); }
+    void clear();
+    void reload(Upload send);
+    ~LinkPreviews() { clear(); }
+    Network network;
+    Upload upload;
+    std::function<bool(const Image&)> clipboard;
+    std::filesystem::path folder;
+    std::shared_ptr<Library> book;
 
 private:
     struct Entry {
+        Link link;
         Preview preview;
-        bool started = false;
-        std::future<std::optional<Picture>> image;
-        std::optional<Picture> kept;  // 큰 것만
-        std::uint64_t used = 0;
-        int slot = 0;  // 텍스처의 자리. 32장을 돌려쓴다
+        bool large = false, started = false, still = false;
+        int slot = 0, uploaded = -1;
+        std::int64_t used = 0, since = 0;
+        std::uint64_t rank = 0;
+    };
+    struct Work {
+        std::string key;
+        std::shared_ptr<Progress> progress;
+        std::future<std::shared_ptr<Picture>> task;
+        unsigned generation;
     };
     std::map<std::string, Entry> all;
-    std::uint64_t clock = 0;
+    std::vector<Work> jobs;
+    std::uint64_t serial = 0;
     bool pending = false;
+    void discard(Entry&);
 };
-
 }  // namespace mc

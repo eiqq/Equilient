@@ -760,6 +760,7 @@ void Dialog::finish(After next) {
 void Dialog::command(std::string text, After next) {
     if (options.configuration) return;
     if (!text.empty() && text.front() == '/') text.erase(0, 1);
+    if (host.localCommand(text)) return;
     auto check = options.commands ? options.commands->check(host.game, text) : Commands::Check{};
     auto accept = [this, text, next] {
         if (host.send) host.send(packets::play_out::CHAT_COMMAND, Writer().utf(text));

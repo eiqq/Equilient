@@ -525,6 +525,10 @@ void Hud::draw(GuiGraphics& g, const HudInput& in, unsigned parts) {
     if (!in.hidden) {
         if ((parts & Sidebar) && in.sidebar) sidebar(g, in);
         titles(g, in, parts);
+        if ((parts & Chat) && !guests.empty()) {
+            prepareChat(g, in);
+            for (const auto& guest : guests) guest->beforeChat(g, in);
+        }
         if (parts & Chat) chat(g, in);
         if (parts & Chat) for (const auto& guest : guests) guest->draw(g, in);
         if (parts & Tab) tabList(g, in);

@@ -10,6 +10,7 @@ struct ServerAddress {
     std::string name;  // resolveServerAddress 의 답에만: 숫자로 풀기 전의 이름. DNS 가 다른 곳(SRV)을 가리켰으면 그곳
 };
 std::optional<ServerAddress> parseServerAddress(std::string_view input);
+std::string asciiHost(std::string_view host);  // ServerAddress.getHost: 한글 도메인을 xn--... 로. 쓸 수 없는 이름이면 빈 글
 // DNS는 작업 스레드에서만.
 std::optional<ServerAddress> resolveServerAddress(const ServerAddress& address);
 // 첫 인사(INTENTION)에 적을 주소. 26.3 까지는 SRV 로 옮겨지기 전의 것, 26.4 부터는 옮겨진 곳에 원래 것을 붙인다 (ServerConnectionDetails.remoteConnection)

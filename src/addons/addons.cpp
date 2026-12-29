@@ -1,6 +1,7 @@
 #include "addons.h"
 
 #include "chat_guest.h"
+#include "../screen.h"
 #include "../entity_motion.h"
 #include "../game.h"
 #include "../gen/packet_ids.h"
@@ -40,8 +41,12 @@ Loader::Loader(Read r, Again a) : read(r), again(a) { loaders().push_back(this);
 
 std::vector<std::unique_ptr<ChatGuest>> chat(const ChatPlace& at) {
     std::vector<std::unique_ptr<ChatGuest>> out;
-    for (const Addon* a : active())
+    at.ui.clientCommands.clear();
+    for (const Addon* a : active()) {
+        for (const auto& s : a->settings) if (s.open && s.command)
+            at.ui.clientCommands[s.command] = [ui = &at.ui, home = at.home, action = s.open] { action(*ui, home, {}); };
         if (auto guest = a->chat ? a->chat(at) : nullptr) out.push_back(std::move(guest));
+    }
     return out;
 }
 

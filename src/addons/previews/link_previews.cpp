@@ -2,185 +2,297 @@
 #include "../../connection.h"
 #include "../../app_name.h"
 #include "../../http.h"
-#include "../../json.h"
-#include "../../nbt.h"
-#include "../../picture_file.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <chrono>
+#include <cwctype>
 
 namespace mc {
 namespace {
+using File = LinkPreviews::File;
+using Picture = LinkPreviews::Picture;
+using View = std::string_view;
+constexpr std::size_t kLimit = 16u << 20, kCache = 64u << 20, kDecoded = 192u << 20;
+constexpr int kSlots = 32;
+std::atomic<int> workers{0};
+std::string nameOf(const LinkPreviews::Link& link, bool large) { return large ? "+" + link.original : link.thumbnail; }
 
-void appendUtf8(std::string& to, char32_t c) {
-    if (c < 0x80) to += char(c);
-    else if (c < 0x800) to += char(0xc0 | c >> 6), to += char(0x80 | (c & 63));
-    else if (c < 0x10000) to += char(0xe0 | c >> 12), to += char(0x80 | (c >> 6 & 63)), to += char(0x80 | (c & 63));
-    else to += char(0xf0 | c >> 18), to += char(0x80 | (c >> 12 & 63)), to += char(0x80 | (c >> 6 & 63)), to += char(0x80 | (c & 63));
+std::u16string lower(const std::string& text) {
+    auto s = utf16(text);
+    for (auto& ch : s) ch = char16_t(std::towlower(ch));
+    return s;
 }
-bool starts(std::string_view s, std::string_view with) { return s.substr(0, with.size()) == with; }
-std::string word(std::string_view s) {  // 앞에서부터 번호에 쓰는 글자만
-    std::size_t n = 0;
-    while (n < s.size() && ((s[n] | 32) >= 'a' && (s[n] | 32) <= 'z' || s[n] >= '0' && s[n] <= '9' || s[n] == '_' || s[n] == '-')) n++;
-    return std::string(s.substr(0, n));
+std::string meta(View page, View name) {
+    const auto at = page.find(name);
+    if (at == page.npos) return {};
+    auto tag = page.substr(at);
+    tag = tag.substr(0, tag.find('>'));
+    const auto start = tag.find("content=\"");
+    if (start == tag.npos) return {};
+    tag.remove_prefix(start + 9);
+    return std::string(tag.substr(0, tag.find('"')));
 }
-std::string imgur(std::string_view s) {  // 번호는 다섯이나 일곱 글자다. 하나 더 있으면 크기를 고르는 글자
-    std::string id = word(s);
-    if (id.size() == 6 || id.size() == 8) id.pop_back();
-    return id.size() == 5 || id.size() == 7 ? id : "";
-}
-
-Bytes grab(const std::string& url) { return httpGet(url, {{"User-Agent", APP_NAME " (+" APP_PAGE ")"}}, 16 << 20); }
-std::string text(const Bytes& b) { return {b.begin(), b.end()}; }
-
-std::optional<LinkPreviews::Picture> fetch(const std::string& name) {
-    const bool large = name[0] == '+';
-    const std::string key = name.substr(large), size = "h.jpg";
-    const auto slash = key.find('/');
-    const std::string site = key.substr(0, slash), id = key.substr(slash + 1), pictures = "https://i.imgur.com/";
-    std::string url;
-    if (site == "youtube") url = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
-    else if (site == "imgur") url = pictures + id + size;
-    else if (site == "album") {  // 페이지에 처음 나오는 그림
-        const std::string page = text(grab("https://imgur.com/" + id));
-        const auto at = page.find(pictures);
-        const std::string first = at == page.npos ? "" : imgur(std::string_view(page).substr(at + pictures.size()));
-        if (first.empty()) return {};
-        url = pictures + first + size;
-    } else {  // X 의 페이지에는 그림의 주소가 없다. FxTwitter 가 알려 준다
-        const Json answer = Json::parse(text(grab("https://api.fxtwitter.com/status/" + id)));
-        const Json& tweet = answer.at("tweet");
-        if (tweet.boolean("possibly_sensitive", false)) return {};
-        const Json* media = tweet.find("media");
-        if (!media) return {};
-        if (const Json* photos = media->find("photos"); photos && !photos->items().empty()) url = photos->items()[0].string("url", "");
-        else if (const Json* videos = media->find("videos"); videos && !videos->items().empty()) url = videos->items()[0].string("thumbnail_url", "");
-        if (!starts(url, "https://pbs.twimg.com/")) return {};
-        url = url.substr(0, url.find('?')) + (large ? "?name=orig" : "?name=medium");
+std::string firstImage(View page) {
+    const View prefix = "https://i.imgur.com/";
+    View first;
+    while (!page.empty()) {
+        const auto at = page.find(prefix);
+        if (at == page.npos) break;
+        page.remove_prefix(at);
+        auto rest = page.substr(prefix.size());
+        const auto n = rest.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+        if (n != rest.npos && n >= 5 && n <= 256) for (View ext : {".gif", ".jpg", ".png", ".webp", ".mp4"}) {
+            if (rest.substr(n, ext.size()) != ext) continue;
+            auto url = page.substr(0, prefix.size() + n + ext.size());
+            if (ext == ".gif") return std::string(url);
+            if (first.empty()) first = url;
+        }
+        page = rest;
     }
-    Bytes data;
-    if (site == "youtube") try { data = grab("https://i.ytimg.com/vi/" + id + "/maxresdefault.jpg"); } catch (const std::exception&) {}  // 없는 영상도 있다
-    if (data.empty()) data = grab(url);
-    auto image = decodePicture(data, large ? 1920 : 960, large ? 1920 : 960);  // stb 는 X 의 점진식 JPEG 를 못 푼다
-    if (!image) throw std::runtime_error("그림을 풀 수 없음");
-    if (site == "youtube" && image->width * 3 == image->height * 4) {  // 4:3 그림의 위아래 검은 띠
-        const int band = image->height / 8;
-        const auto row = std::ptrdiff_t(image->width) * 4;
-        image->rgba.erase(image->rgba.end() - band * row, image->rgba.end());
-        image->rgba.erase(image->rgba.begin(), image->rgba.begin() + band * row);
-        image->height -= band * 2;
-    }
-    return LinkPreviews::Picture{std::move(*image), std::move(data)};
+    return std::string(first);
 }
-
 }  // namespace
 
-LinkPreviews::LinkPreviews() : download(fetch) {}
-
-std::string LinkPreviews::keyOf(std::string_view url) {
-    if (const auto at = url.find("http"); at != url.npos) url.remove_prefix(at);
-    for (const char* p : {"https://", "http://", "www.", "m.", "music.", "mobile."}) if (starts(url, p)) url.remove_prefix(std::string_view(p).size());
-    const auto rest = [&](std::string_view p) { return starts(url, p) ? url.substr(p.size()) : std::string_view(); };
-    std::string id;
-    for (const char* p : {"youtu.be/", "youtube.com/shorts/", "youtube.com/live/", "youtube.com/embed/"}) if (id.empty()) id = word(rest(p));
-    if (starts(url, "youtube.com/watch?"))
-        for (const char* p : {"?v=", "&v="}) if (const auto at = url.find(p); at != url.npos) id = word(url.substr(at + 3));
-    if (id.size() == 11) return "youtube/" + id;
-    if (const auto path = rest("i.imgur.com/"); !path.empty()) return id = imgur(path), id.empty() ? "" : "imgur/" + id;
-    if (const auto path = rest("imgur.com/"); !path.empty()) {
-        for (const char* p : {"a/", "gallery/"}) if (starts(path, p)) return id = word(path.substr(std::string_view(p).size())), id.empty() ? "" : "album/" + (p + id);
-        const auto slash = path.find('/');
-        return id = slash == path.npos ? imgur(path) : "", id.empty() ? "" : "imgur/" + id;
+std::shared_ptr<LinkPreviews::Library> LinkPreviews::library(const std::filesystem::path& home, const Options& options) {
+    static std::map<std::filesystem::path, std::shared_ptr<Library>> libraries;
+    auto& book = libraries[home.lexically_normal()];
+    if (!book) book = std::make_shared<Library>(), book->config.load(home, options);
+    return book;
+}
+bool LinkPreviews::History::matches(const std::string& query) const {
+    if (query.empty()) return true;
+    const auto needle = lower(query);
+    for (auto field : {&link.text, &server, &link.original}) if (lower(*field).find(needle) != std::u16string::npos) return true;
+    return false;
+}
+std::vector<LinkPreviews::History> LinkPreviews::Library::search(const std::string& query) const {
+    std::vector<History> rows;
+    for (auto i = history.rbegin(); i != history.rend(); ++i) if (i->matches(query)) rows.push_back(*i);
+    return rows;
+}
+void LinkPreviews::Library::clearCache() { order.clear(), cache.clear(), bytes = 0, generation++; }
+void LinkPreviews::Library::keep(const std::string& key, File raw) {
+    if (!raw || cache.count(key) || raw->size() > kLimit) return;
+    while (!order.empty() && (bytes + raw->size() > kCache || order.size() >= 256)) {
+        bytes -= cache.at(order.front())->size(), cache.erase(order.front()), order.pop_front();
     }
-    for (const char* p : {"x.com/", "twitter.com/", "fxtwitter.com/", "vxtwitter.com/", "fixupx.com/", "fixvx.com/"})
-        if (const auto path = rest(p); !path.empty())
-            if (const auto at = path.find("/status/"); at != path.npos) {
-                id = word(path.substr(at + 8));
-                if (!id.empty() && id.size() <= 20 && id.find_first_not_of("0123456789") == id.npos) return "x/" + id;
+    order.push_back(key), bytes += raw->size(), cache.emplace(key, std::move(raw));
+}
+int Picture::index(std::int64_t now) const {
+    if (ends.size() < 2 || ends.back() <= 0) return 0;
+    return int(std::upper_bound(ends.begin(), ends.end(), int(now % ends.back())) - ends.begin());
+}
+std::size_t Picture::bytes() const {
+    return (file ? file->size() : 0) + (frames.empty() ? 0 : frames.front().rgba.size() * frames.size());
+}
+const char* LinkPreviews::Preview::status() const {
+    if (state == TimedOut) return "status.load_timeout";
+    if (state == Failed) return "status.load_failed";
+    if (retry) return "status.retrying";
+    if (progress && progress->gif) return "status.loading_gif";
+    return "status.loading";
+}
+
+std::shared_ptr<Picture> LinkPreviews::fetch(const Link& link, bool large, bool still, File cached, Progress& progress, const Network& network) {
+    const auto get = [&](const std::string& url, std::size_t limit = kLimit) -> File {
+        if (progress.cancelled || !allowed(url)) return {};
+        try {
+            auto file = network ? network(url) : httpGet(url, {{"User-Agent", APP_NAME " (+" APP_PAGE ")"}}, limit,
+                [&](std::int64_t, std::int64_t total) { if (progress.cancelled || total > std::int64_t(limit)) throw std::runtime_error("받기 중단"); }, allowed);
+            if (!file.empty() && file.size() <= limit && !progress.cancelled) return std::make_shared<Bytes>(std::move(file));
+        } catch (const std::exception&) {}
+        return {};
+    };
+    const auto read = [&](File file) -> std::shared_ptr<Picture> {
+        if (!file || file->size() < 8 || file->size() > kLimit || progress.cancelled) return {};
+        progress.gif = !still && (!std::memcmp(file->data(), "GIF", 3) || !std::memcmp(file->data() + 4, "ftyp", 4));
+        return decode(std::move(file), large ? 1920 : 960, still, progress);
+    };
+    if (cached) return read(std::move(cached));
+    if (link.youtube()) {
+        if (auto p = read(get(large ? link.original : link.thumbnail))) return p;
+        const auto root = "https://i.ytimg.com/vi/" + link.key.substr(8) + "/";
+        if (large) if (auto p = read(get(root + "maxresdefault.jpg"))) return p;
+        return read(get(root + "hqdefault.jpg"));
+    }
+    if (link.key.compare(0, 6, "album/") == 0) {
+        auto file = get(link.thumbnail, 4u << 20);
+        if (!file) return {};
+        View page(reinterpret_cast<const char*>(file->data()), file->size());
+        auto video = meta(page, "og:video"), image = meta(page, "og:image");
+        if (!video.empty()) if (auto p = read(get(video))) return p;
+        if (!image.empty()) if (auto p = read(get(image.substr(0, image.find('?'))))) return p;
+        return read(get(firstImage(page)));
+    }
+    if (link.key.compare(0, 2, "x/") == 0) {
+        auto file = get(link.thumbnail, 1u << 20);
+        if (!file) return {};
+        auto json = Json::parse(View(reinterpret_cast<const char*>(file->data()), file->size()));
+        const auto& tweet = json.at("tweet");
+        if (tweet.boolean("possibly_sensitive", false)) return {};
+        const auto& media = tweet.at("media");
+        const auto first = [&](const char* key) -> const Json* {
+            const auto* items = media.find(key);
+            return items && items->is(Json::Type::Array) && !items->items().empty() ? &items->items().front() : nullptr;
+        };
+        if (auto photo = first("photos")) if (auto p = read(get(photo->string("url", "")))) return p;
+        if (auto video = first("videos")) {
+            if (video->string("type", "") == "gif") {
+                progress.gif = !still;
+                if (auto p = read(get(video->string("url", "")))) return p;
             }
+            if (auto p = read(get(video->string("thumbnail_url", "")))) return p;
+        }
+        if (auto mosaic = media.find("mosaic")) if (auto formats = mosaic->find("formats"))
+            for (auto name : {"jpeg", "webp"}) if (auto p = read(get(formats->string(name, "")))) return p;
+        if (auto ext = media.find("external")) return read(get(ext->string("thumbnail_url", "")));
+        return {};
+    }
+    auto url = large ? link.original : link.thumbnail;
+    if (url.size() > 5 && url.substr(url.size() - 5) == ".gifv") url.replace(url.size() - 5, 5, ".mp4");
+    if (url.size() > 4 && (url.substr(url.size() - 4) == ".gif" || url.substr(url.size() - 4) == ".mp4")) progress.gif = !still;
+    if (auto p = read(get(url))) return p;
+    if (url != link.original && link.original.find(".gifv") == std::string::npos) return read(get(link.original));
     return {};
 }
 
-LinkPreviews::Link LinkPreviews::find(const Component& message, const Language& language) {
-    std::string plain, text;
-    const auto parts = flatten(message, language);
-    for (const StyledRun& run : visualOrder(parts)) for (const char32_t c : run.text) appendUtf8(text, c < 32 ? U' ' : c);
-    for (const TextPart& part : parts) {
-        if (part.style.clickEvent && part.style.clickEvent->string("action") == "open_url") {
-            const std::string url = part.style.clickEvent->string("url");
-            if (std::string key = keyOf(url); !key.empty()) return {std::move(key), url, text};
-        }
-        for (const char16_t c : part.text) plain += c > 32 && c < 127 ? char(c) : ' ';
-    }
-    for (std::size_t at = 0; at < plain.size();) {
-        const std::size_t end = std::min(plain.find(' ', at), plain.size());
-        std::string url = plain.substr(at, end - at);
-        at = end + 1;
-        if (std::string key = keyOf(url); !key.empty()) {
-            const auto http = url.find("http");
-            return {std::move(key), http == url.npos ? "https://" + url : url.substr(http), text};
-        }
-    }
-    return {};
+void LinkPreviews::discard(Entry& e) {
+    if (e.preview.progress) e.preview.progress->cancelled = true;
+    e.preview.picture.reset();
 }
-
-const LinkPreviews::Preview& LinkPreviews::get(const std::string& key) {
+const LinkPreviews::Preview* LinkPreviews::lookup(const Link& link, bool large) const {
+    auto it = all.find(nameOf(link, large));
+    return it == all.end() ? nullptr : &it->second.preview;
+}
+const LinkPreviews::Preview& LinkPreviews::get(const Link& link, std::int64_t now, bool large, bool fresh) {
+    const auto key = nameOf(link, large);
     auto it = all.find(key);
+    const auto& config = book->config;
+    if (it != all.end() && (it->second.still != config.gifAsStatic ||
+        (fresh && it->second.preview.state != Preview::Loading && (it->second.preview.failed() || !config.cacheEnabled ||
+            !book->cache.count(key) || !it->second.preview.picture->file)))) {
+        discard(it->second), all.erase(it), it = all.end();
+    }
     if (it == all.end()) {
-        if (key[0] == '+') for (auto e = all.begin(); e != all.end();) e = e->first[0] == '+' && !e->second.image.valid() ? all.erase(e) : std::next(e);  // 큰 것은 하나만 둔다
-        bool taken[32] = {};
-        if (all.size() >= std::size(taken)) {  // 가장 오래 안 쓴 것을 버린다. 받는 중인 것은 버리면 기다려야 하니 둔다
-            auto old = all.end();
-            for (auto e = all.begin(); e != all.end(); ++e) if (!e->second.image.valid() && (old == all.end() || e->second.used < old->second.used)) old = e;
-            all.erase(old);
+        if (large) for (auto i = all.begin(); i != all.end();) {
+            if (i->second.large) discard(i->second), i = all.erase(i);
+            else ++i;
         }
-        for (const auto& [name, e] : all) taken[e.slot] = true;
+        if (all.size() >= kSlots) {
+            auto old = std::min_element(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.second.rank < b.second.rank; });
+            discard(old->second), all.erase(old);
+        }
+        bool used[kSlots]{};
+        for (auto& item : all) used[item.second.slot] = true;
         it = all.try_emplace(key).first;
-        it->second.slot = int(std::find(std::begin(taken), std::end(taken), false) - taken);
-        it->second.preview.texture = "equilient:preview/" + std::to_string(it->second.slot);
+        Entry& e = it->second;
+        e.slot = int(std::find(std::begin(used), std::end(used), false) - used);
+        e.preview.texture = "equilient:preview/" + std::to_string(e.slot);
+        e.link = link, e.large = large, e.still = config.gifAsStatic, e.since = now;
         pending = true;
     }
-    it->second.used = ++clock;
+    it->second.used = now, it->second.rank = ++serial;
     return it->second.preview;
 }
-
-bool LinkPreviews::poll(const std::function<void(const std::string&, const Image&)>& upload) {
-    bool changed = false;
-    int running = 0;
-    for (auto& [key, e] : all) {
-        if (!e.image.valid()) continue;
-        if (e.image.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { running++; continue; }
-        std::optional<Picture> picture;
-        try {
-            picture = e.image.get();
-        } catch (const std::exception& error) {  // 못 받으면 없는 것으로 둔다
-            std::fprintf(stderr, "링크의 그림을 못 받음: %s: %s\n", key.c_str(), error.what());
-        }
-        e.preview.state = picture ? Preview::Ready : Preview::Failed;
-        if (picture) {
-            upload(e.preview.texture, picture->image), e.preview.width = picture->image.width, e.preview.height = picture->image.height;
-            if (key[0] == '+') e.kept = std::move(picture);
-        }
-        changed = true;
+const LinkPreviews::Preview& LinkPreviews::visible(const Link& link, std::int64_t now, bool large, bool poster) {
+    const Preview& p = get(link, now, large);
+    if (p.picture && upload) {
+        auto& e = all.at(nameOf(link, large));
+        const int index = poster ? 0 : p.picture->index(now);
+        if (index != e.uploaded) upload(p.texture, p.picture->frames[index]), e.uploaded = index;
     }
-    pending = running > 0;
-    while (running < 4) {  // 한꺼번에 많이 올라와도 넷씩, 가장 새 것부터
-        const std::pair<const std::string, Entry>* next = nullptr;
-        for (const auto& e : all) if (!e.second.started && (!next || e.second.used > next->second.used)) next = &e;
-        if (!next) break;
-        Entry& e = all.at(next->first);
-        e.started = true, e.image = background([get = download, link = next->first] { return get(link); }), running++, pending = true;
+    return p;
+}
+void LinkPreviews::reload(Upload send) {
+    upload = std::move(send);
+    for (auto& pair : all) pair.second.uploaded = -1;
+}
+void LinkPreviews::clear() {
+    for (auto& pair : all) discard(pair.second);
+    all.clear(), jobs.clear(), pending = false;
+}
+
+bool LinkPreviews::poll(std::int64_t now) {
+    bool changed = false;
+    const auto& config = book->config;
+    for (auto& item : all) {
+        auto& e = item.second;
+        auto& p = e.preview;
+        if (p.state != Preview::Loading || now - e.since < config.loadTimeoutSeconds * 1000LL) continue;
+        if (p.progress) p.progress->cancelled = true;
+        changed = true;
+        if (!p.retry && config.timeoutBehavior == PreviewConfig::RETRY_ONCE)
+            p.retry = true, e.started = false, e.since = now;
+        else p.state = Preview::TimedOut, p.completed = now;
+    }
+    for (auto job = jobs.begin(); job != jobs.end();) {
+        if (job->task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++job; continue; }
+        auto it = all.find(job->key);
+        if (!job->progress->cancelled && it != all.end() && it->second.preview.progress == job->progress) {
+            Preview& p = it->second.preview;
+            try { p.picture = job->task.get(); } catch (const std::exception&) {}
+            p.completed = now, p.state = p.picture ? Preview::Ready : Preview::Failed;
+            if (p.picture) {
+                p.width = p.picture->frames.front().width, p.height = p.picture->frames.front().height;
+                if (config.cacheEnabled && job->generation == book->generation) book->keep(job->key, p.picture->file);
+            }
+            changed = true;
+        }
+        job = jobs.erase(job);
+    }
+    std::size_t total = 0;
+    for (auto i = all.begin(); i != all.end();) {
+        auto& e = i->second;
+        if (now - e.used > 30000 && e.preview.state != Preview::Loading) {
+            discard(e), i = all.erase(i);
+        } else {
+            if (e.preview.picture) total += e.preview.picture->bytes();
+            ++i;
+        }
+    }
+    while (total > kDecoded) {
+        auto old = all.end();
+        for (auto i = all.begin(); i != all.end(); ++i) {
+            const auto& e = i->second;
+            if (!e.large && e.preview.picture && e.preview.picture->file && (old == all.end() || e.rank < old->second.rank)) old = i;
+        }
+        if (old == all.end()) break;
+        auto& e = old->second;
+        auto& pic = e.preview.picture;
+        total -= pic->bytes();
+        if (now - e.used > 1000) discard(e), all.erase(old);
+        else {
+            // 보이는 것까지 버리면 프레임마다 다시 받게 된다.
+            auto first = std::make_shared<Picture>();
+            first->frames.push_back(pic->frames.front());
+            pic = std::move(first), e.uploaded = -1, total += pic->bytes();
+        }
+    }
+    pending = false;
+    for (;;) {
+        auto next = all.end();
+        for (auto i = all.begin(); i != all.end(); ++i)
+            if (!i->second.started && i->second.preview.state == Preview::Loading && (next == all.end() || i->second.rank > next->second.rank)) next = i;
+        if (next == all.end()) break;
+        if (jobs.size() >= 4 || workers >= 4) { pending = true; break; }
+        Entry& e = next->second;
+        auto progress = e.preview.progress = std::make_shared<Progress>();
+        auto cached = book->cache.find(next->first);
+        if (cached == book->cache.end() && e.large && !e.link.youtube() && (e.link.key.compare(0, 6, "imgur/") || e.link.thumbnail.find(".mp4") != std::string::npos))
+            cached = book->cache.find(e.link.thumbnail);
+        File raw = config.cacheEnabled && cached != book->cache.end() ? cached->second : nullptr;
+        e.started = true;
+        ++workers;
+        try {
+            auto work = background([link = e.link, large = e.large, still = e.still, raw, progress, net = network] {
+                struct Done { ~Done() { --workers; } } done;
+                return fetch(link, large, still, raw, *progress, net);
+            });
+            jobs.push_back({next->first, progress, std::move(work), book->generation});
+        } catch (const std::system_error&) {
+            --workers, e.preview.state = Preview::Failed, e.preview.completed = now, changed = true;
+        }
     }
     return changed;
 }
-
-const LinkPreviews::Picture* LinkPreviews::large(const std::string& key) const {
-    const auto it = all.find("+" + key);
-    return it != all.end() && it->second.kept ? &*it->second.kept : nullptr;
-}
-
-void LinkPreviews::clear() {
-    for (auto it = all.begin(); it != all.end();) it->second.image.valid() ? ++it : it = all.erase(it);
-}
-
 }  // namespace mc

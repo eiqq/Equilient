@@ -99,7 +99,10 @@ bool HudFeed::handle(int id, Reader r, std::int64_t millis) {
             return true;
         case in_::SYSTEM_CHAT: {
             Component text = Component::fromNbt(readTag(r));
-            if (r.boolean()) hud.setOverlayMessage(std::move(text));
+            if (r.boolean()) {
+                for (const auto& guest : hud.guests) guest->overlay(text, hud);
+                hud.setOverlayMessage(std::move(text));
+            }
             else {
                 HudInput::Tag tag;
                 tag.tooltip = Component::translatable("chat.tag.system");

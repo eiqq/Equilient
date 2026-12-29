@@ -90,7 +90,8 @@ bool validHttpUrl(const std::string& url) { return parse(url).has_value(); }  //
 namespace {
 
 // GET 이거나, body 가 있으면 JSON 을 POST 한다. 상태와 내용을 돌려준다
-int ask(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string* body, std::size_t limit, Bytes& out, const char* method = nullptr, const HttpProgress& progress = {}, int hops = 0, bool again = false) {
+int ask(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string* body, std::size_t limit, Bytes& out, const char* method = nullptr, const HttpProgress& progress = {}, int hops = 0, HttpAllow allow = nullptr, bool again = false) {
+    if (allow && !allow(url)) throw std::runtime_error("허용되지 않은 주소");
     const auto to = parse(url);
     const std::string file = to ? (to->path.empty() ? "/" : to->path) + (to->asked ? "?" + to->query : "") : "\n";
     if (file.find('\n') != file.npos || to->host.empty()) fail("bad address");
@@ -110,15 +111,16 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
     if (!connection) fail("connect");
     const Handle request(WinHttpOpenRequest(connection.get(), method ? wide(method).c_str() : body ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, (secure ? WINHTTP_FLAG_SECURE : 0) | WINHTTP_FLAG_ESCAPE_DISABLE | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY));
     if (!request) fail("request");
+    if (allow) WinHttpSetTimeouts(request.get(), 5000, 5000, 10000, 10000);
     // 옮겨 간 주소는 우리가 따라간다. WinHTTP 는 그 주소의 # 을 떼지 않고 보내서 Dropbox 가 400 을 준다. 자바처럼 쿠키도 보내지 않는다
     DWORD off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
-    WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off);
+    if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off) && allow) fail("redirect");
     WinHttpAddRequestHeaders(request.get(), L"Accept: */*", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     for (const auto& [name, value] : headers) WinHttpAddRequestHeaders(request.get(), wide(name + ": " + value).c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     if (body && !method) WinHttpAddRequestHeaders(request.get(), L"Content-Type: application/json; charset=utf-8", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     const DWORD length = body ? DWORD(body->size()) : 0;
     if (!WinHttpSendRequest(request.get(), nullptr, 0, body ? const_cast<char*>(body->data()) : nullptr, length, length, 0) || !WinHttpReceiveResponse(request.get(), nullptr)) {
-        if (!again && (!body || body->empty())) return ask(url, headers, body, limit, out, method, progress, hops, true);  // 이어 쓴 연결을 서버가 말없이 끊어 두었을 수 있다. 자바처럼 한 번 더
+        if (!again && (!body || body->empty())) return ask(url, headers, body, limit, out, method, progress, hops, allow, true);  // 이어 쓴 연결을 서버가 말없이 끊어 두었을 수 있다. 자바처럼 한 번 더
         fail("응답");
     }
     DWORD status = 0, size = sizeof status;
@@ -130,7 +132,7 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
         auto there = next ? parse(*next) : std::nullopt;
         if (next && !there) there = parse(*next, &*to);
         if (there && (there->scheme == "https" || !secure))
-            return ask(there->scheme + "://" + there->host + (there->port ? ":" + std::to_string(there->port) : "") + there->path + (there->asked ? "?" + there->query : ""), headers, body, limit, out, method, progress, hops + 1);
+            return ask(there->scheme + "://" + there->host + (there->port ? ":" + std::to_string(there->port) : "") + there->path + (there->asked ? "?" + there->query : ""), headers, body, limit, out, method, progress, hops + 1, allow);
     }
     if (!body && status >= 400) return int(status);
     std::int64_t total = -1;
@@ -152,9 +154,9 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
 
 }  // namespace
 
-Bytes httpGet(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, std::size_t limit, const HttpProgress& progress) {
+Bytes httpGet(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, std::size_t limit, const HttpProgress& progress, HttpAllow allow) {
     Bytes out;
-    if (const int status = ask(url, headers, nullptr, limit, out, nullptr, progress); status >= 400) throw std::runtime_error("Download failed: the server answered " + std::to_string(status));
+    if (const int status = ask(url, headers, nullptr, limit, out, nullptr, progress, 0, allow); status >= 400 || (allow && status != 200)) throw std::runtime_error("Download failed: the server answered " + std::to_string(status));
     return out;
 }
 

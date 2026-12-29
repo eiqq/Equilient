@@ -1265,6 +1265,13 @@ void Commands::update(ScreenHost& host, const std::string& text, int cursor, boo
         finish();
         return;
     }
+    if (skip && !commandsOnly && !host.clientCommands.empty()) {
+        const auto name = std::string_view(text).substr(1);
+        if (host.clientCommands.count(name.substr(0,name.find_first_of(" \t")))) {
+            result.parsed = parsed.parsed = int(input.size());
+            return;
+        }
+    }
     parsed = engine.parse(input,skip);
     result.parsed = parsed.parsed;
     result.message = parsed.message;
@@ -1303,6 +1310,13 @@ void Commands::update(ScreenHost& host, const std::string& text, int cursor, boo
                 line.style.color = 0xaaaaaa;
                 result.usage.push_back(std::move(line));
             }
+        }
+    }
+    if (skip && !commandsOnly && start == skip && !host.clientCommands.empty()) {
+        b.offset(skip);
+        for (const auto& command : host.clientCommands) if (starts(command.first,b.pattern)) {
+            b.add(command.first);
+            if (!b.pattern.empty()) result.pending = false;
         }
     }
     if (result.pending && host.send) {

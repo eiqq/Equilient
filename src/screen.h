@@ -62,6 +62,15 @@ struct ScreenHost {
     std::shared_ptr<containers::Hooks> containerHooks;
     std::optional<Preedit> lastPreedit;  // 입력란을 옮겨도 한글 조합은 이어진다
     InputType input = InputType::Mouse;  // Minecraft.lastInputType
+    std::string serverName;
+    std::map<std::string, std::function<void()>, std::less<>> clientCommands;
+    bool localCommand(std::string_view command) const {
+        if (clientCommands.empty()) return false;
+        const auto it = clientCommands.find(command.substr(0, command.find_first_of(" \t")));
+        if (it == clientCommands.end()) return false;
+        it->second();
+        return true;
+    }
     bool byKeys() const { return input != InputType::Mouse; }
     void transparentBackground(GuiGraphics& g) const {
         g.fillGradient(0, 0, g.width(), g.height(), 0xc0101010, 0xd0101010);

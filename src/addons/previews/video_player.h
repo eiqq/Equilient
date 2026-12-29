@@ -22,6 +22,8 @@ public:
     int heard() const;                             // 플레이어가 그렇게 했다고 답한 음량. 아직이면 -1
     void stop();
     State state() const;
+    bool ready() const;
+    int error() const;
     std::string takeLink();                        // 플레이어가 열려고 한 다른 페이지. 없으면 빈 글
 
 private:

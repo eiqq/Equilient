@@ -205,7 +205,9 @@ bool ChatScreen::key(const KeyPress& e) {
     if (e.key == 40 || e.key == 88) {
         const auto& r = session.commands.result;
         if ((r.command && !commandsAllowed) || (r.message && !messagesAllowed)) return true;
+        if (!host.clientCommands.empty() && !sleeping) exitReason = Exit::Done;
         session.submit(input->value());
+        if (!host.clientCommands.empty() && host.now && host.now() != this) return true;
         if (sleeping) { input->setValue(""); hud.resetChatScroll(); }
         else { exitReason = Exit::Done; WidgetScreen::close(); }
         return true;
@@ -227,6 +229,7 @@ bool ChatScreen::overPopup(int x, int y) const {
     return !choices.empty() && x >= popup.x && x < popup.right() && y >= popup.y && y < popup.bottom();
 }
 bool ChatScreen::scrolled(double x, double y, double, double dy) {
+    for (const auto& guest : hud.guests) if (guest->scrolled(x,y,dy)) return true;
     dy = std::clamp(dy,-1.,1.);
     if (overPopup(int(x),int(y))) offset = std::clamp(int(offset-dy),0,std::max(0,int(choices.size())-limit));
     else hud.scrollChat(int(dy*(shift ? 1 : 7)));
@@ -265,6 +268,7 @@ ChatScreen::Hit ChatScreen::hit(int x, int y) const {
 bool ChatScreen::pressed(const MousePress& e) {
     shift = e.mods.shift();
     tick();
+    if (!hud.guests.empty() && hud.pressChat(e,hit(int(e.x),int(e.y)).row)) return true;
     if ((MC < 260400 || e.button == 1) && overPopup(int(e.x),int(e.y))) {
         select(offset+(int(e.y)-popup.y)/12);
         complete();
@@ -272,7 +276,6 @@ bool ChatScreen::pressed(const MousePress& e) {
     }
     if (e.button == 1) {
         auto target = hit(int(e.x),int(e.y));
-        if (hud.pressChat(e,target.row)) return true;
         if (!shift && target.queue) { if (acceptQueued) acceptQueued(); return true; }
         if (!shift && target.restriction) { if (openRestrictions) openRestrictions(); return true; }
         if (target.style && chatClick(host,*target.style,shift,[this](const std::string& text,bool replace){
@@ -348,5 +351,6 @@ void ChatScreen::draw(GuiGraphics& g, int x, int y, float partial) {
         g.deferTooltip(g.font.split(flatten(text,g.language),std::max(200,width/2)),x,y);
     }
     drawEditor(g,x,y,partial);
+    for (const auto& guest : hud.guests) guest->chatOverlay(g,x,y,page());
 }
 }  // namespace mc

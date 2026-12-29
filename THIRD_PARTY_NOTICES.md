@@ -15,6 +15,8 @@ Equilient uses the software below. Each project keeps its own license.
 | [Lua 5.4.8](https://www.lua.org) | MIT | `third_party/lua`, without its file, system and debug libraries |
 | [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2) | BSD 3-Clause | `third_party/webview2`, `WebView2Loader.dll` in builds |
 
+The link previews add-on (`src/addons/previews`) is a port of the mod [Imgur Preview](https://modrinth.com/mod/imgur-preview) by toya, made with the author's permission.
+
 Except for the WebView2 loader, which comes from Microsoft's package, the DLLs are the unmodified files that Minecraft: Java Edition 26.3 also uses, built by the [LWJGL](https://www.lwjgl.org) project. They are separate files inside the program folder (`.minecraft/bin`), so you can replace them with your own builds.
 
 Portions of this software are copyright © The FreeType Project (https://freetype.org). All rights reserved.

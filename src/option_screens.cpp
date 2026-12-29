@@ -591,6 +591,15 @@ void SettingsPanel::content() {
             if (s.shown && !s.shown([this](const char* other) { return opts.extra(other); })) continue;
             if (s.kind == S::Header) { header("options.equilient." + id); continue; }
             if (s.kind == S::KeyRow) { key(id, s.key); continue; }
+            if (s.kind == S::ButtonRow) {
+                add<Button>(GuiRect{width / 2 - 155, 37 + offset, 310, 20}, text(id), [this, action = s.open] {
+                    if (action) action(host, hooks.directory.parent_path(), [owner = &host, previous = hooks] {
+                        owner->open(optionScreen(*owner, Page::Equilient, previous));
+                    });
+                });
+                offset += 25;
+                continue;
+            }
             std::vector<Component> choices;
             if (s.kind != S::Slider) for (int i = s.least; i <= s.most; i++) choices.push_back(known(id + "." + std::to_string(i)) ? text(id + "." + std::to_string(i)) : tr(i ? "options.on" : "options.off"));
             Widget& w = s.kind == S::Slider ? slide(id, s.least, s.most, s.step, s.unit.now()) : choose(id, std::move(choices), opts.extra(id) - s.least, [this, &s](int i) { opts.extras[s.id] = i + s.least, regroup = true; });

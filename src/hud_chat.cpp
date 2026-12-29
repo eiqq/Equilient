@@ -90,7 +90,8 @@ Hud::Message* Hud::messageAt(int row, bool* tail) {
 void Hud::hoverChat(GuiGraphics& g, int row, int x, int y) {
     Message* m = guests.empty() ? nullptr : messageAt(row);
     if (m) m->notes.resize(guests.size());
-    for (std::size_t i = 0; m && i < guests.size(); i++) guests[i]->hover(g, {m->text, *chatLanguage, m->notes[i], m->source == ChatSource::Client}, x, y);
+    const auto* line = m ? visibleChatLine(row) : nullptr;
+    for (std::size_t i = 0; m && i < guests.size(); i++) guests[i]->hover(g, {m->text, *chatLanguage, m->notes[i], m->source == ChatSource::Client, line}, x, y);
 }
 bool Hud::pressChat(const MousePress& e, int row) {
     bool tail = false;
@@ -135,6 +136,7 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
                 for (std::size_t i = 0; i < guests.size(); i++) {
                     const ChatGuest::Tail t = guests[i]->said({m.text, *chatLanguage, m.notes[i], m.source == ChatSource::Client}, fresh, chatWidth, in.millis);
                     if (!t.rows || m.tail) continue;
+                    if (m.lines.size() == 1 && m.lines.front().empty()) m.lines.clear();
                     m.tail = t.rows, m.host = int(i), m.lines.insert(m.lines.end(), std::size_t(t.rows), StyledText{StyledRun{t.style, std::u32string(std::size_t(t.width) / 4, U' ')}});
                 }
             }

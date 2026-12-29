@@ -77,7 +77,7 @@ struct OptionTable {
         Field& zoom = ours("equilient.zoom", "4");
         zoom.integer = &Options::zoomStrength, zoom.kind = "int", zoom.choices = {"2", "10"};
         for (const addons::Addon* a : addons::active()) for (const addons::Setting& s : a->settings) {
-            if (s.kind == addons::Setting::Header || s.kind == addons::Setting::KeyRow) continue;
+            if (s.kind == addons::Setting::Header || s.kind == addons::Setting::KeyRow || s.kind == addons::Setting::ButtonRow) continue;
             const bool two = s.kind == addons::Setting::Toggle;
             Field& f = ours(std::string("equilient.") + s.id, two ? s.initial ? "true" : "false" : std::to_string(s.initial));
             f.extra = true;

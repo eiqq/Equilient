@@ -141,6 +141,7 @@ Play::~Play() {
 
 void Play::wire() {
     ScreenHost& h = view.ui.host;
+    h.serverName = target.server.name;
     h.address = target.port == 25565 ? target.host : target.host + ":" + std::to_string(target.port);
     h.send = [this](int id, const Writer& body) { if (session && session->state == State::Play && joined()) net->send(id, body); };
     h.disconnect = [this] { leave(); };
@@ -271,7 +272,10 @@ void Play::receive(double seconds) try {
         secure->display = [this](signing::Message&& m) {
             Hud& hud = view.hud.hud;
             view.stale = true;
-            if (m.overlay) hud.setOverlayMessage(std::move(m.text));
+            if (m.overlay) {
+                for (const auto& guest : hud.guests) guest->overlay(m.text, hud);
+                hud.setOverlayMessage(std::move(m.text));
+            }
             else if (m.replace) hud.replaceChat(m.id, std::move(m.text), std::move(m.tag));
             else hud.addChat(std::move(m.text), std::move(m.tag), m.id, m.player ? Hud::ChatSource::Player : Hud::ChatSource::Server);
         };
@@ -400,6 +404,7 @@ void Play::packet(State state, const Packet& p) {
     if (p.id == in_::START_CONFIGURATION) {
         view.ui.host.sentInformation.reset();
         extensions->event(addons::Leave);
+        for (const auto& guest : view.hud.hud.guests) guest->left();
         // 채팅 확인을 보낸 뒤부터는 이전 화면의 종료 콜백도 플레이 패킷을 보낼 수 없다.
         game.handle(state, p);
         if (view.scene) view.scene->sound.stop();

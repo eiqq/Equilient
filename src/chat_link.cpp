@@ -117,6 +117,7 @@ bool webLink(const std::string& url) {
 
 void ChatSession::runCommand(std::string command) {
     if (!command.empty() && command.front() == '/') command.erase(0, 1);
+    if (host.localCommand(command)) return;
     const auto result = commands.check(host.game, command);
     auto run = [send = host.send, command] {
         if (send) send(packets::play_out::CHAT_COMMAND, Writer().utf(command));
@@ -268,7 +269,8 @@ bool ChatSession::submitTyped(std::string_view input) {
 
 bool ChatSession::submit(std::string_view input, bool remember) {
     const auto text = normalize(input);
-    if (text.empty() || !host.send) return false;
+    if (text.empty()) return false;
+    if (!host.send) return text[0] == '/' && host.localCommand(std::string_view(text).substr(1));
     const bool command = text[0] == '/';
     if (remember) {
         if (history.empty() || history.back() != text) {
@@ -284,6 +286,7 @@ bool ChatSession::submit(std::string_view input, bool remember) {
     using namespace packets::play_out;
     Writer body;
     const std::string_view value = std::string_view(text).substr(command ? 1 : 0);
+    if (command && host.localCommand(value)) return true;
     if (sender) return sender(value, command), true;
     body.utf(value);
     if (command && !commands.needsSigning(host.game, value)) {

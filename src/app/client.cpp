@@ -452,7 +452,7 @@ int wmain(int argc, wchar_t** argv) try {
         if (const auto at = parseServerAddress(server.ip)) enter({server, at->host, at->port, false, false, {}, at->properties});
     };
     auto follow = [&](Play::Target target, const ServerTarget& to) {  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
-        target.host = to.host, target.port = to.port, target.properties = to.properties, target.transferred = true;
+        target.host = asciiHost(to.host), target.port = to.port, target.properties = to.properties, target.transferred = true;
         enter(std::move(target));
     };
     std::function<LobbyHooks()> lobbyHooks;

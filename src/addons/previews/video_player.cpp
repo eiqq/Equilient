@@ -34,7 +34,7 @@ constexpr char kPage[] = R"page(<!doctype html><meta charset="utf-8"><meta name=
 const q = new URLSearchParams(location.search), say = s => chrome.webview.postMessage(s);
 let player;
 function onYouTubeIframeAPIReady() {
-  player = new YT.Player('p', {width: '100%', height: '100%', videoId: q.get('v'), host: 'https://www.youtube-nocookie.com', playerVars: {autoplay: 1, playsinline: 1, rel: 0, start: +q.get('start')},
+  player = new YT.Player('p', {width: '100%', height: '100%', videoId: q.get('v'), host: 'https://www.youtube-nocookie.com', playerVars: {autoplay: 1, playsinline: 1, rel: 0, fs: 0, disablekb: 1, start: +q.get('start')},
     events: {onReady: e => { e.target.setVolume(+q.get('volume')); e.target.playVideo(); }, onStateChange: e => say('state ' + e.data), onError: e => say('error ' + e.data)}});
 }
 chrome.webview.addEventListener('message', e => {
@@ -65,6 +65,8 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
     std::filesystem::path loader, folder;
     std::atomic<State> state{State::Closed};
     std::atomic<int> heard{-1};
+    std::atomic<int> error{0};
+    std::atomic<bool> prepared{false};
     std::mutex lock;  // 아래 셋
     std::vector<std::function<void()>> jobs;
     std::string clicked;
@@ -100,7 +102,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
                 const std::lock_guard<std::mutex> hold(lock);
                 now.swap(jobs);
             }
-            for (const auto& job : now) job();
+            for (const auto& job : now) try { job(); } catch (const std::exception&) { fail("플레이어", E_FAIL); }
             MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) TranslateMessage(&m), DispatchMessageW(&m);
         }
@@ -110,7 +112,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
 
     void open() {
         namespace fs = std::filesystem;
-        std::error_code error;
+        std::error_code ec;
         if (!window) {
             WNDCLASSW c{};
             c.lpfnWndProc = DefWindowProcW, c.lpszClassName = L"EquilientVideo", c.hInstance = GetModuleHandleW(nullptr), c.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
@@ -118,7 +120,8 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             window = CreateWindowExW(WS_EX_NOACTIVATE, c.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN | (shown ? WS_VISIBLE : 0), at.left, at.top, at.right - at.left, at.bottom - at.top, game, nullptr, c.hInstance, nullptr);
             if (!window) return void(fail("창", HRESULT_FROM_WIN32(GetLastError())));
         }
-        fs::create_directories(folder / "page", error);
+        fs::create_directories(folder / "page", ec);
+        if (ec) return void(fail("폴더", E_FAIL));
         std::ofstream(folder / "page/player.html", std::ios::binary) << kPage;
         if (!dll) dll = LoadLibraryW(fs::absolute(loader).c_str());
         using Create = HRESULT(STDAPICALLTYPE*)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
@@ -143,7 +146,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
 
     HRESULT fail(const char* what, HRESULT r) {
         std::fprintf(stderr, "영상을 띄우지 못함: %s 0x%08lx\n", what, static_cast<unsigned long>(r));
-        close(), state = State::Failed;
+        close(), error = -1, state = State::Failed;
         return S_OK;
     }
 
@@ -157,28 +160,35 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
         hosts->SetVirtualHostNameToFolderMapping(kHost, (folder / "page").c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
         EventRegistrationToken token;
         const auto weak = weak_from_this();
-        view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([weak](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* e) -> HRESULT {
+        view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([weak, mine = turn](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* e) -> HRESULT {
             Text message;
             const auto self = weak.lock();
-            if (!self || FAILED(e->TryGetWebMessageAsString(&message.s))) return S_OK;
+            if (!self || self->turn != mine || FAILED(e->TryGetWebMessageAsString(&message.s))) return S_OK;
             const std::string s = message.get();
             if (s == "state 1") self->state = State::Playing, self->say(self->volume);  // 켜지는 동안 바꾼 음량까지
             else if (s.compare(0, 7, "volume ") == 0) self->heard = std::atoi(s.c_str() + 7);
             else if (s == "state 0") self->state = State::Ended;
-            else if (s.compare(0, 6, "error ") == 0) std::fprintf(stderr, "영상을 띄우지 못함: %s\n", s.c_str()), self->state = State::Failed;
+            else if (s.compare(0, 6, "error ") == 0) self->error = std::atoi(s.c_str() + 6), self->state = State::Failed;
             return S_OK;
         }).Get(), &token);
         view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([weak](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* e) -> HRESULT {  // 제목이나 로고를 눌렀다
             Text url;
             e->put_Handled(TRUE);
-            if (const auto self = weak.lock(); self && SUCCEEDED(e->get_Uri(&url.s))) {
+            BOOL initiated = FALSE;
+            if (const auto self = weak.lock(); self && SUCCEEDED(e->get_IsUserInitiated(&initiated)) && initiated && SUCCEEDED(e->get_Uri(&url.s))) {
                 const std::lock_guard<std::mutex> hold(self->lock);
                 self->clicked = url.get();
             }
             return S_OK;
         }).Get(), &token);
-        view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([weak](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
-            if (const auto self = weak.lock()) self->state = State::Failed;
+        view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([weak](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* e) -> HRESULT {
+            Text url;
+            const auto self = weak.lock();
+            if (!self || FAILED(e->get_Uri(&url.s)) || !url.s || self->address != url.s) e->put_Cancel(TRUE);
+            return S_OK;
+        }).Get(), &token);
+        view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([weak, mine = turn](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
+            if (const auto self = weak.lock(); self && self->turn == mine) self->error = -2, self->state = State::Failed;
             return S_OK;
         }).Get(), &token);
         c->add_GotFocus(Callback<ICoreWebView2FocusChangedEventHandler>([weak](ICoreWebView2Controller*, IUnknown*) -> HRESULT {  // 키보드는 게임의 것이다
@@ -186,7 +196,8 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             return S_OK;
         }).Get(), &token);
         fill(), c->put_IsVisible(shown);
-        view->Navigate(address.c_str());
+        prepared = true;
+        if (FAILED(view->Navigate(address.c_str()))) return fail("페이지", E_FAIL);
         return S_OK;
     }
 
@@ -222,6 +233,11 @@ VideoPlayer::~VideoPlayer() {
 }
 
 void VideoPlayer::play(const std::string& id, int start, int volume) {
+    if (id.size() != 11 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != id.npos) {
+        stop(), d->state = State::Failed;
+        return;
+    }
+    d->prepared = false, d->error = 0;
     d->state = State::Opening, d->heard = -1, d->loud = volume;
     d->ask([i = d.get(), volume, address = L"https://" + std::wstring(kHost) + L"/player.html?v=" + std::wstring(id.begin(), id.end()) + L"&start=" + std::to_wstring(start) + L"&volume=" + std::to_wstring(volume)] {
         i->close();
@@ -249,5 +265,7 @@ std::string VideoPlayer::takeLink() {
     return std::exchange(d->clicked, {});
 }
 VideoPlayer::State VideoPlayer::state() const { return d->state; }
+bool VideoPlayer::ready() const { return d->prepared; }
+int VideoPlayer::error() const { return d->error; }
 
 }  // namespace mc

@@ -26,6 +26,7 @@ public:
     // 형이 다르면 JsonError
     bool boolean() const;
     double number() const;
+    const std::string& numberText() const { if (!is(Type::Number)) throw JsonError("숫자가 아님"); return text; }
     float f32() const;
     int integer() const;  // 소수는 버린다 (자바 intValue)
     const std::string& string() const;

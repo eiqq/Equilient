@@ -269,6 +269,14 @@ void verifyLobbyServers() {
         check(bool(address) == oracle.r.boolean(), "validate " + input);
         if (address) check(address->host == oracle.text() && address->port == oracle.r.i32(), "parse " + input);
     }
+    // 자바의 IDN.toASCII 가 준 답. 다른 서버로 넘겨질 때(TRANSFER)는 이것만 거친다
+    for (const auto& [host, ascii] : {std::pair<const char*, const char*>{"한글.kr", "xn--bj0bj06e.kr"}, {"마크서버.한국", "xn--hz2b23c1zf83t.xn--3e0b707e"}, {"테스트.서버.kr", "xn--9t4b11yi5a.xn--hk3b17f.kr"},
+             {"MineCraft서버.KR", "xn--minecraft-j660bu72a.KR"}, {"play.마인크래프트.com", "play.xn--hj2bm5bm1v7vib0c1ue.com"}, {"ㅋㅋㅋ.kr", "xn--eqdaa.kr"}, {"서버。한국", "xn--hk3b17f.xn--3e0b707e"}, {"한글.kr.", "xn--bj0bj06e.kr."},
+             {"xn--bj0bj06e.kr", "xn--bj0bj06e.kr"}, {"Example.COM", "Example.COM"}, {"[::1]", "::1"}}) {
+        check(asciiHost(host) == ascii, "ascii " + std::string(host) + " " + asciiHost(host));
+        const auto typed = parseServerAddress(host);
+        check(typed && typed->host == ascii, "typed " + std::string(host));
+    }
     const auto announcements = oracle.r.i32();
     check(announcements == 5, "LAN count");
     LanDiscovery lan;

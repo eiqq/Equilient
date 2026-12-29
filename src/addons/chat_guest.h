@@ -42,6 +42,7 @@ public:
         const Language& language;
         std::shared_ptr<Note>& note;             // 처음에는 비어 있다. 애드온이 만들어 둔다
         bool local = false;                      // 서버가 보낸 것이 아니라 이 클라이언트가 만든 말이다
+        const StyledText* hovered = nullptr;      // 가리킨 줄
     };
     struct Tail { int rows = 0, width = 0; Style style; };  // 말 아래에 비워 둘 줄. style 은 누를 수 있게
     virtual ~ChatGuest() = default;
@@ -52,6 +53,11 @@ public:
     virtual Tail said(const Said& m, bool fresh, int width, std::int64_t now) = 0;  // 말을 늘어놓을 때. fresh: 처음이다. width: 채팅의 너비
     virtual void row(GuiGraphics& g, const HudInput& in, Note& note, const GuiRect& area, int from, int to, float opacity) = 0;  // 비워 둔 줄들. from, to: 보이는 높이
     virtual void draw(GuiGraphics& g, const HudInput& in) = 0;                   // 채팅 다음에
+    virtual void beforeChat(GuiGraphics&, const HudInput&) {}
+    virtual void chatOverlay(GuiGraphics&, int, int, int) {}  // 채팅 입력란 위. 마우스 x, y, 한 쪽 줄 수
+    virtual bool scrolled(double, double, double) { return false; }
+    virtual void overlay(const Component&, Hud&) {}            // 서버에서 온 겹침말
+    virtual void left() {}
     virtual void world(Gizmos& /*shapes*/, ModelDrawer& /*drawer*/, float /*partial*/) {}  // 프레임마다 세계를 그릴 때: 세계 안에 더 그릴 선, 상자, 글 (F3 의 도형과 같은 길)
     virtual void hover(GuiGraphics& g, const Said& m, int x, int y) = 0;         // 채팅창에서 이 말을 가리키고 있다
     virtual bool pressed(const MousePress& e, Note* on) = 0;                     // 채팅창에서. on: 비워 둔 줄을 눌렀으면 그 말의 것. 참이면 본체는 더 보지 않는다

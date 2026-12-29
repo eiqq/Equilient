@@ -18,6 +18,7 @@ class ChatGuest;
 class RenderContext;
 class SceneLook;
 struct ChatPlace;
+struct ScreenHost;
 }
 
 namespace mc::addons {
@@ -51,12 +52,14 @@ struct Text {  // 게임에 더하는 글. 한국어 인스턴스에서는 한�
 
 using Values = std::function<int(const char* id)>;  // 애드온 설정의 지금 값
 struct Setting {  // 게임의 Equilient 설정에 더하는 줄. 화면과 저장은 본체가 한다
-    enum Kind { Header, Toggle, Choice, Slider, KeyRow } kind;
+    enum Kind { Header, Toggle, Choice, Slider, KeyRow, ButtonRow } kind;
     const char* id;                                  // options.txt 에는 equilient.<id>. 글은 options.equilient.<id>, 설명은 그 뒤에 .tooltip, 고를 것은 .0 .1 ... (없으면 꺼짐, 켜짐)
     int initial = 0, least = 0, most = 1, step = 1;
     Words unit{"", ""};                              // Slider 의 숫자 뒤에
     const char* key = nullptr;                       // KeyRow: keys 에 더한 어느 키. Toggle 에 적으면 게임 안에서 그 키로 켜고 끈다
     bool (*shown)(const Values& at) = nullptr;       // 언제 보이나. 없으면 늘
+    void (*open)(ScreenHost&, const std::filesystem::path& home, std::function<void()> back) = nullptr;
+    const char* command = nullptr;                   // 같은 화면을 여는 클라이언트 명령어 (/ 제외)
 };
 
 enum Event { Join, Leave, Dimension };  // 월드에 들어왔다, 다시 설정하러 나갔다(다음 서버일 수 있다), 차원이 바뀌었다

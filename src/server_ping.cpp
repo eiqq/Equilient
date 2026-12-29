@@ -35,27 +35,25 @@ struct Winsock {
     ~Winsock() { if (ready) WSACleanup(); }
 };
 
-std::string idnAscii(std::string_view host) {
-    if (host.empty() || host.find('\0') != host.npos) return {};
-    if (std::any_of(host.begin(), host.end(), [](unsigned char c) { return c >= 128; })) {
-        const auto input = utf16(host);
-        const std::wstring w(input.begin(), input.end());
-        wchar_t result[256];
-        int n = IdnToAscii(0, w.data(), int(w.size()), result, int(std::size(result)));
-        std::string ascii;
-        for (int i = 0; i < n; ++i) ascii += char(result[i]);
-        return ascii;
-    }
-    // 이미 ASCII이면 java.net.IDN은 빈 레이블과 길이만 확인한다.
-    if (host != ".") {
-        for (std::size_t start = 0; start < host.size();) {
-            auto end = host.find('.', start);
-            if (end == host.npos) end = host.size();
-            if (end == start || end - start > 63) return {};
-            start = end + 1;
+std::string idnAscii(std::string_view host) {  // java.net.IDN.toASCII: 마디마다 따로. 영문뿐인 마디는 대소문자까지 그대로 둔다
+    if (host.empty() || host == "." || host.find('\0') != host.npos) return host == "." ? "." : "";
+    const auto text = utf16(host);
+    std::wstring w(text.begin(), text.end());
+    for (wchar_t& c : w) if (c == 0x3002 || c == 0xff0e || c == 0xff61) c = L'.';
+    std::string out;
+    for (std::size_t start = 0; start < w.size();) {
+        const std::size_t end = std::min(w.find(L'.', start), w.size());
+        std::wstring label = w.substr(start, end - start);
+        if (std::any_of(label.begin(), label.end(), [](wchar_t c) { return c >= 128; })) {
+            wchar_t result[256];
+            label.assign(result, std::size_t(std::max(0, IdnToAscii(0, label.data(), int(label.size()), result, int(std::size(result))))));
         }
+        if (label.empty() || label.size() > 63) return {};
+        for (const wchar_t c : label) out += char(c);
+        if (end < w.size()) out += '.';
+        start = end + 1;
     }
-    return std::string(host);
+    return out;
 }
 
 std::optional<ServerAddress> numericAddress(const ServerAddress& in) {
@@ -288,6 +286,11 @@ ServerAddress introduction(const ServerAddress& asked, const ServerAddress& reso
     (void)resolved;
     return asked;
 #endif
+}
+
+std::string asciiHost(std::string_view host) {
+    if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+    return idnAscii(host);
 }
 
 std::optional<ServerAddress> parseServerAddress(std::string_view input) {
