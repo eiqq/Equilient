@@ -52,7 +52,7 @@ Windows may warn you the first time, because the file is not signed. Equilient i
 | Resource packs | 100% compatible with vanilla, including core shaders, post effects, fonts and server packs |
 | Singleplayer | No. To play on your own, run a server such as [Paper](https://papermc.io) or [Spigot](https://www.spigotmc.org) on your PC and join `localhost`. |
 | Realms | No |
-| Fabric, Forge and NeoForge mods | No. If you want a particular mod or feature, fork this repository and ask an AI to merge it in. |
+| Fabric, Forge and NeoForge mods | No. Some basic mods come built in as add-ons that you turn on for each instance, and updates may add more. If you want a particular mod or feature, fork this repository and ask an AI to merge it in. |
 
 ## Performance
 
