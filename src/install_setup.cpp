@@ -2,6 +2,7 @@
 #include "install.h"
 #include "app_name.h"
 #include "pack.h"
+#include "words.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -114,7 +115,7 @@ void remove(const Places& from, bool everything) {
     else for (const fs::path& empty : {from.folder / ".minecraft", from.folder}) fs::remove(empty, e);  // 비었을 때만 지워진다
 }
 
-bool setup(const fs::path& exe) {
+bool setup(const fs::path& exe) {  // 언어를 고르기 전이라 영어로 묻는다
     const Places to = Places::usual();
     if (used(exe.parent_path()) || used(exe.parent_path() / ".minecraft") || same(exe.parent_path(), to.folder) || !bundled(exe)) return false;
     const int answer = ask(L"Install " APP_NAME, L"For your Windows account only. No administrator rights needed.", L"Install\nAdds shortcuts to the desktop and the Start menu.",
@@ -131,9 +132,9 @@ bool uninstall(const fs::path& exe) {
     if (!bundled(exe)) return false;
     const Places from = Places::usual();
     BOOL everything = FALSE;
-    if (ask(L"Remove " APP_NAME "?", L"", L"Remove", nullptr, L"Also delete accounts, settings, resource packs and screenshots", &everything) != 1) return true;
+    if (ask(phrase(L"Remove " APP_NAME "?", L"" APP_NAME "를 제거하시겠습니까?"), L"", phrase(L"Remove", L"제거"), nullptr, phrase(L"Also delete accounts, settings, resource packs and screenshots", L"계정, 설정, 리소스 팩, 스크린샷도 모두 삭제"), &everything) != 1) return true;
     remove(from, everything != FALSE);
-    TaskDialog(nullptr, nullptr, L"" APP_NAME, L"" APP_NAME " has been removed", everything ? nullptr : (L"Your settings are still in\n" + from.folder.wstring()).c_str(), TDCBF_OK_BUTTON, nullptr, nullptr);
+    TaskDialog(nullptr, nullptr, L"" APP_NAME, phrase(L"" APP_NAME " has been removed", L"" APP_NAME "를 제거했습니다"), everything ? nullptr : (phrase(L"Your settings are still in\n", L"설정은 이 폴더에 남아 있습니다.\n") + from.folder.wstring()).c_str(), TDCBF_OK_BUTTON, nullptr, nullptr);
     return true;
 }
 

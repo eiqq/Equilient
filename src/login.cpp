@@ -2,6 +2,7 @@
 #include "app_name.h"
 #include "crypto.h"
 #include "json.h"
+#include "words.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -263,7 +264,8 @@ std::string Loopback::code(const std::string& state, const std::atomic<bool>& st
             const bool mine = !state.empty() && field("state") == state;
             const std::string code = field("code"), refused = field("error");
             const std::string body = !mine ? "" : std::string("<!doctype html><meta charset=utf-8><title>" APP_NAME "</title><body style=\"font:18px sans-serif;text-align:center;margin-top:20vh\"><p>") +
-                (code.empty() ? "Not signed in. You can close this page and go back to the game." : "Signed in. You can close this page and go back to the game.");
+                (code.empty() ? phrase("Not signed in. You can close this page and go back to " APP_NAME ".", "로그인하지 않았습니다. 이 페이지를 닫고 " APP_NAME "로 돌아가세요.")
+                              : phrase("Signed in. You can close this page and go back to " APP_NAME ".", "로그인했습니다. 이 페이지를 닫고 " APP_NAME "로 돌아가세요."));
             const std::string reply = std::string(mine ? "HTTP/1.1 200 OK" : "HTTP/1.1 404 Not Found") + "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
             ::send(peer, reply.data(), int(reply.size()), 0);
             if (!mine) continue;

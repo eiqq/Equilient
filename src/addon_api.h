@@ -2,6 +2,8 @@
 // 애드온과 본체 사이의 창구. 애드온은 파일 하나(addon_<id>.cpp)이고 본체의 속을 모른 채 이것만 쓴다. 그래서 하나만 고쳐도 나머지에 영향이 없다
 // 본체와 함께 빌드해 함께 나간다 (제작자: "런처 버전따라가는게 맞음"). 새 애드온은 파일을 만들고 addons.cpp 의 목록에 한 줄 더한다
 // 세계의 자료는 바닐라의 패킷에 적히는 모양 그대로다. 글은 모두 UTF-8
+#include "words.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -31,15 +33,21 @@ struct Key {  // 조작 설정에 더하는 키
     const char *name, *category;  // options.txt 에는 key_<name>, 갈래의 이름은 그 언어의 글로 바뀐다
     int scancode;                 // 처음 값 (SDL_Scancode). 0 이면 비워 둔다
 };
-struct Text { const char *key, *english, *korean; };
+struct Text {  // 게임에 더하는 글. 한국어 인스턴스에서는 한국어로, 나머지 언어에서는 영어로 나온다
+    const char* key;
+    Words words;
+    constexpr Text(const char* k, const char* english, const char* hangul) : key(k), words(english, hangul) {}
+};
 
 enum Event { Join, Leave, Dimension };  // 월드에 들어왔다, 다시 설정하러 나갔다(다음 서버일 수 있다), 차원이 바뀌었다
 
+struct Session;
 struct Addon {
-    const char *id, *name, *about;                             // 이름과 한 문장은 런처의 목록에 보인다 (영어)
+    const char* id;
+    Words name, about;                                         // 이름과 한 문장은 런처의 목록에 보인다. 런처의 언어를 따른다
     std::vector<Key> keys;
     std::vector<Text> texts;
-    std::unique_ptr<struct Session> (*open)(const Host& host);  // 서버와 이어졌다. 없으면 켜고 끄는 것만 있고 속은 본체에 있다
+    std::unique_ptr<Session> (*open)(const Host& host);  // 서버와 이어졌다. 없으면 켜고 끄는 것만 있고 속은 본체에 있다
 };
 struct Session {  // 서버 하나와 이어진 동안
     virtual ~Session() = default;

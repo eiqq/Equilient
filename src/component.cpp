@@ -370,43 +370,45 @@ Language Language::load(const Resources& resources, const std::string& code) {
         if (!any && language == "en_us") throw std::runtime_error("언어 파일이 없음: en_us");  // 모르는 언어면 바닐라처럼 영어로 둔다
     }
 
-    // 우리가 더한 글. 바닐라에 없으니 어느 언어에서나 영어다. 팩이 번역을 넣으면 그것을 쓴다
-    static const std::pair<const char*, const char*> kOurs[] = {
-        {"key.category.equilient", "Equilient"},
-        {"key.equilient.zoom", "Zoom (hold)"},
-        {"key.equilient.previews", "Link Previews On/Off"},
-        {"key.equilient.closePopup", "Close Link Popup"},
-        {"options.equilient", "Equilient..."},
-        {"options.equilient.chat", "Chat"},
-        {"options.equilient.chatHistory", "Longer chat history"},
-        {"options.equilient.chatHistory.tooltip", "Keeps 16,384 lines of chat instead of 100."},
-        {"options.equilient.zooming", "Zoom"},
-        {"options.equilient.zoomKey", "Zoom key"},
-        {"options.equilient.zoom", "Zoom strength"},
-        {"options.equilient.zoom.tooltip", "How far the key zooms in. Scroll while holding it to change this for the moment."},
-        {"options.equilient.previews", "Link Previews"},
-        {"options.equilient.linkPreviews", "Show previews"},
-        {"options.equilient.linkPreviews.1", "On Hover"},
-        {"options.equilient.linkPreviews.2", "In Chat"},
-        {"options.equilient.linkPreviews.3", "Popup"},
-        {"options.equilient.linkPreviews.tooltip", "Thumbnails of YouTube, X and Imgur links in chat. They are downloaded from those sites, and FxTwitter looks up the ones on X."},
-        {"options.equilient.previewsKey", "Turn on/off key"},
-        {"options.equilient.closePopupKey", "Close popup key"},
-        {"options.equilient.previewSound", "Sound"},
-        {"options.equilient.previewLines", "Picture height"},
-        {"options.equilient.popupSize", "Popup size"},
-        {"options.equilient.popupX", "Popup X"},
-        {"options.equilient.popupY", "Popup Y"},
-        {"options.equilient.popupTime", "Popup time"},
-        {"options.equilient.videos", "YouTube Videos"},
-        {"options.equilient.video", "Play"},
-        {"options.equilient.video.click", "When Clicked"},
-        {"options.equilient.video.auto", "Automatically"},
-        {"options.equilient.video.tooltip", "Videos play in YouTube's own player, inside the popup."},
-        {"options.equilient.videoVolume", "Volume"},
+    // 우리가 더한 글. 팩이 같은 키에 번역을 넣으면 그것을 쓴다
+    static const addons::Text kOurs[] = {
+        {"key.category.equilient", "Equilient", "Equilient"},
+        {"key.equilient.zoom", "Zoom (hold)", "줌 (누르고 있기)"},
+        {"key.equilient.previews", "Link Previews On/Off", "링크 미리보기 켜기/끄기"},
+        {"key.equilient.closePopup", "Close Link Popup", "링크 팝업 닫기"},
+        {"options.equilient", "Equilient...", "Equilient..."},
+        {"options.equilient.chat", "Chat", "채팅"},
+        {"options.equilient.chatHistory", "Longer chat history", "긴 채팅 기록"},
+        {"options.equilient.chatHistory.tooltip", "Keeps 16,384 lines of chat instead of 100.", "채팅을 100줄이 아니라 16,384줄까지 남겨 둡니다."},
+        {"options.equilient.zooming", "Zoom", "줌"},
+        {"options.equilient.zoomKey", "Zoom key", "줌 키"},
+        {"options.equilient.zoom", "Zoom strength", "줌 배율"},
+        {"options.equilient.zoom.tooltip", "How far the key zooms in. Scroll while holding it to change this for the moment.", "키를 눌렀을 때 확대하는 배율입니다. 누른 채로 휠을 돌리면 그동안만 바뀝니다."},
+        {"options.equilient.previews", "Link Previews", "링크 미리보기"},
+        {"options.equilient.linkPreviews", "Show previews", "보이는 방식"},
+        {"options.equilient.linkPreviews.1", "On Hover", "가리킬 때"},
+        {"options.equilient.linkPreviews.2", "In Chat", "채팅 안에"},
+        {"options.equilient.linkPreviews.3", "Popup", "팝업"},
+        {"options.equilient.linkPreviews.tooltip", "Thumbnails of YouTube, X and Imgur links in chat. They are downloaded from those sites, and FxTwitter looks up the ones on X.",
+            "채팅에 올라온 유튜브, X, Imgur 링크의 그림을 보여 줍니다. 그림은 그 사이트에서 받고, X의 글은 FxTwitter로 찾습니다."},
+        {"options.equilient.previewsKey", "Turn on/off key", "켜고 끄는 키"},
+        {"options.equilient.closePopupKey", "Close popup key", "팝업 닫는 키"},
+        {"options.equilient.previewSound", "Sound", "소리"},
+        {"options.equilient.previewLines", "Picture height", "그림 높이"},
+        {"options.equilient.popupSize", "Popup size", "팝업 크기"},
+        {"options.equilient.popupX", "Popup X", "팝업 X"},
+        {"options.equilient.popupY", "Popup Y", "팝업 Y"},
+        {"options.equilient.popupTime", "Popup time", "팝업 시간"},
+        {"options.equilient.videos", "YouTube Videos", "유튜브 영상"},
+        {"options.equilient.video", "Play", "재생"},
+        {"options.equilient.video.click", "When Clicked", "눌렀을 때"},
+        {"options.equilient.video.auto", "Automatically", "자동으로"},
+        {"options.equilient.video.tooltip", "Videos play in YouTube's own player, inside the popup.", "영상은 팝업 안에서 유튜브의 플레이어로 재생됩니다."},
+        {"options.equilient.videoVolume", "Volume", "음량"},
     };
-    for (const auto& [key, text] : kOurs) out.entries.emplace(key, text);
-    for (const addons::Addon* a : addons::active()) for (const addons::Text& t : a->texts) out.entries.emplace(t.key, code == "ko_kr" ? t.korean : t.english);
+    const auto add = [&](const addons::Text& t) { out.entries.emplace(t.key, code == "ko_kr" ? t.words.hangul : t.words.english); };
+    for (const addons::Text& t : kOurs) add(t);
+    for (const addons::Addon* a : addons::active()) for (const addons::Text& t : a->texts) add(t);
 
     // DeprecatedTranslationsInfo: 옛 키를 지우거나 이름을 바꾼다. 팩이 덮어써도 게임에 든 것만 본다
     const auto stack = resources.readStack("lang/deprecated.json");

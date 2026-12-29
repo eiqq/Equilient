@@ -54,9 +54,9 @@ void write(const Instance& i) {
     const fs::path to = i.home.parent_path() / kFile, next = i.home.parent_path() / "instance.json.tmp";
     {
         std::ofstream out(next, std::ios::binary);
-        if (!(out << text) || !out.flush()) throw std::runtime_error("Could not write " + to.u8string());
+        if (!(out << text) || !out.flush()) throw std::runtime_error(phrase("Could not write ", "저장하지 못했습니다: ") + to.u8string());
     }
-    if (!MoveFileExW(next.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) throw std::runtime_error("Could not write " + to.u8string());
+    if (!MoveFileExW(next.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) throw std::runtime_error(phrase("Could not write ", "저장하지 못했습니다: ") + to.u8string());
 }
 
 Instance read(const fs::path& home, const std::string& otherwise) {
@@ -189,14 +189,14 @@ Instance Instances::at(const fs::path& home) { return read(home, {}); }
 
 void Instances::remove(std::size_t index) {
     const Instance gone = list.at(index);
-    if (list.size() < 2 || gone.running()) throw std::runtime_error("This instance cannot be deleted now.");
+    if (list.size() < 2 || gone.running()) throw std::runtime_error(phrase("This instance cannot be deleted now.", "지금은 이 인스턴스를 삭제할 수 없습니다."));
     std::wstring path = gone.home.parent_path().wstring();
     path.push_back(L'\0');  // 목록은 빈 글로 끝난다
     SHFILEOPSTRUCTW job{};
     job.wFunc = FO_DELETE, job.pFrom = path.c_str(), job.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING;
     const int failed = SHFileOperationW(&job);
     load();
-    if (failed || job.fAnyOperationsAborted) throw std::runtime_error("Could not move the instance to the Recycle Bin.");
+    if (failed || job.fAnyOperationsAborted) throw std::runtime_error(phrase("Could not move the instance to the Recycle Bin.", "인스턴스를 휴지통으로 옮기지 못했습니다."));
 }
 
 void Instances::touch(const fs::path& home) {

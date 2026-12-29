@@ -367,10 +367,10 @@ class SettingsPanel final : public MenuScreen {
         save();
     }
     Widget& option(GuiRect box, const OptionSpec& spec) {
-        if (spec.name == "preferredGraphicsBackend" && hooks.vulkanOnly) {  // 바닐라에 없는 글이라 언어와 상관없이 영어다
-            auto& locked = add<Button>(box, literal("OpenGL: Not Supported"), std::function<void()>());
+        if (spec.name == "preferredGraphicsBackend" && hooks.vulkanOnly) {
+            auto& locked = add<Button>(box, literal(phrase("OpenGL: Not Supported", "OpenGL: 지원하지 않음")), std::function<void()>());
             locked.active = false;
-            locked.tooltip = literal(APP_NAME " always renders with Vulkan.");
+            locked.tooltip = literal(phrase(APP_NAME " always renders with Vulkan.", APP_NAME "는 언제나 Vulkan으로 그립니다."));
             return locked;
         }
         if (spec.kind == "unit" || spec.kind == "slider") {
@@ -582,7 +582,7 @@ void SettingsPanel::content() {
         if (opts.linkPreviews >= 2) toggle("previewSound", &Options::previewSound);
         if (opts.linkPreviews == 2) slide("previewLines", 3, 16, 1, " lines");
         if (opts.linkPreviews == 3) {
-            slide("popupSize", 100, 400, 10, " px"), slide("popupX", 0, 100, 5, "%"), slide("popupY", 0, 100, 5, "%"), slide("popupTime", 3, 180, 1, " s");
+            slide("popupSize", 100, 400, 10, " px"), slide("popupX", 0, 100, 5, "%"), slide("popupY", 0, 100, 5, "%"), slide("popupTime", 3, 180, 1, phrase(" s", "초"));
             key("closePopupKey", "closePopup");
             header("options.equilient.videos");
             choose("video", {text("video.click"), text("video.auto")}, opts.videoAutoplay, [this](int i) { opts.videoAutoplay = i == 1; }).tooltip = text("video.tooltip");

@@ -1,6 +1,6 @@
 #pragma once
 // 켜면 처음 뜨는 런처 화면 (MultiMC 의 첫 창처럼). 인스턴스를 고르고, 만들고, 고치고, 지운다. 그 옆에서 계정을 넣고, 고르고, 뺀다. 새 판도 여기서 받는다
-// 인스턴스보다 위에 있는 것이라 어느 인스턴스의 설정, 팩, 언어도 닿지 않는다 (제작자). 바닐라에는 없다 (공식 런처가 하던 일)
+// 인스턴스보다 위에 있는 것이라 어느 인스턴스의 설정, 팩, 언어도 닿지 않는다 (제작자). 언어도 따로 고른다: 영어(처음)와 한국어. 바닐라에는 없다 (공식 런처가 하던 일)
 #include "accounts.h"
 #include "addons.h"
 #include "instances.h"
@@ -11,7 +11,7 @@ namespace mc {
 
 struct LauncherSettings {  // 런처만의 설정 (.minecraft/launcher.json)
     int scale = 0;         // 화면 배율. 0 이면 윈도우의 배율에 맞춘다
-    bool checkUpdates = true;
+    bool checkUpdates = true, korean = false;
     void load(const std::filesystem::path& file);
     void save(const std::filesystem::path& file) const;
 };

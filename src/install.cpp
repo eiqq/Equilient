@@ -4,6 +4,7 @@
 #include "instances.h"
 #include "json.h"
 #include "pack.h"
+#include "words.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -73,7 +74,7 @@ void fetch(const Wanted& w, Progress& p) {
             return store(w.to, data.data(), data.size());
         } catch (const std::exception& e) {
             p.done -= counted;
-            if (left == 1) throw std::runtime_error(std::string("Could not download the game files. Check your Internet connection and start again.\n\n") + e.what());
+            if (left == 1) throw std::runtime_error(std::string(phrase("Could not download the game files. Check your Internet connection and start again.\n\n", "게임 파일을 받지 못했습니다. 인터넷 연결을 확인하고 다시 켜 주세요.\n\n")) + e.what());
             Sleep(1000);
         }
     }
@@ -142,7 +143,7 @@ bool used(const fs::path& root) {
 static void shift(const fs::path& from, const fs::path& to) {
     std::error_code e;
     for (int n = 0; n < 300; n++, Sleep(100)) if (fs::rename(from, to, e); !e) return;
-    throw std::runtime_error("The folders of the previous version are still in use. Close every " APP_NAME " window and start it again.");
+    throw std::runtime_error(phrase("The folders of the previous version are still in use. Close every " APP_NAME " window and start it again.", "이전 버전의 폴더가 아직 쓰이고 있습니다. " APP_NAME " 창을 모두 닫고 다시 켜 주세요."));
 }
 
 // 12/29 까지의 판은 모두 exe 옆의 .minecraft 하나에 넣었다. 그것을 인스턴스로 옮기고 함께 쓰는 것은 밖으로 꺼낸다
@@ -185,10 +186,10 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     WaitForSingleObject(turn.get(), INFINITE);
     migrate(f.root);
     if (!used(f.root) && (fs::exists(f.root / "accounts.json") || fs::exists(f.root / "instances")))  // 모양이 같은 다른 런처의 폴더. 그 계정 파일을 덮어쓰지 않게
-        throw std::runtime_error("This folder belongs to another launcher. Move " APP_NAME ".exe to a folder of its own.");
+        throw std::runtime_error(phrase("This folder belongs to another launcher. Move " APP_NAME ".exe to a folder of its own.", "다른 런처가 쓰는 폴더입니다. " APP_NAME ".exe를 따로 만든 폴더로 옮겨 주세요."));
     std::error_code e;
     fs::create_directories(f.tools, e);
-    if (e) throw std::runtime_error("This folder cannot be written to. Move the exe to another folder: " + f.root.u8string());
+    if (e) throw std::runtime_error(phrase("This folder cannot be written to. Move the exe to another folder: ", "이 폴더에는 저장할 수 없습니다. exe를 다른 폴더로 옮겨 주세요: ") + f.root.u8string());
 
     // 묶음 풀기. 다 풀면 표시를 남긴다
     if (const fs::path mark = f.tools / "cppclient.ready"; !fs::exists(mark)) {
@@ -242,8 +243,8 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
         c.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_CAN_BE_MINIMIZED;
         c.dwCommonButtons = TDCBF_CANCEL_BUTTON;
         c.pszWindowTitle = L"" APP_NAME;
-        c.pszMainInstruction = L"Preparing game files";
-        c.pszContent = L"This happens only once.";
+        c.pszMainInstruction = phrase(L"Preparing game files", L"게임 파일을 준비하는 중");
+        c.pszContent = phrase(L"This happens only once.", L"처음 한 번만 합니다.");
         c.pfCallback = dialog, c.lpCallbackData = reinterpret_cast<LONG_PTR>(&p);
         TaskDialogIndirect(&c, nullptr, nullptr, nullptr);
     }

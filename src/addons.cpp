@@ -17,7 +17,7 @@ std::set<std::string> chosen{"previews"};
 }  // namespace
 
 const std::vector<const Addon*>& all() {
-    static const Addon previews{"previews", "Link previews", "Thumbnails and videos for YouTube, X and Imgur links in chat.", {}, {}, nullptr};
+    static const Addon previews{"previews", {"Link previews", "링크 미리보기"}, {"Thumbnails and videos for YouTube, X and Imgur links in chat.", "채팅에 올라온 유튜브, X, Imgur 링크의 그림과 영상을 보여 줍니다."}, {}, {}, nullptr};
     static const std::vector<const Addon*> list{&gcb(), &previews};
     return list;
 }

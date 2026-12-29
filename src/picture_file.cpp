@@ -1,4 +1,5 @@
 #include "picture_file.h"
+#include "words.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -69,7 +70,7 @@ std::optional<std::filesystem::path> choosePicture(void* window) {
     const Com com;
     ComPtr<IFileOpenDialog> dialog;
     ComPtr<IShellItem> item;
-    const COMDLG_FILTERSPEC kinds[] = {{L"Pictures", L"*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico"}, {L"All files", L"*.*"}};
+    const COMDLG_FILTERSPEC kinds[] = {{phrase(L"Pictures", L"그림"), L"*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico"}, {phrase(L"All files", L"모든 파일"), L"*.*"}};
     wchar_t* path = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))) || FAILED(dialog->SetFileTypes(2, kinds)) || FAILED(dialog->Show(static_cast<HWND>(window))) ||
         FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return {};

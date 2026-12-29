@@ -3,6 +3,7 @@
 #include "random.h"
 #include "server_ping.h"
 #include "widgets.h"
+#include "words.h"
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -155,7 +156,7 @@ class LobbyScreen final : public WidgetScreen {
         int w = widgets::width(host, label);
         add<Button>({width-w-2,height-10,w,10}, std::move(label), lobby->hooks.credits).kind = Button::Link;
         if (lobby->hooks.update && !lobby->hooks.update->empty()) {
-            auto news = Component::literal("New " APP_NAME " update");  // 버전은 그대로 두고 파일만 바꿔 올리기도 하므로 번호는 적지 않는다
+            auto news = Component::literal(phrase("New " APP_NAME " update", "새 " APP_NAME " 업데이트"));  // 버전은 그대로 두고 파일만 바꿔 올리기도 하므로 번호는 적지 않는다
             news.style.color = 0xffff55;
             w = widgets::width(host, news);
             add<Button>({2,height-22,w,10}, std::move(news), [this] { host.browse(APP_PAGE "/releases/latest"); }).kind = Button::Link;

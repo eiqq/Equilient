@@ -3,9 +3,11 @@
 #include "../addon_gcb.h"
 #include "../addons.h"
 #include "../blocks.h"
+#include "../component.h"
 #include "../entity_data.h"
 #include "../item_codec.h"
 #include "../particle_codec.h"
+#include "../pack.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -16,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 
 using namespace mc;
@@ -76,6 +79,22 @@ int main(int argc, char** argv) try {
     check(usual("version:5023\r\nequilient.linkPreviews:3\r\n") == std::set<std::string>{"previews"}, "쓰던 링크 미리보기는 이어진다");
     fs::remove_all(home);
     check(addons::on("previews") && !addons::on("gcb"), "개발 판과 시험");
+    {  // 우리가 더한 글: 한국어 인스턴스에서는 한국어, 나머지 언어에서는 모두 영어
+        addons::enable({"gcb", "previews"});
+        const Resources vanilla({Pack::open("dev/ref/vanilla")});
+        const auto en = Language::load(vanilla, "en_us").entries, ko = Language::load(vanilla, "ko_kr").entries, ja = Language::load(vanilla, "ja_jp").entries;
+        const auto hangul = [](const std::string& s) { for (std::size_t i = 0; i + 2 < s.size(); i++) if (std::uint8_t(s[i]) >= 0xea && std::uint8_t(s[i]) <= 0xed) return true; return false; };
+        std::set<std::string> ours, plain;  // 우리 키들, 한국어에서도 한글이 없는 것
+        for (const auto& [key, text] : ko) if (key.find("equilient") != key.npos || key.find("gcb") != key.npos || key == "key.keyboard.z" || key == "key.keyboard.0") {
+            ours.insert(key), check(!hangul(en.at(key)) && ja.at(key) == en.at(key), key + ": 한국어가 아니면 영어로");
+            if (!hangul(text)) plain.insert(key);
+        }
+        check(ours.size() > 30 && plain == std::set<std::string>{"key.category.equilient", "options.equilient"}, "한국어에서는 한국어로 " + std::to_string(ours.size()));
+        for (const addons::Addon* a : addons::all()) {
+            const auto shown = [&] { return std::string(a->name.now()) + a->about.now(); };
+            korean = true, check(hangul(shown()), std::string(a->id) + ": 런처가 한국어면 한국어로"), korean = false, check(!hangul(shown()), std::string(a->id) + ": 처음에는 영어로");
+        }
+    }
     addons::enable({}), check(addons::active().empty(), "모두 끈다"), addons::enable({"gcb", "unknown"}), check(addons::active().size() == 1 && std::string(addons::active()[0]->id) == "gcb", "고른 것만 켠다");
 
     loadItems("data/item_components.tsv");

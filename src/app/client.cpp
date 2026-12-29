@@ -187,9 +187,12 @@ int wmain(int argc, wchar_t** argv) try {
     wchar_t self[1024];
     GetModuleFileNameW(nullptr, self, 1024);
     const fs::path exe = self;
+    const auto settings = std::make_shared<LauncherSettings>();
+    settings->load(exe.parent_path() / "launcher.json"), korean = settings->korean;  // 게임이면 설정을 읽은 다음부터 그 인스턴스의 언어를 따른다
     if (removing && install::uninstall(exe)) return 0;
     if (!scripted && !named && home.empty() && address.empty() && install::setup(exe)) return 0;
     const auto installed = install::prepare(exe, scripted);
+    if (installed) settings->load(installed->root / "launcher.json");  // 옛 판의 것이면 방금 이 자리로 옮겨졌다
     if (installed) fs::current_path(installed->tools);
     else if (!fs::exists("data")) fs::current_path(exe.parent_path().parent_path().parent_path());  // 개발 판을 런처가 켰다. 프로젝트 폴더는 build/main/client.exe 의 두 칸 위
     // 나눠 주는 판은 게임을 산 계정으로만 된다. 오프라인 모드 서버여도 그렇다 (모장의 승인 조건). 런처가 넘겨준 계정도 모장에 물어보고 쓴다. 이름만으로 되는 것은 개발 판뿐이다
@@ -232,7 +235,7 @@ int wmain(int argc, wchar_t** argv) try {
     Options options;
     if (plain) options.soundVolumes[int(SoundSource::MASTER)] = 0.5, options.soundVolumes[int(SoundSource::MUSIC)] = 0;  // 런처에서는 음악을 틀지 않는다
     else {
-        options.load((home / "options.txt").u8string());
+        options.load((home / "options.txt").u8string()), korean = options.lang == "ko_kr";
         if (distance) options.renderDistance = distance;
     }
     if (const int w = std::atoi(options.get("overrideWidth").c_str()), h = std::atoi(options.get("overrideHeight").c_str()); w > 0 && h > 0 && !sized) width = w, height = h;
@@ -320,8 +323,6 @@ int wmain(int argc, wchar_t** argv) try {
     const auto accounts = installed && !named ? std::make_shared<Accounts>(installed->root / "accounts.json", chosen) : nullptr;
     const auto instances = plain ? std::make_shared<Instances>(installed->root / "instances", "26.3") : nullptr;
     const auto owned = installed && !plain ? Instances::hold(home) : nullptr;  // 런처의 목록에 켜 둔 것으로 보인다
-    const auto settings = std::make_shared<LauncherSettings>();
-    if (installed) settings->load(installed->root / "launcher.json");
     std::unique_ptr<login::SignIn> renewing;                 // 하루가 지난 토큰을 뒤에서 다시 받는 중
     std::optional<ServerData> postponed;                         // 그동안 들어가기를 미룬 서버
     const auto blocked = std::make_shared<std::optional<Component>>();   // 이 계정이 멀티플레이를 할 수 없는 까닭
@@ -342,7 +343,7 @@ int wmain(int argc, wchar_t** argv) try {
         if (wchar_t next[4096]; scripted) line += L" --lobby --do \"" + std::wstring(GetEnvironmentVariableW(L"EQUILIENT_NEXT", next, 4096) ? next : L"3 quit") + L"\"";  // 시험이면 새것도 창 없이 떴다가 꺼진다
         STARTUPINFOW how{sizeof how};
         PROCESS_INFORMATION child{};
-        if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, exe.parent_path().c_str(), &how, &child)) throw std::runtime_error("Could not start " + exe.u8string());
+        if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, exe.parent_path().c_str(), &how, &child)) throw std::runtime_error(phrase("Could not start ", "켜지 못했습니다: ") + exe.u8string());
         AllowSetForegroundWindow(child.dwProcessId), CloseHandle(child.hThread), CloseHandle(child.hProcess);
     };
     const fs::path note = installed ? installed->root / "launcher.note" : fs::path();  // 게임이 런처에 전하는, 로그인이 안 된 까닭
@@ -646,6 +647,7 @@ int wmain(int argc, wchar_t** argv) try {
         for (const WindowEvent& e : events) quit = quit || e.kind == WindowEvent::Quit;
         if (!events.empty()) touched = seconds();
         now().ui.input(events);
+        if (!plain) korean = options.lang == "ko_kr";
 
         // ---- 시간 (DeltaTracker): 이번 프레임에 돌릴 틱. 서버가 틱을 늦추면(/tick rate) 따라 늦어진다 ----
         const Sight::Timing* clock = &now().game.sight.timing;
@@ -847,7 +849,7 @@ int wmain(int argc, wchar_t** argv) try {
     std::printf("끝남: %s\n", e.what());
     if (!watched) {
         if (crashFile[0]) install::report(fs::path(crashFile).parent_path().parent_path(), e.what());
-        MessageBoxW(nullptr, fs::u8path(std::string(APP_NAME " has crashed.\n\n") + e.what()).c_str(), L"" APP_NAME, MB_ICONERROR);
+        MessageBoxW(nullptr, fs::u8path(std::string(phrase(APP_NAME " has crashed.\n\n", APP_NAME "가 비정상적으로 종료되었습니다.\n\n")) + e.what()).c_str(), L"" APP_NAME, MB_ICONERROR);
     }
     return 1;
 }

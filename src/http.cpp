@@ -1,4 +1,5 @@
 #include "http.h"
+#include "words.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -121,12 +122,12 @@ void store(const std::filesystem::path& to, const void* data, std::size_t n) {
     {
         std::ofstream out(part, std::ios::binary);
         out.write(static_cast<const char*>(data), std::streamsize(n));
-        if (!out.flush()) throw std::runtime_error("Could not write the file: " + to.u8string());
+        if (!out.flush()) throw std::runtime_error(phrase("Could not write the file: ", "파일을 저장하지 못했습니다: ") + to.u8string());
     }
     if (!MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         std::error_code ignored;
         fs::remove(part, ignored);
-        if (!fs::exists(to)) throw std::runtime_error("Could not write the file: " + to.u8string());
+        if (!fs::exists(to)) throw std::runtime_error(phrase("Could not write the file: ", "파일을 저장하지 못했습니다: ") + to.u8string());
     }
 }
 
