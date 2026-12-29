@@ -184,7 +184,13 @@ No. Mods are written against the Java client, and there is no Java here. But **r
 Equilient itself has no cheats, and it joins the way any other player does. Some servers have rules about third-party clients and about what an add-on may do, so check those first.
 
 **Will it cost anything?**
-No. Equilient is a non-commercial project. You do need to own Minecraft. If you would like to support it, there is a [Ko-fi page](https://ko-fi.com/eiqui).
+No. Equilient is a non-commercial project. You do need to own Minecraft.
+
+## Support
+
+Equilient is free. If you like it and want to help it along, you can leave a tip.
+
+<a href="https://ko-fi.com/eiqui"><img src="assets/kofi.png" height="36" alt="Support me on Ko-fi"></a>
 
 ## License
 
