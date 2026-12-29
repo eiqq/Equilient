@@ -23,6 +23,7 @@ void enable(const std::set<std::string>& ids);                   // 게임을 �
 bool on(std::string_view id);
 std::unique_ptr<ChatGuest> chat(const ChatPlace& at);            // 켠 것 가운데 채팅에 붙는 것. 없으면 빈 것
 std::vector<const Addon*> active();                              // 켠 것들
+std::unique_ptr<SceneLook> look(RenderContext& gfx);
 
 // 서버 하나와 이어진 동안. 애드온들과 이 접속을 잇는다
 struct Bridge {

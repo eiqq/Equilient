@@ -20,6 +20,7 @@ namespace mc {
 
 class EntityScene;
 class DebugScreen;
+class SceneLook;
 
 // 팩에서 읽은 것. 팩과 그것에 닿는 설정이 그대로면 세계가 바뀌어도 이어 쓴다 (바닐라도 접속할 때마다 다시 읽지 않는다)
 struct Baked {
@@ -117,6 +118,8 @@ private:
     std::unique_ptr<RainAndSnow> rain;
     std::unique_ptr<WorldBorderRenderer> border;
     gpu::TexturePtr lightmap, overlay, outline;
+    std::unique_ptr<SceneLook> look;
+    bool useLook = false;
     // 개선된 투명도 (LevelRenderer.executeOit): 깊이의 범위, 막힌 것을 뺀 범위, 비침의 계수 둘, 색의 합, 구름과 지형이 따로 쓰는 깊이
     struct { gpu::TexturePtr bounds, culled, coeff[2], sum, clouds, terrain; } mix;
     struct { bool skyLast = false, faint = false; } used;  // 지난 프레임에 지름길을 썼나: 하늘을 땅 다음에, 비침의 깊이 범위 두 단계 빼기

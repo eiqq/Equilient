@@ -17,7 +17,7 @@ BlockPos offset(BlockPos p, const Nbt* v) {
 
 }  // namespace
 
-int Interaction::transformed(ItemStack& held, BlockPos p, int face, bool creative) const {
+int Interaction::transformed(ItemStack& held, BlockPos p, int face, bool creative, InteractionEvent& feedback) const {
     const auto* key = held.component("minecraft:block_transformer");
     if (!key || held.empty()) return -1;
     const auto lookup = [&](const std::string& registry, const std::string& id) {
@@ -104,6 +104,7 @@ int Interaction::transformed(ItemStack& held, BlockPos p, int face, bool creativ
         if (denied && std::any_of(denied->list.begin(), denied->list.end(), [&](const Nbt& v) { return side == v.text; })) continue;
         const int result = provider(provider, transform.find("block_state_provider"), 0);
         if (result < 0) continue;
+        feedback.transform = &transform;
         const auto* limit=held.component("minecraft:max_stack_size");
         const auto* damage=held.component("minecraft:damage");
         if (!creative && (!limit || limit->i32()>1) && (!damage || damage->i32()==0) && transform.i32("consume_on_use",1)) --held.count;

@@ -2,7 +2,7 @@
 # /MT: 다른 PC 에 VC++ 런타임이 없어도 exe 하나로 켜지게.
 # /DNDEBUG: 라이브러리의 assert 는 이 PC 의 폴더 이름을 exe 에 적어 넣는다. 끈다
 # 규칙: 소스가 포함한 헤더 X.h 옆에 X.cpp(와 X_*.cpp)가 있으면 그것도 함께 컴파일해 링크한다.
-import concurrent.futures, contextlib, functools, msvcrt, os, pathlib, re, subprocess, sys, time
+import concurrent.futures, contextlib, functools, msvcrt, os, pathlib, re, subprocess, sys, tempfile, time
 root = pathlib.Path(__file__).resolve().parents[2]; os.chdir(root)
 from msvc import KIT, V, VC, env
 try: import quiet
@@ -62,8 +62,10 @@ def slot(n=4):  # 제작자가 PC 를 쓰는 동안 버벅이지 않을 만큼 (
             finally: f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1); f.close()
             return
         time.sleep(0.2)
-def run(args):
-    with slot(): return subprocess.run([CL, *args], env=env, capture_output=True, encoding='utf-8', errors='replace', creationflags=0x40)  # 가장 낮은 우선순위
+def run(args):  # 출력을 파이프로 받지 않는다: cl 이 띄우는 vctip.exe 가 그 파이프를 물려받아 몇 분씩 쥐고 있기도 하다
+    with slot(), tempfile.TemporaryFile() as f:
+        r = subprocess.run([CL, *args], env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, creationflags=0x40); f.seek(0)  # 가장 낮은 우선순위
+        r.stdout, r.stderr = f.read().decode('utf-8', 'replace'), ''; return r
 
 def compile(c):
     o = objOf(c); newest = max(p.stat().st_mtime for p in [c, *headers(c)])

@@ -6,6 +6,7 @@
 #include "../gen/packet_ids.h"
 #include "../key_binds.h"
 #include "../particles.h"
+#include "../scene_look.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -48,6 +49,11 @@ std::vector<const Addon*> active() {
     std::vector<const Addon*> out;
     for (const Addon* a : all()) if (on(a->id)) out.push_back(a);
     return out;
+}
+
+std::unique_ptr<SceneLook> look(RenderContext& gfx) {
+    for (const Addon* a : all()) if (a->look && on(a->id)) return a->look(gfx);
+    return {};
 }
 
 // ---- 본체가 해 주는 일. 애드온을 부른 동안의 접속(now)에 한다 ----

@@ -208,8 +208,12 @@ Interaction::Result Interaction::applyItem(int hand,int id,const HitResult& hit,
         }
     }
     if (held.component("minecraft:block_transformer") && (hand || sneak || !inventory.hand(1).component("minecraft:blocks_attacks"))) {
-        int next=transformed(held,p,hit.face,creative);
-        if (next>=0) { predict(p,next); return Swing; }
+        int next=transformed(held,p,hit.face,creative,feedback);
+        if (next>=0) {
+            feedback.face=states[state].waxNeighbor;  // 큰 구리 상자는 짝에도 입자가 난다
+            predict(p,next);
+            return Swing;
+        }
     }
     if (r==Fail && held.component("minecraft:consumable")) return airItem(hand,id,sneak,creative,master,feedback);
     return r;

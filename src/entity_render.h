@@ -16,7 +16,7 @@ struct EntityLeash {
     int startLight = 0xf00000, endLight = 0xf00000;
     bool slack = true;
 };
-struct EntityShadowBlock { int brightness = 0; Float3 min{}, max{1,1,1}; };
+struct EntityShadowBlock { int brightness = 0; Float3 min{}, max{1,1,1}; float opacity = 1; };
 struct EntityMapDecoration {
     int x = 0, y = 0, rotation = 0;
     bool renderOnFrame = false;

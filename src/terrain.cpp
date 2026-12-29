@@ -22,6 +22,191 @@ bool inView(const SectionPos& center, int distance, int x, int z) {  // ChunkTra
 
 }  // namespace
 
+// 직교 시점은 눈의 시야와 따로 보관한다. 구역이 바뀌면 그 정점 버퍼의 명령만 다시 쓴다.
+struct Terrain::Ortho {
+    struct Slot {
+        int page[2]{-1, -1};
+        std::uint32_t at[2]{};
+        bool inside = false, seen = false, queued = false, wanted = false;
+    };
+    struct Page {
+        std::vector<std::size_t> ids;
+        gpu::BufferPtr buffer;
+        std::size_t offset = 0;
+        int count = 0;
+        bool dirty = false;
+    };
+    struct Column { int x, z; bool loaded; };
+    std::vector<Slot> slots;
+    std::vector<std::size_t> selected, next, changes, requests;
+    std::vector<Column> columns;
+    std::vector<Page> pages[2];
+    std::array<Double3, 8> corners{};
+    int centerX = 0, centerZ = 0, slack = -1, worldX = 0, worldZ = 0;
+    std::uint32_t revision = 0;
+    unsigned facing = 0;
+    int largest = 1;
+    bool changed = false;
+
+    void touch(std::size_t i, bool mesh) {
+        if (slots.empty() || !slots[i].inside) return;
+        Slot& s = slots[i];
+        if (!std::exchange(s.queued, true)) changes.push_back(i);
+        if (mesh) for (int l : {0, 1}) if (s.page[l] >= 0) pages[l][std::size_t(s.page[l])].dirty = true;
+    }
+
+    void select(const Terrain& t, const World& world, const Camera& view) {
+        const float* v = view.view.m;
+        const float* p = view.projection.m;
+        const unsigned mask = t.options.facingCull ? 64u | (v[6] < 0 ? 1u : v[6] > 0 ? 2u : 0u)
+            | (v[10] < 0 ? 4u : v[10] > 0 ? 8u : 0u) | (v[2] < 0 ? 16u : v[2] > 0 ? 32u : 0u) : 127u;
+        if (facing != mask) {
+            facing = mask, changed = true;
+            for (auto& layer : pages) for (Page& page : layer) page.dirty = true;
+        }
+
+        // 여덟 모서리의 이동을 보면 회전과 격자 보정까지 한 번에 걸러진다.
+        std::array<Double3, 8> box;
+        bool moved = std::abs(t.center.x - centerX) > slack || std::abs(t.center.z - centerZ) > slack;
+        for (int i = 0; i < 8; i++) {
+            const float x = ((i & 1 ? 1.f : -1.f) - p[12]) / p[0] - v[12];
+            const float y = ((i & 2 ? 1.f : -1.f) - p[13]) / p[5] - v[13];
+            const float z = ((i & 4 ? 1.f : 0.f) - p[14]) / p[10] - v[14];
+            for (int a = 0; a < 3; a++) {
+                box[i][a] = view.position[a] + (x * v[a * 4] + y * v[a * 4 + 1] + z * v[a * 4 + 2]);
+                if (std::abs(box[i][a] - corners[i][a]) > 8) moved = true;
+            }
+        }
+        if (revision != world.biomeChanges || worldX != world.viewCenterX || worldZ != world.viewCenterZ) {
+            revision = world.biomeChanges, worldX = world.viewCenterX, worldZ = world.viewCenterZ;
+            // 청크가 빠질 때는 구역 변경 통지가 오지 않을 수 있다.
+            for (Column& c : columns) if (const bool loaded = world.loaded(c.x, c.z); loaded != c.loaded) {
+                c.loaded = loaded;
+                std::size_t i = t.indexOf(c.x, t.bottom, c.z);
+                for (int y = 0; y < t.height; y++, i += t.grid) touch(i, false);
+            }
+        }
+        if (!moved) return;
+        PROFILE(" 직교 구역 고르기");
+        corners = box, centerX = t.center.x, centerZ = t.center.z;
+        if (slots.empty()) slots.resize(t.cells.size());
+        constexpr float pad = 8.25f;
+        Double3 low = box[0], high = box[0];
+        for (const auto& q : box) for (int a = 0; a < 3; a++) low[a] = std::min(low[a], q[a]), high[a] = std::max(high[a], q[a]);
+        const int r = t.options.renderDistance;
+        const int x0 = std::max(centerX - r, section(low[0] - pad)), x1 = std::min(centerX + r, section(high[0] + pad));
+        const int z0 = std::max(centerZ - r, section(low[2] - pad)), z1 = std::min(centerZ + r, section(high[2] + pad));
+        const int y0 = std::max(t.bottom, section(low[1] - pad)), y1 = std::min(t.bottom + t.height - 1, section(high[1] + pad));
+        // 격자가 옮겨져도 고른 범위가 잘리지 않으면 그대로 쓴다.
+        slack = r - std::max({centerX - x0, x1 - centerX, centerZ - z0, z1 - centerZ});
+        columns.clear(), next.clear();
+        if (y0 <= y1) for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
+            const Float3 o = cornerOf({x, y0, z}, view.position);
+            const auto sees = [&](float a, float b) { return view.sees(o[0] - pad, a - pad, o[2] - pad, o[0] + 16 + pad, b + pad, o[2] + 16 + pad); };
+            if (!sees(o[1], o[1] + (y1 - y0 + 1) * 16.f)) continue;
+            const auto* solid = world.solid(x, z);
+            columns.push_back({x, z, solid != nullptr});
+            std::size_t i = t.indexOf(x, y0, z);
+            for (int y = y0; y <= y1; y++, i += t.grid) {
+                const float h = o[1] + (y - y0) * 16.f;
+                if (!sees(h, h + 16)) continue;
+                Slot& s = slots[i];
+                s.seen = true;
+                next.push_back(i);
+                if (!std::exchange(s.inside, true) && solid && solid[y - t.bottom]) touch(i, false);
+            }
+        }
+        for (auto i : selected) if (!slots[i].seen) {
+            touch(i, false);
+            slots[i].inside = false;
+        }
+        selected.swap(next);
+        for (auto i : selected) slots[i].seen = false;
+    }
+
+    void sync(const Terrain& t, const World& world) {
+        if (changes.empty()) return;
+        changed = true;
+        for (auto i : changes) {
+            Slot& s = slots[i];
+            s.queued = false;
+            const Cell& c = t.cells[i];
+            const bool live = s.inside && !world.empty(c.at);
+            if (live && c.dirty && !std::exchange(s.wanted, true)) requests.push_back(i);
+            for (int l : {0, 1}) {
+                const int page = live ? c.vertices[l].page : -1;
+                if (s.page[l] == page) continue;
+                if (s.page[l] >= 0) {
+                    Page& old = pages[l][std::size_t(s.page[l])];
+                    old.ids[s.at[l]] = old.ids.back();
+                    slots[old.ids.back()].at[l] = s.at[l];
+                    old.ids.pop_back();
+                    old.dirty = true;
+                }
+                s.page[l] = page;
+                if (page < 0) continue;
+                if (pages[l].size() <= std::size_t(page)) pages[l].resize(std::size_t(page) + 1);
+                Page& into = pages[l][std::size_t(page)];
+                s.at[l] = std::uint32_t(into.ids.size());
+                into.ids.push_back(i);
+                into.dirty = true;
+            }
+        }
+        changes.clear();
+    }
+
+    void upload(Terrain& t) {
+        if (!std::exchange(changed, false)) return;
+        PROFILE(" 직교 명령 올리기");
+        auto& device = t.gfx.device;
+        for (int l : {0, 1}) for (Page& page : pages[l]) {
+            if (!std::exchange(page.dirty, false)) continue;
+            page.count = 0;
+            if (page.ids.empty()) continue;
+            t.instances.clear(), t.all.clear();
+            for (auto i : page.ids) {
+                const Cell& c = t.cells[i];
+                const auto& piece = c.vertices[l];
+                const auto instance = std::uint32_t(t.instances.size());
+                t.instances.push_back({{c.at.x * 16, c.at.y * 16, c.at.z * 16}, 1});
+                const auto emit = [&](std::uint32_t first, std::uint32_t count) {
+                    largest = std::max(largest, int(count));
+                    t.all.push_back({count * 6, 1, 0, std::int32_t((piece.offset + first) * 4), instance});
+                };
+                if (facing == 127u) emit(0, piece.size);
+                else for (const Group& g : c.groups[l]) if ((facing >> g.facing) & 1) emit(g.first, g.count);
+            }
+            if (t.all.empty()) continue;
+            const std::size_t bytes = t.all.size() * sizeof(t.all[0]);
+            page.count = int(t.all.size());
+            page.offset = t.instances.size() * sizeof(Instance);
+            const std::size_t need = page.offset + bytes;
+            if (!page.buffer || page.buffer->size < need)
+                page.buffer = device.createBuffer(std::max<std::size_t>(4096, need * 2), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+            device.upload(*page.buffer, 0, t.instances.data(), page.offset, false);
+            device.upload(*page.buffer, page.offset, t.all.data(), bytes, false);
+            t.uploaded = true;
+        }
+    }
+
+    void draw(const Terrain& t, gpu::RenderPass& pass, const gpu::PipelinePtr& solid, const gpu::PipelinePtr& cutout) const {
+        for (int l : {0, 1}) {
+            bool first = true;
+            for (std::size_t p = 0; p < pages[l].size(); p++) {
+                const Page& page = pages[l][p];
+                if (!page.count) continue;
+                if (std::exchange(first, false)) {
+                    pass.setPipeline(l == 0 ? solid : cutout);
+                    pass.setIndexBuffer(t.quadIndices);
+                }
+                pass.setVertexBuffer(0, t.vertexArena.page(int(p)));
+                pass.setVertexBuffer(1, {page.buffer->handle, 0, page.offset});
+                pass.drawIndexedIndirect({page.buffer->handle, page.offset, page.count * sizeof(VkDrawIndexedIndirectCommand)}, page.count);
+            }
+        }
+    }
+};
+
 Terrain::Terrain(RenderContext& context, const World& world, const Mesher& m, int aw, int ah, Options o)
     : gfx(context), mesher(m), options(o), atlasWidth(aw), atlasHeight(ah), grid(o.renderDistance * 2 + 1), height(world.sectionCount()), bottom(world.minSection()),
       cells(std::size_t(grid * grid * height)), known(cells.size()),
@@ -42,6 +227,7 @@ Terrain::~Terrain() {
     wake.notify_all(), floodWake.notify_all();
     for (auto& w : workers) w.join();
     flooder.join();
+    ortho.reset();
     for (Cell& c : cells) reset(c);
 }
 
@@ -126,7 +312,14 @@ Terrain::Cell* Terrain::cellAt(int x, int y, int z) {
     return &cells[indexOf(x, y, z)];
 }
 
+void Terrain::touchViews(const Cell& c, bool mesh) {
+    if (!ortho) return;
+    const auto i = std::size_t(&c - cells.data());
+    for (int j : {0, 1}) ortho[j].touch(i, mesh);
+}
+
 void Terrain::reset(Cell& c) {
+    touchViews(c, true);
     for (auto& p : c.vertices) vertexArena.release(p);
     orderArena.release(c.order);
     const std::uint32_t version = c.version + 1;
@@ -136,6 +329,7 @@ void Terrain::reset(Cell& c) {
 }
 
 void Terrain::clear() {
+    ortho.reset();
     for (Cell& c : cells) reset(c);
     center = {INT_MIN, INT_MIN, INT_MIN};
     eighth = sortedAt = {INT_MIN, INT_MIN, INT_MIN};
@@ -175,6 +369,7 @@ void Terrain::take(Built& b) {
         c.order = orderArena.upload(b.order.data(), std::uint32_t(b.order.size() / 6), false);
         return;
     }
+    touchViews(c, true);
     for (auto& p : c.vertices) vertexArena.release(p);
     orderArena.release(c.order);
     for (int i = 0; i < 3; i++) {
@@ -251,7 +446,10 @@ void Terrain::takeFlood(const World& world) {
     for (const SectionPos& p : flood.reached)
         if (Cell* c = cellAt(p.x, p.y, p.z)) {
             const std::size_t i = std::size_t(c - cells.data());
-            if (known[i] & kKnown && !world.empty(p)) c->state = Cell::Uncompiled, c->dirty = true, known[i] = 0;
+            if (known[i] & kKnown && !world.empty(p)) {
+                c->state = Cell::Uncompiled, c->dirty = true, known[i] = 0;
+                touchViews(*c, false);
+            }
             reached.push_back(i);
         }
 }
@@ -394,8 +592,9 @@ void Terrain::buildCommands(const Camera& camera, bool sorting) {
     instances.resize(visible.size());
     std::uint32_t largest = 1;
     last = {int(visible.size()), int(reached.size()), 0, 0, vertexArena.bytes() + orderArena.bytes()};
-    std::size_t recent[3]{};
-    for (int layer = 0; layer < 3; layer++) entries[layer].clear(), batches[layer].clear();
+    constexpr int layers = 3;
+    std::size_t recent[layers]{};
+    for (int layer = 0; layer < layers; layer++) entries[layer].clear(), batches[layer].clear();
     spots = false;
     const auto batchOf = [&](int layer, int page, int order, bool inOrder) {
         auto& list = batches[layer];
@@ -406,13 +605,15 @@ void Terrain::buildCommands(const Camera& camera, bool sorting) {
         if (at == list.size()) list.push_back({page, order, 0, 0});
         return at;
     };
-    const auto add = [&](int layer, std::size_t i, const Cell& c, std::uint32_t first, std::uint32_t count) {
-        const auto& piece = c.vertices[layer];
+    const auto record = [&](int layer, std::size_t i, const Cell& c, const gpu::Arena::Piece& piece, std::uint32_t first, std::uint32_t count) {
         const bool water = layer == int(Layer::Translucent), own = water && !c.flat;
         const std::size_t batch = batchOf(layer, piece.page, own ? c.order.page : -1, water && sorting);
         batches[layer][batch].count++;
         entries[layer].push_back({batch, {count * 6, 1, own ? c.order.offset * 6 : 0, std::int32_t((piece.offset + first) * 4), std::uint32_t(i)}});
         if (!own) largest = std::max(largest, count);
+    };
+    const auto add = [&](int layer, std::size_t i, const Cell& c, std::uint32_t first, std::uint32_t count) {
+        record(layer, i, c, c.vertices[layer], first, count);
         last.quads += int(count);
     };
     const auto pick = [&](int layer, std::size_t i, const Cell& c, const Float3& corner) {
@@ -444,10 +645,10 @@ void Terrain::buildCommands(const Camera& camera, bool sorting) {
         for (std::size_t i = visible.size(); i-- > 0;)
             if (const Cell& c = cells[visible[i]]; c.vertices[2]) pick(2, i, c, cornerOf(c.at, camera.position));
     int total = 0;
-    for (auto& list : batches)
-        for (Batch& b : list) b.first = std::exchange(total, total + b.count), b.count = 0;
+    for (int layer = 0; layer < layers; layer++)
+        for (Batch& b : batches[layer]) b.first = std::exchange(total, total + b.count), b.count = 0;
     all.resize(std::size_t(total));
-    for (int layer = 0; layer < 3; layer++)
+    for (int layer = 0; layer < layers; layer++)
         for (const Entry& e : entries[layer]) {
             Batch& b = batches[layer][e.batch];
             all[std::size_t(b.first + b.count++)] = e.command;
@@ -460,7 +661,7 @@ void Terrain::buildCommands(const Camera& camera, bool sorting) {
     quadIndices = gfx.device.quadIndices(int(largest));
 }
 
-void Terrain::update(World& world, const Camera& camera, double seconds, bool smartCull, int priority, bool sorting) {
+void Terrain::update(World& world, const Camera& camera, double seconds, bool smartCull, int priority, bool sorting, const Camera* other, const Camera* inner) {
     now = seconds;
     {
         std::lock_guard guard(lock);
@@ -475,6 +676,7 @@ void Terrain::update(World& world, const Camera& camera, double seconds, bool sm
         Cell* c = cellAt(s.x, s.y, s.z);
         if (!c) return;
         c->dirty = true, c->playerChanged |= player;
+        touchViews(*c, false);
         // 이미 그리던 구역이면 다시 만든 다음에 열린 면이 달라졌을 때만 가림을 다시 셈한다 (take)
         if (c->state == Cell::Uncompiled || !world.loaded(s.x, s.z) || world.empty(s) != (c->state == Cell::Empty)) graphDirty = true;
     }); }
@@ -495,32 +697,64 @@ void Terrain::update(World& world, const Camera& camera, double seconds, bool sm
     // 그래서 한 프레임에 1.5 ms 까지만, 밀린 것이 많지 않을 때만 시킨다. 가까운 것부터이고 남은 것은 다음 프레임에
     leftover = false;
     std::chrono::steady_clock::time_point begun{};
-    { PROFILE(" 고르고 만들 것 본뜨기"); for (const std::size_t i : reached) {
+    { PROFILE(" 고르고 만들 것 본뜨기");
+    const auto request = [&](std::size_t i, const Float3& o, bool main) {
         Cell& c = cells[i];
-        const Float3 o = cornerOf(c.at, camera.position);
-        if (!camera.sees(o[0], o[1], o[2], o[0] + 16, o[1] + 16, o[2] + 16)) continue;
-        visible.push_back(i);
-        if (!c.dirty) continue;
-        if (leftover && !c.playerChanged) continue;
-        if (c.state == Cell::Uncompiled && !world.readyToMesh(c.at.x, c.at.z)) continue;
+        if (leftover && !c.playerChanged) return;
+        if (c.state == Cell::Uncompiled && !world.readyToMesh(c.at.x, c.at.z)) return;
         if (wanted.empty()) begun = std::chrono::steady_clock::now();
         if (!c.playerChanged && (pending + int(wanted.size()) >= 512 || (wanted.size() % 8 == 7 && std::chrono::steady_clock::now() - begun > std::chrono::microseconds(1500)))) {
             leftover = true;
-            continue;
+            return;
         }
         c.dirty = false;
         const double dx = o[0] + 8, dy = o[1] + 8, dz = o[2] + 8;
         Job job{dx * dx + dy * dy + dz * dz, i, ++c.version, world.snapshot(c.at), c.at, camera.position, nullptr, 0};
         const int x = c.at.x * 16 + 8 - mth::floor(camera.position[0]), y = c.at.y * 16 + 8 - mth::floor(camera.position[1]), z = c.at.z * 16 + 8 - mth::floor(camera.position[2]);
         const bool atOnce = (priority != 0 && c.playerChanged) || (priority == 2 && double(x) * x + double(y) * y + double(z) * z < 768);
-        (atOnce ? urgent : wanted).push_back(std::move(job));
+        (main && atOnce ? urgent : wanted).push_back(std::move(job));
         c.playerChanged = false;
-    } }
+    };
+    for (const std::size_t i : reached) {
+        Cell& c = cells[i];
+        const Float3 o = cornerOf(c.at, camera.position);
+        if (!camera.sees(o[0], o[1], o[2], o[0] + 16, o[1] + 16, o[2] + 16)) continue;
+        visible.push_back(i);
+        if (c.dirty) request(i, o, true);
+    }
+    if (other) {
+        if (!ortho) ortho = std::make_unique<Ortho[]>(2);
+        const std::size_t limit = wanted.size() + 4;
+        int remaining = 64;  // 이웃 청크를 기다리는 구역이 많아도 조금씩만 확인한다
+        for (int j = 0; j < (inner ? 2 : 1); j++) {
+            Ortho& side = ortho[j];
+            side.select(*this, world, j == 0 && inner ? *inner : *other);
+            side.sync(*this, world);
+            // 본 화면을 먼저 채우고, 남은 일은 다음 프레임에 이어서 한다.
+            while (!side.requests.empty() && wanted.size() < limit && !leftover && remaining > 0) {
+                --remaining;
+                const auto i = side.requests.back();
+                Cell& c = cells[i];
+                if (side.slots[i].inside && c.dirty && !world.empty(c.at)) {
+                    request(i, cornerOf(c.at, camera.position), false);
+                    if (leftover) break;
+                }
+                side.slots[i].wanted = false;
+                side.requests.pop_back();
+            }
+        }
+        if (!ortho[0].requests.empty() || !ortho[1].requests.empty()) leftover = true;
+    }
+    }
     if (!urgent.empty()) {  // 이번 프레임에 보여야 하는 것. 바닐라는 하나씩 만들지만 같은 것을 여러 스레드로 나눠 만든다
         PROFILE(" 바로 만들기");
         std::vector<Built> built(urgent.size());
         std::for_each(std::execution::par, urgent.begin(), urgent.end(), [&](const Job& j) { built[std::size_t(&j - urgent.data())] = build(j); });
         for (Built& b : built) ++pending, take(b);
+    }
+    if (other) for (int j = 0; j < (inner ? 2 : 1); j++) {
+        if (!urgent.empty()) ortho[j].sync(*this, world);
+        ortho[j].upload(*this);
     }
     if (std::exchange(uploaded, false)) gfx.device.barrier();
     if (sorting) { PROFILE(" 정렬 시키기"); resort(camera); }
@@ -532,6 +766,8 @@ void Terrain::update(World& world, const Camera& camera, double seconds, bool sm
     }
     PROFILE(" 그리기 명령");
     buildCommands(camera, sorting);
+    // 공용 색인 버퍼는 다른 그리기에서 커질 수 있어 매번 다시 받는다.
+    if (other) quadIndices = gfx.device.quadIndices(std::max(ortho[0].largest, ortho[1].largest));
 }
 
 void Terrain::draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas, const gpu::SamplerInfo& sampler, const gpu::Texture& lightmap, const char* pipeline) const {
@@ -542,6 +778,18 @@ void Terrain::draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas
     pass.setUniform("TerrainUniform", uniform);
     pass.setTexture("Sampler0", atlas, sampler);
     pass.setTexture("Sampler2", lightmap, {true, true});
+    issue(pass, list);
+}
+
+void Terrain::drawView(gpu::RenderPass& pass, View view, const gpu::PipelinePtr& solid, const gpu::PipelinePtr& cutout) const {
+    if (view != View::Main) return ortho[view == View::Secondary ? 0 : 1].draw(*this, pass, solid, cutout);
+    for (int layer : {0, 1}) if (!batches[layer].empty()) {
+        pass.setPipeline(layer == 0 ? solid : cutout);
+        issue(pass, batches[layer]);
+    }
+}
+
+void Terrain::issue(gpu::RenderPass& pass, const std::vector<Batch>& list) const {
     pass.setVertexBuffer(1, sections);
     constexpr std::size_t size = sizeof(VkDrawIndexedIndirectCommand);
     for (const Batch& b : list) {

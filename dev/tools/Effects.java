@@ -67,7 +67,7 @@ public class Effects {
             var hit=new BlockHitResult(new Vec3(0.5,1.0,0.5),Direction.UP,pos,false);
             Map<String,StringBuilder> grouped=new LinkedHashMap<>();
             for (var s:Block.BLOCK_STATE_REGISTRY) {
-                String type=s.getBlock().getClass().getSimpleName();
+                String type=s.getBlock().getClass().getSimpleName().replace("WeatheringCopper","");  // 산화하는 구리 문과 다락문도 문이다
                 boolean varying=type.equals("DoorBlock")||type.equals("TrapDoorBlock")||type.equals("FenceGateBlock");
                 if (!varying && !Set.of("ButtonBlock","ComparatorBlock","LeverBlock","CandleBlock","CandleCakeBlock").contains(type)) continue;
                 w.sounds.clear();

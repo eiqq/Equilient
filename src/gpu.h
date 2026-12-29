@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <stdexcept>
 #include <optional>
@@ -230,7 +231,8 @@ public:
     struct Color { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };
     struct Depth { const Texture* texture = nullptr; std::optional<float> clear; };
 
-    RenderPass(Device& device, const std::vector<Color>& colors, const Depth& depth = {});
+    RenderPass(Device& dev, std::initializer_list<Color> colors, const Depth& depth = {}) : RenderPass(dev, colors.begin(), colors.size(), depth) {}
+    RenderPass(Device& dev, const std::vector<Color>& colors, const Depth& depth = {}) : RenderPass(dev, colors.data(), colors.size(), depth) {}
     ~RenderPass();
     RenderPass(const RenderPass&) = delete;
 
@@ -247,6 +249,8 @@ public:
     void drawIndexedIndirect(const Slice& commands, int count);  // VkDrawIndexedIndirectCommand 들
 
 private:
+    friend struct Device::Impl;
+    RenderPass(Device& dev, const Color* colors, std::size_t count, const Depth& depth);
     struct Bound {
         Slice buffer;
         VkImageView view = VK_NULL_HANDLE;
@@ -256,7 +260,7 @@ private:
     Device& device;
     VkCommandBuffer cmd;
     PipelinePtr pipeline;
-    std::vector<Bound> bound;  // [uniformId]
+    std::vector<Bound>& bound;  // [uniformId]
     bool hasDepth, dirty = false;
     int width = 0, height = 0;
 

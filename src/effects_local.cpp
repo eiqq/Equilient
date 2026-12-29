@@ -231,6 +231,17 @@ void Effects::interaction(const InteractionEvent& e) {
         default: break;
     }
     using U = E::Use;
+    if (e.transform) {  // BlockTransformer.transformBlock
+        auto id = soundId(*e.transform,"sound");
+        if (!id.empty()) seeded(std::move(id),Source::BLOCKS,center,1,1);
+        const auto particle = e.transform->string("particle");
+        const int event = particle == "scrape" ? 3005 : particle == "wax_on" ? 3003 : particle == "wax_off" ? 3004 : 0;
+        if (!event) return;
+        particles.levelEvent(event,cell,0);
+        if (e.face >= 0 && e.transform->string("transform_type") == "copper_chest")
+            particles.levelEvent(event,{cell[0]+kSteps[e.face][0],cell[1]+kSteps[e.face][1],cell[2]+kSteps[e.face][2]},0);
+        return;
+    }
     if (e.use != U::Default) {
         const auto* player = game.entities.find(game.playerId);
         if (!player) return;
@@ -301,35 +312,6 @@ void Effects::interaction(const InteractionEvent& e) {
     if (e.kind == E::UseParticles) {
         if (held.component("minecraft:consumable")) crumbs(particles,*me,held);
         return;
-    }
-    if (e.state) {
-        if (auto key = held.component("minecraft:block_transformer")) {
-            const auto& reg = game.registries;
-            const auto* actions = reg.value("minecraft:block_transformer",reg.id("minecraft:block_transformer",key->text));
-            if (!actions) return;
-            // 예측 뒤에는 바뀐 상태만 남아 있으므로 제공자의 결과로 규칙을 찾는다.
-            const auto& name = game.blocks.type(e.state).name;
-            const auto provides = [&](const auto& self, const Nbt& node) -> bool {
-                if (node.type == Nbt::String) return node.text == name;
-                if (const auto* id = node.find("id")) return id->text == name;
-                for (const char* part : {"state","source","then","fallback"})
-                    if (const auto* child = node.find(part); child && self(self,*child)) return true;
-                if (const auto* rules = node.find("rules"))
-                    for (const auto& rule : rules->list) if (self(self,rule)) return true;
-                return false;
-            };
-            for (const auto& action : actions->list) {
-                const auto* provider = action.find("block_state_provider");
-                if (!provider || !provides(provides,*provider)) continue;
-                auto id = soundId(action,"sound");
-                if (!id.empty()) seeded(std::move(id),Source::BLOCKS,center,1,1);
-                const auto particle = action.string("particle");
-                if (particle == "scrape") particles.levelEvent(3005,cell,0);
-                else if (particle == "wax_on") particles.levelEvent(3003,cell,0);
-                else if (particle == "wax_off") particles.levelEvent(3004,cell,0);
-                return;
-            }
-        }
     }
     if (e.state) return;
     if (const auto* c = held.component("minecraft:consumable"); c && play->usingItem()) {

@@ -10,6 +10,7 @@ Each folder here is one add-on. The rest of the client does not know them by nam
 | --- | --- | --- |
 | `gcb` | Support for servers made for GCB-mod | `verify_addons` |
 | `previews` | Pictures and videos for links in chat | `verify_previews`, `verify_video` |
+| `shaders` | Sun and moon shadows, softer light | none, compare screenshots |
 
 ## A minimal add-on
 

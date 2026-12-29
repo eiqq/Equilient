@@ -13,6 +13,8 @@
 
 namespace mc {
 class ChatGuest;
+class RenderContext;
+class SceneLook;
 struct ChatPlace;
 }
 
@@ -67,6 +69,7 @@ struct Addon {
     std::unique_ptr<ChatGuest> (*chat)(const ChatPlace& at) = nullptr;  // 채팅과 게임 화면에 붙는 것 (chat_guest.h)
     std::vector<Setting> settings = {};
     const char* before = nullptr;                              // 애드온이 되기 전부터 쓰던 사람의 options.txt 에 있는 줄의 머리. 그 뒤가 0 이 아니면 켜 둔다
+    std::unique_ptr<SceneLook> (*look)(RenderContext& gfx) = nullptr;   // 월드의 빛 (scene_look.h). 켠 것 가운데 하나만
 };
 struct Listed { explicit Listed(const Addon& a); };  // 애드온의 .cpp 에 static const Listed 하나를 두면 런처의 목록에 오른다
 struct Session {  // 서버 하나와 이어진 동안

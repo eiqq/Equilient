@@ -1,6 +1,7 @@
 #include "entity_scene.h"
 #include "entity_extract.h"
 #include "entity_motion.h"
+#include "scene_look.h"
 
 #include <algorithm>
 #include <cctype>
@@ -202,7 +203,9 @@ EntityShadowBlock EntityScene::shadowUnder(int x, int y, int z) const {  // Enti
     const auto& shape = a.game.blocks.shape(f.outline);
     if (shape.empty()) return {};
     EntityShadowBlock b;
-    b.brightness = std::max(w.blockLight(x, y + 1, z), w.skyLight(x, y + 1, z) - skyDarken);
+    const int sky = w.skyLight(x, y + 1, z);
+    if (look) b.opacity = look->shadowOpacity(sky);
+    b.brightness = std::max(w.blockLight(x, y + 1, z), sky - skyDarken);
     for (std::size_t i = 0; i < 3; i++) {
         double lo = 1, hi = 0;
         for (const Box& box : shape) lo = std::min(lo, box.min[i]), hi = std::max(hi, box.max[i]);
@@ -328,11 +331,13 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
     around.world = &a.game.world, around.blocks = &a.game.blocks, around.entities = &a.game.entities, around.registries = &a.game.registries, around.blockModels = &a.blockModels, around.maps = maps, around.camera = &camera;
     around.lineWidth = lineWidth, around.fov = fov, around.aspect = double(aspect), around.firstPerson = !eyes || eyes->type == CameraType::FirstPerson;
     around.drawer = &a.drawer, around.itemModels = &a.itemModels, around.holder = &holder, around.registryEpoch = a.game.registryEpoch, around.cameraId = watching ? watching->id : -1;
+    const Camera* secondary = look ? look->view : nullptr;
     a.game.entities.each([&](const Entity& e) {
         const float partial = a.game.running() || frozen(e) ? time.entity : time.player;
         const Double3 at = e.at(partial);
         if (&e != watching ? eyes && e.id == a.game.playerId : !eyes || !eyes->shouldRender(a.game, e, camera, viewScale)) return;  // 1인칭에서는 보고 있는 몸을 그리지 않는다
-        if (!visible(e, at, camera, terrain, partial, viewScale)) return;
+        if (!visible(e, at, camera, terrain, partial, viewScale) &&
+            (!secondary || !visible(e, at, *secondary, terrain, partial, viewScale))) return;
         if (gizmos) gizmos->entity(a.game, e, partial, viewOf(e.id));
         current = &e, drawn++;
         const int light = lightAt(e, at);
@@ -351,7 +356,12 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
         a.drawer.edge = ModelGlow::color(e, a.game.scoreboard);
         if (e.display) {
             const Float3 origin{float(at[0] - camera.position[0]), float(at[1] - camera.position[1]), float(at[2] - camera.position[2])};
+            if (look) {
+                const float r = look->foregroundRadius;
+                features.foreground = origin[0]*origin[0] + origin[1]*origin[1] + origin[2]*origin[2] < r*r;
+            }
             a.drawer.display(features, e, camera, origin, partial, light, holder);
+            if (std::exchange(features.foreground, false)) return;
             const auto& d = *e.display;
             if (callbacks.shadowBlock && d.ready && (d.shadowRadius[0] > 0 || d.shadowRadius[1] > 0) && !(sharedFlags(e) & 32)) {
                 const double x = e.pos[0]-camera.position[0], y = e.pos[1]-camera.position[1], z = e.pos[2]-camera.position[2];

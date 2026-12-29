@@ -492,7 +492,8 @@ Interaction::Result Interaction::Tick::useOn(int hand) {
         if (success(result)) {
             if (effects) a.afterUse(before,held,creative);
             if (placed.y!=INT_MIN) event(InteractionEvent::PlaceSound,placed,state(placed),hand);
-            else if (result==Swing && notify) feedback.state=state(feedback.pos), notify(feedback);
+            // 문이나 촛불에 아이템을 썼다고 그 블록을 여닫는 소리와 입자가 나지는 않는다
+            else if (result==Swing && notify && (feedback.use!=Use::Default || feedback.transform)) feedback.state=state(feedback.pos), notify(feedback);
         }
         return result;
     };

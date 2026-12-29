@@ -32,7 +32,9 @@ public:
 
     // 렌더패스 밖에서 프레임마다: 바뀐 구역을 다시 만들게 시키고, 다 된 것을 올리고, 보이는 것을 고른다. smartCull: 가려진 구역을 뺀다 (관전자가 블록 속이면 끈다)
     void setFade(float seconds) { options.fadeSeconds = seconds; }
-    void update(World& world, const Camera& camera, double seconds, bool smartCull = true, int priority = 0, bool sorting = true);  // sorting: 반투명 면의 앞뒤를 맞춘다. 개선된 투명도에서는 필요 없다
+    void update(World& world, const Camera& camera, double seconds, bool smartCull = true, int priority = 0, bool sorting = true, const Camera* other = nullptr, const Camera* inner = nullptr);
+    enum class View { Main, Secondary, Outer };
+    void drawView(gpu::RenderPass& pass, View view, const gpu::PipelinePtr& solid, const gpu::PipelinePtr& cutout) const;
     void draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas, const gpu::SamplerInfo& sampler, const gpu::Texture& lightmap, const char* pipeline = nullptr) const;  // pipeline: 다른 셰이더로 (개선된 투명도)
 
     bool empty(Layer layer) const { return batches[int(layer)].empty(); }  // update 다음에: 이번 프레임에 그릴 것이 없다
@@ -135,6 +137,8 @@ private:
     bool uploaded = false;  // 이번 프레임에 올린 것이 있다 (장벽은 다 올린 다음에 한 번만)
     double now = 0;
     Stats last;
+    struct Ortho;
+    std::unique_ptr<Ortho[]> ortho;
     std::vector<Batch> batches[3];
     // 프레임마다 다시 쓰는 메모리
     std::vector<Instance> instances;
@@ -169,6 +173,7 @@ private:
     std::size_t indexOf(int x, int y, int z) const;
     Cell* cellAt(int x, int y, int z);
     const Cell* cellAt(int x, int y, int z) const { return const_cast<Terrain*>(this)->cellAt(x, y, z); }
+    void touchViews(const Cell& c, bool mesh);
     void reset(Cell& c);
     void take(Built& b);
     void moveTo(const SectionPos& center);
@@ -180,6 +185,7 @@ private:
     static std::array<int, 3> sideOf(const SectionPos& eye, const SectionPos& at);
     void resort(const Camera& camera);
     void buildCommands(const Camera& camera, bool sorting);
+    void issue(gpu::RenderPass& pass, const std::vector<Batch>& list) const;
 };
 
 }  // namespace mc

@@ -20,7 +20,9 @@ const PipelineName::Known* PipelineName::intern(std::string_view s) {
 }
 
 PipelineName::Shape PipelineName::look() const {
-    const std::string& topology = gpu::PipelineInfo::get("minecraft:pipeline/" + name->text).topologyName;
+    const auto& info = gpu::PipelineInfo::get("minecraft:pipeline/" + name->text);
+    name->write = info.depthWrite;
+    const std::string& topology = info.topologyName;
     for (const char* n : {"armor_cutout_no_cull", "armor_cutout_no_cull_glint", "armor_decal_cutout_no_cull", "armor_translucent", "entity_cutout_z_offset", "entity_shadow", "lines", "lines_translucent", "lines_translucent_no_depth_write",
                           "lines_depth_bias", "secondary_block_outline", "debug_filled_box"})
         if (name->text == n) name->pull = 1;
@@ -51,7 +53,7 @@ Features::Submit& Features::submit(Phase phase, Kind kind, float distanceSq, int
     if (taken == pool.size()) pool.push_back(std::make_unique<Submit>());
     Submit& s = *pool[taken++];
     s.used = 0;
-    s.kind = kind;
+    s.kind = kind, s.front = foreground;
     s.distanceSq = distanceSq;
     s.phase = phase, s.order = order;
     submits[phase == SeeThrough ? 0 : order][phase].push_back(&s);  // 맨 위에 그리는 것은 번호와 상관없이 한 줄로 세운다
@@ -137,7 +139,7 @@ void Features::sort(Draw& d) {
 void Features::arrange(List& list, bool ordered, std::vector<Draw>& out) {
     if (list.empty()) return;
     if (ordered) std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a->distanceSq > b->distanceSq; });
-    else if (!std::is_sorted(list.begin(), list.end(), [](const auto& a, const auto& b) { return a->kind < b->kind; })) {  // 종류는 열하나뿐이라 칸에 나눠 담았다가 잇는다
+    else if (!std::is_sorted(list.begin(), list.end(), [](const auto& a, const auto& b) { return a->kind < b->kind; })) {  // 종류가 적어 칸에 나눠 담았다가 잇는다
         for (Submit* s : list) kinds[s->kind].push_back(s);
         list.clear();
         for (List& k : kinds) list.insert(list.end(), k.begin(), k.end()), k.clear();
@@ -145,7 +147,8 @@ void Features::arrange(List& list, bool ordered, std::vector<Draw>& out) {
     int kind = -1;
     std::size_t groupStart = out.size(), recent = out.size();
     for (const Submit* s : list) {
-        if (s->kind != kind) kind = s->kind, groupStart = recent = out.size();
+        const Kind group = s->front ? Foreground : s->kind;
+        if (group != kind) kind = group, groupStart = recent = out.size();
         for (std::size_t i = 0; i < s->used; i++) {
             const Submit::Part& part = s->parts[i];
             std::size_t size = part.data.size();
@@ -157,7 +160,7 @@ void Features::arrange(List& list, bool ordered, std::vector<Draw>& out) {
             if (shape == Shape::Strip) {
             } else if (recent < out.size() && out[recent].type == part.type) into = recent;
             else if (!ordered) into = std::size_t(std::find_if(out.begin() + std::ptrdiff_t(groupStart), out.end(), [&](const Draw& d) { return d.type == part.type; }) - out.begin());
-            if (into == out.size()) out.push_back({part.type, shape, part.type.pulled ? 1.0f : part.type.pipeline.pull(), true, {}, 0, {}, {}, 0});
+            if (into == out.size()) out.push_back({part.type, shape, group, part.type.pulled ? 1.0f : part.type.pipeline.pull(), true, {}, 0, {}, {}, 0});
             recent = into;
             Draw& d = out[into];
             d.parts.push_back(&part);
@@ -167,12 +170,24 @@ void Features::arrange(List& list, bool ordered, std::vector<Draw>& out) {
     }
 }
 
-void Features::prepare(bool mixed) {
+void Features::prepare(bool mixed, bool separate) {
     auto each = [&](Stage stage, std::initializer_list<Phase> phases) {  // 번호마다 이 단계들을 차례로
         for (auto& [order, lists] : submits)
             for (const Phase p : phases) arrange(lists[p], !mixed && (p == TranslucentModels || p == TranslucentBlocksAndItems) || p == SeeThrough, draws[stage]);
     };
     each(Opaque, {Solid});
+    // 깊이를 쓰는 몸체는 두 비침 방식에서 모두 한 번만 먼저 그린다.
+    if (separate) for (auto& [order, lists] : submits) {
+        auto& list = lists[TranslucentModels];
+        receivers.clear();
+        list.erase(std::remove_if(list.begin(), list.end(), [&](Submit* s) {
+            if (s->front || s->kind != Model || !s->used) return false;
+            for (std::size_t i = 0; i < s->used; i++) if (!s->parts[i].type.pipeline.writesDepth()) return false;
+            receivers.push_back(s);
+            return true;
+        }), list.end());
+        arrange(receivers, true, draws[DepthModels]);
+    }
     if (mixed) {
         each(Mixed, {Shadows, TranslucentModels, NameTags, Texts, TranslucentCustom, ShapeOutlines, TranslucentBlocksAndItems, BreakingOverlay, AfterTerrain});
         each(Mask, {WaterMask});
@@ -188,7 +203,7 @@ void Features::prepare(bool mixed) {
     for (auto& stage : draws)
         for (Draw& d : stage) {
             d.vertices = int(d.size) / d.type.vertexSize;
-            if (d.shape == Shape::Quads && d.type.sort && !mixed) sort(d);
+            if (d.shape == Shape::Quads && d.type.sort && (!mixed || &stage == &draws[DepthModels])) sort(d);
             else if (d.shape == Shape::Quads) device.quadIndices(d.vertices / 4);
             else if (d.shape == Shape::Lines) device.lineIndices(d.vertices / 4);
             if (bank && d.models) {  // 모델로만 된 묶음은 GPU 에 맡긴다
@@ -225,11 +240,15 @@ static std::string oitName(const std::string& pipeline, const std::string& step)
     return it == kSets.end() ? std::string() : "oit_" + std::string(it->second) + "_" + step;
 }
 
-void Features::draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, const Mat4& view, const char* oit) const {
+void Features::draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, const Mat4& view, const char* oit, Subset subset) const {
     bool changed = false, bound = false;
     const Mat4* last = nullptr;
     float pull = 0;
     for (const Draw& d : draws[stage]) {
+        if (subset != All) {
+            const bool detail = d.kind == Text || d.kind == Particle || d.kind == ShapeOutline || d.kind == Flame || d.kind == Foreground;
+            if (detail != (subset == Details)) continue;
+        }
         gpu::PipelinePtr& pipeline = (oit ? oitPipelines[oit] : pipelines)[&d.type.pipeline.str()];
         if (!pipeline) {
             const std::string name = oit ? oitName(d.type.pipeline.str(), oit) : d.type.pipeline.str();

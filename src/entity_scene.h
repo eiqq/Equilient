@@ -10,6 +10,8 @@
 
 namespace mc {
 
+class SceneLook;
+
 class EntityScene {
 public:
     struct Assets {
@@ -29,6 +31,7 @@ public:
     void tick();  // Game::tick 다음에
     // 직접 놀 때: 내 몸은 서버를 기다리지 않고 이것들로 만든다
     ThirdPerson* eyes = nullptr;
+    const SceneLook* look = nullptr;
     const Interaction* play = nullptr;
     Gizmos* gizmos = nullptr;  // F3+B
     int pickId = -1;          // 블록 테두리와 같은 광선을 쓴다

@@ -150,7 +150,7 @@ void shadow(Features* features, const EntityCallbacks& cb, const EntityPose& pos
     for (int y = mth::floor(cy-depth); y <= mth::floor(cy); ++y) {
         // 충돌이 꽉 찬 아래 블록의 윤곽과 바로 위의 밝기가 필요하다.
         const auto b = cb.shadowBlock(x, y-1, z);
-        if (b.brightness <= 3) continue;
+        if (b.brightness <= 3 || b.opacity <= 0) continue;
         if (!bytes) {
             static const PipelineName pipeline = "entity_shadow";
             type.pipeline = pipeline;
@@ -160,7 +160,7 @@ void shadow(Features* features, const EntityCallbacks& cb, const EntityPose& pos
         const float level = float(b.brightness)/15;
         const float brightness = mth::lerp(ambient, level/(4-3*level), 1.0f);
         const float alpha = std::clamp((power - float(cy-y)*0.5f)*0.5f*brightness, 0.0f, 1.0f);
-        const auto color = (std::uint32_t(alpha*255) << 24) | 0xffffff;
+        const auto color = (std::uint32_t(alpha*b.opacity*255) << 24) | 0xffffff;
         const float x0 = float(x-cx)+b.min[0], x1 = float(x-cx)+b.max[0], y0 = float(y-cy)+b.min[1];
         const float z0 = float(z-cz)+b.min[2], z1 = float(z-cz)+b.max[2];
         auto put = [&](float a, float c) {

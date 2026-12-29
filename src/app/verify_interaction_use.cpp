@@ -365,6 +365,28 @@ struct InteractionCheck {
         ++rows;
         if (rows%250000==0) log.flush();
     }
+    // 정답지의 가짜 월드는 이웃을 바꾸지 않는다. 짝을 짓고 푸는 것(ChestBlock, CopperChestBlock.updateShape)은 여기서 따로 본다
+    void pairs() {
+        const auto chest=[&](const std::string& block,const std::string& type,const char* facing="north") {
+            return a.property(a.property(g.blocks.defaultState("minecraft:"+block),"facing",facing),"type",type);
+        };
+        const BlockPos p{4,5,4},east{5,5,4};
+        const auto want=[&](int old,int next,int result) {
+            g.world.setBlock(east,old);
+            a.predict(p,next);
+            const int s=g.world.block(east.x,east.y,east.z);
+            for (auto at:{p,east}) g.world.setBlock(at,0);
+            a.pending.clear();
+            if (s!=result) throw ProtocolError("이웃의 모양: "+g.blocks.type(old).name);
+        };
+        want(chest("chest","single"),chest("chest","left"),chest("chest","right"));
+        want(chest("chest","single","south"),chest("chest","left"),chest("chest","single","south"));
+        want(chest("trapped_chest","single"),chest("chest","left"),chest("trapped_chest","single"));
+        want(chest("copper_chest","single"),chest("exposed_copper_chest","left"),chest("exposed_copper_chest","right"));
+        g.world.setBlock(p,chest("chest","left"));
+        want(chest("chest","right"),0,chest("chest","single"));
+        changes.clear(),nudged.clear();
+    }
     int run(const std::filesystem::path& path) {
         std::ifstream f(path/"use.bin",std::ios::binary|std::ios::ate);
         if (!f) throw ProtocolError("use.bin 없음");
@@ -401,7 +423,9 @@ int main(int argc,char** argv) try {
     mc::Game game("data",nullptr);
     fixture(game);
     benchmark(game);
-    return mc::InteractionCheck(game,dir).run(dir);
+    mc::InteractionCheck check(game,dir);
+    check.pairs();
+    return check.run(dir);
 } catch (const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';
     return 1;

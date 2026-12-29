@@ -502,6 +502,42 @@ void verifyLevel(Game& g, ParticleEngine& pe, SoundEngine& sound) {
     require(!g.cracks.count(key),"균열 만료");
 }
 
+// 도끼가 블록을 바꿀 때의 소리와 입자는 바꾼 규칙의 것이고, 큰 구리 상자는 짝에도 난다 (BlockTransformer.transformBlock).
+// 화염구로 초를 켤 때는 아무것도 없다 (소리는 서버가 낸다)
+bool verifyTransforms(Game& g, ParticleEngine& pe, SoundEngine& sound) {
+    g.registries.readRegistryData(Reader(Writer().utf("block_transformer").varint(1).utf("axe").boolean(false).data));
+    g.registries.readTags(Reader(Writer().varint(1).utf("block").varint(1).utf("candles").varint(1).varint(g.registries.id("minecraft:block","candle")).data));
+    Interaction play(g);
+    Effects fx(g,pe,sound,&play);
+    std::string heard, spark;
+    double right = 0;
+    fx.onSound = [&](const SoundRequest& r) { heard += r.id; };
+    pe.cb.intercept = [&](const Particle& p, Double3 pos, Double3) { spark = p.type, right = std::max(right,pos[0]); return true; };
+    struct Case { const char *block, *props, *item, *sound, *spark; bool pair; };
+    bool good = true;
+    for (const Case& c : {Case{"oak_log","axis=y","iron_axe","minecraft:item.axe.strip","",false},
+                          Case{"exposed_copper","","iron_axe","minecraft:item.axe.scrape","minecraft:scrape",false},
+                          Case{"waxed_copper_block","","iron_axe","minecraft:item.axe.wax_off","minecraft:wax_off",false},
+                          Case{"waxed_exposed_copper_door","open=true","iron_axe","minecraft:item.axe.wax_off","minecraft:wax_off",false},
+                          Case{"exposed_copper_chest","facing=north,type=left","iron_axe","minecraft:item.axe.scrape","minecraft:scrape",true},
+                          Case{"candle","lit=false","fire_charge","","",false}}) {
+        int state = g.blocks.types[g.registries.id("minecraft:block",c.block)].firstState;
+        while (play.blockProperties(state).find(c.props) == std::string_view::npos) ++state;
+        InteractionInput keys;
+        keys.use = 1, keys.sneak = true, keys.submerged = false;
+        HitResult& hit = keys.hit.emplace();
+        hit.type = HitResult::Block, hit.pos = {4,1,5}, hit.location = {4.5,2,5.5}, hit.face = 1;
+        g.world.setBlock(hit.pos,state);
+        play.inventory.hand() = newItemStack(std::string("minecraft:")+c.item);
+        heard.clear(), spark.clear(), right = 0;
+        play.tick([](int,const Writer&) {},keys,[&](const InteractionEvent& e) { fx.interaction(e); });
+        const bool ok = heard == c.sound && spark == c.spark && (right > 5.1) == c.pair;
+        if (!ok) std::printf("transform %s: %s %s %g\n",c.block,heard.c_str(),spark.c_str(),right), good = false;
+    }
+    pe.cb.intercept = {};
+    return good;
+}
+
 int main(int argc,char** argv) try {
     const auto path = std::filesystem::u8path(argc>1 ? argv[1] : "build/effects/effects.tsv");
     std::ifstream in(path);
@@ -515,8 +551,9 @@ int main(int argc,char** argv) try {
     const bool ok = run(game,particles,sound,script);
     const bool use = verifyEffectUses(game,particles,sound,path);
     const bool ticks = verifyTicks(game,particles,sound,path);
+    const bool changes = verifyTransforms(game,particles,sound);
     verifyLevel(game,particles,sound);
-    return ok && use && ticks ? 0 : 1;
+    return ok && use && ticks && changes ? 0 : 1;
 } catch (const std::exception& e) {
     std::printf("verify_effects %s\n",e.what());
     return 1;

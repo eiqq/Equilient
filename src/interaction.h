@@ -26,6 +26,7 @@ struct InteractionEvent {
         BucketFill, BucketWater, BucketLava, BucketMob, Evaporate } use = Use::Default;
     int sound = -1;
     float strength = 0;
+    const Nbt* transform = nullptr;  // 블록을 바꾼 규칙 하나 (BlockTransformer.BlockTransformData)
 };
 
 class Interaction {
@@ -156,7 +157,7 @@ private:
     bool matches(const Nbt& set, int block) const;
     bool adventure(const ItemStack& stack, BlockPos pos, bool destroy) const;
     int property(int state, const std::string& key, const std::string& value) const;
-    int transformed(ItemStack& held, BlockPos p, int face, bool creative) const;
+    int transformed(ItemStack& held, BlockPos p, int face, bool creative, InteractionEvent& feedback) const;
     Result bucket(int hand, bool creative, bool sneak, InteractionEvent& feedback);
     bool sameTarget(BlockPos pos) const;
     bool underWater() const;

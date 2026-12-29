@@ -376,6 +376,19 @@ float face(float from, float to, float limit) {
     return to - std::clamp(mth::wrapDegrees(to - from), -limit, limit);
 }
 
+// Camel.refuseToMove: 앉아 있거나 앉고 일어서는 중
+bool resting(const Entity& e) {
+    if (!named(e, "minecraft:camel") && !named(e, "minecraft:camel_husk")) return false;
+    static const int pose = entityField("Camel.LAST_POSE_CHANGE_TICK");
+    const auto start = value<std::int64_t>(e, pose);
+    return start < 0 || e.gameTime - start < 52;
+}
+
+void clampHead(Entity& e) {  // Mob.clampHeadRotationToBody
+    const float d = mth::wrapDegrees(e.bodyYRot - e.headYRot), limit = maxHeadYaw(e);
+    e.headYRot = e.headYRot + d - std::clamp(d, -limit, limit);
+}
+
 void mobTurn(Entity& e, const MotionContext& c, double distance2) {
     const auto& name = entityType(e.type).name;
     const float limit = maxHeadYaw(e);
@@ -384,11 +397,7 @@ void mobTurn(Entity& e, const MotionContext& c, double distance2) {
         e.headYRot = e.bodyYRot, e.bodyYRot = e.yRot;
         return;
     }
-    if (name == "minecraft:camel" || name == "minecraft:camel_husk") {
-        static const int pose = entityField("Camel.LAST_POSE_CHANGE_TICK");
-        const auto start = value<std::int64_t>(e, pose);
-        if (start < 0 || e.gameTime - start < 52) return;
-    }
+    if (resting(e)) return;
     if (name == "minecraft:creaking") {
         static const int field = entityField("Creaking.CAN_MOVE");
         if (!value<bool>(e, field, true)) return;
@@ -470,6 +479,7 @@ void turnBody(Entity& e, const MotionContext& c) {
     wrapOld(e.headYRot, e.oldHeadYRot);
     static const int sleeping = entityField("LivingEntity.SLEEPING_POS_ID");
     if (e.get<Int3>(sleeping)) e.xRot = 0;
+    if (resting(e)) clampHead(e);  // Camel.tick
 }
 
 void mountRider(Entity& r, const Entity& v) {
@@ -530,8 +540,8 @@ void placeRider(Entity& r, const Entity& v, std::size_t seat) {
         else if (rf & Living) r.bodyYRot = y;
         if (isMob(r)) {
             r.yRot = y;
-            const float d = mth::wrapDegrees(y - r.headYRot), limit = maxHeadYaw(r);
-            r.headYRot = r.headYRot + d - std::clamp(d, -limit, limit);
+            clampHead(r);
+            const float limit = maxHeadYaw(r);
             if (name == "minecraft:goat") r.headYRot = y + std::clamp(mth::wrapDegrees(r.headYRot - y), -limit, limit);
         } else {
             const float d = mth::wrapDegrees(r.yRot - y);

@@ -556,6 +556,18 @@ int Interaction::refreshedState(BlockPos p,int s,int changedFace) const {
         return property(s,"up",truth(post));
     }
     case Snowy: return changedFace<0 || changedFace==1 ? property(s,"snowy",truth(tagged(near(1),TagSnow))) : s;
+    case Chest: case CopperChest: {  // 짝이 생기거나 없어지면 모양이, 구리 상자는 짝의 녹까지 따라간다 (ChestBlock, CopperChestBlock.updateShape)
+        if (changedFace<2) return s;
+        auto left=[&](int n) { return states[n].props.find("type=left")!=std::string::npos; };
+        auto pair=[&](int n) { const int d=placeStates[n][Facing]; return left(n)?clockwise[d]:leftOf(d); };
+        const int n=near(changedFace), b=g.blocks[s].block, other=g.blocks[n].block;
+        if (kind==CopperChest?(type(n)==Chest || type(n)==CopperChest) && tagged(n,TagCopperChests):other==b) {
+            if (v[Mode]==Single && placeStates[n][Mode]!=Single && v[Facing]==placeStates[n][Facing] && pair(n)==opposite(changedFace))
+                s=property(s,"type",left(n)?"right":"left");
+            if (placeStates[s][Mode]!=Single && pair(s)==changedFace) s+=g.blocks.types[other].firstState-g.blocks.types[b].firstState;
+        } else if (pair(s)==changedFace) s=property(s,"type","single");
+        return s;
+    }
     case Lantern: case AmethystCluster: case BaseCoralPlantType: case SeaPickle: case HangingRoots:
     case CeilingHangingSign: case StandingSign: case WallSign: case Ladder: case BigDripleaf: case BigDripleafStem:
         if (changedFace<0 && !survivesDrain(p,s)) return 0;

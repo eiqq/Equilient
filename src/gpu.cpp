@@ -297,6 +297,9 @@ struct Device::Impl {
     bool closing = false;
     int current = 0;
     bool inPass = false;
+    // 패스는 겹치지 않으므로 임시 메모리만 돌려 쓴다.
+    std::vector<RenderPass::Bound> bindings;
+    std::vector<VkRenderingAttachmentInfo> attachments;
     std::recursive_mutex lock;
     std::array<double, 3> lately{};  // 프레임 하나에 GPU 가 쓴 시간 (TimerQuery)
     std::size_t took = 0;
@@ -1227,13 +1230,16 @@ void Swapchain::show(VkCommandBuffer cmd, VkFence fence, VkImage image, int imag
     else check(shown, "화면에 내보내기");
 }
 
-RenderPass::RenderPass(Device& dev, const std::vector<Color>& colors, const Depth& depth) : device(dev), cmd(dev.commands()), hasDepth(depth.texture != nullptr) {
+RenderPass::RenderPass(Device& dev, const Color* colors, std::size_t count, const Depth& depth)
+    : device(dev), cmd(dev.commands()), bound(dev.impl().bindings), hasDepth(depth.texture != nullptr) {
     Device::Impl& impl = device.impl();
     if (impl.inPass) throw std::runtime_error("렌더패스가 겹침");
     impl.inPass = true;
     if (depth.texture) width = depth.texture->width, height = depth.texture->height;
-    std::vector<VkRenderingAttachmentInfo> attachments;
-    for (const Color& c : colors) {
+    auto& attachments = impl.attachments;
+    bound.clear(), attachments.clear();
+    for (std::size_t i = 0; i < count; ++i) {
+        const Color& c = colors[i];
         VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         a.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         a.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;

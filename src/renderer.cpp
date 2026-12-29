@@ -1,11 +1,13 @@
 #include "renderer.h"
 
+#include "addons/addons.h"
 #include "block_entity_scene.h"
 #include "debug_screen.h"
 #include "debug_shapes.h"
 #include "entity_scene.h"
 #include "profile.h"
 #include "random.h"
+#include "scene_look.h"
 
 #include <algorithm>
 #include <limits>
@@ -93,6 +95,9 @@ Renderer::Renderer(std::shared_ptr<Baked> b, Game& g, const Options& o, const st
     border = std::make_unique<WorldBorderRenderer>(gfx, assets->textures, &resources);
     lightmap = gfx.device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, 16, 16, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     gfx.device.clear(*lightmap, 1, 1, 1, 1);
+    try {
+        look = addons::look(gfx);
+    } catch (const std::exception& e) { look.reset(), problems.push_back(e.what()); }
     std::vector<std::uint8_t> red(16 * 16 * 4, 255);  // OverlayTexture: 위 여덟 줄은 맞았을 때의 빨강, 아래는 흰빛
     for (int i = 0; i < 256; i++) {
         std::uint8_t* c = &red[std::size_t(i) * 4];
@@ -254,7 +259,10 @@ void Renderer::updateLightmap() {  // 틱마다 한 번, 부분 틱은 언제나
     if (const Entity* me = game.entities.find(game.playerId)) in.tickCount = me->age;
     in.blockTint = env.rgb("visual/block_light_tint", 1), in.skyColor = env.rgb("visual/sky_light_color", 1), in.ambientColor = env.rgb("visual/ambient_light_color", 1), in.nightColor = env.rgb("visual/night_vision_color", 1);
     const Sight::Lightmap l = game.sight.lightmap(in);
-    const gpu::Slice info = gfx.uniform(Std140().f(l.skyFactor).f(l.blockFactor).f(l.nightVision).f(l.darknessScale).f(l.bossDarkening).f(l.brightness).vec3(l.blockTint).vec3(l.skyColor).vec3(l.ambientColor).vec3(l.nightColor));
+    const auto rgb = [](const Float3& c) { return Float4{c[0], c[1], c[2], 0}; };
+    const Float4 values[] = {{l.skyFactor, l.blockFactor, l.nightVision, l.darknessScale}, {l.bossDarkening, l.brightness, 0, 0},
+                             rgb(l.blockTint), rgb(l.skyColor), rgb(l.ambientColor), rgb(l.nightColor)};
+    const gpu::Slice info = gfx.device.transient(values, sizeof values);
     gpu::RenderPass pass(gfx.device, {{lightmap.get(), {}}});
     pass.setPipeline(gfx.pipeline("lightmap"));
     gfx.bindDefaults(pass);
@@ -391,16 +399,39 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
 
     gfx.globals = gfx.uniform(Std140().ivec3(bx, by, bz).f(options.glintStrength).vec3({float(bx - eye[0]), float(by - eye[1]), float(bz - eye[2])}).f((float(gameTime % 24000) + partial) / 24000)
         .vec2(width, height).i(options.menuBackgroundBlurriness).i(options.textureFiltering == 1 ? 1 : 0));
-    updateLightmap();
-    gfx.projection = gfx.uniform(Std140().mat4(camera.projection));
     Sight::Fog f;
     { PROFILE("안개"); f = fog(camera, fluid, partial, time.delta); }
+    const float rainLevel = game.weather.rainLevel();
+    std::optional<SkyState> dome;
+    if ((f.renderSky || look) && game.skybox != "none") {
+        SkyState& s = dome.emplace();
+        s.box = game.skybox == "end" ? SkyState::Box::End : SkyState::Box::Overworld;
+        s.sunAngle = env.number("visual/sun_angle", partial) * kDegToRad;
+        s.moonAngle = env.number("visual/moon_angle", partial) * kDegToRad;
+        s.starAngle = env.number("visual/star_angle", partial) * kDegToRad;
+        s.rainBrightness = 1 - rainLevel;
+        s.starBrightness = env.number("visual/star_brightness", partial);
+        s.sunrise = env.get("visual/sunrise_sunset_color", partial);
+        s.moonPhase = int(env.number("visual/moon_phase", partial));
+        s.color = skyColor(partial);
+        s.endFlash = game.sight.end.intensity(partial), s.endFlashX = game.sight.end.x, s.endFlashY = game.sight.end.y;
+        s.darkDisc = game.darkDisc(partial);
+    }
+    std::optional<SceneFrame> frame;
+    if (look) {
+        frame.emplace(SceneFrame{gfx, *color, *depth, camera, dome && world.dimension().skyLight ? &*dome : nullptr, f, fluid,
+                                 game.weather.thunderLevel(), time.delta, world.skyLight(bx, by, bz), epoch, *terrain, features, assets->blocks.texture(), *lightmap});
+        useLook = look->prepare(*frame);
+        assets->entities.look = useLook ? look.get() : nullptr;
+    }
+    updateLightmap();
+    gfx.projection = gfx.uniform(Std140().mat4(camera.projection));
     gfx.fog = gfx.uniform(Std140().vec4(f.color).f(f.start).f(f.end).f(f.renderStart).f(f.renderEnd).f(f.sky).f(f.cloud));
     auto unit = [](float x, float y, float z) { const float k = 1 / std::sqrt(x * x + y * y + z * z); return Float3{x * k, y * k, z * k}; };
     gfx.lighting = gfx.uniform(Std140().vec3(unit(0.2f, 1, -0.7f)).vec3(world.dimension().netherShade ? unit(-0.2f, -1, 0.7f) : unit(-0.2f, 1, 0.7f)));
 
     const bool insideBlock = game.spectator() && game.blocks[world.block(bx, by, bz)].is(BlockFacts::SolidRender);
-    { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates, !options.improvedTransparency); }
+    { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates, !options.improvedTransparency, useLook ? look->view : nullptr, useLook ? look->inner : nullptr); }
     if (debug && debug->enabled(DebugScreen::Id::ChunkRenderStats)) drawnSections = terrain->drawn(camera);
 
     const int skyDarken = int(15.0f - env.number("gameplay/sky_light_level", 1));
@@ -451,8 +482,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     if (!transient.empty()) transient.submit(features, camera, world, game.blocks, assets->blockModels, assets->drawer, assets->blocks.texture(), assets->tints, options.ao, options.cutoutLeaves, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     if (interaction && self) outliner.submit(features, assets->drawer, game, *interaction, camera, width, hit, self->hidden, options.highContrastBlockOutline, options.improvedTransparency);
     if (extra) { PROFILE("입자"); extra(features, camera, partial); }
-    { PROFILE("정점 올리기"); assets->drawer.upload(), features.prepare(options.improvedTransparency), gizmos.prepare(); }
-    const float rainLevel = game.weather.rainLevel();
+    { PROFILE("정점 올리기"); assets->drawer.upload(), features.prepare(options.improvedTransparency, useLook), gizmos.prepare(); }
     { PROFILE("비"); rain->prepare(world, game.registries, camera, gameTime, partial, rainLevel, options.weatherRadius, game.seaLevel); }
     border->prepare(game.border, camera, partial, distance, far, seconds);
     const Float4 cloudColor = env.get("visual/cloud_color", partial);
@@ -466,58 +496,57 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
 
     PROFILE("명령 적기와 나머지");
     device.mark("올리기, 모델 펴기");
-    std::optional<SkyState> dome;
-    if (f.renderSky && game.skybox != "none") {
-        SkyState& s = dome.emplace();
-        s.box = game.skybox == "end" ? SkyState::Box::End : SkyState::Box::Overworld;
-        s.sunAngle = env.number("visual/sun_angle", partial) * kDegToRad;
-        s.moonAngle = env.number("visual/moon_angle", partial) * kDegToRad;
-        s.starAngle = env.number("visual/star_angle", partial) * kDegToRad;
-        s.rainBrightness = 1 - rainLevel;
-        s.starBrightness = env.number("visual/star_brightness", partial);
-        s.sunrise = env.get("visual/sunrise_sunset_color", partial);
-        s.moonPhase = int(env.number("visual/moon_phase", partial));
-        s.color = skyColor(partial);
-        s.endFlash = game.sight.end.intensity(partial), s.endFlashX = game.sight.end.x, s.endFlashY = game.sight.end.y;
-        s.darkDisc = game.darkDisc(partial);
-    }
+    const gpu::Texture& surfaceLight = useLook ? look->light(*frame) : *lightmap;
+    if (useLook) look->before(*frame);
     // 바닐라는 하늘을 먼저 칠하고 땅으로 덮는다. 불투명한 땅은 섞지 않고 덮어쓰므로, 땅을 먼저 그리고 아직 빈 픽셀에만 하늘을 칠해도 그림이 같다. 가려질 하늘을 셈하지 않는다 (팩의 하늘은 무거울 수 있다).
     // 그다음의 엔티티와 글자는 섞을 수 있으니 하늘 뒤에 그린다
     const bool skyLast = used.skyLast = plainGround && sky->canFollow;
     used.faint = false;
     std::optional<std::array<float, 4>> fresh = std::array<float, 4>{f.color[0], f.color[1], f.color[2], 0};
     std::optional<float> freshDepth = 0.0f;
-    if (dome && !skyLast) {
+    if (dome && f.renderSky && !skyLast) {
         gpu::RenderPass pass(device, {{color.get(), std::exchange(fresh, std::nullopt)}}, {depth.get(), std::exchange(freshDepth, std::nullopt)});
         sky->render(pass, camera.view, *dome);
         device.mark("하늘");
     }
-    {
-        gpu::RenderPass pass(device, {{color.get(), fresh}}, {depth.get(), freshDepth});
-        const gpu::SamplerInfo chunkSampler{true, true, false, false, options.anisotropy(), 1000};
+    const gpu::SamplerInfo chunkSampler{true, true, false, false, options.anisotropy(), 1000};
+    const auto draw = [&](gpu::RenderPass& pass, Features::Stage stage, Features::Subset subset = Features::All) {
         const gpu::SamplerInfo linear{true, true, false, false, 1, 0};
-        auto shared = [&] {
-            pass.setTexture("Sampler1", *overlay, linear);
-            pass.setTexture("Sampler2", *lightmap, linear);
-        };
-        auto draw = [&](Features::Stage stage) { shared(), features.draw(stage, pass, gfx, camera.view); };
-        terrain->draw(Layer::Solid, pass, assets->blocks.texture(), chunkSampler, *lightmap);
+        pass.setTexture("Sampler1", *overlay, linear);
+        pass.setTexture("Sampler2", subset == Features::Surfaces ? surfaceLight : *lightmap, linear);
+        features.draw(stage, pass, gfx, camera.view, nullptr, subset);
+    };
+    const auto ground = [&](gpu::RenderPass& pass) {
+        terrain->draw(Layer::Solid, pass, assets->blocks.texture(), chunkSampler, surfaceLight);
         device.mark("지형 불투명");
-        terrain->draw(Layer::Cutout, pass, assets->blocks.texture(), chunkSampler, *lightmap);
+        terrain->draw(Layer::Cutout, pass, assets->blocks.texture(), chunkSampler, surfaceLight);
         device.mark("지형 구멍(잎)");
-        if (dome && skyLast) {
+        if (dome && f.renderSky && skyLast) {
             pass.setDepthRange(0, 0), sky->render(pass, camera.view, *dome, true), pass.setDepthRange(0, 1);
             device.mark("하늘");
         }
-        draw(Features::Opaque);
+    };
+    if (useLook) {
+        {
+            gpu::RenderPass pass(device, {{color.get(), std::exchange(fresh, std::nullopt)}}, {depth.get(), std::exchange(freshDepth, std::nullopt)});
+            ground(pass);
+            draw(pass, Features::Opaque, Features::Surfaces);
+            draw(pass, Features::DepthModels, Features::Surfaces);
+        }
+        look->after(*frame);
+    }
+    {
+        gpu::RenderPass pass(device, {{color.get(), fresh}}, {depth.get(), freshDepth});
+        if (!useLook) ground(pass);
+        draw(pass, Features::Opaque, useLook ? Features::Details : Features::All);
         gizmos.draw(Features::Opaque, pass, gfx);
         if (!options.improvedTransparency) {
-        draw(Features::Clear);
+        draw(pass, Features::Clear);
         gizmos.draw(Features::Clear, pass, gfx);
-        draw(Features::ClearItems);
+        draw(pass, Features::ClearItems);
         device.mark("엔티티");
         terrain->draw(Layer::Translucent, pass, assets->blocks.texture(), chunkSampler, *lightmap);
-        draw(Features::LateClear);
+        draw(pass, Features::LateClear);
         device.mark("지형 비침");
         if (cloudy) clouds.draw(pass, camera.view);
         rain->draw(pass, camera.view, *lightmap);
