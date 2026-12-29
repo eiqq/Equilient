@@ -113,19 +113,12 @@ void Interaction::reset(bool newWorld) {
 void Interaction::predict(BlockPos p, int state, bool immediate, int limit) {
     int old = g.world.block(p.x,p.y,p.z);
     if (!g.world.setBlock(p,state,immediate)) return;
-    if (predictions && limit==512) predictions->emplace_back(World::packed(p),state);
+    if (predictions && (limit==512 || limit==kAlone)) predictions->emplace_back(World::packed(p),state);
     else if (nudged) nudged->push_back(World::packed(p));
     // 같은 칸에 또 놓아도 처음 서버 상태와 플레이어 위치는 남긴다.
     pending.try_emplace(World::packed(p),Pending{seq,old,g.entities.find(g.playerId)->pos}).first->second.sequence=seq;
-    if (!limit) return;
     // 연결 모양도 같은 응답에서 확정한다. 지지가 사라져 부서지는 일은 서버 몫이다.
-    for (int d : {4,5,2,3,0,1}) {
-        const BlockPos q{p.x+kSteps[d][0],p.y+kSteps[d][1],p.z+kSteps[d][2]};
-        const int s=g.world.block(q.x,q.y,q.z);
-        if (g.blocks[s].is(BlockFacts::Air)) continue;
-        const int next=refreshedState(q,s,opposite(d));
-        if (next!=s && next>=0 && !g.blocks[next].is(BlockFacts::Air)) predict(q,next,immediate,limit-1);
-    }
+    if (limit>0) nudgeNeighbours(p,old,state,immediate,limit-1);
 }
 
 void Interaction::acknowledge(int n) {

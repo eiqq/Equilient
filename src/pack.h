@@ -28,13 +28,15 @@ bool validPath(std::string_view s);
 
 class Pack {
 public:
-    static std::shared_ptr<Pack> open(const std::filesystem::path& folderOrZip);
-    static std::shared_ptr<Pack> fromZip(std::vector<std::uint8_t> bytes);
+    // whole: 리소스팩이 아니라 꾸러미다 (애드온). 맨 위, assets, data 밖의 파일도 남기고 pack.mcmeta 를 보지 않는다
+    static std::shared_ptr<Pack> open(const std::filesystem::path& folderOrZip, bool whole = false);
+    static std::shared_ptr<Pack> fromZip(std::vector<std::uint8_t> bytes, bool whole = false);
     // 런처가 받아 둔 에셋(소리, 언어): assets/indexes/N.json 과 assets/objects. 바닐라에서는 클라이언트 jar 바로 위에 얹힌다
     static std::shared_ptr<Pack> fromAssetIndex(const std::filesystem::path& assetsFolder, const std::string& index);
 
     std::optional<std::string> read(const std::string& path) const;  // "assets/minecraft/..." (오버레이 적용됨)
     bool has(const std::string& path) const { return files.count(path) != 0; }
+    std::uint64_t size(const std::string& path) const;               // 펴기 전에 아는 크기. 없으면 0
     void list(std::string_view prefix, const std::function<void(const std::string&)>& each) const;  // 이름순
     bool filters(std::string_view ns, std::string_view path) const;  // 이 팩이 아래 팩의 이 자원을 가리는가
 
@@ -54,7 +56,7 @@ private:
 
     std::string load(const Entry& e) const;
     void indexZip();
-    void applyMetadata();
+    void applyMetadata(bool whole = false);
 };
 
 class Resources {

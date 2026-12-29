@@ -581,16 +581,27 @@ public class EntityMotion {
             out.writeByte(mask);
             for (int i=0;i<keys.length;i++) keys[i].setDown((mask & (1<<i))!=0);
         }
-        static void local(String type,Capture capture) throws Exception {
+        static void local(String type,Capture capture) throws Exception { local(type,capture,null,0); }
+        // floor: 바닥에 깔 블록, layout: 0 한 층, 1 줄무늬, 2 드문 기둥, 3 바둑판으로 판 웅덩이
+        static void terrain(BlockState floor,int layout) throws Exception {
+            fill(-20,-1,-25,20,layout==1||layout==3?1:0,20,Blocks.STONE.defaultBlockState());
+            if (layout==0) fill(-20,1,-25,20,1,20,floor);
+            if (layout==1) for (int x=-20;x<=20;x+=2) fill(x,1,-25,x,1,20,floor);
+            if (layout==2) for (int x=-20;x<=20;x+=3) for (int z=-25;z<=20;z+=3) fill(x,1,z,x,3,z,floor);
+            if (layout==3) for (int x=-20;x<=16;x+=4) for (int z=-25+(x/4&1)*4;z<=16;z+=8) fill(x,0,z,x+3,1,z+3,floor);
+        }
+        static void local(String type,Capture capture,BlockState floor,int layout) throws Exception {
             reset(false);
             boolean raft = type.endsWith("raft"), boat = type.endsWith("boat") || raft;
             boolean nautilus = type.endsWith("nautilus"), camel = type.startsWith("camel");
             boolean pig = type.equals("pig"), strider = type.equals("strider"), ghast = type.equals("happy_ghast");
-            fill(-20,-1,-25,20,0,15,Blocks.STONE.defaultBlockState());
-            if (raft) fill(-15,0,-23,15,0,15,Blocks.ICE.defaultBlockState());
+            if (floor!=null) terrain(floor,layout);
+            else fill(-20,-1,-25,20,0,15,Blocks.STONE.defaultBlockState());
+            if (floor!=null) {}
+            else if (raft) fill(-15,0,-23,15,0,15,Blocks.ICE.defaultBlockState());
             else if (boat || nautilus) fill(-20,1,-25,20,nautilus?9:2,15,Blocks.WATER.defaultBlockState());
             else if (strider) fill(-20,1,-25,20,1,15,Blocks.LAVA.defaultBlockState());
-            var vehicle = spawn(type,31,new Vec3(0.5,boat || strider ? 3.5:1.0,0.5),Vec3.ZERO,0);
+            var vehicle = spawn(type,31,new Vec3(0.5,floor!=null ? 4.3 : boat || strider ? 3.5:1.0,0.5),Vec3.ZERO,0);
             if (nautilus) data(vehicle,"FLAGS_ID",(byte)4);
             if (!boat) packet(new ClientboundSetEquipmentPacket(31,List.of(com.mojang.datafixers.util.Pair.of(
                     ghast ? EquipmentSlot.BODY : EquipmentSlot.SADDLE, new ItemStack(ghast ? Items.HARNESS.asList().getFirst() : Items.SADDLE)))));
@@ -621,8 +632,9 @@ public class EntityMotion {
                 p.setYHeadRot(vehicle.getYRot());
             }
             if (!vehicle.isLocalInstanceAuthoritative()) throw new AssertionError(type);
-            for (int i=camel?-53:0;i<52;i++) {
+            for (int i=camel?-53:0;i<(floor==null?52:90);i++) {
                 int mask = (i<0 ? 0 : i<33 ? 1 : i<42 ? 2 : 0) | (i>=13 && i<22 ? 4 : i>=27 && i<33 ? 8 : 0);
+                if (i>=52) mask = i<82 ? 1 : 0;
                 if (!boat && (i>=3 && i<14 || i>=31 && i<36)) mask |= 16;
                 if (type.equals("camel_husk") && i==2) mask |= 64;  // 키를 놓아도 앞으로 가는 동안 달린다
                 input(mask);
@@ -683,9 +695,26 @@ public class EntityMotion {
                 }
             }
         }
+        static boolean surfaces;  // 내가 모는 탈것과 블록 효과 (steer.bin)
+        static void steer(Capture capture) throws Exception {
+            var layouts = new LinkedHashMap<Block,int[]>();
+            layouts.put(Blocks.SLIME_BLOCK,new int[]{0,1});
+            layouts.put(Blocks.HONEY_BLOCK,new int[]{0,1,2});
+            layouts.put(Blocks.SOUL_SAND,new int[]{1});
+            layouts.put(Blocks.ICE,new int[]{1});
+            for (var b : List.of(Blocks.COBWEB,Blocks.SWEET_BERRY_BUSH,Blocks.POWDER_SNOW,Blocks.BUBBLE_COLUMN,Blocks.OAK_FENCE,Blocks.COBBLESTONE_WALL,Blocks.OAK_FENCE_GATE))
+                layouts.put(b,new int[]{2});
+            layouts.put(Blocks.WATER,new int[]{3});
+            layouts.put(Blocks.LAVA,new int[]{3});
+            for (String type : List.of("oak_boat","bamboo_raft","horse","skeleton_horse","camel","pig","strider","nautilus","happy_ghast"))
+                // 2.5칸 넘게 떨어진 말은 가루눈을 딛는다. C++ 은 탈것이 떨어진 거리를 세지 않아서 뺀다
+                for (var entry : layouts.entrySet()) if (!type.equals("horse") || entry.getKey()!=Blocks.POWDER_SNOW) for (int layout : entry.getValue()) local(type,capture,entry.getKey().defaultBlockState(),layout);
+        }
         static void run() throws Exception {
-            cart(false);
-            cart(true);
+            if (!surfaces) {
+                cart(false);
+                cart(true);
+            }
             outgoing = GameProtocols.SERVERBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(registries),new GameProtocols.Context() {
                 public boolean hasInfiniteMaterials() { return false; }
                 public boolean canUseCommandBlocks() { return false; }
@@ -711,15 +740,8 @@ public class EntityMotion {
                 set(mc.options,name,option);
             }
             mc.gameMode = new MultiPlayerGameMode(mc,capture);
-            local("oak_boat",capture);
-            local("horse",capture);
-            local("bamboo_raft",capture);
-            local("camel",capture);
-            local("camel_husk",capture);
-            local("nautilus",capture);
-            local("pig",capture);
-            local("strider",capture);
-            local("happy_ghast",capture);
+            if (surfaces) steer(capture);
+            else for (String type : List.of("oak_boat","horse","bamboo_raft","camel","camel_husk","nautilus","pig","strider","happy_ghast")) local(type,capture);
             wire = original;
             set(world,"connection",wire);
         }
@@ -780,12 +802,16 @@ public class EntityMotion {
         Path path = Path.of(args.length>0 ? args[0] : "build/entity_motion/ticks.bin");
         Files.createDirectories(path.getParent());
         setup();
-        RiderTable.write();
-        VehicleTests.defaults();
+        VehicleTests.surfaces = args.length>1 && args[1].equals("steer");
+        if (!VehicleTests.surfaces) {
+            RiderTable.write();
+            VehicleTests.defaults();
+        }
         try (var stream = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(path)))) {
             out = stream;
             out.writeInt(0x454d0004);
-            tests();
+            if (VehicleTests.surfaces) test(VehicleTests::run);
+            else tests();
             out.writeByte(0);
             out.writeInt(samples); out.writeInt(packets); out.writeInt(frames);
             out.writeInt(failures);

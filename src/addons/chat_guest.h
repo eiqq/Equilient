@@ -1,6 +1,6 @@
 #pragma once
 // 채팅과 게임 화면에 무언가를 붙이는 애드온의 창구 (링크 미리보기). 본체는 이것만 알고, 그런 애드온이 꺼져 있거나 폴더째 없으면 아무 일도 하지 않는다
-// ponytail: 한 번에 하나. 그런 애드온이 둘이 되면 Hud::guest 를 목록으로
+// 여럿이 함께 붙는다 (Hud::guests). ponytail: 말 아래에 비워 두는 줄은 먼저 달라고 한 하나만 갖는다. 둘이 줄을 달라고 하게 되면 Hud::Message 에 애드온마다의 줄 수를
 #include "addon_api.h"
 #include "../component.h"
 
@@ -10,6 +10,7 @@ namespace mc {
 
 class GuiGraphics;
 class Hud;
+class HudFeed;
 struct GuiRect;
 struct HudInput;
 struct Image;
@@ -22,6 +23,8 @@ struct ChatPlace {
     void* window = nullptr;      // 게임 창 (HWND)
     std::filesystem::path home;  // 이 인스턴스의 .minecraft
     std::function<void(const std::string& id, const Image& image)> texture;  // 이 이름으로 그릴 수 있게 올린다
+    HudFeed* feed = nullptr;     // 이 화면의 HUD 와 그것이 보는 것: 체력, 효과, 겨눈 곳 (hud_feed.h). 없을 수 있다
+    std::function<void(const std::string& id, std::string ogg)> offer;       // 이 이름으로 낼 수 있게 소리를 맡긴다 (ScreenHost::sound). 빈 것을 주면 치운다
 };
 
 class ChatGuest {
@@ -31,6 +34,7 @@ public:
         const Component& text;
         const Language& language;
         std::shared_ptr<Note>& note;             // 처음에는 비어 있다. 애드온이 만들어 둔다
+        bool local = false;                      // 서버가 보낸 것이 아니라 이 클라이언트가 만든 말이다
     };
     struct Tail { int rows = 0, width = 0; Style style; };  // 말 아래에 비워 둘 줄. style 은 누를 수 있게
     virtual ~ChatGuest() = default;

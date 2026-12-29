@@ -4,6 +4,7 @@
 #include "../entity_motion.h"
 #include "../game.h"
 #include "../gen/packet_ids.h"
+#include "../instances.h"
 #include "../key_binds.h"
 #include "../particles.h"
 #include "../scene_look.h"
@@ -16,6 +17,11 @@
 namespace mc::addons {
 namespace {
 std::set<std::string> chosen;
+std::vector<std::shared_ptr<const Package>> loaded;  // 켠 패키지. 키와 설정이 그 글을 가리키니 프로그램이 끝날 때까지 둔다
+std::vector<const Loader*>& loaders() {
+    static std::vector<const Loader*> list;
+    return list;
+}
 std::vector<const Addon*>& known() {  // 프로그램이 시작할 때 Listed 들이 채운다
     static std::vector<const Addon*> list;
     return list;
@@ -29,9 +35,13 @@ Listed::Listed(const Addon& a) {  // 이름 순. 채우는 차례는 정해져 �
 
 const std::vector<const Addon*>& all() { return known(); }
 
-std::unique_ptr<ChatGuest> chat(const ChatPlace& at) {
-    for (const Addon* a : active()) if (a->chat) return a->chat(at);
-    return {};
+Loader::Loader(Read r, Again a) : read(r), again(a) { loaders().push_back(this); }
+
+std::vector<std::unique_ptr<ChatGuest>> chat(const ChatPlace& at) {
+    std::vector<std::unique_ptr<ChatGuest>> out;
+    for (const Addon* a : active())
+        if (auto guest = a->chat ? a->chat(at) : nullptr) out.push_back(std::move(guest));
+    return out;
 }
 
 std::set<std::string> usual(const std::filesystem::path& home) {
@@ -48,12 +58,70 @@ bool on(std::string_view id) { return chosen.count(std::string(id)) != 0; }
 std::vector<const Addon*> active() {
     std::vector<const Addon*> out;
     for (const Addon* a : all()) if (on(a->id)) out.push_back(a);
+    for (const auto& p : loaded) out.push_back(&p->addon);
     return out;
 }
 
 std::unique_ptr<SceneLook> look(RenderContext& gfx) {
     for (const Addon* a : all()) if (a->look && on(a->id)) return a->look(gfx);
     return {};
+}
+
+std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path& folder) {
+    std::vector<std::shared_ptr<const Package>> out;
+    std::error_code none;
+    if (loaders().empty() || !std::filesystem::is_directory(folder, none)) return out;
+    std::set<std::string> taken;
+    for (const Addon* a : all()) taken.insert(a->id);
+    for (const Loader* l : loaders())
+        for (auto& p : l->read(folder)) {
+            if (p->problem.empty() && !taken.insert(p->addon.id).second) p->problem = phrase("addon.json: another add-on already uses the id ", "addon.json: 다른 애드온이 이미 쓰는 id입니다: ") + std::string(p->addon.id);
+            out.push_back(std::move(p));
+        }
+    return out;
+}
+
+void load(const std::filesystem::path& folder, const std::set<std::string>& off) {
+    for (auto& p : packages(folder)) {
+        if (!p->problem.empty()) std::printf("애드온 %s 을(를) 읽지 못함: %s\n", p->file.c_str(), p->problem.c_str());
+        else if (!off.count(p->addon.id)) std::printf("애드온 %s %s (%s)\n", p->addon.id, p->version.c_str(), p->file.c_str()), loaded.push_back(std::move(p));
+    }
+}
+
+bool adopt(const std::filesystem::path& from, const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    constexpr std::uintmax_t kMost = 64u << 20;
+    std::error_code none;
+    const bool whole = fs::is_directory(from, none);
+    if (whole ? !fs::exists(from / "addon.json", none) : _wcsicmp(from.extension().c_str(), L".eqa") != 0) return false;
+    if (const fs::path name = from.filename(); name.empty() || name == "." || name == "..") return false;  // 아래의 next 가 폴더의 부모가 되어 통째로 지워진다
+    const fs::path to = folder / from.filename(), next = folder / (L"." + from.filename().wstring());  // 점으로 시작하는 것은 읽는 쪽이 건너뛴다
+    if (fs::equivalent(from, to, none)) return true;  // 그 폴더에 있던 것을 끌어다 놓았다
+    std::uintmax_t size = 0;
+    bool linked = false;  // 정션과 심볼릭 링크. 베끼는 쪽은 따라가서 꾸러미 밖의 폴더를 통째로 가져온다
+    if (whole) for (const auto& f : fs::recursive_directory_iterator(from, none)) {
+        const fs::file_type type = f.symlink_status(none).type();
+        linked = type == fs::file_type::symlink || type == fs::file_type::junction;
+        if (linked || (f.is_regular_file(none) && (size += f.file_size(none)) > kMost)) break;
+    }
+    if (linked) throw std::runtime_error(phrase("That add-on contains a link to another folder.", "애드온 안에 다른 폴더로 가는 링크가 있습니다."));
+    if (size > kMost) throw std::runtime_error(phrase("That add-on is larger than 64 MB.", "애드온이 64 MB보다 큽니다."));
+    try {
+        fs::create_directories(folder);
+        fs::remove_all(next);
+        fs::copy(from, next, fs::copy_options::recursive);  // 다 베낀 다음에 바꿔 놓는다. 같은 이름의 것만 바뀐다
+        if (fs::is_directory(to) && !Instances::recycle(to)) throw std::runtime_error("recycle");  // 사람이 고치던 폴더일 수 있다
+        fs::remove(to);
+        fs::rename(next, to);
+    } catch (const std::exception&) {
+        fs::remove_all(next, none);
+        throw std::runtime_error(phrase("Could not copy the add-on: ", "애드온을 복사하지 못했습니다: ") + from.filename().u8string());
+    }
+    return true;
+}
+
+void reload() {
+    for (const Loader* l : loaders()) l->again();
 }
 
 // ---- 본체가 해 주는 일. 애드온을 부른 동안의 접속(now)에 한다 ----

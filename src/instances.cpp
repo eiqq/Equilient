@@ -50,6 +50,8 @@ void write(const Instance& i) {
     }
     text += "\", \"played\": \"" + std::to_string(i.played) + "\"" + (i.icon.empty() ? "" : ", \"icon\": \"" + i.icon + "\"") + ", \"addons\": [";
     for (const std::string& a : i.addons) text += (a == *i.addons.begin() ? "\"" : ", \"") + a + "\"";
+    text += i.off.empty() ? "" : "], \"off\": [";
+    for (const std::string& a : i.off) text += (a == *i.off.begin() ? "\"" : ", \"") + a + "\"";
     text += "]}\n";
     const fs::path to = i.home.parent_path() / kFile, next = i.home.parent_path() / "instance.json.tmp";
     {
@@ -71,6 +73,8 @@ Instance read(const fs::path& home, const std::string& otherwise) {
             out.addons.clear();
             for (const Json& a : on->items()) for (const addons::Addon* known : addons::all()) if (a.string() == known->id) out.addons.insert(known->id);
         }
+        if (const Json* off = j.find("off"))  // 패키지의 id 는 [a-z0-9_-] 뿐이다
+            for (const Json& a : off->items()) if (const std::string& id = a.string(); !id.empty() && id.size() <= 32 && id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == id.npos) out.off.insert(id);
         if (out.icon.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != out.icon.npos) out.icon.clear();
     } catch (const std::exception&) {}  // 아직 없거나 손으로 고치다 틀렸다
     return out;
@@ -144,7 +148,7 @@ std::size_t Instances::copy(std::size_t from, const std::string& name) {
     const std::size_t made = add(fresh(name));
     const fs::path to = list[made].home;
     try {
-        list[made].addons = source.addons, write(list[made]);
+        list[made].addons = source.addons, list[made].off = source.off, write(list[made]);
         if (source.icon == "file") fs::copy_file(source.home.parent_path() / "icon.png", to.parent_path() / "icon.png");
         for (const auto& e : fs::directory_iterator(source.home))
             if (const fs::path file = e.path().filename(); file != "logs" && file != "crash-reports") fs::copy(e.path(), to / file, fs::copy_options::recursive);
@@ -158,10 +162,10 @@ std::size_t Instances::copy(std::size_t from, const std::string& name) {
 }
 
 void Instances::rename(std::size_t index, const std::string& name) {
-    const Instance old = list.at(index);
+    Instance old = list.at(index);
     list.erase(list.begin() + std::ptrdiff_t(index));  // 자기 이름은 이미 있는 것으로 치지 않는다
-    const std::string chosen = fresh(name);
-    write({old.home, chosen, old.played, old.addons, old.icon});
+    old.name = fresh(name);
+    write(old);
     load();
 }
 
@@ -172,24 +176,28 @@ void Instances::dress(std::size_t index, const std::string& icon, const Image* p
     write(i);
 }
 
-void Instances::equip(std::size_t index, std::set<std::string> on) {
+void Instances::equip(std::size_t index, std::set<std::string> on, std::set<std::string> off) {
     Instance& i = list.at(index);
-    i.addons = std::move(on);
+    i.addons = std::move(on), i.off = std::move(off);
     write(i);
 }
 
 Instance Instances::at(const fs::path& home) { return read(home, {}); }
 
-void Instances::remove(std::size_t index) {
-    const Instance gone = list.at(index);
-    if (list.size() < 2 || gone.running()) throw std::runtime_error(phrase("This instance cannot be deleted now.", "지금은 이 인스턴스를 삭제할 수 없습니다."));
-    std::wstring path = gone.home.parent_path().wstring();
+bool Instances::recycle(const fs::path& what) {
+    std::wstring path = what.wstring();
     path.push_back(L'\0');  // 목록은 빈 글로 끝난다
     SHFILEOPSTRUCTW job{};
     job.wFunc = FO_DELETE, job.pFrom = path.c_str(), job.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING;
-    const int failed = SHFileOperationW(&job);
+    return !SHFileOperationW(&job) && !job.fAnyOperationsAborted;
+}
+
+void Instances::remove(std::size_t index) {
+    const Instance gone = list.at(index);
+    if (list.size() < 2 || gone.running()) throw std::runtime_error(phrase("This instance cannot be deleted now.", "지금은 이 인스턴스를 삭제할 수 없습니다."));
+    const bool done = recycle(gone.home.parent_path());
     load();
-    if (failed || job.fAnyOperationsAborted) throw std::runtime_error(phrase("Could not move the instance to the Recycle Bin.", "인스턴스를 휴지통으로 옮기지 못했습니다."));
+    if (!done) throw std::runtime_error(phrase("Could not move the instance to the Recycle Bin.", "인스턴스를 휴지통으로 옮기지 못했습니다."));
 }
 
 void Instances::touch(const fs::path& home) {

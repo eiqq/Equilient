@@ -19,6 +19,7 @@ public:
     void tick();                                             // Game::tick 다음에
     // 프레임마다. seen, fov: 화면을 그린 카메라(투영까지)와 세로 시야각. 길잡이 막대가 본다
     const HudInput& input(float partial, std::int64_t millis, float deltaTicks, bool tabHeld, const Camera* seen = nullptr, float fov = 70);
+    const HudInput& seen() const { return in; }               // 지난 틱에 채운 그대로. 붙은 애드온이 본다 (ChatPlace::feed)
 
     Hud hud;
     const Interaction* play = nullptr;  // 직접 조작할 때. 핫바와 조준점이 본다

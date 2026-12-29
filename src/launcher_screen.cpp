@@ -69,6 +69,8 @@ class LauncherScreen final : public WidgetScreen {
     std::string typed, failed, done;   // 적던 이름, 안 된 까닭, 된 일
     std::string icon;                  // 이름을 적는 화면에서 고른 아이콘 (Instance::icon)
     std::set<std::string> equipped;    // 고치는 화면에서 켠 애드온
+    std::vector<std::shared_ptr<const addons::Package>> packs;  // 그 인스턴스의 addons 폴더에 든 것. 이름 순. 목록에서 함께 빌드한 것 다음에 온다
+    std::set<std::string> off;         // 그 가운데 끈 것
     std::optional<Image> picture;      // 새로 고른 그림. 저장할 때 적는다
     std::set<std::string> loaded;      // 올려 둔 icon.png 의 주인들
     std::future<std::size_t> copying;  // 큰 리소스팩까지 베끼면 몇 초 걸린다
@@ -112,12 +114,21 @@ class LauncherScreen final : public WidgetScreen {
     void show(Mode next) {
         mode = next, failed.clear(), done.clear(), hooks.failed.reset();
         typed = next == Mode::Edit ? one().name : next == Mode::Copy ? hooks.instances->fresh(one().name) : hooks.instances->suggestion();
-        icon = next == Mode::Edit || next == Mode::Copy ? one().icon : "", picture.reset(), equipped = one().addons;
+        icon = next == Mode::Edit || next == Mode::Copy ? one().icon : "", picture.reset(), equipped = one().addons, off = one().off;
+        if (next == Mode::Edit) scan();
         layout(width, height);
     }
-    void toggle(int addon) {
-        const std::string id = addons::all()[std::size_t(addon)]->id;
-        if (!equipped.erase(id)) equipped.insert(id);
+    void scan() {  // addon.json 만 읽는다
+        packs = addons::packages(one().home / "addons");
+        std::stable_sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return _stricmp(a->addon.name.now(), b->addon.name.now()) < 0; });
+    }
+    const addons::Package* pack(int row) const { return std::size_t(row) < addons::all().size() ? nullptr : packs[std::size_t(row) - addons::all().size()].get(); }
+    void toggle(int row) {
+        const addons::Package* p = pack(row);
+        if (p && !p->problem.empty()) return;  // 쓸 수 없는 것은 켜지 못한다
+        std::set<std::string>& chosen = p ? off : equipped;
+        const std::string id = p ? p->addon.id : addons::all()[std::size_t(row)]->id;
+        if (!chosen.erase(id)) chosen.insert(id);
     }
     void refresh() {
         running.clear();
@@ -171,7 +182,9 @@ class LauncherScreen final : public WidgetScreen {
                 dress(*hooks.instances, std::size_t(index()));
             } else if (was == Mode::Edit) {
                 hooks.instances->rename(std::size_t(index()), wanted);
-                hooks.instances->equip(std::size_t(index()), equipped);
+                std::set<std::string> rest;  // 지금 있는 패키지의 것만 남긴다. 지웠다가 다시 넣은 것은 새것이라 켜진다
+                for (const auto& p : packs) if (off.count(p->addon.id)) rest.insert(p->addon.id);
+                hooks.instances->equip(std::size_t(index()), equipped, rest);
                 dress(*hooks.instances, std::size_t(index())), loaded.erase("equilient:icon/of/" + one().home.u8string());
             }
             else if (was == Mode::Delete) hooks.instances->remove(std::size_t(index()));
@@ -226,19 +239,29 @@ class LauncherScreen final : public WidgetScreen {
             }
             add<Button>({x - 100, middle + 24, edit ? 98 : 200, 20}, say("Choose file...", "파일 선택..."), [this] { if (const auto file = hooks.choosePicture()) pick(*file); });
             if (edit) add<Button>({x + 2, middle + 24, 98, 20}, say("Open folder", "폴더 열기"), [this] { hooks.folder(one().home); });
-            if (edit) {  // 애드온: 한 줄에 하나씩, 체크 상자와 이름과 설명 (제작자)
+            if (edit) {  // 애드온: 한 줄에 하나씩, 체크 상자와 이름과 설명 (제작자). 함께 빌드한 것 다음에 addons 폴더에 넣은 것 (.eqa 나 폴더를 창에 끌어다 놓아도 된다)
                 const auto& all = addons::all();
-                const int total = std::min(width - 16, 480), top = middle + 66, tall = std::max(26, low - 8 - top), each = 22;
+                const int rows = int(all.size() + packs.size());
+                if (!failed.empty()) status = split(Component::literal(failed), width - 20), statusColor = 0xffff5555, statusY = low - 3 - 9 * int(status.size());
+                const int total = std::min(width - 16, 480), top = middle + 66, tall = std::max(26, (status.empty() ? low : statusY) - 8 - top), each = 22;
                 int names = 0;
                 for (const addons::Addon* a : all) names = std::max(names, widgets::width(host, say(a->name.now())));
-                extras = &add<SelectionList>({x - total / 2, top, total, tall}, int(all.size()), each, total - (int(all.size()) * each + 4 > tall ? 28 : 8));
+                for (const auto& p : packs) names = std::max(names, std::min(120, widgets::width(host, say(p->addon.name.now()))));
+                extras = &add<SelectionList>({x - total / 2, top, total, tall}, rows, each, total - (rows * each + 4 > tall ? 28 : 8));
                 extras->inWorld = extras->showSelection = false;
                 extras->drawRow = [this, names](GuiGraphics& g, int i, GuiRect r, int, int, float) {
-                    const addons::Addon& a = *addons::all()[std::size_t(i)];
-                    const bool on = equipped.count(a.id) != 0, hot = extras->hoveredRow == i || (extras == focused() && extras->selected == i);
-                    g.sprite(on ? hot ? "widget/checkbox_selected_highlighted" : "widget/checkbox_selected" : hot ? "widget/checkbox_highlighted" : "widget/checkbox", r.x + 3, r.y + (r.h - 17) / 2, 17, 17);
-                    g.text(say(a.name.now()), r.x + 27, r.y + (r.h - 8) / 2, 0xffffffff);
-                    g.text(say(a.about.now()), r.x + 27 + names + 14, r.y + (r.h - 8) / 2, 0xffa0a0a0);
+                    const addons::Package* p = pack(i);
+                    const addons::Addon& a = p ? p->addon : *addons::all()[std::size_t(i)];
+                    const bool broken = p && !p->problem.empty(), on = p ? !broken && !off.count(a.id) : equipped.count(a.id) != 0;
+                    const bool hot = !broken && (extras->hoveredRow == i || (extras == focused() && extras->selected == i));
+                    const int y = r.y + (r.h - 8) / 2, left = r.x + 27 + names + 14;
+                    if (!broken) g.sprite(on ? hot ? "widget/checkbox_selected_highlighted" : "widget/checkbox_selected" : hot ? "widget/checkbox_highlighted" : "widget/checkbox", r.x + 3, r.y + (r.h - 17) / 2, 17, 17);
+                    if (!p) return g.text(say(a.name.now()), r.x + 27, y, 0xffffffff), g.text(say(a.about.now()), left, y, 0xffa0a0a0);
+                    const Component about = say(broken ? p->problem.c_str() : a.about.now()), by = say((p->version + (p->version.empty() || p->author.empty() ? "" : "  ") + p->author).c_str());
+                    const int room = r.right() - 4 - widgets::width(host, by);  // 판과 만든 사람은 자리가 남을 때만
+                    g.enableScissor(r.x, r.y, left - 6, r.bottom()), g.text(say(a.name.now()), r.x + 27, y, broken ? 0xffa0a0a0 : 0xffffffff), g.disableScissor();
+                    g.enableScissor(left, r.y, r.right(), r.bottom()), g.text(about, left, y, broken ? 0xffff5555 : 0xffa0a0a0), g.disableScissor();
+                    if (!broken && left + widgets::width(host, about) + 10 <= room) g.text(by, room, y, 0xff707070);
                 };
                 extras->onClick = [this](int i, const MousePress&) { return toggle(i), true; };
             }
@@ -258,8 +281,15 @@ public:
         picked = std::max_element(all().begin(), all().end(), [](const Instance& a, const Instance& b) { return a.played < b.played; })->home;
     }
 
-    void filesDropped(const std::vector<std::string>& files) override {
-        if (name && !files.empty()) pick(std::filesystem::u8path(files.front()));
+    void filesDropped(const std::vector<std::string>& files) override {  // 고치는 화면에서는 .eqa 와 애드온 폴더를 이 인스턴스의 addons 폴더로 베낀다. 그림은 아이콘이 된다
+        bool added = false;
+        for (const std::string& file : files) try {
+            if (mode == Mode::Edit && addons::adopt(std::filesystem::u8path(file), one().home / "addons")) added = true, failed.clear();
+            else if (name && &file == &files.front()) return pick(std::filesystem::u8path(file));
+        } catch (const std::exception& e) {
+            failed = e.what(), added = true;
+        }
+        if (added) scan(), layout(width, height);
     }
     void layout(int w, int h) override {
         Screen::layout(w, h);

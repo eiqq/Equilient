@@ -92,12 +92,13 @@ Widget& WidgetScreen::addWidget(std::unique_ptr<Widget> child) {
     return *children.back();
 }
 void WidgetScreen::clearWidgets() {
-    setFocus(nullptr);
+    setFocus(nullptr), pressing = nullptr;
     dragging = false;
     children.clear();
 }
 void WidgetScreen::removeWidget(Widget* child) {
     if (focus == child) setFocus(nullptr);
+    if (pressing == child) pressing = nullptr;
     auto found = std::find_if(children.begin(), children.end(), [child](auto& p){ return p.get() == child; });
     if (found != children.end()) children.erase(found);
 }
@@ -123,9 +124,9 @@ bool WidgetScreen::pressed(const MousePress& e) {
     moved(e.x, e.y);
     for (auto& w : children) {
         if (!w->enabled() || !w->hitTest(e.x, e.y)) continue;
-        Widget* hit = w.get();
-        // 누른 콜백 안에서 화면이 목록을 다시 만들 수 있다.
-        if (hit->pressed(e) && std::any_of(children.begin(), children.end(), [hit](auto& p){ return p.get() == hit; }) && hit->focusable) {
+        Widget* hit = pressing = w.get();
+        // 누른 콜백 안에서 화면이 위젯을 다시 만들 수 있다. 새 위젯이 같은 주소에 놓이기도 해서 주소를 찾아보는 것으로는 모른다
+        if (hit->pressed(e) && pressing == hit && hit->focusable) {
             setFocus(hit);
             if (e.button == 1) dragging = true;
         }
@@ -207,6 +208,9 @@ bool WidgetScreen::key(const KeyPress& e) {
         }
     }
     return false;
+}
+void WidgetScreen::initialFocus() {
+    if (!focus) if (Widget* first = nextFocus(9, false)) setFocus(first, true, host.input == InputType::Tab);
 }
 bool WidgetScreen::keyUp(const KeyPress& e) { return focus && focus->keyUp(e); }
 bool WidgetScreen::typed(std::uint32_t c) { return focus && focus->typed(c); }

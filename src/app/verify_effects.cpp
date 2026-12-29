@@ -534,6 +534,16 @@ bool verifyTransforms(Game& g, ParticleEngine& pe, SoundEngine& sound) {
         const bool ok = heard == c.sound && spark == c.spark && (right > 5.1) == c.pair;
         if (!ok) std::printf("transform %s: %s %s %g\n",c.block,heard.c_str(),spark.c_str(),right), good = false;
     }
+    // 물에 들어가는 것 가운데 경험치 구슬만 첨벙거리지 않는다 (ExperienceOrb.doWaterSplashEffect)
+    const auto entity = std::exchange(pe.cb.entity,{});
+    LegacyRandom random{1};
+    for (const char* type : {"minecraft:experience_orb","minecraft:item"}) {
+        pe.cb.entity = [&](int) { ParticleEngine::Entity e; e.type = type, e.enteredWater = true; return std::optional(e); };
+        spark.clear();
+        pe.entityTick(1,random);
+        if (spark.empty() != (type == std::string("minecraft:experience_orb"))) std::printf("splash %s: %s\n",type,spark.c_str()), good = false;
+    }
+    pe.cb.entity = entity;
     pe.cb.intercept = {};
     return good;
 }

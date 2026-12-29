@@ -22,6 +22,7 @@ std::pair<double, double> ScreenStack::mouse() const {
 }
 
 void ScreenStack::open(std::unique_ptr<Screen> next) {
+    if (!screen && !std::exchange(lifted, false)) host.input = InputType::Mouse;  // Gui.setScreen
     if (screen) {
         window.textInput(false);
         Screen* old = screen.get();
@@ -34,6 +35,8 @@ void ScreenStack::open(std::unique_ptr<Screen> next) {
         window.grabMouse(false);
         host.options.keys.releaseAll();
         screen->layout(width, height);
+        // ponytail: 되돌아온 화면은 새로 만든 것이라도 초점이 없다. Esc 만 안다. "완료"를 Enter 로 누른 것까지 가리려면 부르는 쪽이 알려야 한다
+        if (host.input != InputType::Mouse && !escaping) screen->initialFocus();
     } else if (playable) {
         host.options.keys.restoreToggleStatesOnScreenClosed();
         grab();
@@ -42,11 +45,12 @@ void ScreenStack::open(std::unique_ptr<Screen> next) {
 
 std::unique_ptr<Screen> ScreenStack::take() {
     taken = screen.get();
+    lifted = taken != nullptr;
     return std::move(screen);
 }
 
 void ScreenStack::adopt(std::unique_ptr<Screen> next) {
-    if (next.get() == taken) screen = std::move(next);
+    if (next.get() == taken) screen = std::move(next), lifted = false;
     else open(std::move(next));
 }
 
@@ -83,6 +87,7 @@ void ScreenStack::grab() {
 }
 
 void ScreenStack::button(const WindowEvent& e, bool down) {
+    if (screen) host.input = InputType::Mouse;
     active = down ? e.key : 0;
     if (overlay) return;
     InputMods mods{e.mods};
@@ -116,6 +121,9 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
     const InputMods mods{e.mods};
     keys.shiftDown = mods.shift();
     const bool modifier = keys.isDown(kModifier);
+    escaping = e.key == 41;
+    if (screen && e.code == 9) host.input = InputType::Tab;  // KeyboardHandler.keyPress: 뗄 때도 본다
+    if (screen && e.code >= 1073741903 && e.code <= 1073741906) host.input = InputType::Arrow;
     if (down && !e.repeat && !modifier && global && (!screen || screen->allowGlobalShortcut()) && global(e.key, mods.control())) return;
     if (screen) {
         const KeyPress press{e.key, e.code, mods, e.repeat};

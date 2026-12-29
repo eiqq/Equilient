@@ -450,7 +450,7 @@ public class Menus {
             case "config": mc.level = null; script = apply; return dialog(FORM);
             case "clear": script = "r0,n0"; return dialog(GRID, new ConfirmScreen(answer, title, body));
             case "stay":
-                script = "k9,k9,k13,k13";
+                script = keys ? "k9,k13,k13" : "k9,k9,k13,k13";  // 첫 위젯에 이미 초점이 있다
                 return dialog("{type:'notice',title:'Stay',pause:false,after_action:'none',action:{label:'Send',action:{type:'custom',id:'test:stay'}}}");
             case "links": return dialog("{type:'server_links',title:'Links',exit_action:{label:'Close'}}");
             case "list": return dialog("{type:'dialog_list',title:'List',dialogs:[{type:'notice',title:'One'},{type:'notice',title:'Two',external_title:'2'}]}");
@@ -473,6 +473,7 @@ public class Menus {
     static final String[] names = ("confirm tab link trusted pack required death respawn hardcore pause paused message disconnected " +
         "terrain waiting completed advancements stats book page write sign hanging notice choice cancel grid links list form editform scroll focus command multi locked wait " +
         "loaded title lectern test instance structure jigsaw block minecart w21 w101 custom registered sleep accept decline reject stay clear config values social hide item tree").split(" ");
+    static boolean keys;
     static void frame(BufferedWriter out, Minecraft mc, String name, int width, int height, int scale) throws Exception {
         var window = mc.getWindow();
         Gui.set(window, "framebufferWidth", width);
@@ -486,7 +487,7 @@ public class Menus {
         var g = new GuiGraphicsExtractor(mc, state, 0, 0);
         int w = g.guiWidth(), h = g.guiHeight();
         events.clear();
-        mc.setLastInputType(InputType.MOUSE);
+        mc.setLastInputType(keys ? InputType.KEYBOARD_TAB : InputType.MOUSE);
         var s = screens.current = make(mc, name, w, h);
         s.init(w,h);
         if (s instanceof CommandBlockEditScreen block) block.updateGui();
@@ -599,6 +600,7 @@ public class Menus {
             }
         }
         boolean probe = args.length == 3;
+        keys = probe && args[2].equals("keys");  // 모든 화면을 키보드로 연 것처럼 (setInitialFocus). build/menus/keys.tsv
         try (var out = Files.newBufferedWriter(Path.of(args[1]))) {
             var serverLinks = Unpooled.buffer();
             ClientboundServerLinksPacket.STREAM_CODEC.encode(serverLinks, new ClientboundServerLinksPacket(links.untrust()));
@@ -614,8 +616,8 @@ public class Menus {
                 if (!probe) {
                     if (packs.size() < 3) throw new AssertionError(packs);
                     for (int i : packs.subList(1,3)) pack(out, paths, i, false);
-                    out.write("END\t" + Gui.frames + "\n");
                 }
+                if (!probe || keys) out.write("END\t" + Gui.frames + "\n");
             } finally { Util.setTimeSource(clock); }
         }
         System.out.printf("%d frames, %d elements, %d draws%n", Gui.frames, Gui.elements, Gui.draws);

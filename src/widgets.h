@@ -68,10 +68,12 @@ public:
     bool typed(std::uint32_t) override;
     void preedit(const std::optional<Preedit>&) override;
     std::optional<GuiRect> textArea() const override;
+    void initialFocus() override;
 protected:
     std::vector<std::unique_ptr<Widget>> children;
 private:
     Widget* focus = nullptr;
+    Widget* pressing = nullptr;  // 지금 눌리고 있는 것. 그 콜백이 위젯을 없애면 비운다
     bool dragging = false;
     Widget* nextFocus(int key, bool reverse);
 };

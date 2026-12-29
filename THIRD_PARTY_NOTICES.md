@@ -12,11 +12,35 @@ Equilient uses the software below. Each project keeps its own license.
 | [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | MIT | `third_party/vma` |
 | [volk](https://github.com/zeux/volk) | MIT | `third_party/volk` |
 | [stb_image, stb_image_write, stb_vorbis](https://github.com/nothings/stb) | MIT or public domain | `third_party/stb` |
+| [Lua 5.4.8](https://www.lua.org) | MIT | `third_party/lua`, without its file, system and debug libraries |
 | [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2) | BSD 3-Clause | `third_party/webview2`, `WebView2Loader.dll` in builds |
 
 Except for the WebView2 loader, which comes from Microsoft's package, the DLLs are the unmodified files that Minecraft: Java Edition 26.3 also uses, built by the [LWJGL](https://www.lwjgl.org) project. They are separate files inside the program folder (`.minecraft/bin`), so you can replace them with your own builds.
 
 Portions of this software are copyright © The FreeType Project (https://freetype.org). All rights reserved.
+
+## Lua
+
+Copyright (C) 1994-2025 Lua.org, PUC-Rio.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## WebView2 SDK
 

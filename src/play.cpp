@@ -131,6 +131,7 @@ Play::~Play() {
 
 void Play::wire() {
     ScreenHost& h = view.ui.host;
+    h.address = target.port == 25565 ? target.host : target.host + ":" + std::to_string(target.port);
     h.send = [this](int id, const Writer& body) { if (session && session->state == State::Play && joined()) net->send(id, body); };
     h.disconnect = [this] { leave(); };
     h.link = [this](const std::string& url) {
@@ -661,7 +662,17 @@ void Play::keybinds(InteractionInput& in) {
         which.text = it->second.size() == 1 ? game.registries.name("minecraft:dialog", it->second.front()) : "minecraft:quick_actions";
         ui.host.dialog(which);
     }
-    if (ChatGuest* guest = view.hud.hud.guest.get(); guest && guest->keys(view.shell.options, view.hud.hud)) view.shell.save();
+    bool changed = false;
+    for (const auto& guest : view.hud.hud.guests) changed |= guest->keys(view.shell.options, view.hud.hud);
+    if (changed) view.shell.save();
+    for (const addons::Addon* a : addons::active()) for (const addons::Setting& s : a->settings) {  // 키로 켜고 끄는 애드온의 설정
+        if (s.kind != addons::Setting::Toggle || !s.key) continue;
+        for (const int id = keys.find(s.key); keys.consumeClick(id);) {
+            int& on = view.shell.options.extras[s.id];
+            on = !on, view.shell.save();
+            view.hud.hud.setOverlayMessage(Component::translatable("options.generic_value", {Component::translatable("options.equilient." + std::string(s.id)), Component::translatable(on ? "options.on" : "options.off")}));
+        }
+    }
     while (keys.consumeClick(k.swap)) if (!game.spectator()) in.swap++;
     while (keys.consumeClick(k.drop)) if (!game.spectator()) in.drop++;
     while (keys.consumeClick(k.attack)) in.attack++;

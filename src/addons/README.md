@@ -11,6 +11,9 @@ Each folder here is one add-on. The rest of the client does not know them by nam
 | `gcb` | Support for servers made for GCB-mod | `verify_addons` |
 | `previews` | Pictures and videos for links in chat | `verify_previews`, `verify_video` |
 | `shaders` | Sun and moon shadows, softer light | none, compare screenshots |
+| `lua` | The loader for add-ons that need no building | `verify_loader` |
+
+Add-ons that need no building are folders or `.eqa` files with Lua scripts that a player puts into an instance's `addons` folder; the `lua` folder here loads them. How to write one is in [`docs/ADDONS.md`](../../docs/ADDONS.md).
 
 ## A minimal add-on
 

@@ -504,7 +504,7 @@ void Hud::draw(GuiGraphics& g, const HudInput& in, unsigned parts) {
         if ((parts & Sidebar) && in.sidebar) sidebar(g, in);
         titles(g, in, parts);
         if (parts & Chat) chat(g, in);
-        if (guest && (parts & Chat)) guest->draw(g, in);
+        if (parts & Chat) for (const auto& guest : guests) guest->draw(g, in);
         if (parts & Tab) tabList(g, in);
     }
     if ((parts & Subtitles) && (!in.hidden || in.inGameScreen) && in.showSubtitles) subtitles(g, in);

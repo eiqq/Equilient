@@ -420,7 +420,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     std::optional<SceneFrame> frame;
     if (look) {
         frame.emplace(SceneFrame{gfx, *color, *depth, camera, dome && world.dimension().skyLight ? &*dome : nullptr, f, fluid,
-                                 game.weather.thunderLevel(), time.delta, world.skyLight(bx, by, bz), epoch, *terrain, features, assets->blocks.texture(), *lightmap});
+                                 game.weather.thunderLevel(), time.delta, world.skyLight(bx, by, bz), epoch, *terrain, features, assets->blocks.texture(), *lightmap, options});
         useLook = look->prepare(*frame);
         assets->entities.look = useLook ? look.get() : nullptr;
     }

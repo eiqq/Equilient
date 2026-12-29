@@ -760,6 +760,7 @@ void SettingsPanel::layout(int w, int h) {
 }
 
 void SettingsPanel::arrange() {
+    for (auto& c : cycles) if (c.spec->name == "fullscreen") syncCycle(*c.widget, *c.spec);  // 이 화면에서 F11 을 눌러도 줄이 따라간다 (updateFullscreenButton)
     if (!area || lastScroll == int(area->scroll)) return;
     lastScroll = int(area->scroll);
     for (auto& row : rows) row.widget->box.y = row.y - lastScroll;

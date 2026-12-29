@@ -91,7 +91,9 @@ private:
     int placementItem(int hand, const HitResult& hit, bool sneak, BlockPos& p) const;
     bool replaceable(int state, int item, const HitResult& hit, bool sneak, bool direct) const;
     int wireState(BlockPos p, int wire, bool dot) const;
-    int refreshedState(BlockPos p, int state, int changedFace = -1) const;
+    int wireSide(BlockPos p, int d) const;  // 0 끊김, 1 옆, 2 위
+    int refreshedState(BlockPos p, int state, int changedFace = -1, int by = 0) const;  // by: 바뀐 옆 칸의 상태
+    void nudgeNeighbours(BlockPos p, int old, int state, bool immediate, int limit);
     void oreParticles(BlockPos p);
     int attackState(int state) const;
     bool survivesDrain(BlockPos p, int state) const;
@@ -151,6 +153,7 @@ private:
     std::string lastItem;
 
     void reset(bool newWorld);
+    static constexpr int kAlone = -1;  // 이웃을 건드리지 않는 predict (Block.UPDATE_KNOWN_SHAPE)
     void predict(BlockPos p, int state, bool immediate = false, int limit = 512);
     void acknowledge(int n);
     bool obstructed(BlockPos p, int state, bool playerOnly) const;

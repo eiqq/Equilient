@@ -129,6 +129,8 @@ struct Entity {
     int boatStatus = -1, jumpTicks = 0, standCounter = 0, dashCooldown = 0, boostTicks = -1;
     bool jumpDown = false, horseJumping = false, allowStandSliding = false, onRails = false, rotateWithCart = false;
     double lastYd = 0, coldSpeed = -1;
+    std::optional<Int3> support;  // 내가 모는 탈것을 받치는 칸 (Entity.mainSupportingBlockPos)
+    bool groundless = false;
     std::uint8_t ridingKeys = 0;
     mutable bool canEquipMount = false;
     mutable int mountLooks = -1, mountTags = -1;

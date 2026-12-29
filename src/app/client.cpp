@@ -144,7 +144,7 @@ int wmain(int argc, wchar_t** argv) try {
     std::vector<fs::path> extra;
     std::set<std::string> wanted;
     std::vector<Step> script;
-    bool scripted = false, capped = true, atLobby = false, named = false, sized = false, hidden = false, away = false, removing = false;
+    bool scripted = false, capped = true, atLobby = false, named = false, sized = false, hidden = false, away = false, removing = false, extras = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = fs::path(argv[i]).u8string();
         const auto next = [&] { return ++i < argc ? fs::path(argv[i]).u8string() : throw std::runtime_error(a + " 뒤에 값이 없음"); };
@@ -160,8 +160,9 @@ int wmain(int argc, wchar_t** argv) try {
         } else if (a == "--quickPlayMultiplayer") address = next();
         else if (a == "--gameDir") official = fs::u8path(next());
         else if (a == "--home") home = fs::absolute(fs::u8path(next()));
-        else if (a == "--addons") {  // 개발 판: 켤 것들을 쉼표로 (gcb,previews)
+        else if (a == "--addons") {  // 개발 판: 켤 것들을 쉼표로 (gcb,previews). 이것을 주면 <home>/addons 의 패키지도 읽는다 (비워서 "" 로 주어도)
             std::istringstream all(next());
+            extras = true;
             for (std::string one; std::getline(all, one, ',');) wanted.insert(one);
         }
         else if (a == "--pack") extra.push_back(fs::absolute(fs::u8path(next())));
@@ -211,7 +212,7 @@ int wmain(int argc, wchar_t** argv) try {
         if (already) return AllowSetForegroundWindow(ASFW_ANY), SetEvent(h), 0;
     }
     if (home.empty()) home = !installed ? fs::absolute("run") : plain ? installed->root : Instances(installed->root / "instances", "26.3").latest().home;
-    for (const char* folder : {"logs", "crash-reports", "resourcepacks"}) if (!plain || *folder != 'r') fs::create_directories(home / folder);
+    for (const char* folder : {"logs", "crash-reports", "resourcepacks", "addons"}) if (!plain || *folder == 'l' || *folder == 'c') fs::create_directories(home / folder);
     if (!watched) {
         FILE* f = nullptr;
         std::error_code none;
@@ -231,8 +232,10 @@ int wmain(int argc, wchar_t** argv) try {
 
     const auto start = Clock::now();
     auto seconds = [&] { return std::chrono::duration<double>(Clock::now() - start).count(); };
-    if (installed) addons::enable(plain ? std::set<std::string>() : Instances::at(home).addons);
-    else if (!wanted.empty()) addons::enable(wanted);
+    if (const Instance chosenOnes = installed && !plain ? Instances::at(home) : Instance(); installed) {
+        addons::enable(chosenOnes.addons);
+        if (!plain) addons::load(home / "addons", chosenOnes.off);  // 런처는 어느 인스턴스의 것도 돌리지 않는다
+    } else if (extras) addons::enable(wanted), addons::load(home / "addons", {});
     Options options;
     if (plain) options.soundVolumes[int(SoundSource::MASTER)] = 0.5, options.soundVolumes[int(SoundSource::MUSIC)] = 0;  // 런처에서는 음악을 틀지 않는다
     else {
@@ -458,7 +461,7 @@ int wmain(int argc, wchar_t** argv) try {
             spawn(L" --home \"" + i.home.wstring() + L"\" --account " + who), instances->touch(i.home);
         };
         h.texture = [&](const std::string& id, const Image& image) { if (lobby && lobby->scene) lobby->scene->renderer.parts().textures.add(id, image, {true, true, false, false}); };
-        h.choosePicture = [&] { return choosePicture(window.handle()); };
+        h.choosePicture = [&]() -> std::optional<fs::path> { return scripted ? std::nullopt : choosePicture(window.handle()); };  // 시험 중에는 창을 띄우지 않는다
         h.folder = [](const fs::path& at) { ShellExecuteW(nullptr, L"open", at.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
         h.saveSettings = [&] { settings->save(installed->root / "launcher.json"); };
         h.restart = [&] { bell.reset(), spawn({}), quit = true; };  // 갈아 끼운 exe 로. 종을 먼저 놓아야 새 런처가 뜬다
@@ -722,7 +725,7 @@ int wmain(int argc, wchar_t** argv) try {
                 if (scripted && !atLobby) throw std::runtime_error("서버에서 끊김");
             }
         }
-        if (reload) reload = false, now().reload(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>());
+        if (reload) reload = false, addons::reload(), now().reload(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>());
         if (play) play->frame();
         if (next) next->frame();
 
@@ -733,6 +736,7 @@ int wmain(int argc, wchar_t** argv) try {
             held.erase(std::remove_if(held.begin(), held.end(), [](const auto& h) { return h.second < 0; }), held.end());
             if (play) play->tick();
             else lobby->tick();
+            std::fflush(stdout);  // logs/latest.log 에 바로 보이게. 애드온을 만드는 사람은 켜 둔 채로 이 파일을 본다
         }
         now().ui.settle();
 

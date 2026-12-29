@@ -387,6 +387,43 @@ struct InteractionCheck {
         want(chest("chest","right"),0,chest("chest","single"));
         changes.clear(),nudged.clear();
     }
+    // 4x5x4 칸에 진짜 updateShape 들이 만든 결과와 견준다 (oracle.sh InteractionUse build/uses shapes)
+    bool shapes(const std::filesystem::path& path) {
+        std::ifstream f(path/"shapes.bin",std::ios::binary);
+        const Bytes buf((std::istreambuf_iterator<char>(f)),{});
+        if (buf.empty()) throw ProtocolError("shapes.bin 없음");
+        Reader r(buf);
+        const auto cell=[](int i) { return BlockPos{4+i%4,4+i/16,4+i/4%4}; };
+        const auto now=[&](int i) { const auto p=cell(i); return g.world.block(p.x,p.y,p.z); };
+        const auto text=[&](int s) { return g.blocks.type(s).name+"["+std::string(a.blockProperties(s))+"]"; };
+        int count=0,wrong=0,moved=0;
+        std::map<std::string,int> worst;
+        for (;r.u8();++count) {
+            std::array<int,80> want{},start{};
+            for (int i=0;i<80;++i) want[i]=r.u16(),g.world.setBlock(cell(i),want[i]);
+            start=want;
+            const int where=r.u8(),next=r.u16();
+            want[where]=next;
+            for (int n=r.u8();n--;++moved) { const int i=r.u8(); want[i]=r.u16(); }
+            a.predict(cell(where),next);
+            a.pending.clear(),changes.clear(),nudged.clear();
+            bool ok=true;
+            for (int i=0;i<80;++i) if (now(i)!=want[i]) {
+                ok=false;
+                if (!worst[g.blocks.type(want[i]).name]++)
+                    log<<"모양 "<<count<<" 칸 "<<i<<" (바꾼 칸 "<<where<<" "<<text(start[where])<<" -> "<<text(next)<<"): "
+                             <<text(start[i])<<" -> "<<text(want[i])<<" 이어야 하는데 "<<text(now(i))<<'\n';
+                for (int j:{i-1,i+1,i-4,i+4,i-16,i+16}) if (worst[g.blocks.type(want[i]).name]==1 && j>=0 && j<80)
+                    log<<"    "<<j<<' '<<text(start[j])<<" -> "<<text(want[j])<<'\n';
+            }
+            wrong+=!ok;
+        }
+        for (int i=0;i<80;++i) g.world.setBlock(cell(i),0);
+        std::cout<<"neighbour shapes "<<count-wrong<<'/'<<count<<" 바뀐 이웃 "<<moved<<'\n';
+        for (const auto& [name,n]:worst) log<<name<<' '<<n<<'\n';
+        log.flush();
+        return !wrong && count>=100000;
+    }
     int run(const std::filesystem::path& path) {
         std::ifstream f(path/"use.bin",std::ios::binary|std::ios::ate);
         if (!f) throw ProtocolError("use.bin 없음");
@@ -425,7 +462,8 @@ int main(int argc,char** argv) try {
     benchmark(game);
     mc::InteractionCheck check(game,dir);
     check.pairs();
-    return check.run(dir);
+    const bool same=check.shapes(dir);
+    return check.run(dir) || !same;
 } catch (const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';
     return 1;

@@ -100,6 +100,8 @@ public:
     void updateCategoryVolume(SoundSource source, float gain);
     SoundPlayback preview(const SoundRequest& request, const SoundChoice& sound) const;
     SoundHandle play(SoundRequest request, int delayTicks = 0);  // 0이면 시작하지 못함
+    // 팩에 없는 소리(애드온의 것)를 맡긴다. 그 이름을 play 의 id 로 주면 소리 표에 없을 때 이 파일을 튼다. 빈 것을 주면 치운다. 프로그램 전체가 함께 본다
+    static void offer(const std::string& file, std::string ogg);
     void tick(bool paused = false);
     void pauseAllExcept(std::initializer_list<SoundSource> except = {});
     void resume();

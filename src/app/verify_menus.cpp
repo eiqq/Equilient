@@ -182,12 +182,17 @@ struct Fixture {
         if (name == "clear") parent = confirm(host, title, body, answer);
         return dialogPacket(host, std::move(parent), State::Play, {packets::play_in::SHOW_DIALOG, input}, dialogs);
     }
-    void run(GuiGraphics& g, const Row& frame, const Atlas& gui, FontManager& fonts) {
+    void run(GuiGraphics& g, const Row& frame, const Atlas& gui, FontManager& fonts, bool keys) {
         next.reset();
         events.clear();
+        host.input = keys ? InputType::Tab : InputType::Mouse;
+        auto start = [&] {  // ScreenStack::open
+            screen->layout(g.width(), g.height());
+            if (host.input != InputType::Mouse) screen->initialFocus();
+        };
         screen = make(frame[1], decode(frame.at(6)));
         if (!screen) throw std::runtime_error("no screen " + frame[1]);
-        screen->layout(g.width(), g.height());
+        start();
         if (frame[1] == "title") {
             game.players[game.myUuid].profile = parseSnbt("{name:\"Tester\"}");
             screen->pressed({double(g.width()/2 - 80), 201, 1});
@@ -195,7 +200,7 @@ struct Fixture {
             screen = std::move(next);
             if (!screen) throw std::runtime_error("book title");
             events.clear();
-            screen->layout(g.width(), g.height());
+            start();
         }
         if (frame[1] == "loaded" || frame[1] == "values") {
             handle(session, game, {packets::play_in::AWARD_STATS, frame[1] == "loaded" ? Bytes{0} : decode(frame.at(6))});
@@ -218,15 +223,16 @@ struct Fixture {
                     if (!next) throw std::runtime_error("expected screen transition");
                     if (screen) screen->closed();
                     screen = std::move(next);
-                    screen->layout(g.width(), g.height());
+                    start();
                     break;
                 case 'm': {
+                    host.input = InputType::Mouse;
                     MousePress e{double(n), double(std::stoi(step.substr(step.find(':') + 1))), 1};
                     screen->pressed(e);
                     screen->released(e);
                     break;
                 }
-                case 'k': screen->key({n == 9 ? 43 : n == 13 ? 40 : 41, n}); break;
+                case 'k': host.input = n == 9 ? InputType::Tab : InputType::Arrow, screen->key({n == 9 ? 43 : n == 13 ? 40 : 41, n}); break;
                 case 'c': screen->typed(n); break;
                 case 'w': screen->scrolled(g.width()/2, g.height()/2, 0, n); break;
                 default: throw std::runtime_error("invalid step " + step);
@@ -336,7 +342,7 @@ struct Compare {
         cases[name].add(before == differences);
     }
 };
-int verify(const char* packList, const char* path) {
+int verify(const char* packList, const char* path, bool keys = false) {  // keys: 모든 화면을 키보드로 연 것 (oracle.sh Menus dev/packs.txt build/menus/keys.tsv keys)
     std::ifstream packs(std::filesystem::u8path(packList)), file(std::filesystem::u8path(path));
     if (!packs || !file) throw std::runtime_error("missing packs or oracle");
     Row paths;
@@ -387,7 +393,7 @@ int verify(const char* packList, const char* path) {
             v.name = frame[1], v.label = key + " " + v.name;
             GuiGraphics g(std::stoi(frame[2]), std::stoi(frame[3]), scale, a->atlas, a->fonts, a->font, a->language);
             try {
-                f->run(g, frame, a->atlas, a->fonts);
+                f->run(g, frame, a->atlas, a->fonts, keys);
                 v.compare(g, a->renderer.prepare(g), f->events, events, elements, draws);
             } catch (const std::exception& e) { throw std::runtime_error(v.label + ": " + e.what()); }
             events.clear(), frame.clear(), elements.clear(), draws.clear(), a->keys.clear();
@@ -397,15 +403,17 @@ int verify(const char* packList, const char* path) {
     for (auto& [name,count] : v.cases) if (count.total != count.passed) count.print(name.c_str());
     v.frames.print("frames"), v.elements.print("elements"), v.draws.print("draws"), v.bytes.print("vertex bytes");
     v.actions.print("events"), v.packets.print("packets"), v.sounds.print("sounds");
-    if (ids.size() != 3 || !ids.count(0) || end != v.frames.total || !frame.empty()) throw std::runtime_error("incomplete oracle");
+    if (ids.size() != (keys ? 1 : 3) || !ids.count(0) || end != v.frames.total || !frame.empty()) throw std::runtime_error("incomplete oracle");
     for (auto& name : split("confirm tab link trusted pack required death respawn hardcore pause paused message disconnected terrain waiting completed advancements stats book page write sign hanging notice choice cancel grid links list form editform scroll focus command multi locked wait loaded title lectern test instance structure jigsaw block minecart w21 w101 custom registered sleep accept decline reject stay clear config values social hide item tree", ' '))
-        if (coverage[name].size() != 24) throw std::runtime_error("missing case " + name);
+        if (coverage[name].size() != (keys ? 1 : 24)) throw std::runtime_error("missing case " + name);
     return v.differences ? 1 : 0;
 }
 }  // namespace
 
 int main(int argc, char** argv) try {
-    return verify(argc > 1 ? argv[1] : "dev/packs.txt", argc > 2 ? argv[2] : "build/menus/oracle.tsv");
+    const char* packs = argc > 1 ? argv[1] : "dev/packs.txt";
+    const int mouse = verify(packs, argc > 2 ? argv[2] : "build/menus/oracle.tsv");
+    return verify(packs, "build/menus/keys.tsv", true) || mouse;
 } catch (const std::exception& e) {
     std::cerr << "verify_menus: " << e.what() << "\n";
     return 1;

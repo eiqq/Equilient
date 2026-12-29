@@ -3,6 +3,7 @@
 #include "../addon_api.h"
 
 #include "../../features.h"
+#include "../../options.h"
 #include "../../profile.h"
 #include "../../scene_look.h"
 #include "../../terrain.h"
@@ -410,7 +411,7 @@ public:
 
     bool prepare(const SceneFrame& f) override {
         view = inner = nullptr;
-        if (!f.sky || f.sky->box != SkyState::Box::Overworld) return fade = -1, reuse = 0, false;
+        if (!f.options.extra("shaders") || !f.sky || f.sky->box != SkyState::Box::Overworld) return fade = -1, reuse = 0, false;
         const SkyState& s = *f.sky;
         const bool open = f.fog.renderSky && f.fluid == Sight::Fluid::None;
         const float step = std::max(0.0f, f.deltaTicks) / 3;
@@ -573,8 +574,12 @@ private:
     }
 };
 
-const Addon addon{"shaders", {"Basic shaders", "기본 쉐이더"}, {"Sun and moon shadows with softer light. Nights are as bright as in vanilla.", "해와 달의 그림자와 부드러운 빛. 밤은 바닐라만큼 밝습니다."},
-    {}, {}, nullptr, nullptr, {}, nullptr, [](RenderContext& gfx) -> std::unique_ptr<SceneLook> { return std::make_unique<Shaders>(gfx); }};
+const Addon addon{"shaders", {"Basic shaders", "기본 쉐이더"}, {"Sun and moon shadows, softer light. Nights as bright as vanilla.", "해와 달의 그림자와 부드러운 빛. 밤은 바닐라만큼 밝습니다."},
+    {{"key.equilient.shaders", "key.category.equilient", 0}},
+    {{"key.equilient.shaders", "Shaders On/Off", "쉐이더 켜기/끄기"}, {"options.equilient.shading", "Basic Shaders", "기본 쉐이더"}, {"options.equilient.shaders", "Shaders", "쉐이더"}, {"options.equilient.shadersKey", "Turn on/off key", "켜고 끄는 키"}},
+    nullptr, nullptr,
+    {{Setting::Header, "shading"}, {Setting::Toggle, "shaders", 1, 0, 1, 1, {"", ""}, "key.equilient.shaders"}, {Setting::KeyRow, "shadersKey", 0, 0, 0, 0, {"", ""}, "key.equilient.shaders"}},
+    nullptr, [](RenderContext& gfx) -> std::unique_ptr<SceneLook> { return std::make_unique<Shaders>(gfx); }};
 const Listed listed(addon);
 
 }  // namespace

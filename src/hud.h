@@ -150,7 +150,7 @@ public:
     void addChat(Component text, std::optional<HudInput::Tag> tag = {}, std::uint64_t id = 0, ChatSource source = ChatSource::Client);
     void chatVisibility(int visibility);
     int chatLimit = 100;  // 두는 말의 수이자 보이는 줄의 수
-    std::unique_ptr<ChatGuest> guest;                          // 채팅에 붙는 애드온. 없으면 빈 것
+    std::vector<std::unique_ptr<ChatGuest>> guests;             // 채팅에 붙는 애드온들. 없으면 빈 것
     void hoverChat(GuiGraphics& g, int row, int x, int y);      // 채팅창에서 맨 아래에서 row 번째 줄을 가리킬 때
     bool pressChat(const MousePress& e, int row);               // 채팅창에서 눌렀다. 붙은 것이 가져갔으면 참
     void relayChat();                                           // 모든 말을 처음부터 다시 줄로 나눈다
@@ -191,8 +191,8 @@ private:
         std::vector<StyledText> lines;
         std::uint64_t id = 0;
         ChatSource source;
-        std::shared_ptr<ChatGuest::Note> note;   // 붙은 애드온이 이 말에 딸려 둔 것
-        int tail = 0;                            // 그것이 줄의 끝에 비워 둔 줄의 수
+        std::vector<std::shared_ptr<ChatGuest::Note>> notes;  // 붙은 애드온마다 이 말에 딸려 둔 것 (guests 의 차례). 붙은 것이 없으면 비어 있다
+        int tail = 0, host = 0;                  // 줄의 끝에 비워 둔 줄의 수와 그 줄의 주인 (guests 의 차례)
         bool laid = false;                       // 줄로 나눈 적이 있다
     };
     Message* messageAt(int row, bool* tail = nullptr);

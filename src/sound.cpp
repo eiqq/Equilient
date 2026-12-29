@@ -203,43 +203,67 @@ namespace {
 using Pcm = std::vector<short>;
 using namespace std::chrono_literals;
 
+// SoundEngine::offer 로 맡긴 파일들. 푸는 스레드도 읽는다
+struct Offered {
+    std::mutex mutex;
+    std::map<std::string, std::shared_ptr<const std::string>> files;
+    std::shared_ptr<const std::string> find(const std::string& file) {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto it = files.find(file);
+        return it == files.end() ? nullptr : it->second;
+    }
+};
+Offered& offered() {
+    static Offered all;
+    return all;
+}
+
 class Vorbis {
     std::string bytes;
+    std::vector<char> room;  // 애드온의 소리만: stb 가 쓰는 메모리를 여기에 가둔다. 작은 머리가 수 GB 의 표를 달라고 할 수 있다. decoder 보다 늦게 없어져야 한다
     std::unique_ptr<stb_vorbis, decltype(&stb_vorbis_close)> decoder{nullptr, stb_vorbis_close};
     std::array<float, 8192> samples;
+    std::int64_t left = INT64_MAX;  // 더 풀어도 되는 프레임
 public:
     int channels, rate;
     std::int64_t length;
 
-    explicit Vorbis(std::string data) : bytes(std::move(data)) {
+    explicit Vorbis(std::string data, bool guest = false) : bytes(std::move(data)), room(guest ? 4u << 20 : 0) {
         if (bytes.empty() || bytes.size() > INT_MAX) throw std::runtime_error("Ogg 크기 오류");
         // stb가 열 때마다 공용 CRC 표를 쓰므로 마지막 페이지를 찾을 때까지 직렬화한다.
         static std::mutex crc;
         std::lock_guard<std::mutex> lock(crc);
-        decoder.reset(stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()), int(bytes.size()), nullptr, nullptr));
+        const stb_vorbis_alloc within{room.data(), int(room.size())};
+        decoder.reset(stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()), int(bytes.size()), nullptr, guest ? &within : nullptr));
         if (!decoder) throw std::runtime_error("Vorbis 열기 실패");
         const auto info = stb_vorbis_get_info(decoder.get());
         channels = info.channels;
         rate = int(info.sample_rate);
         length = stb_vorbis_stream_length_in_samples64(decoder.get());
         if (channels < 1 || channels > 2 || rate <= 0 || length <= 0) throw std::runtime_error("Vorbis 형식 오류");
+        // 애드온의 소리: 4 MB 의 파일이 적힌 길이보다 길게, 몇 GB 로 풀리지 않게. 10분까지 (docs/ADDONS.md)
+        if (guest && (rate > 192000 || length > 600LL * rate)) throw std::runtime_error("Vorbis 형식 오류");
+        if (guest) left = length;
     }
 
     bool read(Pcm& out, int frames) {
         out.clear();
-        while (frames > 0) {
-            const int count = std::min(frames, int(samples.size()) / channels);
+        while (frames > 0 && left > 0) {
+            const int count = int(std::min<std::int64_t>({frames, std::int64_t(samples.size()) / channels, left}));
             const int n = stb_vorbis_get_samples_float_interleaved(decoder.get(), channels, samples.data(), count * channels);
             if (stb_vorbis_get_error(decoder.get())) throw std::runtime_error("Vorbis 디코딩 실패");
             // ChunkedSampleByteBuf는 반올림하지 않고 0 방향으로 자른다.
             for (int i = 0; i < n * channels; ++i)
                 out.push_back(short(std::clamp(samples[i] * 32767.5f - .5f, -32768.f, 32767.f)));
-            frames -= n;
+            frames -= n, left -= n;
             if (n < count) break;
         }
         return !out.empty();
     }
-    bool rewind() { return stb_vorbis_seek_start(decoder.get()) != 0; }
+    bool rewind() {
+        if (!room.empty()) left = length;
+        return stb_vorbis_seek_start(decoder.get()) != 0;
+    }
 };
 }  // namespace
 
@@ -295,9 +319,10 @@ class DecodeQueue {
         if (!decoder) {
             const auto it = cache.find(file);
             if (!streaming && it != cache.end()) return it->second;
-            auto bytes = resources.read(file);
+            const auto given = offered().find(file);
+            auto bytes = given ? std::optional<std::string>(*given) : resources.read(file);
             if (!bytes) throw std::runtime_error("Ogg 없음");
-            decoder = std::make_shared<Vorbis>(std::move(*bytes));
+            decoder = std::make_shared<Vorbis>(std::move(*bytes), given != nullptr);
         }
         auto chunk = std::make_shared<Chunk>();
         chunk->channels = decoder->channels;
@@ -774,6 +799,7 @@ struct SoundEngine::Impl {
         p = {};
         p.handle = handle;
         p.sound = bank.data->choose(r.id, s.random);
+        if (p.sound.file.empty() && offered().find(r.id)) p.sound.file = r.id;
         if (p.sound.file.empty()) return false;
         params(p, r, s.volume());
         if (subtitle && p.sound.subtitle) subtitle(p, r.position);
@@ -852,6 +878,13 @@ SoundPlayback SoundEngine::preview(const SoundRequest& request, const SoundChoic
     p.pitch = std::clamp(request.pitch * sound.pitch, .5f, 2.f);
     return p;
 }
+void SoundEngine::offer(const std::string& file, std::string ogg) {
+    Offered& all = offered();
+    std::lock_guard<std::mutex> lock(all.mutex);
+    if (ogg.empty()) all.files.erase(file);
+    else all.files[file] = std::make_shared<const std::string>(std::move(ogg));
+}
+
 SoundHandle SoundEngine::play(SoundRequest request, int delayTicks) {
     if (unsigned(request.source) > unsigned(SoundSource::UI)) return 0;
     request.id = fullId(request.id);

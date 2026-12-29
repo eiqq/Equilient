@@ -1,5 +1,7 @@
 # Building
 
+For a HUD, a key or a small tool you do not need to build anything. Write it as an [add-on](docs/ADDONS.md), and it runs in the official download with its normal sign-in.
+
 Equilient builds on 64-bit Windows. You need:
 
 - Minecraft: Java Edition 26.3, installed with the official launcher and started once
@@ -23,6 +25,8 @@ python dev/tools/dist.py build/client.exe
 
 Signing in needs an app ID that is registered with Microsoft and approved by Mojang. Forks cannot use the one in the official builds. Register your own, put it in `dev/client_id.txt` and run `dist.py` again.
 
+Until it is approved, start your build from the official Minecraft Launcher. Under Installations, edit the 26.3 installation, open More Options and choose your `Equilient.exe` as the Java executable. The official launcher then signs you in.
+
 ## Forking
 
 Change the name and the page in `src/app_name.h`. Your build looks for updates on that page, so with the original address it would offer to replace itself with the official one.
@@ -32,8 +36,10 @@ Change the name and the page in `src/app_name.h`. Your build looks for updates o
 | Folder | Contents |
 | :-- | :-- |
 | `src` | The client. Every `X.h` belongs to `X.cpp`, and `X_*.cpp` holds the rest of a large part |
+| `src/addons` | The built-in add-ons, one folder each, and the loader for Lua add-ons |
 | `src/app` | Programs. `client.cpp` is the game, and every `verify_*.cpp` checks one part against vanilla |
 | `dev/tools` | Build scripts, and the Java programs that ask vanilla for the right answers |
-| `third_party` | Headers of the libraries |
+| `docs`, `examples` | How to write a Lua add-on, and two complete ones |
+| `third_party` | Headers of the libraries, and the source of Lua |
 
 Most comments are in Korean.

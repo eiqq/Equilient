@@ -77,7 +77,7 @@ static void popups() {
     Hud h;
     auto made = std::make_unique<addons::Previews>(ChatPlace{host, nullptr, "build", {}});
     addons::Previews& p = *made;
-    h.guest = std::move(made);
+    h.guests.push_back(std::move(made));
     auto show = [&](const addons::Previews::Shown& o) { if (p.show(o)) h.relayChat(); };
     p.pictures.download = [&](const std::string& key) -> std::optional<LinkPreviews::Picture> {
         asked++;

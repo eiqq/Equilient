@@ -30,18 +30,25 @@ def headers(path):
         if h.parts[0] == 'src': todo += direct(h)
     return frozenset(seen)
 
-def units(main):  # 이름이 _verify 로 끝나는 것은 검사 프로그램에만 넣는다
-    seen, todo = [], [main]; checking = main.stem.startswith('verify')
+@functools.lru_cache(None)
+def beside(h): return [p for p in [h.with_suffix('.cpp'), *h.parent.glob(h.stem + '_*.cpp')] if p.exists()]
+
+@functools.lru_cache(None)
+def needs(c, checking):  # c 가 바로 끌어 쓰는 소스. 이름이 _verify 로 끝나는 것은 검사 프로그램에만 넣는다
+    if c == S / 'addons/addons.cpp': more = set(S.glob('addons/*/*.cpp'))  # 애드온은 폴더에 있는 것이 모두 들어간다
+    else: more = set()
+    for h in headers(c):
+        if h.name == 'volk.h': more.add(VOLK)
+        elif h.name == 'vk_mem_alloc.h': more.add(VMA)
+        elif h.parts[0] == 'src': more.update(p for p in beside(h) if checking or not p.stem.endswith('_verify'))
+    return sorted(more)
+
+def units(main):  # 차례가 늘 같아야 바뀌지 않은 프로그램을 다시 잇지 않는다
+    seen, todo = {}, [main]
     while todo:
         c = todo.pop()
-        if c in seen: continue
-        seen.append(c)
-        if c == S / 'addons/addons.cpp': todo += sorted(S.glob('addons/*/*.cpp'))  # 애드온은 폴더에 있는 것이 모두 들어간다
-        for h in headers(c):
-            if h.name == 'volk.h': todo.append(VOLK)
-            elif h.name == 'vk_mem_alloc.h': todo.append(VMA)
-            elif h.parts[0] == 'src': todo += [p for p in [h.with_suffix('.cpp'), *h.parent.glob(h.stem + '_*.cpp')] if p.exists() and (checking or not p.stem.endswith('_verify'))]
-    return seen
+        if c not in seen: seen[c] = True; todo += needs(c, main.stem.startswith('verify'))
+    return list(seen)
 
 objOf = lambda c: (obj / 'app' if c.parent.name == 'app' else obj) / (('_'.join(c.parts[1:-1]) + '_' if 'addons' in c.parts else '') + c.stem + '.obj')
 CL = str(VC / 'bin/Hostx64/x64/cl.exe'); RC = str(KIT / 'bin' / V / 'x64/rc.exe')
@@ -50,10 +57,10 @@ SLOTS = pathlib.Path(os.environ.get('SLOTS', 'build/.slots')); SLOTS.mkdir(paren
 def slot(n=4):  # 제작자가 PC 를 쓰는 동안 버벅이지 않을 만큼 (2026-12-28 "cpu 지나치게 많이쓰진마")
      # 여러 작업자가 동시에 빌드해도 PC 전체에서 컴파일러는 n 개까지만. 프로세스가 죽으면 잠금은 저절로 풀린다
     quiet.wait()
-    n = min(int(os.environ.get('COMPILES', n)), 6)  # 다른 시험이 돌지 않을 때만 6 까지
-    if os.environ.get('WITH_GAME') and quiet.playing(): n = 2
+    few = min(int(os.environ.get('COMPILES', n)), 5 if quiet.playing() else 6)
     while True:
-        if (SLOTS / 'pause').exists() and time.time() - (SLOTS / 'pause').stat().st_mtime < 900: time.sleep(1); continue  # bench.py 가 프레임을 재는 중
+        n = 14 if (SLOTS / 'full').exists() else few  # full: 제작자가 전력으로 돌려도 된다고 한 동안 두는 파일
+        if any((SLOTS / p).exists() and time.time() - (SLOTS / p).stat().st_mtime < s for p, s in (('pause', 900), (f'pause_{os.environ.get("BOX", "")}', 7200))): time.sleep(1); continue  # 시험이 도는 중이거나, 더 급한 일에 이 일이 비켜 주는 중
         for i in range(n):
             f = open(SLOTS / str(i), 'a+')
             try: f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
@@ -67,8 +74,9 @@ def run(args):  # 출력을 파이프로 받지 않는다: cl 이 띄우는 vcti
         r = subprocess.run([CL, *args], env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, creationflags=0x40); f.seek(0)  # 가장 낮은 우선순위
         r.stdout, r.stderr = f.read().decode('utf-8', 'replace'), ''; return r
 
+changed = functools.lru_cache(None)(lambda p: p.stat().st_mtime)
 def compile(c):
-    o = objOf(c); newest = max(p.stat().st_mtime for p in [c, *headers(c)])
+    o = objOf(c); newest = max(map(changed, [c, *headers(c)]))
     if o.exists() and o.stat().st_mtime > newest: return True
     r = run([*FLAGS, '/c', str(c), f'/Fo{o}.tmp']); text = [re.sub(r'^.*\\src\\', 'src/', l) for l in (r.stdout + r.stderr).splitlines()]
     if r.returncode:
@@ -81,21 +89,22 @@ names = sys.argv[1:] or [p.stem for p in sorted((S / 'app').glob('*.cpp'))]; pla
 for n in names:
     if (S / 'app' / f'{n}.cpp').exists(): plan[n] = units(S / 'app' / f'{n}.cpp')
     else: print('없는 프로그램:', n)
-with concurrent.futures.ThreadPoolExecutor(8) as pool:
+with concurrent.futures.ThreadPoolExecutor(14) as pool:
     todo = list(dict.fromkeys(c for u in plan.values() for c in u)); ok = dict(zip(todo, pool.map(compile, todo)))
-bad = len(plan) != len(names)
-for n, u in plan.items():
-    if not all(ok[c] for c in u): bad = True; print('== 링크 안 함:', n); continue
+def link(n):
+    u = plan[n]
+    if not all(ok[c] for c in u): print('== 링크 안 함:', n); return False
     exe = out / f'{n}.exe'; objs = [objOf(c) for c in u]; rc = S / 'app' / f'{n}.rc'
     if rc.exists():  # 아이콘, 이름, manifest
         res = obj / 'app' / f'{n}.res'
         if not res.exists() or res.stat().st_mtime < max(p.stat().st_mtime for p in rc.parent.glob(f'{n}.*')):
             r = subprocess.run([RC, '/nologo', '/fo', str(res), str(rc)], env=env, capture_output=True, encoding='utf-8', errors='replace')
-            if r.returncode: bad = True; print('== 실패:', rc.as_posix(), r.stdout, r.stderr); continue
+            if r.returncode: print('== 실패:', rc.as_posix(), r.stdout, r.stderr); return False
         objs.append(res)
     used = obj / 'app' / f'{n}.list'; parts = '\n'.join(map(str, objs))  # 파일을 지웠을 때도 다시 잇게
-    if exe.exists() and exe.stat().st_mtime > max(o.stat().st_mtime for o in objs) and used.exists() and used.read_text(encoding='utf-8') == parts: print('그대로:', exe.as_posix()); continue
+    if exe.exists() and exe.stat().st_mtime > max(o.stat().st_mtime for o in objs) and used.exists() and used.read_text(encoding='utf-8') == parts: print('그대로:', exe.as_posix()); return True
     r = run(['/nologo', '/MT', *map(str, objs), f'/Fe{exe}', '/link', *(['/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup'] if n == 'client' else []), *(['/MANIFEST:NO'] if rc.exists() else []), 'dev/natives/SDL3.lib', 'delayimp.lib', '/DELAYLOAD:SDL3.dll', '/IGNORE:4199', f'/MAP:{exe}.map'])
-    if r.returncode: bad = True; print(f'== 링크 실패: {n}', *[l for l in r.stdout.splitlines() if 'error' in l][:8], sep='\n')
-    else: used.write_text(parts, encoding='utf-8'); print('빌드됨:', exe.as_posix())
-sys.exit(bad)
+    if r.returncode: print(f'== 링크 실패: {n}', *[l for l in r.stdout.splitlines() if 'error' in l][:8], sep='\n'); return False
+    used.write_text(parts, encoding='utf-8'); print('빌드됨:', exe.as_posix()); return True
+with concurrent.futures.ThreadPoolExecutor(14) as pool: linked = list(pool.map(link, plan))
+sys.exit(len(plan) != len(names) or not all(linked))

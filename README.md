@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/eiqq/Equilient/releases/latest/download/Equilient.exe"><img src="assets/download.png" width="380" alt="Download for Windows"></a>
+</p>
+
+<p align="center">
   <a href="#features">Features</a> ·
   <a href="#download">Download</a> ·
   <a href="#compatibility">Compatibility</a> ·
@@ -22,7 +26,7 @@
   <img src="assets/valley.jpg" alt="A valley at sunset on a 26.3 server, rendered by Equilient">
 </p>
 
-Equilient is an unofficial rewrite of the vanilla Minecraft: Java Edition client in C++, with a Vulkan renderer. It joins ordinary 26.3 servers, loads the same resource packs and moves by the same rules. The part it leaves out is Java: the client itself is one 16 MB executable.
+Equilient is an unofficial rewrite of the vanilla Minecraft: Java Edition client in C++, with a Vulkan renderer. It joins ordinary 26.3 servers, loads the same resource packs and moves by the same rules. The part it leaves out is Java: the client itself is one 17 MB executable.
 
 The goal is easy to state. If you can tell Equilient from vanilla by anything other than the frame rate, that is a bug.
 
@@ -36,6 +40,7 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 - **Several accounts.** Sign in once with each of them and pick one when you play.
 - **Several instances.** Each one has its own icon, settings, server list and resource packs. The game opens in its own window, so you can play with two accounts at once.
 - **Add-ons, all off at first.** Basic shaders with sun and moon shadows, previews of YouTube, X and Imgur links in chat, and support for servers made for [GCB-mod](https://github.com/eiqq/GCB-mod). You turn them on for each instance. Zoom and a longer chat history are in the options.
+- **Your own add-ons.** Drop an `.eqa` file on the launcher, or [write one in Lua](docs/ADDONS.md). It needs no building, and an add-on cannot touch your files or your account.
 
 ## Download
 
@@ -60,7 +65,7 @@ New Minecraft releases are added as they come out.
 | Resource packs | 100% compatible with vanilla, including core shaders, post effects, fonts and server packs |
 | Singleplayer | No. To play on your own, run a server such as [Paper](https://papermc.io) or [Spigot](https://www.spigotmc.org) on your PC and join `localhost`. |
 | Realms | No |
-| Fabric, Forge and NeoForge mods | No. Some basic mods come built in as add-ons that you turn on for each instance, and updates may add more. If you want a particular mod or feature, fork this repository and ask an AI to merge it in. |
+| Fabric, Forge and NeoForge mods | No. Some basic mods come built in as add-ons that you turn on for each instance, and updates may add more. If you want a particular HUD or tool, give an AI the [add-on guide](docs/ADDONS.md) and ask for it. |
 
 ## Performance
 
@@ -173,7 +178,7 @@ You need your own copy of Minecraft: Java Edition 26.3, Visual C++, JDK 25 and P
 It is a launcher and the game in one file. It signs you in, keeps your accounts and fetches the game files, then runs its own client instead of starting Java. It is not a mod.
 
 **Can I use my mods?**
-No. Mods are written against the Java client, and there is no Java here. But **resource packs work 100%**, including the ones servers send you. If you miss a feature, [suggest it](https://github.com/eiqq/Equilient/issues) as an add-on, or fork Equilient and add your own: each add-on is one folder in [`src/addons`](src/addons), easy to change, add or remove.
+No. Mods are written against the Java client, and there is no Java here. But **resource packs work 100%**, including the ones servers send you. If you miss a feature, [suggest it](https://github.com/eiqq/Equilient/issues) or [write it as an add-on](docs/ADDONS.md) that works in the normal download. What a script cannot do can go into a fork: each built-in add-on is one folder in [`src/addons`](src/addons), easy to change, add or remove.
 
 **Will servers let me in?**
 Equilient has no cheats, and it joins the way any other player does. Some servers have rules about third-party clients, so check those first.

@@ -29,6 +29,7 @@ struct Check : PhysicsWorld {
     int area = 0, tick = 0, id = 0;
     int packets = 0, samples = 0, frames = 0, removed = 0, outgoing = 0, carts = 0, boats = 0, bad = 0, fields = 0;
     bool mismatch = false;
+    std::pair<int,int> shown{-1,-1};
     Check(Reader& input, Entities& scene, const Blocks& table) : r(input), entities(scene) {
         entities.context.blocks = &table;
         entities.context.randomSeed = 0;
@@ -71,7 +72,8 @@ struct Check : PhysicsWorld {
     template<class T> void compare(const char* field, T expected, T actual, int index = -1) {
         ++fields, ++current->fields;
         if (!std::memcmp(&expected, &actual, sizeof(T))) return;
-        if (current->wrong < 3)
+        if (shown.first != area) shown = {area, tick};
+        if (shown.second == tick)  // 장면마다 처음 어긋난 틱만
             std::printf("  %s #%d scene %d tick %d %s%s expected %.17g got %.17g\n", name.c_str(),id,area,tick,field,
                         index < 0 ? "" : std::to_string(index).c_str(), double(expected),double(actual));
         mismatch = true;
@@ -222,7 +224,7 @@ struct Check : PhysicsWorld {
             }
         }
         checkSent();
-        if (samples!=r.i32() || packets!=r.i32() || frames!=r.i32() || !samples || !frames || !packets)
+        if (samples!=r.i32() || packets!=r.i32() || frames!=r.i32() || !samples || !packets)
             throw ProtocolError("incomplete oracle");
         const int errors = r.i32();
         if (errors || r.remaining()) {
@@ -242,16 +244,21 @@ struct Check : PhysicsWorld {
 }  // namespace
 
 int main(int argc, char** argv) try {
-    std::ifstream in(argc > 1 ? argv[1] : "build/entity_motion/ticks.bin", std::ios::binary);
-    if (!in) throw ProtocolError("missing ticks.bin");
-    const Bytes bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    Reader r(bytes);
     Registries reg("data/registries.tsv", nullptr);
     loadItems("data/item_components.tsv");
     loadEntityTypes("data/entities.tsv",reg);
     Blocks table("data/blocks.tsv");
-    Entities scene(reg);
-    return Check(r,scene,table).run();
+    // steer.bin: 내가 모는 탈것과 블록 효과 (oracle.sh EntityMotion build/entity_motion/steer.bin steer)
+    int bad = 0;
+    for (const std::string path : {argc > 1 ? argv[1] : "build/entity_motion/ticks.bin", "build/entity_motion/steer.bin"}) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) throw ProtocolError("missing " + path);
+        const Bytes bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        Reader r(bytes);
+        Entities scene(reg);
+        bad += Check(r,scene,table).run();
+    }
+    return bad;
 } catch (const std::exception& e) {
     std::fprintf(stderr,"%s\n",e.what());
     return 1;

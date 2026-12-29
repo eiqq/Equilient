@@ -68,12 +68,12 @@ bool validPath(std::string_view s) {
     return std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '/'; });
 }
 
-std::shared_ptr<Pack> Pack::open(const fs::path& at) {
+std::shared_ptr<Pack> Pack::open(const fs::path& at, bool whole) {
     if (fs::is_directory(at)) {
         auto pack = std::make_shared<Pack>();
         for (const auto& f : fs::recursive_directory_iterator(at))
-            if (f.is_regular_file()) pack->files[f.path().lexically_relative(at).generic_u8string()] = {f.path()};
-        pack->applyMetadata();
+            if (f.is_regular_file() && !(whole && f.is_symlink())) pack->files[f.path().lexically_relative(at).generic_u8string()] = {f.path()};  // 패키지(whole)는 자기 폴더 밖을 가리킬 수 있는 링크를 읽지 않는다
+        pack->applyMetadata(whole);
         return pack;
     }
     const HANDLE file = CreateFileW(at.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -90,17 +90,23 @@ std::shared_ptr<Pack> Pack::open(const fs::path& at) {
     auto pack = std::make_shared<Pack>();
     pack->zip = {static_cast<const std::uint8_t*>(view), std::size_t(size.QuadPart), std::shared_ptr<const void>(view, [](const void* p) { UnmapViewOfFile(p); })};
     pack->indexZip();
-    pack->applyMetadata();
+    pack->applyMetadata(whole);
     return pack;
 }
 
-std::shared_ptr<Pack> Pack::fromZip(std::vector<std::uint8_t> bytes) {
+std::shared_ptr<Pack> Pack::fromZip(std::vector<std::uint8_t> bytes, bool whole) {
     auto pack = std::make_shared<Pack>();
     const auto kept = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
     pack->zip = {kept->data(), kept->size(), kept};
     pack->indexZip();
-    pack->applyMetadata();
+    pack->applyMetadata(whole);
     return pack;
+}
+
+std::uint64_t Pack::size(const std::string& path) const {
+    const auto e = files.find(path);
+    std::error_code none;
+    return e == files.end() ? 0 : e->second.file.empty() ? e->second.size : std::uint64_t(fs::file_size(e->second.file, none));
 }
 
 std::shared_ptr<Pack> Pack::fromAssetIndex(const fs::path& folder, const std::string& index) {
@@ -160,7 +166,11 @@ std::string Pack::load(const Entry& e) const {
     return {out.begin(), out.end()};
 }
 
-void Pack::applyMetadata() {
+void Pack::applyMetadata(bool whole) {
+    if (whole) {
+        for (const auto& [path, e] : files) names.push_back(path);
+        return std::sort(names.begin(), names.end());
+    }
     std::vector<std::string> overlays;
     if (const auto meta = files.find("pack.mcmeta"); meta != files.end()) {
         try {

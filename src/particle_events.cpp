@@ -1231,7 +1231,7 @@ void ParticleEngine::entityTick(int id, LegacyRandom& r) {
     // 발사체는 이동 직전 좌표와 충돌 뒤 좌표를 모두 쓴다.
     const Double3 from = e.prev.value_or(particleDelta(e.pos,v));
     if (e.sprinting && !e.inWater && !e.inLava && !e.crouching && !e.spectator && e.alive) eventSprint(*this,e,r);
-    if (e.enteredWater) {
+    if (e.enteredWater && !is("experience_orb")) {  // ExperienceOrb.doWaterSplashEffect 는 비어 있다
         const auto rider = e.controllingPassenger>=0 ? cb.entity(e.controllingPassenger) : std::optional<Entity>{};
         const auto& motion = rider ? rider->vel : v;
         const float speed = std::min(1.0f,float(std::sqrt(motion[0]*motion[0]*0.2f+motion[1]*motion[1]+motion[2]*motion[2]*0.2f))*(rider?0.9f:0.2f));

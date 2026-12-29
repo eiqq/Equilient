@@ -229,6 +229,7 @@ public:
     std::shared_ptr<General> panel;
     OptionsPage(ScreenHost& h, std::shared_ptr<General> body) : Screen(h), panel(std::move(body)) { panel->refresh(false); }
     void layout(int w, int h) override { Screen::layout(w, h); panel->layout(w, h); }
+    void initialFocus() override { panel->initialFocus(); }
     void tick() override { panel->tick(); }
     void draw(GuiGraphics& g, int x, int y, float t) override { panel->draw(g, x, y, t); }
     void moved(double x, double y) override { panel->moved(x, y); }

@@ -7,6 +7,7 @@ namespace mc {
 
 class Terrain;
 class Features;
+struct Options;
 
 struct SceneFrame {
     RenderContext& gfx;
@@ -22,6 +23,7 @@ struct SceneFrame {
     const Features& features;
     const gpu::Texture& blocks;
     const gpu::Texture& lightmap;
+    const Options& options;
 };
 
 class SceneLook {

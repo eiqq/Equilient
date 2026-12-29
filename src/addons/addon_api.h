@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -53,7 +54,7 @@ struct Setting {  // 게임의 Equilient 설정에 더하는 줄. 화면과 저�
     const char* id;                                  // options.txt 에는 equilient.<id>. 글은 options.equilient.<id>, 설명은 그 뒤에 .tooltip, 고를 것은 .0 .1 ... (없으면 꺼짐, 켜짐)
     int initial = 0, least = 0, most = 1, step = 1;
     Words unit{"", ""};                              // Slider 의 숫자 뒤에
-    const char* key = nullptr;                       // KeyRow: keys 에 더한 어느 키
+    const char* key = nullptr;                       // KeyRow: keys 에 더한 어느 키. Toggle 에 적으면 게임 안에서 그 키로 켜고 끈다
     bool (*shown)(const Values& at) = nullptr;       // 언제 보이나. 없으면 늘
 };
 
@@ -65,13 +66,28 @@ struct Addon {
     Words name, about;                                         // 이름과 한 문장은 런처의 목록에 보인다. 런처의 언어를 따른다
     std::vector<Key> keys;
     std::vector<Text> texts;
-    std::unique_ptr<Session> (*open)(const Host& host);  // 서버와 이어졌다. 없으면 켜고 끄는 것만 있고 속은 본체에 있다
-    std::unique_ptr<ChatGuest> (*chat)(const ChatPlace& at) = nullptr;  // 채팅과 게임 화면에 붙는 것 (chat_guest.h)
+    std::function<std::unique_ptr<Session>(const Host& host)> open;  // 서버와 이어졌다. 없으면 켜고 끄는 것만 있고 속은 본체에 있다
+    std::function<std::unique_ptr<ChatGuest>(const ChatPlace& at)> chat = nullptr;  // 채팅과 게임 화면에 붙는 것 (chat_guest.h)
     std::vector<Setting> settings = {};
     const char* before = nullptr;                              // 애드온이 되기 전부터 쓰던 사람의 options.txt 에 있는 줄의 머리. 그 뒤가 0 이 아니면 켜 둔다
     std::unique_ptr<SceneLook> (*look)(RenderContext& gfx) = nullptr;   // 월드의 빛 (scene_look.h). 켠 것 가운데 하나만
 };
 struct Listed { explicit Listed(const Addon& a); };  // 애드온의 .cpp 에 static const Listed 하나를 두면 런처의 목록에 오른다
+
+// 빌드하지 않고 넣는 애드온: 인스턴스의 addons 폴더에 둔 .eqa 나 폴더 (docs/ADDONS.md). addon 이 가리키는 글은 읽은 쪽이 이것과 함께 들고 있다
+struct Package {
+    Addon addon{"", {"", ""}, {"", ""}, {}, {}, nullptr};
+    std::string version, author, file;  // file: addons 폴더 안에서의 이름
+    std::string problem;                // 쓸 수 없는 까닭. 런처에 빨갛게 보이고 켤 수 없다. 비었으면 멀쩡하다
+};
+// 그런 것을 읽는 쪽 (lua/). .cpp 에 static const Loader 하나를 둔다. 그 폴더가 없으면 읽는 쪽도 없고 패키지도 없다
+struct Loader {
+    using Read = std::vector<std::shared_ptr<Package>> (*)(const std::filesystem::path& folder);  // 폴더에 든 것을 파일 이름 순으로. addon.json 만 읽는다
+    using Again = void (*)();                                                                     // 자원을 다시 읽는다 (F3+T). 다음 장면부터 새것으로 돈다
+    Read read;
+    Again again;
+    Loader(Read r, Again a);
+};
 struct Session {  // 서버 하나와 이어진 동안
     virtual ~Session() = default;
     virtual void event(Event) {}

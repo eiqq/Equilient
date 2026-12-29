@@ -17,6 +17,7 @@ struct InputMods {
 };
 struct KeyPress { int key = 0; int code = 0; InputMods mods; bool repeat = false; };  // key: SDL_Scancode (자리), code: SDL_Keycode (글자. 단축키는 이것으로 본다)
 struct MousePress { double x = 0, y = 0; int button = 0; InputMods mods; bool twice = false; };  // GUI 좌표. button: SDL (1 왼쪽, 2 가운데, 3 오른쪽)
+enum class InputType { Mouse, Arrow, Tab };  // 마지막으로 화면을 다룬 것 (client.InputType. NONE 은 Mouse 와 같게 다룬다)
 struct Preedit { std::string text; int caret = 0, selected = 0; };                                // 한글처럼 조합 중인 글자. caret, selected 는 코드 포인트
 
 class Screen;
@@ -41,12 +42,14 @@ struct ScreenHost {
     std::function<void(const Nbt& dialog)> dialog;                                  // 서버가 만든 대화 상자를 연다. 이름이거나 내용째 (dialog_screen.h)
     std::function<std::int64_t()> millis;                                           // Util.getMillis
     std::function<void()> disconnect;                                               // 서버에서 나간다
+    std::string address;                                                            // 이어진 서버의 주소 (플레이어가 적은 대로). 로비에서는 비어 있다
     std::function<void(std::string_view)> soundSetting;
     std::optional<Bytes> sentInformation;                                           // 이 접속에서 마지막으로 알린 CLIENT_INFORMATION (ClientPacketListener.remoteClientInformation)
     std::set<std::string> files;                                                    // 이 클라이언트가 만든 파일. 글을 눌러 여는 것(open_file)은 이것만 된다. 서버가 보낸 글이 남의 파일을 열게 두지 않는다
     std::function<void(GuiGraphics&)> subtitles;
     std::shared_ptr<containers::Hooks> containerHooks;
     std::optional<Preedit> lastPreedit;  // 입력란을 옮겨도 한글 조합은 이어진다
+    InputType input = InputType::Mouse;  // Minecraft.lastInputType
     void transparentBackground(GuiGraphics& g) const {
         g.fillGradient(0, 0, g.width(), g.height(), 0xc0101010, 0xd0101010);
         if (subtitles) subtitles(g);
@@ -68,6 +71,7 @@ public:
     virtual bool showsActiveEffects() const { return false; }
     virtual bool pauseMenu() const { return false; }
     virtual bool allowGlobalShortcut() const { return true; }
+    virtual void initialFocus() {}                                                               // 키보드로 열었으면 layout 다음에 부른다 (setInitialFocus)
     enum class Portal { Close, Keep, Container };
     virtual Portal inPortal() const { return Portal::Close; }                                    // 네더 차원문 안에서 닫힌다, 남는다, 서버에 알리고 닫힌다 (isAllowedInPortal)
 

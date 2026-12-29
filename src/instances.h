@@ -19,6 +19,7 @@ struct Instance {
     std::int64_t played = 0;     // 마지막으로 켠 때 (1970년부터 초). 0 이면 아직
     std::set<std::string> addons;  // 켠 애드온 (addons/addons.h)
     std::string icon;            // 비었으면 기본, "file" 이면 icon.png, 아니면 준비된 것의 이름
+    std::set<std::string> off;   // 끈 패키지. addons 폴더에 넣은 것은 넣은 것이 고른 것이라 처음부터 켜져 있다
     bool running() const;        // 다른 창에서 켜 둔 것인가
 };
 
@@ -38,9 +39,10 @@ public:
     std::size_t indexOf(const std::filesystem::path& home) const; // 없으면 list.size()
     void touch(const std::filesystem::path& home);                // 지금 켰다고 적는다
 
-    void equip(std::size_t index, std::set<std::string> addons);  // 다음에 켤 때부터
+    void equip(std::size_t index, std::set<std::string> addons, std::set<std::string> off = {});  // 다음에 켤 때부터. off: 끈 패키지
     static Instance at(const std::filesystem::path& home);        // 목록 없이 이 하나만
 
+    static bool recycle(const std::filesystem::path& what);                // 휴지통으로. 못 옮기면 거짓
     static std::shared_ptr<void> hold(const std::filesystem::path& home);  // 들고 있는 동안 켜 둔 것으로 보인다. 같은 것을 창 여럿이 함께 들어도 된다
     static std::wstring mark(const std::filesystem::path& at);             // 이 폴더를 가리키는 커널 물체의 이름
 

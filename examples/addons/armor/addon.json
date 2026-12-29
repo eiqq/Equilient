@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "armor",
+  "name": {"en": "Armor", "ko": "갑옷"},
+  "description": {"en": "Shows what you wear and hold with its remaining durability.", "ko": "입고 든 아이템과 남은 내구도를 보여 줍니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "settings": [
+    {"type": "choice", "id": "side", "name": {"en": "Side", "ko": "자리"}, "options": [{"en": "Left", "ko": "왼쪽"}, {"en": "Right", "ko": "오른쪽"}], "default": 1},
+    {"type": "toggle", "id": "hands", "name": {"en": "Held items", "ko": "든 아이템"}, "default": true},
+    {"type": "toggle", "id": "percent", "name": {"en": "Percent", "ko": "퍼센트"}, "default": false,
+     "help": {"en": "Shows the durability in percent instead of the uses left.", "ko": "남은 횟수 대신 퍼센트로 보여 줍니다."}}
+  ]
+}

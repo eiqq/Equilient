@@ -325,12 +325,16 @@ void tickBoat(Entity& e, const MotionContext& c, const Entity* player) {
         update(e, paddle[0], l);
         update(e, paddle[1], r);
         if (c.send) c.send(packets::play_out::PADDLE_BOAT, Writer().boolean(l).boolean(r).data);
-        e.lastYd = e.motion[1];
+        e.lastYd = e.stuck == Double3{} ? e.motion[1] : 0;  // 거미줄에서는 move 가 먼저 속도를 지운다
+        const Double3 from = e.pos, wanted = e.motion;
         move(e, c, e.motion);
+        inside(e, c, from, wanted);
     } else {
         e.motion = {};
         e.deltaRotation = 0;
+        inside(e, c, e.old, {});
     }
+    inside(e, c, e.old, {});  // AbstractBoat.tick 은 두 번 부른다
     e.bubbleMultiplier = std::clamp(e.bubbleMultiplier + (value<int>(e, bubble) > 0 ? 0.05f : -0.1f), 0.0f, 1.0f);
     e.oldBubbleAngle = e.bubbleAngle;
     e.bubbleAngle = 10 * float(std::sin(0.5 * e.age)) * e.bubbleMultiplier;
@@ -426,8 +430,10 @@ void tickGhast(Entity& e, const MotionContext& c, const Entity& driver) {
     static const std::string flying = "minecraft:flying_speed", step = "minecraft:step_height";
     const double speed = e.attribute(flying, ghastSpeed), factor = 3.9f * speed;
     accelerate(e, x * factor, y * factor, z * factor, float(speed) * 5 / 3, mth::sin(e.yRot * kDegToRad), mth::cos(e.yRot * kDegToRad));
+    const Double3 from = e.pos, wanted = e.motion;
     move(e, c, e.motion, float(e.attribute(step, ghastStep)));
     for (auto& v : e.motion) v *= e.inWater ? 0.8f : e.inLava ? 0.5f : 0.91f;
+    inside(e, c, from, wanted);
 }
 
 float steeringSpeed(const Entity& e, bool strider, double speed) {
@@ -450,7 +456,7 @@ void travelRidden(Entity& e, const MotionContext& c, const Entity& driver, const
     const bool camel = camelType(mount.name), nautilus = nautilusType(mount.name);
     const double base = e.attribute("minecraft:movement_speed", mount.speed);
     const int bx = mth::floor(e.pos[0]), by = mth::floor(e.pos[1]), bz = mth::floor(e.pos[2]);
-    const BlockType* below = c.blocks ? &c.blocks->type(c.block(bx, mth::floor(e.pos[1] - 0.500001f), bz)) : nullptr;
+    const BlockType* below = c.blocks ? &c.blocks->type(under(e, c, 0.500001f)) : nullptr;
     const float yaw = e.yRot * kDegToRad, s = mth::sin(yaw), co = mth::cos(yaw);
     auto speedFactor = [&](const BlockType* here) {
         const float speed = here && (here->speedFactor != 1 || here->name == "minecraft:water" || here->name == "minecraft:bubble_column")
@@ -513,27 +519,30 @@ void travelRidden(Entity& e, const MotionContext& c, const Entity& driver, const
     accelerate(e, x, y, z, acceleration, s, co);
     const double gravity = noGravity(e) ? 0 : e.attribute("minecraft:gravity", 0.08);
     const double oldY = e.pos[1];
+    const Double3 from = e.pos, wanted = e.motion;
+    const bool wet = e.inWater;  // move 가 유체를 다시 본다
     move(e, c, e.motion, float(e.attribute("minecraft:step_height", mount.step)));
     auto& v = e.motion;
-    if (nautilus && e.inWater) {
+    if (nautilus && wet) {
         for (double& component : v) component *= 0.9;
     } else if (liquid) {
         const double threshold = size(e).eyeHeight < 0.4 ? 0 : 0.4;
-        const bool shallow = e.inWater || e.lavaDepth <= threshold;
-        v[0] *= e.inWater ? drag : 0.5, v[2] *= e.inWater ? drag : 0.5;
+        const bool shallow = wet || e.lavaDepth <= threshold;
+        v[0] *= wet ? drag : 0.5, v[2] *= wet ? drag : 0.5;
         v[1] *= shallow ? 0.8f : 0.5;
         if (shallow && gravity != 0) {
             if (falling && std::abs(v[1] - 0.005) >= 0.003 && std::abs(v[1] - gravity / 16) < 0.003) v[1] = -0.003;
             else v[1] -= gravity / 16;
         }
-        if (!e.inWater) v[1] -= gravity / 4;
-        if (e.horizontalCollision && noCollision(e, c, {e.pos[0]+v[0], e.pos[1]+(v[1]+0.6f-e.pos[1]+oldY), e.pos[2]+v[2]})) v[1] = 0.3f;
-        if (mount.floats && e.waterDepth > threshold) v[1] += 0.04f;
+        if (!wet) v[0] += 0.0, v[1] -= gravity / 4, v[2] += 0.0;  // Vec3.add 가 -0 을 +0 으로 바꾼다
+        if (e.horizontalCollision && isFree(e, c, {e.pos[0]+v[0], e.pos[1]+(v[1]+0.6f-e.pos[1]+oldY), e.pos[2]+v[2]})) v[1] = 0.3f;
+        if (mount.floats && e.waterDepth > threshold) v[0] += 0.0, v[1] += 0.04f, v[2] += 0.0;
     } else {
         v[1] -= gravity;
         const float air = float(e.attribute("minecraft:air_drag_modifier", 1)), horizontal = f * friction(0.91f, air);
         v[0] *= horizontal, v[2] *= horizontal, v[1] *= friction(0.98f, air);
     }
+    inside(e, c, from, wanted);
 }
 
 bool tickMount(Entity& e, const MotionContext& c, const Entity* player, const MountDefaults& mount) {
@@ -565,7 +574,10 @@ bool tickMount(Entity& e, const MotionContext& c, const Entity* player, const Mo
     if (steered(mount.name)) {
         if (mount.name == "minecraft:strider" && e.inLava && c.blocks) {
             const int x = mth::floor(e.pos[0]), y = mth::floor(e.pos[1]), z = mth::floor(e.pos[2]);
-            if (e.pos[1] > y + 0.5 - 1e-5f && (*c.blocks)[c.block(x, y+1, z)].fluid != Fluid::Lava) e.onGround = true;
+            if (e.pos[1] > y + 0.5 - 1e-5f && (*c.blocks)[c.block(x, y+1, z)].fluid != Fluid::Lava) {
+                e.onGround = true;
+                if (controlled(e, c.entities)) checkSupport(e, c);
+            }
             else {
                 for (double& v : e.motion) v *= 0.5;
                 e.motion[1] += 0.05;
@@ -606,8 +618,8 @@ void striderCold(Entity& e, const MotionContext& c) {
             if (tag) for (int id : *tag) if (unsigned(id) < c.striderWarm.size()) c.striderWarm[id] = 1;
             c.warmTags = reg.tagRevision;
         }
-        for (float d : {0.0f, 0.2f}) {
-            const auto& b = (*c.blocks)[c.block(mth::floor(e.pos[0]), mth::floor(e.pos[1] - d), mth::floor(e.pos[2]))];
+        for (const int state : {c.block(mth::floor(e.pos[0]), mth::floor(e.pos[1]), mth::floor(e.pos[2])), under(e, c, 0.2f)}) {
+            const auto& b = (*c.blocks)[state];
             if (c.striderWarm.empty() ? b.fluid == Fluid::Lava : c.striderWarm[b.block] != 0) { warm = true; break; }
         }
     }

@@ -339,7 +339,9 @@ const HudInput& HudFeed::input(float partial, std::int64_t millis, float deltaTi
     }
     hud.chatVisibility(options.chatVisibility);
     hud.chatLimit = options.moreChatHistory ? 16384 : 100;
-    if (hud.guest && hud.guest->settings([&](const char* id) { return options.extra(id); })) hud.relayChat();
+    bool relay = false;
+    for (const auto& guest : hud.guests) relay |= guest->settings([&](const char* id) { return options.extra(id); });
+    if (relay) hud.relayChat();
     in.chat.queued = queued ? queued() : 0;
     in.until = std::numeric_limits<std::int64_t>::max();
     in.nausea = game.sight.blend(Sight::Effect::Nausea, partial);

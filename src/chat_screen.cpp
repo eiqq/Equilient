@@ -284,9 +284,12 @@ bool ChatScreen::pressed(const MousePress& e) {
     }
     return WidgetScreen::pressed(e);
 }
-bool ChatScreen::dragged(const MousePress& e, double dx, double dy) { return (hud.guest && hud.guest->dragged(e.x,e.y)) || WidgetScreen::dragged(e,dx,dy); }
+bool ChatScreen::dragged(const MousePress& e, double dx, double dy) {
+    for (const auto& guest : hud.guests) if (guest->dragged(e.x,e.y)) return true;
+    return WidgetScreen::dragged(e,dx,dy);
+}
 bool ChatScreen::released(const MousePress& e) {
-    if (hud.guest) hud.guest->released();
+    for (const auto& guest : hud.guests) guest->released();
     return WidgetScreen::released(e);
 }
 void ChatScreen::drawSuggestions(GuiGraphics& g, int x, int y) {

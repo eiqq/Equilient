@@ -1,0 +1,285 @@
+#include "script.h"
+
+#include "../../../third_party/lua/lualib.h"
+#include "../../bytes.h"
+#include "../../hud.h"
+#include "../../screen.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+
+namespace mc::addons::lua {
+namespace {
+
+Script* current = nullptr;  // 지금 도는 것. Lua 는 게임 스레드에서만 돈다
+std::vector<Running*>& all() {
+    static std::vector<Running*> list;
+    return list;
+}
+Running& running(Loaded& p) {
+    if (!p.running) p.running = std::make_shared<Running>(p);
+    return *p.running;
+}
+
+int traced(lua_State* l) {  // 오류가 난 자리에서: 글에 지나온 길을 붙인다
+    const char* message = lua_tostring(l, 1);
+    luaL_traceback(l, l, message ? message : luaL_tolstring(l, 1, nullptr), 1);
+    return 1;
+}
+
+int print(lua_State* l) {  // 로그에 적는다
+    std::string line;
+    for (int i = 1, n = lua_gettop(l); i <= n; i++) {
+        std::size_t size = 0;
+        const char* text = luaL_tolstring(l, i, &size);
+        line.append(i > 1, '\t').append(text, size);
+        lua_pop(l, 1);
+    }
+    return script(l).owner.log(line), 0;
+}
+
+int loadText(lua_State* l) {  // load: 글만 받는다. 미리 컴파일한 코드는 검사를 거치지 않은 명령이라 읽지 않는다
+    const bool env = !lua_isnone(l, 4);
+    lua_settop(l, 4);
+    lua_pushliteral(l, "t"), lua_replace(l, 3);
+    lua_pushvalue(l, lua_upvalueindex(1)), lua_insert(l, 1);
+    lua_settop(l, env ? 5 : 4);
+    lua_call(l, env ? 4 : 3, LUA_MULTRET);
+    return lua_gettop(l);
+}
+
+int repeat(lua_State* l) {  // string.rep: 빈 글을 2^62 번 잇는 일은 Lua 안에서 끝나지 않는다
+    std::size_t text = 0, between = 0;
+    luaL_checklstring(l, 1, &text), luaL_checkinteger(l, 2), luaL_optlstring(l, 3, "", &between);
+    if (!text && !between) return lua_pushliteral(l, ""), 1;
+    lua_pushvalue(l, lua_upvalueindex(1)), lua_insert(l, 1);
+    return lua_call(l, lua_gettop(l) - 1, 1), 1;
+}
+
+int reseed(lua_State* l) {  // math.randomseed: Lua 의 것은 씨앗에 상태의 주소를 섞고 그 씨앗을 돌려준다. 주소가 새지 않게 우리가 고르고 돌려주지 않는다
+    lua_settop(l, 2);
+    if (lua_isnil(l, 1)) lua_pushinteger(l, lua_Integer(lua_Unsigned(std::random_device()()) << 32 | std::random_device()())), lua_replace(l, 1), lua_pushinteger(l, lua_Integer(Clock::now().time_since_epoch().count())), lua_replace(l, 2);
+    lua_pushvalue(l, lua_upvalueindex(1)), lua_insert(l, 1);
+    return lua_call(l, 2, 0), 0;
+}
+
+int require(lua_State* l) {  // require "sub.file": 같은 꾸러미의 sub/file.lua 를 한 번만 돌린다
+    std::string path = luaL_checkstring(l, 1);
+    bool fine = !path.empty() && path.front() != '.' && path.back() != '.' && path.find("..") == path.npos;
+    for (const char c : path) fine &= (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+    if (!fine) return luaL_error(l, "require: '%s' is not a module name (use \"folder.file\")", path.c_str());
+    lua_pushvalue(l, 1);
+    if (lua_rawget(l, lua_upvalueindex(1)) != LUA_TNIL) return 1;
+    std::replace(path.begin(), path.end(), '.', '/');
+    path += ".lua";
+    const std::string code = script(l).file(path, kScriptBytes);
+    if (luaL_loadbufferx(l, code.data(), code.size(), ("@" + path).c_str(), "t") != LUA_OK) return lua_error(l);
+    lua_pushvalue(l, 1), lua_call(l, 1, 1);
+    if (lua_isnil(l, -1)) lua_pop(l, 1), lua_pushboolean(l, 1);
+    lua_pushvalue(l, 1), lua_pushvalue(l, -2), lua_rawset(l, lua_upvalueindex(1));
+    return 1;
+}
+
+struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 본체가 이것을 부른 동안에만 쓸 수 있어서, Lua 가 시킨 일은 쌓아 두었다가 여기서 한다
+    Running& on;
+    const Host& host;
+    Link(Running& r, const Host& h) : on(r), host(h) {}
+    ~Link() override { on.joined = false; }
+    void sync() { on.screen = host.screen() != 0, on.camera = host.camera(); }
+    void flush() {
+        for (const auto& [channel, data] : std::exchange(on.sends, {})) if (on.joined) host.send(channel.c_str(), data.data(), data.size());
+        if (const auto to = std::exchange(on.look, std::nullopt)) host.look(*to);
+        for (const Running::Puff& p : std::exchange(on.puffs, {})) {  // 값이 더 필요 없는 입자만 된다 (ParticleTypes.STREAM_CODEC 에서 번호뿐인 것)
+            const int id = host.id("minecraft:particle_type", p.name.c_str());
+            const Bytes wire = Writer().varint(id).data;
+            if (id >= 0) host.particle(wire.data(), wire.size(), p.pos, p.way, 0);
+        }
+    }
+    void event(Event what) override {
+        sync();
+        if (what == addons::Join) on.joined = true, on.greet = false, on.announce();
+        if (Script* s = on.script.get()) {
+            if (what == addons::Dimension) {
+                const std::string name = on.view() ? on.view()->at.ui.game.world.dimension().name : std::string();
+                s->fire(Script::Dimension, [&](lua_State* l) { return lua_pushlstring(l, name.data(), name.size()), 1; });
+            } else s->fire(what == addons::Join ? Script::Join : Script::Leave);
+        }
+        flush();
+        if (what == addons::Leave) on.joined = false;
+    }
+    void payload(const std::string& channel, const std::uint8_t* data, std::size_t size) override {
+        Script* s = on.script.get();
+        if (!s) return;
+        const auto heard = s->listeners.find(channel);
+        if (heard == s->listeners.end()) return;
+        sync();
+        const auto since = Clock::now();
+        for (std::size_t i = 0; i < heard->second.size() && !s->off; i++)
+            s->call([&](lua_State* l) { lua_rawgeti(l, LUA_REGISTRYINDEX, heard->second[i]), lua_pushlstring(l, reinterpret_cast<const char*>(data), size), lua_call(l, 1, 0); }, Script::left(since));
+        flush();
+    }
+    void tick() override {
+        sync(), on.due = true;
+        if (Script* s = on.script.get()) {
+            if (std::exchange(on.greet, false)) on.announce(), s->fire(Script::Join);
+            s->fire(Script::Tick);
+        }
+        flush();
+    }
+};
+
+}  // namespace
+
+bool late(bool look) { return current && current->overdue(look); }  // lua_library.cpp 의 긴 일(패턴, 표, 글)이 하는 동안 묻는다
+void enter(lua_State* l) { if (current) current->thread = l, current->overdue(); }  // 코루틴으로 들어가고 나올 때. 훅이 세는 수는 스레드마다 따로라서
+void hooked(lua_State* l);  // lua_library.cpp
+void again() { for (Running* r : all()) r->stale = true; }
+std::unique_ptr<Session> connect(Loaded& package, const Host& host) { return std::make_unique<Link>(running(package), host); }
+std::unique_ptr<ChatGuest> attach(Loaded& package, const ChatPlace& at) { return std::make_unique<View>(running(package), at); }
+
+void library(lua_State* l, const char* name, std::initializer_list<Entry> entries) {
+    if (name) lua_createtable(l, 0, int(entries.size()));
+    else lua_pushglobaltable(l);
+    for (const Entry& e : entries) lua_pushcfunction(l, e.call), lua_setfield(l, -2, e.name);
+    if (name) lua_setglobal(l, name);
+    else lua_pop(l, 1);
+}
+std::string str(lua_State* l, int index, std::size_t most) {
+    std::size_t size = 0;
+    const char* text = luaL_checklstring(l, index, &size);
+    if (size > most) luaL_argerror(l, index, "text too long");
+    return {text, size};
+}
+int whole(lua_State* l, int index, int least, int most) {
+    const double v = luaL_checknumber(l, index);
+    if (!(v >= least && v <= most)) luaL_argerror(l, index, "number out of range");
+    return int(std::lround(v));
+}
+
+// ---- 도는 패키지 ----
+Running::Running(Loaded& p) : package(p) { all().push_back(this); }
+Running::~Running() { all().erase(std::remove(all().begin(), all().end(), this), all().end()); }
+
+void Running::start() {
+    script.reset();  // 옛 상태를 먼저 닫는다
+    for (const std::string& file : std::exchange(sounds, {})) if (view() && view()->at.offer) view()->at.offer(file, {});
+    stale = false, due = true, generation++, lines = 0, channels.clear();
+    try {
+        script = std::make_unique<Script>(*this, package.open());
+    } catch (const std::exception& e) {  // 그사이에 지웠거나 깨졌다
+        std::printf("애드온 %s 을(를) 읽지 못함: %s\n", package.addon.id, e.what());
+        say(phrase("Could not be read: ", "읽지 못했습니다: ") + std::string(e.what()));
+    }
+    greet = joined;
+}
+void Running::tell(Component line) {
+    if (shows.size() < 256) shows.push_back([line = std::move(line)](Hud& hud) { hud.addChat(line); });  // 볼 화면이 없는 동안 끝없이 쌓이지 않게
+}
+void Running::say(const std::string& text) {
+    Component line = Component::literal("[" + std::string(package.addon.name.now()) + "] " + text);
+    line.style.color = 0xff5555;
+    tell(std::move(line));
+}
+void Running::log(const std::string& text) {
+    if (lines == kLogLines) std::printf("애드온 %s: 로그가 너무 많아 더 적지 않음\n", package.addon.id);
+    if (lines++ < kLogLines) std::printf("[%s] %.*s\n", package.addon.id, int(std::min<std::size_t>(text.size(), 4000)), text.data());
+}
+void Running::announce(const std::string& channel) {
+    std::string list = channel;
+    if (channel.empty()) for (const std::string& c : channels) list += (list.empty() ? "" : std::string(1, '\0')) + c;
+    if (joined && !list.empty()) sends.emplace_back("minecraft:register", std::move(list));
+}
+
+// ---- Lua 상태 ----
+void* Script::allot(void* self, void* block, std::size_t before, std::size_t after) {
+    Script& s = *static_cast<Script*>(self);
+    if (!block) before = 0;  // 새로 만들 때는 크기 대신 종류가 온다
+    if (!after) return s.used -= before, std::free(block), nullptr;
+    const bool mine = &s == current;
+    if (after > before && s.used + (after - before) > kMemory) return mine && s.overdue(), nullptr;  // Lua 가 "not enough memory" 오류로 바꾼다
+    void* made = std::realloc(block, after);
+    if (made) s.used += after - before;
+    if (mine && after >= kBlock) s.overdue();  // 큰 글을 만들고 잇는 일은 명령 하나가 오래 걸린다
+    return made;
+}
+
+void Script::hook(lua_State* l, lua_Debug*) {
+    Script& s = script(l);
+    if (!s.late()) return;
+    lua_sethook(l, hook, LUA_MASKCOUNT, 1);  // 이제부터 명령마다 온다. pcall 로 삼켜도 다음 명령에서 또 난다
+    s.spent = true;
+    hooked(l);  // 훅에서 난 오류 뒤에도 훅이 온다. 아니면 xpcall 의 처리기와 죽은 코루틴의 __close 가 한도 없이 돈다
+    luaL_error(l,"took too long (more than %d ms)", s.limit);
+}
+
+Script::Script(Running& o, std::shared_ptr<Pack> f) : owner(o), files(std::move(f)) {
+    L = lua_newstate(allot, this);
+    if (!L) throw std::runtime_error("Lua");
+    *static_cast<Script**>(lua_getextraspace(L)) = this;  // 코루틴은 만들어질 때 이것과 훅을 물려받는다
+    lua_atpanic(L, [](lua_State* l) -> int { throw std::runtime_error(lua_type(l, -1) == LUA_TSTRING ? lua_tostring(l, -1) : "Lua"); });  // 보호 밖의 오류가 프로그램을 끝내지 않게. 그런 길은 없어야 한다
+    lua_sethook(L, hook, LUA_MASKCOUNT, kEvery);
+    call([this](lua_State* l) {
+        open(l);
+        const std::string main = file("main.lua", kScriptBytes);
+        if (luaL_loadbufferx(l, main.data(), main.size(), "@main.lua", "t") != LUA_OK) lua_error(l);
+        lua_call(l, 0, 0);
+    }, kLoadMs);
+}
+
+Script::~Script() {
+    flush(*this, true);  // 미뤄 둔 save 를 적는다
+    lua_close(L);        // __gc 가 없으니(lua_library.cpp) 닫는 동안 도는 Lua 코드는 없다
+}
+
+void Script::open(lua_State* l) {
+    static const luaL_Reg kLibraries[] = {{LUA_GNAME, luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string}, {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8}, {LUA_COLIBNAME, luaopen_coroutine}};
+    for (const luaL_Reg& lib : kLibraries) luaL_requiref(l, lib.name, lib.func, 1), lua_pop(l, 1);
+    for (const char* gone : {"dofile", "loadfile", "collectgarbage"}) lua_pushnil(l), lua_setglobal(l, gone);
+    lua_getglobal(l, LUA_STRLIBNAME), lua_pushnil(l), lua_setfield(l, -2, "dump"), lua_getfield(l, -1, "rep"), lua_pushcclosure(l, safe<repeat>, 1), lua_setfield(l, -2, "rep"), lua_pop(l, 1);
+    lua_getglobal(l, LUA_MATHLIBNAME), lua_getfield(l, -1, "randomseed"), lua_pushcclosure(l, safe<reseed>, 1), lua_pushvalue(l, -1), lua_setfield(l, -3, "randomseed"), lua_call(l, 0, 0), lua_pop(l, 1);
+    lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
+    lua_newtable(l), lua_pushcclosure(l, safe<require>, 1), lua_setglobal(l, "require");
+    library(l, nullptr, {{"print", safe<print>}});
+    openClient(l), openWorld(l), openHud(l);
+}
+
+std::string Script::file(const std::string& path, std::uint64_t most) const {
+    if (path.empty() || path.front() == '/' || path.find("..") != path.npos || path.find_first_of("\\:") != path.npos || !files->has(path)) throw std::runtime_error("this add-on has no file '" + path + "'");
+    if (files->size(path) > most) throw std::runtime_error("the file '" + path + "' is too large");
+    return *files->read(path);
+}
+
+bool Script::guarded(lua_CFunction body, void* arg, int ms) {
+    if (off) return false;
+    Script* const before = std::exchange(current, this);
+    limit = ms, deadline = Clock::now() + std::chrono::milliseconds(ms), spent = false, thread = L;
+    lua_settop(L, 0);
+    lua_pushcfunction(L, traced), lua_pushcfunction(L, body), lua_pushlightuserdata(L, arg);  // 여기까지는 메모리를 쓰지 않는다. 나머지는 모두 보호된 안에서 한다
+    const int status = lua_pcall(L, 1, 0, 1);
+    current = before;
+    if (status != LUA_OK || spent) failed(status);
+    lua_settop(L, 0);
+    return status == LUA_OK && !off;
+}
+
+void Script::failed(int status) {
+    std::size_t size = 0;
+    const char* text = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &size) : nullptr;
+    const std::string whole = text ? std::string(text, std::min<std::size_t>(size, 4000)) : "took too long";  // 오류의 글은 애드온이 짓는다. 로그와 대화창을 채우지 못하게 자른다
+    std::size_t cut = std::min<std::size_t>(whole.find('\n'), 300);
+    while (cut && cut < whole.size() && (whole[cut] & 0xc0) == 0x80) cut--;  // 글자의 가운데에서 자르지 않는다
+    const std::string first = whole.substr(0, cut);
+    std::printf("애드온 %s 의 오류: %s\n", owner.package.addon.id, whole.c_str());
+    if (told.size() < 64 && told.insert(first).second) owner.say(first);  // 같은 말은 한 번만 알린다
+    const char* why = status == LUA_ERRMEM ? phrase("it ran out of memory (64 MB)", "메모리를 다 썼습니다 (64 MB)")
+                      : spent ? phrase("it took too long", "너무 오래 걸렸습니다") : ++errors >= kErrors ? phrase("too many errors", "오류가 너무 많습니다") : nullptr;
+    if (!why) return;
+    off = true;
+    std::printf("애드온 %s 을(를) 다시 읽을 때까지 끔: %s\n", owner.package.addon.id, why);
+    owner.say(phrase("Switched off until the next reload (F3+T): ", "다시 읽을 때(F3+T)까지 껐습니다: ") + std::string(why));
+}
+
+}  // namespace mc::addons::lua

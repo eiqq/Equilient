@@ -45,6 +45,8 @@ private:
     int lastButton = 0;
     const Screen* lastScreen = nullptr;
     const Screen* taken = nullptr;
+    bool lifted = false;      // take 로 떼어 낸 화면이 있다: 화면이 떠 있던 셈이다
+    bool escaping = false;    // 마지막 키가 Esc 다
     std::int64_t lastClick = 0;
     double movedX = 0, movedY = 0;
     bool usedModifier = false;

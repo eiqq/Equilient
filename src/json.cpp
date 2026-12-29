@@ -14,7 +14,7 @@ public:
     Json document() {
         Json j = value(0);
         space();
-        if (at != s.size()) fail("끝난 뒤에 글자가 더 있음");
+        if (at != s.size()) fail("something follows the end");
         return j;
     }
 
@@ -23,7 +23,10 @@ private:
     std::size_t at = 0;
     bool lenient;
 
-    [[noreturn]] void fail(const char* why) const { throw JsonError("JSON " + std::to_string(at) + "번째 글자: " + why); }
+    [[noreturn]] void fail(const char* why) const {  // 애드온을 만드는 사람도 본다 (안내서가 영어다)
+        const std::string_view before = s.substr(0, at);
+        throw JsonError("line " + std::to_string(1 + std::count(before.begin(), before.end(), '\n')) + ", column " + std::to_string(at - (before.rfind('\n') + 1) + 1) + ": " + why);
+    }
     void space() {
         for (;;) {
             while (at < s.size() && (s[at] == ' ' || s[at] == '\n' || s[at] == '\r' || s[at] == '\t')) at++;
@@ -31,7 +34,7 @@ private:
             const std::string_view two = s.substr(at, 2);
             if (two == "/*") {
                 const std::size_t end = s.find("*/", at + 2);
-                if (end == std::string_view::npos) fail("주석이 끝나지 않음");
+                if (end == std::string_view::npos) fail("the comment does not end");
                 at = end + 2;
             } else if (two == "//" || peek() == '#') {
                 at = std::min(s.find_first_of("\r\n", at), s.size());
@@ -44,7 +47,7 @@ private:
     std::string bare() {
         const std::size_t start = at;
         at = std::min(s.find_first_of("/\\;#={}[]:, \t\f\r\n", at), s.size());
-        if (at == start) fail("값이 아님");
+        if (at == start) fail("a value is missing");
         return std::string(s.substr(start, at - start));
     }
     bool separator() { return take(',') || (lenient && take(';')); }
@@ -80,7 +83,7 @@ private:
     }
 
     Json value(int depth) {
-        if (depth > 512) fail("너무 깊음");
+        if (depth > 512) fail("nested too deeply");
         space();
         Json j;
         const char c = peek();
@@ -91,10 +94,10 @@ private:
             do {
                 space();
                 std::string key = lenient && peek() != '"' && peek() != '\'' ? bare() : quoted();
-                if (!colon()) fail("':' 가 없음");
+                if (!colon()) fail("':' is missing");
                 j.object.emplace_back(std::move(key), value(depth + 1));
             } while (separator());
-            if (!take('}')) fail("'}' 가 없음");
+            if (!take('}')) fail("',' or '}' is missing");
         } else if (c == '[') {
             at++;
             j.type = Json::Type::Array;
@@ -104,7 +107,7 @@ private:
                 const bool missing = lenient && (peek() == ',' || peek() == ';' || peek() == ']');  // [1,,2] 의 빈 자리는 null
                 j.list.push_back(missing ? Json() : value(depth + 1));
             } while (separator());
-            if (!take(']')) fail("']' 가 없음");
+            if (!take(']')) fail("',' or ']' is missing");
         } else if (c == '"' || (lenient && c == '\'')) {
             j.type = Json::Type::String;
             j.text = quoted();
@@ -122,10 +125,10 @@ private:
         } else {
             const std::size_t start = at;
             while (at < s.size() && (std::string_view("+-.eE").find(s[at]) != std::string_view::npos || (s[at] >= '0' && s[at] <= '9'))) at++;
-            if (at == start) fail("값이 아님");
+            if (at == start) fail("a value is missing");
             j.type = Json::Type::Number;
             j.text = std::string(s.substr(start, at - start));
-            if (!number(j.text)) fail("숫자의 꼴이 아님");
+            if (!number(j.text)) fail("not a number");
         }
         return j;
     }
@@ -144,7 +147,7 @@ private:
             if (c >= '0' && c <= '9') v = v * 16 + unsigned(c - '0');
             else if (c >= 'a' && c <= 'f') v = v * 16 + unsigned(c - 'a' + 10);
             else if (c >= 'A' && c <= 'F') v = v * 16 + unsigned(c - 'A' + 10);
-            else fail("\\u 뒤가 16진수가 아님");
+            else fail("\\u needs four hex digits");
         }
         return v;
     }
@@ -158,14 +161,14 @@ private:
 
     std::string quoted() {
         const char quote = peek();
-        if (quote != '"' && !(lenient && quote == '\'')) fail("따옴표가 없음");
+        if (quote != '"' && !(lenient && quote == '\'')) fail("a quote is missing");
         at++;
         std::string out;
         for (;;) {
-            if (at >= s.size()) fail("문자열이 끝나지 않음");
+            if (at >= s.size()) fail("the text does not end");
             const char c = s[at++];
             if (c == quote) return out;
-            if (!lenient && std::uint8_t(c) < 0x20) fail("문자열 속에 제어 문자가 있음");
+            if (!lenient && std::uint8_t(c) < 0x20) fail("a control character inside a text");
             if (c != '\\') {
                 out += c;
                 continue;
@@ -180,7 +183,7 @@ private:
                 case 'f': out += '\f'; break;
                 case '"': case '\\': case '/': out += e; break;
                 case '\'': case '\n':
-                    if (!lenient) fail("모르는 \\ 글자");
+                    if (!lenient) fail("unknown character after \\");
                     out += e;
                     break;
                 case 'u': {
@@ -195,7 +198,7 @@ private:
                     utf8(out, u >= 0xD800 && u < 0xE000 ? 0xFFFD : u);
                     break;
                 }
-                default: fail("모르는 \\ 글자");
+                default: fail("unknown character after \\");
             }
         }
     }

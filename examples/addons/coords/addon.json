@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "coords",
+  "name": {"en": "Coordinates", "ko": "좌표"},
+  "description": {"en": "Shows your position, facing and biome in a corner.", "ko": "화면 구석에 좌표와 바라보는 방향, 바이옴을 보여 줍니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "keys": [
+    {"id": "toggle", "name": {"en": "Show or hide coordinates", "ko": "좌표 보이기/숨기기"}, "default": "f6"}
+  ],
+  "settings": [
+    {"type": "choice", "id": "corner", "name": {"en": "Corner", "ko": "자리"}, "default": 1, "options": [
+      {"en": "Top left", "ko": "왼쪽 위"}, {"en": "Top right", "ko": "오른쪽 위"}, {"en": "Bottom left", "ko": "왼쪽 아래"}, {"en": "Bottom right", "ko": "오른쪽 아래"}]},
+    {"type": "toggle", "id": "biome", "name": {"en": "Biome", "ko": "바이옴"}, "default": true},
+    {"type": "toggle", "id": "background", "name": {"en": "Background", "ko": "배경"}, "default": true,
+     "help": {"en": "Draws a dark box behind the text.", "ko": "글자 뒤에 어두운 상자를 그립니다."}}
+  ]
+}

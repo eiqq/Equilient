@@ -63,7 +63,7 @@ void Hud::relayChat() {
     for (Message& m : messages) m.lines.clear();
 }
 void Hud::replaceChat(std::uint64_t id, Component text, std::optional<HudInput::Tag> tag) {
-    for (Message& m : messages) if (id && m.id == id) m.text = std::move(text), m.tag = std::move(tag), m.lines.clear(), m.note.reset(), chatReady = 0, chatLines = 0, id = 0;
+    for (Message& m : messages) if (id && m.id == id) m.text = std::move(text), m.tag = std::move(tag), m.lines.clear(), m.notes.clear(), chatReady = 0, chatLines = 0, id = 0;
 }
 void Hud::scrollChat(int lines) {
     chatScroll = std::clamp(chatScroll + std::clamp(lines, -chatLimit, chatLimit), 0, chatLimit);
@@ -88,16 +88,20 @@ Hud::Message* Hud::messageAt(int row, bool* tail) {
     return nullptr;
 }
 void Hud::hoverChat(GuiGraphics& g, int row, int x, int y) {
-    if (Message* m = guest ? messageAt(row) : nullptr) guest->hover(g, {m->text, *chatLanguage, m->note}, x, y);
+    Message* m = guests.empty() ? nullptr : messageAt(row);
+    if (m) m->notes.resize(guests.size());
+    for (std::size_t i = 0; m && i < guests.size(); i++) guests[i]->hover(g, {m->text, *chatLanguage, m->notes[i], m->source == ChatSource::Client}, x, y);
 }
 bool Hud::pressChat(const MousePress& e, int row) {
     bool tail = false;
-    const Message* m = guest ? messageAt(row, &tail) : nullptr;
-    return guest && guest->pressed(e, tail ? m->note.get() : nullptr);
+    const Message* m = guests.empty() ? nullptr : messageAt(row, &tail);
+    for (std::size_t i = 0; i < guests.size(); i++)
+        if (guests[i]->pressed(e, tail && m->host == int(i) && i < m->notes.size() ? m->notes[i].get() : nullptr)) return true;
+    return false;
 }
 void Hud::clearChat() {
     messages.clear();
-    if (guest) guest->cleared();
+    for (const auto& guest : guests) guest->cleared();
     relayChat();
     resetChatScroll();
 }
@@ -126,9 +130,13 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
             }
             if (m.lines.empty()) m.lines.emplace_back();
             m.tail = 0;
-            if (const bool fresh = !std::exchange(m.laid, true); guest) {
-                const ChatGuest::Tail t = guest->said({m.text, *chatLanguage, m.note}, fresh, chatWidth, in.millis);
-                m.tail = t.rows, m.lines.insert(m.lines.end(), std::size_t(t.rows), StyledText{StyledRun{t.style, std::u32string(std::size_t(t.width) / 4, U' ')}});
+            if (const bool fresh = !std::exchange(m.laid, true); !guests.empty()) {
+                m.notes.resize(guests.size());
+                for (std::size_t i = 0; i < guests.size(); i++) {
+                    const ChatGuest::Tail t = guests[i]->said({m.text, *chatLanguage, m.notes[i], m.source == ChatSource::Client}, fresh, chatWidth, in.millis);
+                    if (!t.rows || m.tail) continue;
+                    m.tail = t.rows, m.host = int(i), m.lines.insert(m.lines.end(), std::size_t(t.rows), StyledText{StyledRun{t.style, std::u32string(std::size_t(t.width) / 4, U' ')}});
+                }
             }
             if (chatCount && opts.focused && chatScroll > 0) {
                 chatChanged = true;
@@ -194,7 +202,8 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
             if (&l != lines.data() && (&l)[-1].parent == l.parent && (&l)[-1].slice >= 0) continue;
             const int from = l.bottom - height, top0 = from - l.slice * height;
             const int tall = l.parent->tail * height;
-            if (guest && l.parent->note) guest->row(g, in, *l.parent->note, {0, top0, std::min(chatWidth, 300), tall}, from, std::min(bottom, top0 + tall), l.opacity * textAlpha);
+            const std::size_t host = std::size_t(l.parent->host);
+            if (host < guests.size() && host < l.parent->notes.size() && l.parent->notes[host]) guests[host]->row(g, in, *l.parent->notes[host], {0, top0, std::min(chatWidth, 300), tall}, from, std::min(bottom, top0 + tall), l.opacity * textAlpha);
             continue;
         }
         if (opacity) g.text(*l.text, 0, top, opacity | 0xffffff);

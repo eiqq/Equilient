@@ -23,7 +23,7 @@ enum Kind {
     Seagrass, Frogspawn, LilyPad, Vegetation, GrowingPlantHead, GrowingPlantBody, ChorusFlower, ChorusPlant,
     Leaves, Snowy, HugeMushroom, EndRod, TripWire, Note, Shelf, Barrel,
     Dispenser, Observer, Command, PistonBase, Crafter, RedstoneLamp, ConcretePowder, Farmland,
-    Path, PotentSulfur, CreakingHeart, Test, Jukebox, WallSign
+    Path, PotentSulfur, CreakingHeart, Test, Jukebox, WallSign, AttachedStem, Fire
 };
 constexpr std::string_view typeNames[] = {
     "Block",
@@ -46,9 +46,10 @@ constexpr std::string_view typeNames[] = {
     "LeavesBlock", "SnowyBlock", "HugeMushroomBlock", "EndRodBlock", "TripWireBlock",
     "NoteBlock", "ShelfBlock", "BarrelBlock", "DispenserBlock", "ObserverBlock",
     "CommandBlock", "PistonBaseBlock", "CrafterBlock", "RedstoneLampBlock", "ConcretePowderBlock",
-    "FarmlandBlock", "PathBlock", "PotentSulfurBlock", "CreakingHeartBlock", "TestBlock", "JukeboxBlock", "WallSignBlock"
+    "FarmlandBlock", "PathBlock", "PotentSulfurBlock", "CreakingHeartBlock", "TestBlock", "JukeboxBlock", "WallSignBlock",
+    "AttachedStemBlock", "FireBlock"
 };
-static_assert(std::size(typeNames)==WallSign+1);
+static_assert(std::size(typeNames)==Fire+1);
 
 Kind kindOf(std::string_view parents) {
     // 등록된 블록의 상속 목록에서 가장 구체적인 규칙을 한 번만 찾는다.
@@ -74,7 +75,7 @@ enum PlacementTag {
     TagSupportsMelonStem, TagSupportsNetherSprouts, TagSupportsNetherWart, TagSupportsPumpkinStem,
     TagSupportsSmallDripleaf, TagSupportsSugarCane, TagSupportsSugarCaneAdjacently, TagSupportsVegetation,
     TagSupportsWarpedFungus, TagSupportsWarpedRoots, TagSupportsWitherRose, TagUnstableBottomCenter,
-    TagWallHangingSigns, TagWallPostOverride, TagWalls, TagWoodenFences, TagSupportsHangingMangrove
+    TagWallHangingSigns, TagWallPostOverride, TagWalls, TagWoodenFences, TagSupportsHangingMangrove, TagSoulFireBase
 };
 constexpr std::string_view tagNames[]={
     "water", "lava", "all_hanging_signs", "cannot_support_kelp",
@@ -88,9 +89,10 @@ constexpr std::string_view tagNames[]={
     "supports_melon_stem", "supports_nether_sprouts", "supports_nether_wart", "supports_pumpkin_stem",
     "supports_small_dripleaf", "supports_sugar_cane", "supports_sugar_cane_adjacently", "supports_vegetation",
     "supports_warped_fungus", "supports_warped_roots", "supports_wither_rose", "unstable_bottom_center",
-    "wall_hanging_signs", "wall_post_override", "walls", "wooden_fences", "supports_hanging_mangrove_propagule"
+    "wall_hanging_signs", "wall_post_override", "walls", "wooden_fences", "supports_hanging_mangrove_propagule",
+    "soul_fire_base_blocks"
 };
-static_assert(std::size(tagNames)<=62 && std::size(tagNames)==TagSupportsHangingMangrove+1);
+static_assert(std::size(tagNames)<=62 && std::size(tagNames)==TagSoulFireBase+1);
 constexpr std::string_view liquidNames[]={"empty","water","flowing_water","lava","flowing_lava"};
 
 enum ItemField { Base, WallType, OpOnly, Bucket, ClearAbove, Contents, Capacity };
@@ -99,6 +101,7 @@ enum BlockField { KindId, AsItem, Variant, Paired, Waxed, Clean, TagLo, TagHi };
 enum StateField { Mask, Signal, Instrument, Facing, Amount, Mode, Faces, Wet };
 enum Support { Rigid=64, Conductor=128, Liquid=256, NoConnect=512, TopCollision=1024 };
 enum ModeValue { Bottom=1, Top, Lower, Single, Tip, Merged, NoBase, Powered, Hanging };
+enum { FireFlags=3, Burns=2048 };  // blockStates 의 칸 (interaction_use_fire.cpp)
 
 constexpr int horizontal[4]={3,4,2,5}, clockwise[6]={0,1,5,4,2,3};
 constexpr int leftOf(int d) { return opposite(clockwise[d]); }
@@ -358,7 +361,14 @@ void Interaction::initPlaceUse(const std::filesystem::path& path) {
         case ConcretePowder: r[Paired]=g.blocks.defaultState(key.substr(0,key.size()-7)); break;
         case Farmland: case Path: r[Paired]=g.blocks.defaultState("minecraft:dirt"); break;
         case BambooStalk: r[Paired]=g.blocks.defaultState("minecraft:bamboo_sapling"); break;
+        case BambooSapling: r[Paired]=g.blocks.defaultState("minecraft:bamboo"); break;
         case Stem: r[Variant]=key=="minecraft:pumpkin_stem"; break;
+        case AttachedStem: {  // 열매가 없어지면 다 자란 줄기로 돌아간다
+            const std::string fruit=key=="minecraft:attached_pumpkin_stem"?"minecraft:pumpkin":"minecraft:melon";
+            r[Variant]=blockId(fruit);
+            r[Paired]=property(g.blocks.defaultState(fruit+"_stem"),"age","7");
+            break;
+        }
         case NetherRoots: case NetherFungus: r[Variant]=key.find("crimson")!=key.npos; break;
         case CopperChest: {
             r[Waxed]=key.find("waxed")!=key.npos;
@@ -492,6 +502,21 @@ bool Interaction::survivesDrain(BlockPos p,int s) const {
         const int d=opposite(v[Facing]), n=near(d);
         return sturdy(d) || (same(n) && placeStates[n][Facing]==v[Facing] && tagged(n,TagSpeleothems));
     }
+    case BambooSapling: return tagged(down,TagSupportsBamboo);
+    case GrowingPlantHead: case GrowingPlantBody: {
+        const int head=type(s)==GrowingPlantHead?b:placeBlocks[b][Paired], variant=placeBlocks[head][Variant], from=variant?0:1, n=near(from);
+        return !(variant==2 && tagged(n,TagCannotSupportKelp)) &&
+            (g.blocks[n].block==head || g.blocks[n].block==placeBlocks[head][Paired] || sturdy(from));
+    }
+    case MossyCarpet: return v[Mode]!=NoBase?!g.blocks[down].is(BlockFacts::Air):same(down) && placeStates[down][Mode]!=NoBase;
+    case ChorusPlant:
+        for (int d:horizontal) if (same(near(d))) {
+            if (!g.blocks[down].is(BlockFacts::Air) && !g.blocks[near(1)].is(BlockFacts::Air)) return false;
+            const auto q=step(step(p,d),0);
+            const int n=g.world.block(q.x,q.y,q.z);
+            if (same(n) || tagged(n,TagSupportsChorusPlant)) return true;
+        }
+        return same(down) || tagged(down,TagSupportsChorusPlant);
     case MangrovePropagule: return v[Mode]==Hanging?tagged(near(1),TagSupportsHangingMangrove):tagged(down,TagSupportsMangrovePropagule);
     case BigDripleaf: return same(down) || type(down)==BigDripleafStem || tagged(down,TagSupportsBigDripleaf);
     case BigDripleafStem:
@@ -502,7 +527,8 @@ bool Interaction::survivesDrain(BlockPos p,int s) const {
     }
 }
 
-int Interaction::refreshedState(BlockPos p,int s,int changedFace) const {
+// 잇따라 바뀔 때는 by 가 지금 월드의 것과 다를 수 있다. 바닐라의 updateShape 이 인자로 받는 것은 by, 월드에서 읽는 것은 near 다
+int Interaction::refreshedState(BlockPos p,int s,int changedFace,int by) const {
     const auto& v=placeStates[s];
     auto near=[&](int d) { const auto q=step(p,d); return g.world.block(q.x,q.y,q.z); };
     auto type=[&](int n) { return placeBlocks[g.blocks[n].block][KindId]; };
@@ -512,6 +538,11 @@ int Interaction::refreshedState(BlockPos p,int s,int changedFace) const {
         return (placeBlocks[b][TagLo+tag/31]&(1<<(tag%31)))!=0;
     };
     const int kind=type(s);
+    const auto& rule=placeBlocks[g.blocks[s].block];
+    auto same=[&](int n) { return g.blocks[n].block==g.blocks[s].block; };
+    auto has=[&](int n,std::string_view value) { return states[n].props.find(value)!=std::string::npos; };
+    auto sturdy=[&](int d) { return (g.blocks[near(d)].sturdy&(1<<opposite(d)))!=0; };
+    auto attach=[&](int d) { return (placeStates[near(d)][Mask]&(4096<<opposite(d)))!=0; };
     switch (kind) {
     case Stair: {
         if (changedFace==0 || changedFace==1) return s;
@@ -528,16 +559,16 @@ int Interaction::refreshedState(BlockPos p,int s,int changedFace) const {
         return property(s,"shape","straight");
     }
     case FenceGate: {
-        const int d=clockwise[v[Facing]];
-        if (changedFace>=0 && changedFace/2!=d/2) return s;
-        return property(s,"in_wall",truth(tagged(near(d),TagWalls) || tagged(near(opposite(d)),TagWalls)));
+        const int d=changedFace<0?clockwise[v[Facing]]:changedFace;
+        if (d/2!=clockwise[v[Facing]]/2) return s;
+        return property(s,"in_wall",truth(tagged(changedFace<0?near(d):by,TagWalls) || tagged(near(opposite(d)),TagWalls)));
     }
     case Fence: case Wall: case IronBars: {
         if (changedFace==0 || (changedFace==1 && kind!=Wall)) return s;
         int joined=v[Faces]&60;
         for (int d:horizontal) {
             if (changedFace>=0 && changedFace!=d) continue;
-            const int n=near(d);
+            const int n=changedFace<0?near(d):by;
             bool join=(g.blocks[n].sturdy&(1<<opposite(d))) && !(placeStates[n][Mask]&NoConnect);
             if (kind==Fence) join|=tagged(n,TagFences) && tagged(n,TagWoodenFences)==tagged(s,TagWoodenFences);
             else join|=type(n)==IronBars || tagged(n,TagWalls);
@@ -547,7 +578,20 @@ int Interaction::refreshedState(BlockPos p,int s,int changedFace) const {
             if (kind!=Wall) s=property(s,side(d),truth(join));
         }
         if (kind!=Wall) return s;
-        const int up=near(1), mask=placeStates[up][Mask], tall=joined&(mask>>24);
+        const int up=changedFace==1?by:near(1);
+        int mask=placeStates[up][Mask];
+        if (const auto& f=g.blocks[up]; f.shapeOffset) {  // 점적석은 자리마다 흔들려서 표의 값(원점)과 다르게 덮는다
+            mask&=(1<<24)-1;
+            const auto shift=blockOffset(f,p.x,p.y+1,p.z);
+            for (const auto& box:g.blocks.shape(f.collision)) for (int d:{0,2,3,4,5}) {
+                double lo[2]{.4375,.4375},hi[2]{.5625,.5625};
+                if (d) (d&1?hi:lo)[d<4]=d&1;
+                bool covers=box.min[1]<=1e-7;
+                for (int i:{0,1}) covers&=box.min[i*2]+shift[i*2]<=lo[i]+1e-7 && box.max[i*2]+shift[i*2]>=hi[i]-1e-7;
+                if (covers) mask|=1<<(24+d);
+            }
+        }
+        const int tall=joined&(mask>>24);
         for (int d:horizontal) s=property(s,side(d),!(joined&(1<<d))?"none":(tall&(1<<d))?"tall":"low");
         const bool corner=!joined || (joined&12)==4 || (joined&12)==8 || (joined&48)==16 || (joined&48)==32;
         const bool high=(tall&12)==12 || (tall&48)==48;
@@ -555,12 +599,12 @@ int Interaction::refreshedState(BlockPos p,int s,int changedFace) const {
             (!high && (tagged(up,TagWallPostOverride) || (mask&(1<<24))));
         return property(s,"up",truth(post));
     }
-    case Snowy: return changedFace<0 || changedFace==1 ? property(s,"snowy",truth(tagged(near(1),TagSnow))) : s;
+    case Snowy: return changedFace<0 || changedFace==1 ? property(s,"snowy",truth(tagged(changedFace<0?near(1):by,TagSnow))) : s;
     case Chest: case CopperChest: {  // 짝이 생기거나 없어지면 모양이, 구리 상자는 짝의 녹까지 따라간다 (ChestBlock, CopperChestBlock.updateShape)
         if (changedFace<2) return s;
         auto left=[&](int n) { return states[n].props.find("type=left")!=std::string::npos; };
         auto pair=[&](int n) { const int d=placeStates[n][Facing]; return left(n)?clockwise[d]:leftOf(d); };
-        const int n=near(changedFace), b=g.blocks[s].block, other=g.blocks[n].block;
+        const int n=by, b=g.blocks[s].block, other=g.blocks[n].block;
         if (kind==CopperChest?(type(n)==Chest || type(n)==CopperChest) && tagged(n,TagCopperChests):other==b) {
             if (v[Mode]==Single && placeStates[n][Mode]!=Single && v[Facing]==placeStates[n][Facing] && pair(n)==opposite(changedFace))
                 s=property(s,"type",left(n)?"right":"left");
@@ -571,9 +615,155 @@ int Interaction::refreshedState(BlockPos p,int s,int changedFace) const {
     case Lantern: case AmethystCluster: case BaseCoralPlantType: case SeaPickle: case HangingRoots:
     case CeilingHangingSign: case StandingSign: case WallSign: case Ladder: case BigDripleaf: case BigDripleafStem:
         if (changedFace<0 && !survivesDrain(p,s)) return 0;
+        if (kind==BigDripleaf && changedFace==1 && same(by)) {
+            const int stem=property(g.blocks.defaultState("minecraft:big_dripleaf_stem"),"facing",side(v[Facing]));
+            return property(stem,"waterlogged",truth(v[Wet]>0));
+        }
         break;
+    case Note: {
+        if (changedFace>1) return s;
+        const int up=placeStates[near(1)][Instrument], under=placeStates[near(0)][Instrument];
+        const auto& props=states[up<0?-up:std::max(g.blocks.types[g.blocks[s].block].defaultState,under)].props;
+        const auto from=props.find("instrument=")+11;
+        return property(s,"instrument",props.substr(from,props.find(',',from)-from));
+    }
+    case PotentSulfur: {
+        const auto& above=g.blocks[near(1)];
+        const int down=near(0);
+        const char* next="dry";
+        if (above.fluid==Fluid::Water && above.is(BlockFacts::FluidSource)) {
+            const bool full=g.blocks[down].fluid==Fluid::None || g.blocks[down].is(BlockFacts::FluidSource);
+            next=full && tagged(down,TagCausesContinuousGeyserEruptions)?"continuous":
+                !full || !tagged(down,TagCausesPeriodicGeyserEruptions)?"wet":has(s,"=erupting")?"erupting":"dormant";
+        }
+        return property(s,"potent_sulfur_state",next);
+    }
+    case Speleothem: {
+        if (changedFace>1) return s;
+        auto aligned=[&](int n,int d) { return placeStates[n][Facing]==d && tagged(n,TagSpeleothems); };
+        const int tip=v[Facing], front=near(tip), back=near(opposite(tip)), thickness=placeStates[front][Mode];
+        if (changedFace==opposite(tip) && !survivesDrain(p,s)) return s;
+        if (same(front) && aligned(front,opposite(tip))) return property(s,"thickness",v[Mode]==Merged || thickness==Merged?"tip_merge":"tip");
+        return property(s,"thickness",!aligned(front,tip)?"tip":thickness==Tip || thickness==Merged?"frustum":aligned(back,tip)?"middle":"base");
+    }
+    }
+    // 여기부터는 옆 칸이 바뀌었을 때만. 받침을 잃어 공기가 되는 것은 바닐라도 클라이언트에서는 무시한다 (Block.updateOrDestroy)
+    if (changedFace<0) return s;
+    const int d=changedFace;
+    switch (kind) {
+    case AbstractBed: {
+        const bool foot=has(s,"part=foot");
+        if (d!=(foot?v[Facing]:opposite(v[Facing])) || !same(by) || has(by,"part=foot")==foot) return s;
+        return property(s,"occupied",truth(has(by,"occupied=true")));
+    }
+    case AttachedStem: return d==v[Facing] && g.blocks[by].block!=rule[Variant]?rule[Paired]:s;
+    case BambooSapling: return d==1 && type(by)==BambooStalk && survivesDrain(p,s)?rule[Paired]:s;
+    case BambooStalk: return d==1 && same(by) && placeStates[by][Amount]>v[Amount]?property(s,"age","1"):s;
+    case Bell: {
+        const bool two=has(s,"=double_wall");
+        if (d/2!=v[Facing]/2) return s;
+        if (two && !(g.blocks[by].sturdy&(1<<d))) return property(property(s,"attachment","single_wall"),"facing",side(opposite(d)));
+        if (has(s,"=single_wall") && d==opposite(v[Facing]) && (g.blocks[by].sturdy&(1<<v[Facing]))) return property(s,"attachment","double_wall");
+        return s;
+    }
+    case Campfire: return d?s:property(s,"signal_fire",truth(type(by)==Ordinary && placeBlocks[g.blocks[by].block][Variant]==1));
+    case ChorusPlant:
+        if (!survivesDrain(p,s)) return s;
+        return property(s,side(d),truth(same(by) || type(by)==ChorusFlower || (d==0 && tagged(by,TagSupportsChorusPlant))));
+    case ConcretePowder:
+        for (int e=1;e<6;++e) if (g.blocks[near(e)].fluid==Fluid::Water && !sturdy(e)) return rule[Paired];
+        return s;
+    case Door: {
+        const bool lower=v[Mode]==Lower;
+        if (d>1 || lower!=(d==1) || type(by)!=Door || (placeStates[by][Mode]==Lower)==lower) return s;
+        return property(by,"half",lower?"lower":"upper");
+    }
+    case Fire: {
+        auto burns=[&](int n) { return (blockStates[n][FireFlags]&Burns)!=0; };
+        const bool solid=sturdy(0), fuel=burns(near(0));
+        int faces=0;
+        for (int e=1;e<6;++e) if (burns(near(e))) faces|=1<<(e-1);
+        if (!solid && !fuel && !faces) return s;
+        if (tagged(near(0),TagSoulFireBase)) return fireStates[32];
+        return property(fireStates[solid || fuel?0:faces],"age",std::to_string(v[Amount]));
+    }
+    case GrowingPlantHead: case GrowingPlantBody: {
+        const bool body=kind==GrowingPlantBody;
+        const int grow=(body?placeBlocks[rule[Paired]]:rule)[Variant]?1:0;
+        auto family=[&](int n) { return same(n) || g.blocks[n].block==rule[Paired]; };
+        if (body?d!=grow || family(by):d==grow?!family(by):d!=opposite(grow) || !survivesDrain(p,s) || !family(near(grow))) return s;
+        // 새 머리의 나이는 바닐라도 저마다 무작위라 서버 답이 올 때까지는 0 으로 둔다
+        const int next=g.blocks.types[rule[Paired]].defaultState;
+        return has(s,"berries=true")?property(next,"berries","true"):next;
+    }
+    case HangingMoss: return property(s,"tip",truth(!same(near(0))));
+    case HugeMushroom: return same(by)?property(s,side(d),"false"):s;
+    case MossyCarpet: {
+        if (!survivesDrain(p,s)) return s;
+        const int up=near(1), down=near(0);
+        const bool base=v[Mode]!=NoBase;
+        int faces=0;
+        for (int e:horizontal) {
+            const auto& key=side(e);
+            const char* next=!attach(e)?"none":base || has(s,key+"=low")?"low":has(s,key+"=tall")?"tall":"none";
+            if (next[0]=='l') {
+                if (same(up) && placeStates[up][Mode]==NoBase && (placeStates[up][Faces]&(1<<e))) next="tall";
+                if (!base && same(down) && !(placeStates[down][Faces]&(1<<e))) next="none";
+            }
+            if (next[0]!='n') faces|=1<<e;
+            s=property(s,key,next);
+        }
+        return base || faces?s:0;
+    }
+    case Multiface:
+        if (!(v[Faces]&(1<<d)) || (placeStates[by][Mask]&(4096<<opposite(d)))) return s;
+        return v[Faces]&~(1<<d)?property(s,side(d),"false"):0;
+    case Vine: {
+        if (!d) return s;
+        const int up=near(1);
+        int faces=v[Faces];
+        if ((faces&2) && !(placeStates[up][Mask]&(4096<<1))) { faces&=~2; s=property(s,"up","false"); }
+        for (int e:horizontal) if ((faces&(1<<e)) && !attach(e) && !(same(up) && (placeStates[up][Faces]&(1<<e)))) {
+            faces&=~(1<<e);
+            s=property(s,side(e),"false");
+        }
+        return faces?s:0;
+    }
+    case RedstoneWire: {
+        if (!d) return s;
+        const int joined=v[Faces]&60;
+        if (d==1) return wireState(p,s,!joined);
+        const int now=wireSide(p,d);
+        if ((now!=0)==((joined&(1<<d))!=0) && joined!=60) return property(s,side(d),now==2?"up":now?"side":"none");
+        return wireState(p,s,false);
+    }
+    case TripWire:
+        return d<2?s:property(s,side(d),truth(same(by) || (type(by)==TripWireHook && placeStates[by][Facing]==opposite(d))));
     }
     return s;
+}
+
+// Level.setBlock 뒤의 updateIndirectNeighbourShapes 와 updateNeighbourShapes
+void Interaction::nudgeNeighbours(BlockPos p,int old,int state,bool immediate,int limit) {
+    auto at=[&](BlockPos q) { return g.world.block(q.x,q.y,q.z); };
+    auto nudge=[&](BlockPos q,int face,int by) {
+        const int s=at(q);
+        if (g.blocks[s].is(BlockFacts::Air)) return;
+        const int next=refreshedState(q,s,face,by);
+        if (next!=s && next>=0 && !g.blocks[next].is(BlockFacts::Air)) predict(q,next,immediate,limit);
+    };
+    auto wire=[&](BlockPos q) { return placeBlocks[g.blocks[at(q)].block][KindId]==RedstoneWire; };
+    auto indirect=[&](int s) {  // 가루는 비스듬히 위아래의 가루와도 이어진다
+        if (placeBlocks[g.blocks[s].block][KindId]!=RedstoneWire) return;
+        for (int d:{2,5,3,4}) {
+            const auto q=step(p,d);
+            if (!(placeStates[s][Faces]&(1<<d)) || wire(q)) continue;
+            for (int e:{0,1}) if (wire(step(q,e))) nudge(step(q,e),opposite(d),at(step(p,e)));
+        }
+    };
+    indirect(old);
+    for (int d:{4,5,2,3,0,1}) nudge(step(p,d),opposite(d),state);
+    indirect(state);
 }
 
 Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool sneak,bool creative,bool master,BlockPos& placedPos) {
@@ -739,7 +929,7 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
         case Slab:
             if (same(old)) s=property(property(old,"type","double"),"waterlogged","false");
             break;
-        case Stair: case IronBars: s=refreshedState(p,s); break;
+        case Stair: case IronBars: case Note: case PotentSulfur: s=refreshedState(p,s); break;
         case AbstractBed: {
             const BlockPos end=step(p,forward);
             auto edges=g.border.edges(1);
@@ -968,9 +1158,6 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
         case EndRod:
             if (same(near(opposite(face))) && facing(near(opposite(face)))==face) set("facing",side(opposite(face)));
             break;
-        case Note:
-            s=placeStates[up][Instrument]<0?-placeStates[up][Instrument]:std::max(base,placeStates[down][Instrument]);
-            break;
         case Test:
             if (auto patch=inventory.hand(hand).component("minecraft:block_state"))
                 if (auto mode=patch->find("mode")) set("mode",mode->text);
@@ -998,13 +1185,6 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
             if (g.blocks[up].is(BlockFacts::Solid) && !(kind==Path?type(up)==FenceGate:tagged(up,TagMaintainsFarmland))) s=rule[Paired];
             else s=base;
             break;
-        case PotentSulfur:
-            if (sourceWater(up)) {
-                const bool full=g.blocks[down].fluid==Fluid::None || g.blocks[down].is(BlockFacts::FluidSource);
-                set("potent_sulfur_state",full && soil(TagCausesContinuousGeyserEruptions)?"continuous":
-                    full && soil(TagCausesPeriodicGeyserEruptions)?"dormant":"wet");
-            }
-            break;
         case CreakingHeart: {
             const int a=near(face), c=near(opposite(face));
             if (placeStates[a][Amount]==face/2 && placeStates[c][Amount]==face/2 && tagged(a,TagPaleOakLogs) && tagged(c,TagPaleOakLogs))
@@ -1020,13 +1200,9 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
             int tip=me->xRot<0?0:1;
             if (!supported(tip)) tip=opposite(tip);
             if (!supported(tip)) return Fail;
-            const int front=near(tip), back=near(opposite(tip));
-            const int thickness=placeStates[front][Mode];
             s=property(base,"vertical_direction",side(tip));
-            if (same(front) && aligned(front,opposite(tip))) set("thickness",!sneak || thickness==Merged?"tip_merge":"tip");
-            else if (!aligned(front,tip)) set("thickness","tip");
-            else if (thickness==Tip || thickness==Merged) set("thickness","frustum");
-            else set("thickness",aligned(back,tip)?"middle":"base");
+            set("thickness",sneak?"tip":"tip_merge");
+            s=refreshedState(p,s);
             break;
         }
         case Chest: case CopperChest: {
@@ -1075,7 +1251,7 @@ Interaction::Result Interaction::placeBlock(int hand,const HitResult& hit,bool s
     if (s==old || obstructed(p,s,false)) return Fail;
     if (ir[ClearAbove]) {
         const int above=at(step(p,1));
-        predict(step(p,1),water(above)?g.blocks.defaultState("minecraft:water"):0);
+        predict(step(p,1),water(above)?g.blocks.defaultState("minecraft:water"):0,false,kAlone);
     }
     predict(p,s,true);
     auto& held=inventory.hand(hand);

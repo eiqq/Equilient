@@ -17,7 +17,12 @@ template <class T> T value(const Entity& e, int field, T fallback = {}) {
 bool noGravity(const Entity&);
 Double3 shapeOffset(const BlockFacts&, Int3 cell);
 void move(Entity&, const MotionContext&, Double3 amount, double stepHeight = 0);
+int under(const Entity&, const MotionContext&, float offset);
+void checkSupport(Entity&, const MotionContext&, const Double3* moved = nullptr);
+void inside(Entity&, const MotionContext&, Double3 from, const Double3& wanted);
+inline void inside(Entity& e, const MotionContext& c) { inside(e, c, e.pos, {}); }
 bool noCollision(const Entity&, const MotionContext&, const Double3& position);
+bool isFree(const Entity&, const MotionContext&, const Double3& position);  // 막힌 것도 액체도 없다
 void updateFluids(Entity&, const MotionContext&);
 double atan2(double y, double x);
 

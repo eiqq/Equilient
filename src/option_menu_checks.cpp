@@ -1,5 +1,6 @@
 #include "option_screens.h"
 #include "http.h"
+#include "widgets.h"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -173,6 +174,12 @@ void verifyLobbyMenus(mc::ScreenHost& base) {
     check(opts.renderDistance == 12, "시야 거리 갱신 지연");
     escape();
     check(opts.renderDistance == 2 && opts.get("graphicsPreset") == "\"custom\"", "닫기 전 슬라이더 적용");
+    opts.fullscreen = false;
+    page(OptionPage::Video);
+    opts.fullscreen = true;  // F11
+    screen->key({43, 9});  // Tab: 그릴 때처럼 줄을 다시 맞춘다
+    click(170, 138);
+    check(!opts.fullscreen, "F11 뒤의 전체 화면 줄");
     int clicks = 0;
     owner.sound = [&](const std::string& id, float volume, float pitch) {
         if (id == "minecraft:ui.button.click" && volume == .25f && pitch == 1.f) ++clicks;
@@ -184,5 +191,17 @@ void verifyLobbyMenus(mc::ScreenHost& base) {
     page(OptionPage::Sound);
     click(320, 197);
     check(clicks == 3 && opts.get("soundDevice") == "\"OpenAL Soft on Headphones\"", "장치 전환 후 확인음");
+    struct Rebuilt : WidgetScreen {  // 누르면 위젯을 새로 만드는 화면. 새 위젯이 누른 것의 주소에 놓여도 초점은 만들 때 정한 것이어야 한다
+        Widget* wanted = nullptr;
+        explicit Rebuilt(ScreenHost& h) : WidgetScreen(h) { build(); }
+        void build() {
+            clearWidgets();
+            for (int i = 0; i < 12; i++) add<Button>({0, 20 * i, 100, 20}, Component::literal("x"), [this] { build(); });
+            setFocus(wanted = children.back().get());
+        }
+    } rebuilt(owner);
+    bool kept = true;
+    for (int i = 0; i < 220; i++) rebuilt.pressed({5, 5. + 20 * (i % 11), 1}), kept = kept && rebuilt.focused() == rebuilt.wanted;
+    check(kept, "누르는 사이에 새로 만든 화면의 초점");
     std::cout << "options UI " << checks << "/" << checks << "\n";
 }

@@ -63,7 +63,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.world.level.chunk.*;
 import net.minecraft.world.level.material.Fluids;
 
-// dev/tools/oracle.sh InteractionUse build/uses [tables]
+// dev/tools/oracle.sh InteractionUse build/uses [tables | shapes]
 @SuppressWarnings("deprecation")
 public class InteractionUse extends Interaction {
     static int bit(boolean b) { return b?1:0; }
@@ -159,8 +159,16 @@ public class InteractionUse extends Interaction {
         int changes;
         long[] positions;
         int[] states;
+        boolean shaping;
         @Override public boolean setBlock(BlockPos p,BlockState s,int flags,int limit) {
+            var old=getBlockState(p);
             if(!super.setBlock(p,s,flags,limit)) return false;
+            if(shaping && (flags&16)==0 && limit>0) {  // Level.setBlock 의 이웃 부분 그대로
+                int f=flags&-34;
+                old.updateIndirectNeighbourShapes(this,p,f,limit-1);
+                s.updateNeighbourShapes(this,p,f,limit-1);
+                s.updateIndirectNeighbourShapes(this,p,f,limit-1);
+            }
             if(positions!=null) { positions[changes]=p.asLong(); states[changes++]=Block.getId(s); }
             return true;
         }
@@ -536,6 +544,74 @@ public class InteractionUse extends Interaction {
             System.out.println("use rows "+rows);
         } finally { buf.release(); }
     }
+    // 옆 칸의 모양: 4x5x4 칸을 아무렇게나 채우고 한 칸을 바꾼 다음, 진짜 updateShape 들이 만든 결과를 적는다
+    static final String[] FAMILIES={
+        "redstone_wire redstone_wire redstone_wire repeater comparator stone glass hopper oak_trapdoor oak_stairs oak_slab redstone_block observer lever",
+        "vine vine stone glass oak_leaves oak_slab oak_stairs", "glow_lichen sculk_vein resin_clump stone glass oak_slab oak_fence snow",
+        "pale_moss_carpet pale_moss_carpet stone glass oak_slab", "kelp kelp_plant water stone magma_block", "cave_vines cave_vines_plant stone glass",
+        "weeping_vines weeping_vines_plant stone glass", "twisting_vines twisting_vines_plant stone glass", "pointed_dripstone pointed_dripstone stone water",
+        "sulfur_spike pointed_dripstone stone water", "big_dripleaf big_dripleaf_stem clay stone", "oak_door iron_door copper_door stone", "red_bed white_bed stone",
+        "bamboo bamboo_sapling dirt stone", "bell bell stone oak_fence oak_slab", "campfire soul_campfire hay_block stone", "chorus_plant chorus_plant chorus_flower end_stone stone",
+        "red_concrete_powder white_concrete_powder water oak_slab stone ladder", "fire fire soul_fire soul_sand netherrack oak_planks stone oak_leaves tnt",
+        "pale_hanging_moss pale_oak_leaves stone", "red_mushroom_block brown_mushroom_block mushroom_stem stone",
+        "note_block note_block skeleton_skull zombie_head stone sand gold_block glass oak_planks", "potent_sulfur potent_sulfur water water magma_block lava stone",
+        "tripwire tripwire tripwire_hook stone", "attached_melon_stem attached_pumpkin_stem melon pumpkin melon_stem farmland", "cobblestone_wall brick_wall stone oak_fence oak_fence_gate glass_pane oak_slab",
+        "oak_fence nether_brick_fence birch_fence_gate iron_bars red_stained_glass_pane stone oak_leaves", "oak_stairs brick_stairs stone",
+        "chest trapped_chest chest", "copper_chest exposed_copper_chest waxed_copper_chest oxidized_copper_chest", "grass_block mycelium podzol snow snow_block powder_snow",
+        "scaffolding stone", "tall_grass lilac pitcher_crop small_dripleaf tall_seagrass dirt farmland clay water", "sugar_cane cactus sand water", "rail powered_rail stone",
+        "lantern chain torch wall_torch oak_sign oak_wall_sign ladder cocoa stone jungle_log", "piston piston_head sticky_piston stone", "" };
+    static void neighbourShapes(Path file) throws Exception {
+        level=(UseWorld)world;
+        level.shaping=true;
+        set(Level.class,world,"neighborUpdater",new net.minecraft.world.level.redstone.CollectingNeighborUpdater(world,1000000));
+        var all=BuiltInRegistries.BLOCK.stream().toList();
+        var seen=new HashSet<Block>();
+        int total=0;
+        try(var out=new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(file)))) {
+            for(var family:FAMILIES) {
+                var blocks=new ArrayList<Block>();
+                for(var id:family.split(" ")) if(!id.isEmpty()) BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.withDefaultNamespace(id)).ifPresentOrElse(blocks::add,()->System.out.println("없는 블록 "+id));
+                if(blocks.isEmpty()) blocks.addAll(all);
+                for(int round=0, n=family.isEmpty()?40000:4000;round<n;round++) {
+                    int empty=10+rng.nextInt(60);
+                    java.util.function.Supplier<BlockState> pick=()->{
+                        if(rng.nextInt(100)<empty) return Blocks.AIR.defaultBlockState();
+                        var states=blocks.get(rng.nextInt(blocks.size())).getStateDefinition().getPossibleStates();
+                        var s=states.get(rng.nextInt(states.size()));
+                        return s.isAir()?Blocks.AIR.defaultBlockState():s;  // 가짜 월드에는 공기가 한 가지뿐이다
+                    };
+                    world.blocks.clear();
+                    var before=new BlockState[80];
+                    out.writeByte(1);
+                    for(int i=0;i<80;i++) {
+                        var s=before[i]=pick.get();
+                        if(!s.isAir()) world.blocks.put(cell(i).asLong(),s);
+                        out.writeShort(Block.getId(s));
+                    }
+                    int at=rng.nextInt(80);
+                    var next=rng.nextInt(3)==0?Blocks.AIR.defaultBlockState():pick.get();
+                    out.writeByte(at);
+                    out.writeShort(Block.getId(next));
+                    world.setBlock(cell(at),next,11);
+                    var changes=new ArrayList<Integer>();
+                    for(int i=0;i<80;i++) {
+                        var s=world.getBlockState(cell(i));
+                        if(s==(i==at?next:before[i])) continue;
+                        // 줄기가 머리로 바뀔 때의 나이는 무작위다
+                        if(s.getBlock() instanceof GrowingPlantHeadBlock && !before[i].is(s.getBlock())) s=s.setValue(GrowingPlantHeadBlock.AGE,0);
+                        changes.add(i); changes.add(Block.getId(s));
+                        seen.add(before[i].getBlock());
+                    }
+                    out.writeByte(changes.size()/2);
+                    for(int i=0;i<changes.size();i+=2) { out.writeByte(changes.get(i)); out.writeShort(changes.get(i+1)); }
+                    total++;
+                }
+            }
+            out.writeByte(0);
+        }
+        System.out.println("shapes "+total+", 모양이 바뀐 블록 "+seen.size()+"종: "+seen.stream().map(InteractionUse::name).distinct().sorted().toList());
+    }
+    static BlockPos cell(int i) { return new BlockPos(4+i%4,4+i/16,4+i/4%4); }
     static int kind(InteractionResult result) {
         return result instanceof InteractionResult.Success s && s.swingSource()==InteractionResult.SwingSource.SERVER_ONLY ? 4 : outcome(result);
     }
@@ -556,6 +632,7 @@ public class InteractionUse extends Interaction {
             }
             set(Level.class,world,"palettedContainerFactory",PalettedContainerFactory.create(access));
             var mode=args.length>1?args[1]:"all";
+            if(mode.equals("shapes")) { neighbourShapes(Path.of(args[0],"shapes.bin")); System.exit(0); }
             if(mode.equals("tables") || mode.equals("all")) tables();
             if(!mode.equals("tables")) generate(Path.of(args.length==0?"build/uses":args[0]));
             System.exit(0);

@@ -160,7 +160,8 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     toasts.resourcesChanged(), debug.resourcesChanged();
     LoadingOverlay::registerLogo(a.textures, *shell.jar);
     hud.hud.loadWaypoints(scene->resources);
-    hud.hud.guest = addons::chat({ui.host, shell.window.handle(), shell.home, [this](const std::string& id, const Image& image) { scene->renderer.parts().textures.add(id, image, {true, true, false, false}); }});
+    hud.hud.guests = addons::chat({ui.host, shell.window.handle(), shell.home, [this](const std::string& id, const Image& image) { scene->renderer.parts().textures.add(id, image, {true, true, false, false}); }, &hud,
+                                    [](const std::string& id, std::string ogg) { SoundEngine::offer(id, std::move(ogg)); }});
     for (const BlockType& b : game.blocks.types) if (b.name == "minecraft:nether_portal") hud.portalSprite = a.blockModels.particle(b.defaultState);
     itemTooltipContext(game.registries).mapInfo = [this](int id) { return maps.info(id); };
     if (playing) playing = 0, toasts.nowPlaying({});
@@ -293,10 +294,10 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     static const int kList = keys.find("key.playerlist");
     const bool tab = keys.isDown(kList);
     if (scene->renderer.parts().itemModels.inputChanged()) stale = true;
-    if (hud.hud.guest) {
+    if (!hud.hud.guests.empty()) {
         const auto [w, h] = shell.window.size();
         const bool seen = (!ui.now() || dynamic_cast<ChatScreen*>(ui.now())) && !shell.window.resting() && !hud.hidden;
-        if (hud.hud.guest->frame(Renderer::guiScale(w, h, shell.options), seen)) stale = true;
+        for (const auto& guest : hud.hud.guests) if (guest->frame(Renderer::guiScale(w, h, shell.options), seen)) stale = true;
     }
     if (!ui.now() && !busy && !stale && last.tab == tab && last.hidden == hud.hidden && shell.millis() < last.until) {
         scene->renderer.renderGui(color, depth, {});

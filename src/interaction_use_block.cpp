@@ -344,20 +344,19 @@ void Interaction::oreParticles(BlockPos p) {
     }
 }
 
-int Interaction::wireState(BlockPos p, int wire, bool dot) const {
+int Interaction::wireSide(BlockPos p, int d) const {
     auto flags = [&](int x, int y, int z) { return blockStates[g.world.block(x, y, z)][WireFlags]; };
-    const bool above = !(flags(p.x, p.y + 1, p.z) & 1);
+    const int x = p.x + kSteps[d][0], z = p.z + kSteps[d][2], y = p.y;
+    const int s = g.world.block(x, y, z), f = blockStates[s][WireFlags];
+    const auto& neighbor = g.blocks[s];
+    if (!(flags(p.x, y+1, p.z) & 1) && ((neighbor.sturdy & 2) || blockUse[neighbor.block][SupportsWire]) && (flags(x, y+1, z) & 2))
+        return neighbor.sturdy & (1 << opposite(d)) ? 2 : 1;
+    return (f & (1 << d)) || (!(f & 1) && (flags(x, y-1, z) & 2));
+}
+
+int Interaction::wireState(BlockPos p, int wire, bool dot) const {
     int pattern = 0;
-    for (int d = 2; d < 6; ++d) {
-        int x = p.x + kSteps[d][0], z = p.z + kSteps[d][2], y = p.y;
-        int s = g.world.block(x, y, z), f = blockStates[s][WireFlags];
-        auto& neighbor = g.blocks[s];
-        int side = 0;
-        if (above && ((neighbor.sturdy & 2) || blockUse[neighbor.block][SupportsWire]) && (flags(x, y+1, z) & 2))
-            side = neighbor.sturdy & (1 << opposite(d)) ? 2 : 1;
-        else if ((f & (1 << d)) || (!(f & 1) && (flags(x, y-1, z) & 2))) side = 1;
-        pattern |= side << ((d-2)*2);
-    }
+    for (int d = 2; d < 6; ++d) pattern |= wireSide(p, d) << ((d-2)*2);
     // 끊긴 축의 수직 방향으로만 남은 선을 늘린다.
     if (pattern || !dot) {
         int direct = pattern;
