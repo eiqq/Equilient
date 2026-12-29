@@ -41,9 +41,6 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 
 **[Equilient.exe](https://github.com/eiqq/Equilient/releases/latest/download/Equilient.exe)** for 64-bit Windows. Run it and choose **Install**. It installs for your Windows account only, adds shortcuts to the desktop and the Start menu, and can be removed under Installed apps. **Run without installing** keeps everything in a `.minecraft` folder next to the file instead. When it starts, it asks GitHub once whether a newer version is out, and it can install that version itself.
 
-> [!NOTE]
-> Mojang has to approve third-party apps before players can sign in with them. Equilient has applied, and signing in will work once it is approved.
-
 Windows may warn you the first time, because the file is not signed. Equilient is still in development, so please report what looks or behaves differently from vanilla.
 
 ## Compatibility
