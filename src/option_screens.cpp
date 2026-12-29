@@ -1,4 +1,5 @@
 #include "option_screens.h"
+#include "addons.h"
 #include "app_name.h"
 #include "widgets.h"
 #include "gen/packet_ids.h"
@@ -574,6 +575,7 @@ void SettingsPanel::content() {
         header("options.equilient.zooming");
         key("zoomKey", "zoom");
         slide("zoom", 2, 10, 1, "x").tooltip = text("zoom.tooltip");
+        if (!addons::on("previews")) break;
         header("options.equilient.previews");
         choose("linkPreviews", {tr("options.off"), text("linkPreviews.1"), text("linkPreviews.2"), text("linkPreviews.3")}, opts.linkPreviews, [this](int i) { opts.linkPreviews = i, regroup = true; }).tooltip = text("linkPreviews.tooltip");
         key("previewsKey", "previews");

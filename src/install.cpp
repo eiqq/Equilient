@@ -1,6 +1,7 @@
 #include "install.h"
 #include "app_name.h"
 #include "http.h"
+#include "instances.h"
 #include "json.h"
 #include "pack.h"
 
@@ -37,21 +38,6 @@ std::string slurp(const fs::path& p) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
-void write(const fs::path& to, const void* data, std::size_t n) {  // 다 적은 다음에 이름을 바꾼다. 도중에 꺼져도 반쪽 파일이 남지 않는다
-    fs::create_directories(to.parent_path());
-    const fs::path part = to.wstring() + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) + L".part";
-    {
-        std::ofstream out(part, std::ios::binary);
-        out.write(static_cast<const char*>(data), std::streamsize(n));
-        if (!out.flush()) throw std::runtime_error("Could not write the file: " + to.u8string());
-    }
-    if (!MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        std::error_code ignored;
-        fs::remove(part, ignored);
-        if (!fs::exists(to)) throw std::runtime_error("Could not write the file: " + to.u8string());  // 다른 판이 먼저 놓고 쓰는 중이면 그것으로 된다
-    }
-}
-
 bool right(const fs::path& p, const Wanted& w) {
     std::error_code e;
     if (std::int64_t(fs::file_size(p, e)) != w.size || e) return false;
@@ -84,7 +70,7 @@ void fetch(const Wanted& w, Progress& p) {
                 p.done += got - counted, counted = got;
             });
             if (sha1Hex(data) != w.sha1) throw std::runtime_error("The downloaded file is damaged: " + w.url);
-            return write(w.to, data.data(), data.size());
+            return store(w.to, data.data(), data.size());
         } catch (const std::exception& e) {
             p.done -= counted;
             if (left == 1) throw std::runtime_error(std::string("Could not download the game files. Check your Internet connection and start again.\n\n") + e.what());
@@ -146,6 +132,39 @@ HRESULT CALLBACK dialog(HWND window, UINT what, WPARAM w, LPARAM, LONG_PTR data)
 
 }  // namespace
 
+bool used(const fs::path& root) {
+    std::error_code e;
+    for (const auto& b : fs::directory_iterator(root / "bin", e)) if (fs::exists(b.path() / "cppclient.ready")) return true;
+    return false;
+}
+
+// 새 판으로 갈아 끼우고 다시 켰으면 옛것이 꺼지는 데 조금 걸린다. 백신이 안의 파일을 잠깐 붙잡기도 한다
+static void shift(const fs::path& from, const fs::path& to) {
+    std::error_code e;
+    for (int n = 0; n < 300; n++, Sleep(100)) if (fs::rename(from, to, e); !e) return;
+    throw std::runtime_error("The folders of the previous version are still in use. Close every " APP_NAME " window and start it again.");
+}
+
+// 12/29 까지의 판은 모두 exe 옆의 .minecraft 하나에 넣었다. 그것을 인스턴스로 옮기고 함께 쓰는 것은 밖으로 꺼낸다
+// 베끼지 않고 이름만 바꾼다. 어디에서 끊겨도 다음에 켤 때 이어서 한다: 우리 것이라는 표시(bin)를 맨 나중에 옮긴다
+void migrate(const fs::path& root) {
+    const fs::path old = root / ".minecraft", all = root / "instances";
+    std::error_code e;
+    // 옛 판은 공식 런처나 MultiMC 의 .minecraft 옆에 두어도 켜져서 그것을 함께 썼다. 남의 것은 옮기지 않는다
+    const bool theirs = fs::exists(old / "launcher_profiles.json") || fs::exists(root / "instance.cfg") || (!used(root) && fs::exists(root / "accounts.json"));
+    if (used(old) && !theirs) {
+        fs::path to = all / "26.3";
+        for (int n = 2; fs::exists(to / ".minecraft"); n++) to = all / ("26.3 (" + std::to_string(n) + ")");
+        fs::create_directories(to);
+        shift(old, to / ".minecraft");
+    }
+    for (const auto& i : fs::directory_iterator(all, e)) {
+        const fs::path home = i.path() / ".minecraft";
+        if (fs::exists(home / "instance.json")) for (const char* tag : {"icon.png", "instance.json"}) if (fs::exists(home / tag)) shift(home / tag, i.path() / tag);
+        if (used(home)) for (const char* shared : {"accounts.json", "launcher.json", "assets", "versions", "bin"}) if (fs::exists(home / shared) && !fs::exists(root / shared)) shift(home / shared, root / shared);
+    }
+}
+
 std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     std::shared_ptr<Pack> bundle;
     try {
@@ -157,23 +176,30 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     if (!id || !about) return std::nullopt;
 
     Files f;
-    f.home = exe.parent_path() / ".minecraft", f.tools = f.home / "bin" / fs::u8path(*id);
-    f.jar = f.home / "versions/26.3/26.3.jar", f.assets = f.home / "assets";
+    f.root = exe.parent_path(), f.tools = f.root / "bin" / fs::u8path(*id);
+    f.jar = f.root / "versions/26.3/26.3.jar", f.assets = f.root / "assets";
     f.client = bundle->read("client_id.txt").value_or("");
     while (!f.client.empty() && f.client.back() <= ' ') f.client.pop_back();
+    // 런처와 게임이 함께 켜져도 한 번에 하나씩 준비한다. 도중에 죽어도 윈도우가 차례를 넘긴다
+    const std::unique_ptr<void, BOOL(WINAPI*)(HANDLE)> turn(CreateMutexW(nullptr, FALSE, Instances::mark(f.tools).c_str()), CloseHandle);
+    WaitForSingleObject(turn.get(), INFINITE);
+    migrate(f.root);
+    if (!used(f.root) && (fs::exists(f.root / "accounts.json") || fs::exists(f.root / "instances")))  // 모양이 같은 다른 런처의 폴더. 그 계정 파일을 덮어쓰지 않게
+        throw std::runtime_error("This folder belongs to another launcher. Move " APP_NAME ".exe to a folder of its own.");
     std::error_code e;
-    fs::create_directories(f.home, e);
-    if (e) throw std::runtime_error("This folder cannot be written to. Move the exe to another folder: " + exe.parent_path().u8string());
+    fs::create_directories(f.tools, e);
+    if (e) throw std::runtime_error("This folder cannot be written to. Move the exe to another folder: " + f.root.u8string());
 
     // 묶음 풀기. 다 풀면 표시를 남긴다
     if (const fs::path mark = f.tools / "cppclient.ready"; !fs::exists(mark)) {
         bundle->list("", [&](const std::string& name) {  // Pack 은 맨 위와 data 아래만 읽는다. DLL 은 맨 위에 묶었다
             const auto data = bundle->read(name);
-            write(f.tools / (name.find(".dll") != name.npos ? "dev/natives" : "") / fs::u8path(name), data->data(), data->size());
+            store(f.tools / (name.find(".dll") != name.npos ? "dev/natives" : "") / fs::u8path(name), data->data(), data->size());
         });
-        write(mark, "", 0);
-        for (const auto& old : fs::directory_iterator(f.home / "bin", e))  // 우리가 풀었던 지난 판만 치운다
-            if (old.path() != f.tools && fs::exists(old.path() / "cppclient.ready")) fs::remove_all(old.path(), e);
+        store(mark, "", 0);
+        for (const auto& old : fs::directory_iterator(f.root / "bin", e))  // 우리가 풀었던 지난 판만 치운다
+            if (const fs::path gone = old.path().wstring() + L".old"; old.path() != f.tools && fs::exists(old.path() / "cppclient.ready"))  // 켜 둔 게임이 아직 쓰는 폴더는 이름이 바뀌지 않는다. 다음에 치운다
+                if (fs::rename(old.path(), gone, e); !e) fs::remove_all(gone, e);
     }
 
     // 모장의 게임 파일
@@ -189,7 +215,6 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     if (wchar_t* roaming = nullptr; SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming))) {
         official = fs::path(roaming) / ".minecraft";
         CoTaskMemFree(roaming);
-        if (official == f.home) official.clear();
     }
     jar.to = f.jar, index.to = f.assets / "indexes" / (f.index + ".json");
     if (!official.empty()) jar.official = official / "versions/26.3/26.3.jar", index.official = official / "assets/indexes" / (f.index + ".json");
@@ -236,7 +261,7 @@ fs::path report(const fs::path& home, const std::string& text) {
     std::strftime(name, sizeof name, "crash-%Y-%m-%d_%H.%M.%S-client.txt", &local);
     const fs::path to = home / "crash-reports" / name;
     try {
-        write(to, text.data(), text.size());
+        store(to, text.data(), text.size());
     } catch (const std::exception&) {}
     return to;
 }

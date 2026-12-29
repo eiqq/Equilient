@@ -1,0 +1,56 @@
+#pragma once
+// 애드온: 바닐라에 없는 큰 기능. 인스턴스마다 켜고 끈다 (런처의 Edit. 제작자: "인스턴스 edit에서 에드온 활성 비활성처럼 조작하게"). 처음에는 모두 꺼져 있다
+// 건의가 오면 제작자가 하나둘씩 더한다. 줌과 긴 채팅 기록은 작아서 애드온이 아니라 게임의 Equilient 설정에 있다 (제작자)
+#include "addon_api.h"
+#include "bytes.h"
+
+#include <array>
+#include <filesystem>
+#include <functional>
+#include <set>
+
+namespace mc {
+
+class Game;
+class KeyBinds;
+class ParticleEngine;
+
+namespace addons {
+
+const std::vector<const Addon*>& all();
+std::set<std::string> usual(const std::filesystem::path& home);  // 아직 정한 적이 없는 인스턴스에서 켜 둘 것: 애드온이 되기 전부터 쓰던 것만
+void enable(const std::set<std::string>& ids);                   // 게임을 켤 때 설정을 읽기 전에 한 번. 부르지 않으면 (개발 판, 시험) 링크 미리보기만 켜져 있다
+bool on(std::string_view id);
+std::vector<const Addon*> active();                              // 켠 것들
+
+// 서버 하나와 이어진 동안. 애드온들과 이 접속을 잇는다
+struct Bridge {
+    Game& game;
+    const KeyBinds& keys;
+    std::function<void(const Bytes&)> send;       // 추가 신호의 몸통
+    std::function<bool()> screen;
+    std::function<int()> camera;
+    std::function<void(int)> look;
+    std::function<ParticleEngine*()> particles;
+};
+class Link {
+public:
+    explicit Link(Bridge bridge);
+    Link(const Link&) = delete;
+    void event(Event what);
+    void payload(const Bytes& body);
+    void tick();
+    void frame(double seconds);
+
+private:
+    friend struct Desk;
+    Bridge to;
+    std::vector<std::unique_ptr<Session>> open;
+    struct Lead { int id = -1, steps = 0, ahead = 0; bool known = false, asked = false; std::array<double, 3> expected{}; } mount;
+    void lead(int steps, double ahead, int most);
+    void release();
+    template <class F> void each(F f);
+};
+
+}  // namespace addons
+}  // namespace mc

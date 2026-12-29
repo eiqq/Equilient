@@ -6,6 +6,7 @@
 #include <bcrypt.h>
 #include <winhttp.h>
 
+#include <fstream>
 #include <memory>
 
 #pragma comment(lib, "winhttp")
@@ -112,5 +113,21 @@ template <std::size_t N> static std::string hashed(BCRYPT_ALG_HANDLE kind, const
 }
 std::string sha1Hex(const Bytes& data) { return hashed<20>(BCRYPT_SHA1_ALG_HANDLE, data); }
 std::string sha256Hex(const Bytes& data) { return hashed<32>(BCRYPT_SHA256_ALG_HANDLE, data); }
+
+void store(const std::filesystem::path& to, const void* data, std::size_t n) {
+    namespace fs = std::filesystem;
+    fs::create_directories(to.parent_path());
+    const fs::path part = to.wstring() + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) + L".part";
+    {
+        std::ofstream out(part, std::ios::binary);
+        out.write(static_cast<const char*>(data), std::streamsize(n));
+        if (!out.flush()) throw std::runtime_error("Could not write the file: " + to.u8string());
+    }
+    if (!MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        std::error_code ignored;
+        fs::remove(part, ignored);
+        if (!fs::exists(to)) throw std::runtime_error("Could not write the file: " + to.u8string());
+    }
+}
 
 }  // namespace mc

@@ -137,8 +137,7 @@ class LobbyScreen final : public WidgetScreen {
             open(host.options.skipMultiplayerWarning ? Page::Servers : Page::Warning);
         });
         if (lobby->hooks.blocked && *lobby->hooks.blocked) multiplayer.active = false, multiplayer.tooltip = **lobby->hooks.blocked;
-        add<Button>({x-100,y+48,lobby->hooks.launcher ? 98 : 200,20}, tr("menu.online")).active = false;
-        if (lobby->hooks.launcher) add<Button>({x+2,y+48,98,20}, Component::literal("Launcher"), lobby->hooks.launcher);
+        add<Button>({x-100,y+48,200,20}, tr("menu.online")).active = false;
         auto icon = [&](int dx, const char* id, const char* key, std::function<void()> action) -> Button& {
             auto& button = add<Button>({x+dx,y+72,20,20}, tr(key), std::move(action));
             button.kind = Button::Icon;
@@ -159,9 +158,9 @@ class LobbyScreen final : public WidgetScreen {
             auto news = Component::literal("New " APP_NAME " update");  // 버전은 그대로 두고 파일만 바꿔 올리기도 하므로 번호는 적지 않는다
             news.style.color = 0xffff55;
             w = widgets::width(host, news);
-            add<Button>({2,height-22,w,10}, std::move(news), [this] { lobby->hooks.launcher ? lobby->hooks.launcher() : host.browse(APP_PAGE "/releases/latest"); }).kind = Button::Link;
+            add<Button>({2,height-22,w,10}, std::move(news), [this] { host.browse(APP_PAGE "/releases/latest"); }).kind = Button::Link;
         }
-        if (lobby->hooks.launcher) {
+        if (lobby->hooks.showUser) {
             auto who = Component::head(lobby->hooks.user);
             who.extra.push_back(Component::literal(" " + lobby->hooks.username));
             w = widgets::width(host, who);

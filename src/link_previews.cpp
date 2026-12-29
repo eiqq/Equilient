@@ -1,4 +1,5 @@
 #include "link_previews.h"
+#include "connection.h"
 #include "app_name.h"
 #include "http.h"
 #include "json.h"
@@ -168,7 +169,7 @@ bool LinkPreviews::poll(const std::function<void(const std::string&, const Image
         for (const auto& e : all) if (!e.second.started && (!next || e.second.used > next->second.used)) next = &e;
         if (!next) break;
         Entry& e = all.at(next->first);
-        e.started = true, e.image = std::async(std::launch::async, download, next->first), running++, pending = true;
+        e.started = true, e.image = background([get = download, link = next->first] { return get(link); }), running++, pending = true;
     }
     return changed;
 }

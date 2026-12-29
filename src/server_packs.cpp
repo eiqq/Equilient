@@ -72,14 +72,8 @@ ServerPacks::Fetch ServerPacks::downloader(const Account& who, const std::filesy
         const Bytes data = httpGet(p.url, headers, limit, report);
         const auto hash = sha1Hex(data);
         if (!p.hash.empty() && p.hash != hash) throw std::runtime_error("리소스팩의 SHA-1 이 다름");
-        fs::create_directories(dir);
-        const auto file = dir / hash;
-        if (p.hash.empty() && cached(hash)) return openPack(file);
-        std::ofstream out(file, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-        out.close();
-        if (!out) throw std::runtime_error("리소스팩 저장 실패");
-        return openPack(file);
+        if (!cached(hash)) store(dir / hash, data.data(), data.size());  // 받는 사이에 같은 인스턴스의 다른 창이 먼저 놓았을 수 있다
+        return openPack(dir / hash);
     };
 }
 

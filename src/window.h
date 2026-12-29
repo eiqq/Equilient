@@ -21,8 +21,8 @@ struct WindowEvent {
 class Window {
 public:
     // natives: SDL3.dll 이 있는 폴더. 다른 SDL 함수를 부르기 전에 먼저 만든다
-    // hidden: 창을 띄우지 않는다 (대본대로 움직이는 시험)
-    Window(const std::filesystem::path& natives, const std::string& title, int width, int height, bool hidden = false);
+    // hidden: 창을 띄우지 않는다 (대본대로 움직이는 시험). app: 크기를 윈도우의 배율만큼 키우고, 모니터보다 크면 줄인다 (런처)
+    Window(const std::filesystem::path& natives, const std::string& title, int width, int height, bool hidden = false, bool app = false);
     ~Window();
     Window(const Window&) = delete;
 
@@ -47,6 +47,8 @@ public:
     float displayScale() const;            // 윈도우의 화면 배율 (150% 면 1.5)
     std::string refreshRate() const;       // VideoMode.refreshRateLabel
     void setTitle(const std::string& title);
+    void setIcon(const std::vector<Image>& sizes);  // 큰 것부터. 부르지 않으면 exe 의 아이콘
+    void show();                           // 만든 창은 이것을 부를 때까지 보이지 않는다. 작업 표시줄이 처음 본 아이콘을 기억하므로 아이콘부터 단다
     struct Mode { int width, height, red, green, blue; float rate; std::string id() const; };  // id 는 options.txt 의 fullscreenResolution (VideoMode.write)
     std::vector<Mode> modes() const;       // 지금 있는 모니터가 되는 것
     void setFullscreen(bool on, bool exclusive = false, const std::string& mode = {});  // exclusive: 모니터를 독차지한다. mode: 그때의 해상도, 비면 지금 것

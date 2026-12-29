@@ -43,7 +43,7 @@ std::string unescaped(std::string_view s) {
     return out;
 }
 
-std::string quoted(std::string_view s) {  // JSON 의 글자. 토큰은 ASCII 뿐이다
+std::string inQuotes(std::string_view s) {  // JSON 의 글자. 토큰은 ASCII 뿐이다
     std::string out = "\"";
     for (const char c : s) {
         if (c == '"' || c == '\\') out += '\\';
@@ -86,12 +86,12 @@ std::string id() {  // 요청 번호 (UUID 꼴)
 Player minecraft(const Transport& send, const std::string& microsoft, std::string refresh) {
     // Xbox Live
     const HttpReply user = ask(send, {"POST", "https://user.auth.xboxlive.com/user/authenticate", kJson, {},
-        R"({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":)" + quoted("d=" + microsoft) + R"(},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})"});
+        R"({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":)" + inQuotes("d=" + microsoft) + R"(},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})"});
     if (user.status != 200) throw Error(Why::Service);
     const std::string userToken = Json::parse(user.body).at("Token").string();
     // 마인크래프트에 쓸 허가
     const HttpReply xsts = ask(send, {"POST", "https://xsts.auth.xboxlive.com/xsts/authorize", kJson, {},
-        R"({"Properties":{"SandboxId":"RETAIL","UserTokens":[)" + quoted(userToken) + R"(]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"})"});
+        R"({"Properties":{"SandboxId":"RETAIL","UserTokens":[)" + inQuotes(userToken) + R"(]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"})"});
     if (xsts.status == 401) {
         const Json said = Json::parse(xsts.body);
         const Json* reason = said.find("XErr");
@@ -110,7 +110,7 @@ Player minecraft(const Transport& send, const std::string& microsoft, std::strin
     if (who.empty()) throw Error(Why::Service);
     // 마인크래프트
     const HttpReply entered = ask(send, {"POST", "https://api.minecraftservices.com/authentication/login_with_xbox", kJson, {},
-        R"({"identityToken":)" + quoted("XBL3.0 x=" + who[0].at("uhs").string() + ";" + allowed.at("Token").string()) + "}"});
+        R"({"identityToken":)" + inQuotes("XBL3.0 x=" + who[0].at("uhs").string() + ";" + allowed.at("Token").string()) + "}"});
     if (entered.status == 403) throw Error(Why::NotApproved);  // 모장이 아직 이 앱을 허락하지 않았다
     if (entered.status != 200) throw Error(Why::Service);
     const Json given = Json::parse(entered.body);

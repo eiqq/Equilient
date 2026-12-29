@@ -108,14 +108,15 @@ void remove(const Places& from, bool everything) {
     RegDeleteKeyW(HKEY_CURRENT_USER, from.key.c_str());
     const fs::path exe = from.folder / APP_NAME ".exe";
     if (!fs::remove(exe, e)) MoveFileExW(exe.c_str(), (fs::temp_directory_path() / (APP_NAME "-removed-" + std::to_string(GetCurrentProcessId()) + ".exe")).c_str(), 0);  // 돌고 있는 exe 는 지울 수 없지만 옮길 수는 있다
-    for (const char* again : {"bin", "versions", "assets"}) fs::remove_all(from.folder / ".minecraft" / again, e);  // 다시 받으면 되는 것
+    for (const fs::path& at : {from.folder, from.folder / ".minecraft"})  // 뒤의 것은 12/29 까지의 판
+        for (const char* again : {"bin", "versions", "assets"}) fs::remove_all(at / again, e);  // 다시 받으면 되는 것
     if (everything) fs::remove_all(from.folder, e);
     else for (const fs::path& empty : {from.folder / ".minecraft", from.folder}) fs::remove(empty, e);  // 비었을 때만 지워진다
 }
 
 bool setup(const fs::path& exe) {
     const Places to = Places::usual();
-    if (fs::exists(exe.parent_path() / ".minecraft") || same(exe.parent_path(), to.folder) || !bundled(exe)) return false;
+    if (used(exe.parent_path()) || used(exe.parent_path() / ".minecraft") || same(exe.parent_path(), to.folder) || !bundled(exe)) return false;
     const int answer = ask(L"Install " APP_NAME, L"For your Windows account only. No administrator rights needed.", L"Install\nAdds shortcuts to the desktop and the Start menu.",
         L"Run without installing\nKeeps everything in the folder this file is in.", nullptr, nullptr);
     if (answer == 2) return false;

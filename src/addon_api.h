@@ -1,0 +1,52 @@
+#pragma once
+// 애드온과 본체 사이의 창구. 애드온은 파일 하나(addon_<id>.cpp)이고 본체의 속을 모른 채 이것만 쓴다. 그래서 하나만 고쳐도 나머지에 영향이 없다
+// 본체와 함께 빌드해 함께 나간다 (제작자: "런처 버전따라가는게 맞음"). 새 애드온은 파일을 만들고 addons.cpp 의 목록에 한 줄 더한다
+// 세계의 자료는 바닐라의 패킷에 적히는 모양 그대로다. 글은 모두 UTF-8
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace mc::addons {
+
+struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안에만 부른다
+    void (*log)(const char* text);
+    void (*send)(const char* channel, const void* data, std::size_t size);       // 서버에 추가 신호(custom payload)를 보낸다. 월드에 있을 때만
+    int (*key)(const char* name);                                           // 키의 번호 ("key.attack"). 없으면 -1
+    int (*down)(int key);                                                   // 눌려 있는가
+    int (*screen)(void);                                                    // 화면(채팅, 가방, 메뉴)이 떠 있는가
+    int (*camera)(void);                                                    // 0 1인칭, 1 뒤에서, 2 앞에서
+    void (*look)(int camera);                                               // 시점을 바꾼다. F5 를 누른 것과 같다
+    int (*id)(const char* registry, const char* name);                      // 등록부의 번호 ("minecraft:particle_type", "minecraft:dust"). 없으면 -1
+    int (*block)(const char* name);                                         // 블록의 기본 상태 번호. 없는 이름이면 0 (공기)
+    int (*serializer)(const char* name);                                    // 메타데이터 종류의 번호 ("VECTOR3")
+    int (*display)(int entity, const void* metadata, std::size_t size);          // 디스플레이 엔티티에 메타데이터를 넣는다 (SET_ENTITY_DATA 에서 번호 뒤의 부분). 그런 것이 없으면 0
+    int (*where)(const std::uint8_t uuid[16], double pos[3]);                    // 엔티티의 자리. 없으면 0
+    int (*particle)(const void* wire, std::size_t size, const double pos[3], const double velocity[3], int force);  // 입자 하나 (ParticleTypes.STREAM_CODEC). 모양이 틀리면 0
+    void (*lead)(int steps, double ahead, int most);                        // 이번 틱: 내가 탄, 서버가 움직이는 몹을 steps 틱에 나눠 옮기고 속도로 ahead 틱 앞을 그린다. 소식이 끊기면 most 틱까지 이어 간다
+};
+
+struct Key {  // 조작 설정에 더하는 키
+    const char *name, *category;  // options.txt 에는 key_<name>, 갈래의 이름은 그 언어의 글로 바뀐다
+    int scancode;                 // 처음 값 (SDL_Scancode). 0 이면 비워 둔다
+};
+struct Text { const char *key, *english, *korean; };
+
+enum Event { Join, Leave, Dimension };  // 월드에 들어왔다, 다시 설정하러 나갔다(다음 서버일 수 있다), 차원이 바뀌었다
+
+struct Addon {
+    const char *id, *name, *about;                             // 이름과 한 문장은 런처의 목록에 보인다 (영어)
+    std::vector<Key> keys;
+    std::vector<Text> texts;
+    std::unique_ptr<struct Session> (*open)(const Host& host);  // 서버와 이어졌다. 없으면 켜고 끄는 것만 있고 속은 본체에 있다
+};
+struct Session {  // 서버 하나와 이어진 동안
+    virtual ~Session() = default;
+    virtual void event(Event) {}
+    virtual void payload(const std::string& channel, const std::uint8_t* data, std::size_t size) = 0;  // 서버가 보낸 추가 신호(custom payload)
+    virtual void tick() {}                                     // 틱의 끝마다. 월드에 있을 때만
+    virtual void frame(double /*seconds*/) {}                  // 프레임마다
+};
+
+}  // namespace mc::addons

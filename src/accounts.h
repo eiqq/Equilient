@@ -8,7 +8,8 @@ namespace mc {
 
 class Accounts {
 public:
-    explicit Accounts(std::filesystem::path file);
+    // mine: 런처가 이 게임에 준 계정. 이 프로그램만 그것을 쓰고, 파일에 적힌 고른 계정은 런처의 것이라 그대로 둔다
+    explicit Accounts(std::filesystem::path file, const Uuid& mine = {});
     std::vector<login::Player> list;     // 적힌 차례. 다른 PC 에서 베껴 온 것은 토큰이 비어 있다 (다시 로그인하면 된다)
     login::Player* active();             // 지금 쓰는 것. 없으면 nullptr
     void choose(std::size_t index);
@@ -17,7 +18,8 @@ public:
 
 private:
     std::filesystem::path file;
-    Uuid current{};
+    Uuid current{}, chosen{};        // 여기서 쓰는 것, 파일에 고른 것으로 적는 것. mine 이 없으면 같다
+    bool guest = false;
     void save() const;
     void reread();                   // 다른 창에서 그사이 넣거나 뺀 것을 먼저 받아들인다
 };

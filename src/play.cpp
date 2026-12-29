@@ -242,6 +242,14 @@ void Play::receive(double seconds) try {
         session = std::make_unique<Session>(*net, target.host, target.port, view.shell.account, target.transferred, target.cookies);
         packs = std::make_unique<Packs>(*session, view);
         packs->connecting = stage ? stage->now() : nullptr;
+        extensions = std::make_unique<addons::Link>(addons::Bridge{view.game, view.shell.options.keys,
+            [this](const Bytes& body) { net->send(out_::CUSTOM_PAYLOAD, Writer().raw(body.data(), body.size())); }, [this] { return view.ui.now() != nullptr; }, [this] { return int(view.eyes.type); },
+            [this](int camera) {
+                const bool first = view.eyes.type == CameraType::FirstPerson;
+                view.eyes.type = CameraType(camera);
+                if (first != (view.eyes.type == CameraType::FirstPerson)) spectate(first ? nullptr : view.game.cameraEntity());
+            },
+            [this] { return view.scene && view.scene->effects ? &view.scene->particles : nullptr; }});
         const Account& who = view.shell.account;
         secure = std::make_unique<signing::Chat>(view.game.registries, mojangKeys(!who.token.empty()));
         view.hud.queued = [this] { return int(secure->queued()); };
@@ -346,6 +354,7 @@ void Play::packet(State state, const Packet& p) {
     if (state != State::Login && p.id == (configuring ? int(config::CUSTOM_PAYLOAD) : int(in_::CUSTOM_PAYLOAD))) {
         Reader r(p.body);
         if (fullId(r.utf()) == "minecraft:brand") view.brand = r.utf();
+        extensions->payload(p.body);
     }
     if (p.id == (configuring ? int(config::RESOURCE_PACK_PUSH) : int(in_::RESOURCE_PACK_PUSH)) && state != State::Login) packs->prompt = menus::readPack(Reader(p.body)).prompt;
     if (p.id == (configuring ? int(config::RESOURCE_PACK_POP) : int(in_::RESOURCE_PACK_POP)) && state != State::Login) {
@@ -370,6 +379,7 @@ void Play::packet(State state, const Packet& p) {
     const bool said = secure->receive(p.id, Reader(p.body), view.ui.host.language ? *view.ui.host.language : none, chatTime());
     if (p.id == in_::START_CONFIGURATION) {
         view.ui.host.sentInformation.reset();
+        extensions->event(addons::Leave);
         // 채팅 확인을 보낸 뒤부터는 이전 화면의 종료 콜백도 플레이 패킷을 보낼 수 없다.
         game.handle(state, p);
         if (view.scene) view.scene->sound.stop();
@@ -409,13 +419,14 @@ void Play::packet(State state, const Packet& p) {
             view.ui.playable = true;
             view.hud.online = login.onlineMode, view.hud.hardcore = hardcore;
             waitForWorld(menus::LoadReason::Other);
+            extensions->event(addons::Join);
             break;
         }
         case in_::RESPAWN: {
             spectate(nullptr);
             const std::string& now = game.world.dimension().name;
             auto either = [&](const char* name) { return now == name || before == name; };
-            if (now != before) view.debug.clearMarkers();
+            if (now != before) view.debug.clearMarkers(), extensions->event(addons::Dimension);
             waitForWorld(dead ? menus::LoadReason::Other : either("minecraft:the_nether") ? menus::LoadReason::Nether : either("minecraft:the_end") ? menus::LoadReason::End : menus::LoadReason::Other);
             break;
         }
@@ -786,6 +797,7 @@ void Play::tick() try {
     secure->receivePlayers = o.chatVisibility == 0 && view.game.chatAllowed, secure->receiveSystem = o.chatVisibility != 2, secure->delayMs = std::int64_t(o.chatDelay * 1000);
     chatTick++, secure->tick(chatTime());
     session->tick(false);
+    extensions->tick();
 } catch (const std::exception& e) {
     fail(e);
 }
@@ -827,6 +839,7 @@ void Play::frame() try {
     const std::int64_t now = view.shell.millis();
     if (view.shell.window.focused() || !view.shell.options.pauseOnLostFocus || !joined()) unfocused = now;
     else if (now - unfocused > 500 && !view.ui.now()) pause();
+    extensions->frame(double(now) / 1000);
     const Options& o = view.shell.options;
     const auto frameTime = std::chrono::steady_clock::now();
     const double dt = std::chrono::duration<double>(frameTime - lastTurn).count();

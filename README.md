@@ -34,12 +34,12 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 - **Resource packs load fast.** With a 150 MB pack turned on, it still starts in 5.2 s. Vanilla takes 18.9 s.
 - **Starts in about a second.** The title screen is up after 1.0 s, where vanilla needs 10.3 s.
 - **Several accounts.** Sign in once with each of them and pick one when you play.
-- **Several instances.** Each one has its own icon, settings, server list and resource packs, and they share your accounts and the game files.
-- **A few extras, all off at first.** Zoom, a longer chat history, and previews of YouTube, X and Imgur links.
+- **Several instances.** Each one has its own icon, settings, server list and resource packs. The game opens in its own window, so you can play with two accounts at once.
+- **Add-ons, all off at first.** Previews of YouTube, X and Imgur links in chat, and support for servers made for [GCB-mod](https://github.com/eiqq/GCB-mod). You turn them on for each instance. Zoom and a longer chat history are in the options.
 
 ## Download
 
-**[Equilient.exe](https://github.com/eiqq/Equilient/releases/latest/download/Equilient.exe)** for 64-bit Windows. Run it and choose **Install**. It installs for your Windows account only, adds shortcuts to the desktop and the Start menu, and can be removed under Installed apps. **Run without installing** keeps everything in a `.minecraft` folder next to the file instead. When it starts, it asks GitHub once whether a newer version is out, and it can install that version itself.
+**[Equilient.exe](https://github.com/eiqq/Equilient/releases/latest/download/Equilient.exe)** for 64-bit Windows. Run it and choose **Install**. It installs for your Windows account only, adds shortcuts to the desktop and the Start menu, and can be removed under Installed apps. **Run without installing** keeps everything in the folder the file is in instead. When it starts, and every three hours while the launcher is open, it asks GitHub whether a newer version is out. It can install that version itself.
 
 Windows may warn you the first time, because the file is not signed. Equilient is still in development, so please report what looks or behaves differently from vanilla.
 
@@ -165,7 +165,7 @@ You need your own copy of Minecraft: Java Edition 26.3, Visual C++, JDK 25 and P
 It is a launcher and the game in one file. It signs you in, keeps your accounts and fetches the game files, then runs its own client instead of starting Java. It is not a mod.
 
 **Can I use my mods?**
-No. Mods are written against the Java client, and there is no Java here. But **resource packs work 100%**, including the ones servers send you.
+No. Mods are written against the Java client, and there is no Java here. But **resource packs work 100%**, including the ones servers send you. If you miss a feature, [suggest it](https://github.com/eiqq/Equilient/issues) as an add-on, or fork Equilient and add your own.
 
 **Will servers let me in?**
 Equilient has no cheats, and it joins the way any other player does. Some servers have rules about third-party clients, so check those first.

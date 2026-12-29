@@ -53,7 +53,7 @@ class LauncherScreen final : public WidgetScreen {
     std::unique_ptr<login::SignIn> signing;
     bool browsing = false;
     enum class Mode { Main, Create, Copy, Edit, Delete, Settings } mode = Mode::Main;
-    SelectionList *list = nullptr, *people = nullptr;
+    SelectionList *list = nullptr, *people = nullptr, *extras = nullptr;  // extras: 고치는 화면의 애드온 목록
     Button *remove = nullptr, *forget = nullptr, *renew = nullptr;
     update::Updater::State offer = update::Updater::Idle;  // 단추에 적어 둔 새 판 확인의 상태
     int percent = 0;
@@ -67,10 +67,11 @@ class LauncherScreen final : public WidgetScreen {
     std::uint32_t statusColor = 0xffffffff;
     std::string typed, failed, done;   // 적던 이름, 안 된 까닭, 된 일
     std::string icon;                  // 이름을 적는 화면에서 고른 아이콘 (Instance::icon)
+    std::set<std::string> equipped;    // 고치는 화면에서 켠 애드온
     std::optional<Image> picture;      // 새로 고른 그림. 저장할 때 적는다
     std::set<std::string> loaded;      // 올려 둔 icon.png 의 주인들
     std::future<std::size_t> copying;  // 큰 리소스팩까지 베끼면 몇 초 걸린다
-    int ticks = 0;
+    int ticks = 0, starting = 0;       // starting: 게임을 켰다. 창이 뜰 때까지 남은 틱. 두 번 눌러 둘이 켜지지 않게
 
     std::vector<Instance>& all() const { return hooks.instances->list; }
     int scale(int w, int h) const override {  // 고정 배율. 마인크래프트의 자동 배율은 창이 커지면 단추도 따라 커져 휴대 전화 화면 같아진다
@@ -87,7 +88,7 @@ class LauncherScreen final : public WidgetScreen {
         if (i.icon != "file") return std::find(std::begin(kIcons), std::end(kIcons), i.icon) == std::end(kIcons) ? kPlain : "equilient:icon/" + i.icon;
         const std::string id = "equilient:icon/of/" + i.home.u8string();
         if (loaded.insert(id).second) {
-            const auto image = Image::load(i.home / "icon.png");
+            const auto image = Image::load(i.home.parent_path() / "icon.png");
             hooks.texture(id, image ? *image : Image{1, 1, {80, 80, 80, 255}});
         }
         return id;
@@ -110,8 +111,12 @@ class LauncherScreen final : public WidgetScreen {
     void show(Mode next) {
         mode = next, failed.clear(), done.clear(), hooks.failed.reset();
         typed = next == Mode::Edit ? one().name : next == Mode::Copy ? hooks.instances->fresh(one().name) : hooks.instances->suggestion();
-        icon = next == Mode::Edit || next == Mode::Copy ? one().icon : "", picture.reset();
+        icon = next == Mode::Edit || next == Mode::Copy ? one().icon : "", picture.reset(), equipped = one().addons;
         layout(width, height);
+    }
+    void toggle(int addon) {
+        const std::string id = addons::all()[std::size_t(addon)]->id;
+        if (!equipped.erase(id)) equipped.insert(id);
     }
     void refresh() {
         running.clear();
@@ -129,9 +134,15 @@ class LauncherScreen final : public WidgetScreen {
     }
     void play() {
         const login::Player* who = hooks.accounts->active();
-        if (signing) return;
+        if (signing || starting) return;
         if (!who || who->refresh.empty()) return signIn();  // 계정이 없거나, 다른 PC 에서 베껴 와 다시 로그인해야 한다
-        hooks.play(one());
+        hooks.failed.reset(), failed.clear();
+        try {
+            hooks.play(one()), done = "Starting " + one().name + " as " + who->name + "...", starting = 40;
+        } catch (const std::exception& e) {
+            failed = e.what();
+        }
+        layout(width, height);
     }
     Component renewal() const {
         using U = update::Updater;
@@ -159,6 +170,7 @@ class LauncherScreen final : public WidgetScreen {
                 dress(*hooks.instances, std::size_t(index()));
             } else if (was == Mode::Edit) {
                 hooks.instances->rename(std::size_t(index()), wanted);
+                hooks.instances->equip(std::size_t(index()), equipped);
                 dress(*hooks.instances, std::size_t(index())), loaded.erase("equilient:icon/of/" + one().home.u8string());
             }
             else if (was == Mode::Delete) hooks.instances->remove(std::size_t(index()));
@@ -187,12 +199,13 @@ class LauncherScreen final : public WidgetScreen {
 
     void dialog(int low) {  // 이름을 적거나 지울지 묻는다
         const int x = width / 2;
-        const bool asking = mode == Mode::Delete;
-        hintX = x, hintY = height / 2 - (asking ? 24 : 46);
+        const bool asking = mode == Mode::Delete, edit = mode == Mode::Edit;
+        const int middle = edit ? 94 : height / 2;  // 고치는 화면은 위로 붙이고 아래를 애드온 목록에 준다
+        hintX = x, hintY = middle - (asking ? 24 : 46);
         if (asking) hint = split(Component::literal("Delete \"" + one().name + "\"? Its settings, server list, resource packs and screenshots will go to the Recycle Bin."), std::min(width - 40, 300));
         else {
             hint = split(say(mode == Mode::Create ? "Name of the new instance" : mode == Mode::Copy ? "Name of the copy" : "Name"), width - 20);
-            name = &add<EditBox>({x - 100, height / 2 - 32, 200, 20}, say("Name"));
+            name = &add<EditBox>({x - 100, middle - 32, 200, 20}, say("Name"));
             name->setMaxLength(60), name->setValue(typed), name->moveCursorTo(0), name->moveCursorTo(name->length(), true);
             std::vector<std::pair<std::string, std::string>> choices{{"", kPlain}};  // Instance::icon 과 그림
             for (const char* i : kIcons) choices.emplace_back(i, std::string("equilient:icon/") + i);
@@ -200,15 +213,30 @@ class LauncherScreen final : public WidgetScreen {
             else if ((mode == Mode::Edit || mode == Mode::Copy) && one().icon == "file") choices.emplace_back("file", textureOf(one()));
             int at = x - int(choices.size()) * 13 + 1;
             for (const auto& [value, texture] : choices) {
-                auto& b = add<IconButton>({at, height / 2 - 6, 24, 24}, say("Icon"), [this, value = value] {
+                auto& b = add<IconButton>({at, middle - 6, 24, 24}, say("Icon"), [this, value = value] {
                     icon = value;
                     for (const auto& w : children) if (auto* tile = dynamic_cast<IconButton*>(w.get())) tile->chosen = tile->value == icon;  // 화면을 다시 짜면 초점을 잃는다
                 });
                 b.texture = texture, b.value = value, b.chosen = icon == value, at += 26;
             }
-            const bool edit = mode == Mode::Edit;
-            add<Button>({x - 100, height / 2 + 24, edit ? 98 : 200, 20}, say("Choose file..."), [this] { if (const auto file = hooks.choosePicture()) pick(*file); });
-            if (edit) add<Button>({x + 2, height / 2 + 24, 98, 20}, say("Open folder"), [this] { hooks.folder(one().home); });
+            add<Button>({x - 100, middle + 24, edit ? 98 : 200, 20}, say("Choose file..."), [this] { if (const auto file = hooks.choosePicture()) pick(*file); });
+            if (edit) add<Button>({x + 2, middle + 24, 98, 20}, say("Open folder"), [this] { hooks.folder(one().home); });
+            if (edit) {  // 애드온: 한 줄에 하나씩, 체크 상자와 이름과 설명 (제작자)
+                const auto& all = addons::all();
+                const int total = std::min(width - 16, 480), top = middle + 66, tall = std::max(26, low - 8 - top), each = 22;
+                int names = 0;
+                for (const addons::Addon* a : all) names = std::max(names, widgets::width(host, say(a->name)));
+                extras = &add<SelectionList>({x - total / 2, top, total, tall}, int(all.size()), each, total - (int(all.size()) * each + 4 > tall ? 28 : 8));
+                extras->inWorld = extras->showSelection = false;
+                extras->drawRow = [this, names](GuiGraphics& g, int i, GuiRect r, int, int, float) {
+                    const addons::Addon& a = *addons::all()[std::size_t(i)];
+                    const bool on = equipped.count(a.id) != 0, hot = extras->hoveredRow == i || (extras == focused() && extras->selected == i);
+                    g.sprite(on ? hot ? "widget/checkbox_selected_highlighted" : "widget/checkbox_selected" : hot ? "widget/checkbox_highlighted" : "widget/checkbox", r.x + 3, r.y + (r.h - 17) / 2, 17, 17);
+                    g.text(say(a.name), r.x + 27, r.y + (r.h - 8) / 2, 0xffffffff);
+                    g.text(say(a.about), r.x + 27 + names + 14, r.y + (r.h - 8) / 2, 0xffa0a0a0);
+                };
+                extras->onClick = [this](int i, const MousePress&) { return toggle(i), true; };
+            }
         }
         add<Button>({x - 154, low, 150, 20}, say(asking ? "Delete" : mode == Mode::Create ? "Create" : mode == Mode::Copy ? "Copy" : "Save"), [this] { finish(); });
         Button& cancel = add<Button>({x + 4, low, 150, 20}, say("Cancel"), [this] { show(Mode::Main); });
@@ -232,7 +260,7 @@ public:
         Screen::layout(w, h);
         const double scrolled = list ? list->scroll : 0, scrolledPeople = people ? people->scroll : 0;
         if (name) typed = name->value();
-        clearWidgets(), list = people = nullptr, remove = forget = renew = nullptr, name = nullptr, hint.clear(), status.clear(), escapeCloses = false;
+        clearWidgets(), list = people = extras = nullptr, remove = forget = renew = nullptr, name = nullptr, hint.clear(), status.clear(), escapeCloses = false;
         // 모장의 사용 지침이 바라는 문구 (minecraft.net/usage-guidelines)
         notice = split(say("NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."), w - 20);
         const int low = h - 32 - 9 * int(notice.size()), high = low - 24;
@@ -294,7 +322,7 @@ public:
         // 왼쪽: 고른 인스턴스로 할 일
         const int small = wide ? 58 : (main - 12) / 4, from = wide ? x + main - 4 * small - 12 : x;
         Button& start = add<Button>({x, first, wide ? from - x - 4 : main, 20}, say("Play"), [this] { play(); });
-        start.active = !signing && !known.empty();
+        start.active = !signing && !starting && !known.empty();
         const auto button = [&](int column, const char* text, Mode to) -> Button& { return add<Button>({from + column * (small + 4), low, small, 20}, say(text), [this, to] { show(to); }); };
         button(0, "New", Mode::Create), button(1, "Edit", Mode::Edit), button(2, "Copy", Mode::Copy);
         remove = &button(3, "Delete", Mode::Delete);
@@ -321,7 +349,7 @@ public:
         list->onSelect = [this](int i) {
             if (i < 0) return;
             picked = all()[std::size_t(i)].home;
-            remove->active = !all()[std::size_t(i)].first && !running[std::size_t(i)];  // 첫 번째 것에는 게임 파일이 들어 있다
+            remove->active = all().size() > 1 && !running[std::size_t(i)];
         };
         list->setScroll(scrolled), list->select(index()), list->onSelect(list->selected);
         people->setScroll(scrolledPeople), people->select(who ? int(who - known.data()) : -1);
@@ -332,7 +360,8 @@ public:
             forget->active = i >= 0;
             if (hooks.accounts->list.size() != before) layout(width, height);  // 다른 창에서 넣거나 뺀 것이 있었다
         };
-        setFocus(start.active ? &start : &enter);  // Enter 로 바로 시작한다
+        if (starting) setFocus(list);
+        else setFocus(start.active ? &start : &enter);  // Enter 로 바로 시작한다
         escapeCloses = signing != nullptr;
     }
 
@@ -364,6 +393,7 @@ public:
             else if (offer == U::Failed) g.text(say("The update failed"), 6, 27, 0xffff5555);
         }
         lines(hint, hintX, hintY, 0xffe0e0e0);
+        if (extras) g.text(say(one().running() ? "Add-ons (changes apply the next time you play)" : "Add-ons"), extras->box.x + 2, extras->box.y - 12, 0xffffffff);
         lines(status, width / 2, statusY, statusColor);
         lines(notice, width / 2, height - 4 - 9 * int(notice.size()), 0xff808080);
     }
@@ -396,7 +426,9 @@ public:
             }
             return layout(width, height);
         }
+        if (starting && !--starting) return done.clear(), layout(width, height);
         if (!list || ++ticks % 20) return;  // 다른 창에서 켜거나 껐나
+        if (ticks % (20 * 60 * 180) == 0 && hooks.settings->checkUpdates) hooks.updater->check();  // 런처를 며칠씩 켜 두기도 한다. 세 시간마다 다시 묻는다
         const auto before = running;
         refresh();
         if (running != before) list->onSelect(list->selected);
@@ -406,6 +438,7 @@ public:
     }
     bool key(const KeyPress& e) override {
         const bool enter = e.key == 40 || e.key == 88;
+        if (extras && extras == focused() && extras->selected >= 0 && (enter || e.key == 44)) return toggle(extras->selected), true;
         if (enter && list && (list == focused() || people == focused())) return play(), true;
         if (enter && name && (name == focused() || dynamic_cast<IconButton*>(focused()))) return finish(), true;  // 아이콘은 스페이스로 고르고 엔터로 저장한다
         if (mode != Mode::Main && e.key == 41) return show(Mode::Main), true;

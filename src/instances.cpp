@@ -1,4 +1,6 @@
 #include "instances.h"
+#include "addons.h"
+#include "app_name.h"
 #include "json.h"
 
 #include <algorithm>
@@ -17,7 +19,7 @@ namespace mc {
 namespace fs = std::filesystem;
 namespace {
 
-constexpr const char *kFile = "instance.json", *kLock = "instance.lock";
+constexpr const char* kFile = "instance.json";
 
 std::string trimmed(const std::string& s) {
     const auto from = s.find_first_not_of(" \t\r\n");
@@ -46,8 +48,10 @@ void write(const Instance& i) {
         if (c == '"' || c == '\\') text += '\\';
         if (static_cast<unsigned char>(c) >= 32) text += c;
     }
-    text += "\", \"played\": \"" + std::to_string(i.played) + "\"" + (i.icon.empty() ? "" : ", \"icon\": \"" + i.icon + "\"") + "}\n";
-    const fs::path to = i.home / kFile, next = i.home / "instance.json.tmp";
+    text += "\", \"played\": \"" + std::to_string(i.played) + "\"" + (i.icon.empty() ? "" : ", \"icon\": \"" + i.icon + "\"") + ", \"addons\": [";
+    for (const std::string& a : i.addons) text += (a == *i.addons.begin() ? "\"" : ", \"") + a + "\"";
+    text += "]}\n";
+    const fs::path to = i.home.parent_path() / kFile, next = i.home.parent_path() / "instance.json.tmp";
     {
         std::ofstream out(next, std::ios::binary);
         if (!(out << text) || !out.flush()) throw std::runtime_error("Could not write " + to.u8string());
@@ -55,14 +59,18 @@ void write(const Instance& i) {
     if (!MoveFileExW(next.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) throw std::runtime_error("Could not write " + to.u8string());
 }
 
-Instance read(const fs::path& home, const std::string& otherwise, bool first) {
-    Instance out{home, otherwise, 0, {}, first};
+Instance read(const fs::path& home, const std::string& otherwise) {
+    Instance out{home, otherwise, 0, addons::usual(home), {}};
     try {
-        std::ifstream in(home / kFile, std::ios::binary);
+        std::ifstream in(home.parent_path() / kFile, std::ios::binary);
         const Json j = Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
         if (const std::string name = trimmed(j.string("name", "")); !name.empty()) out.name = name;
         out.played = std::atoll(j.string("played", "0").c_str());
         out.icon = j.string("icon", "");
+        if (const Json* on = j.find("addons")) {
+            out.addons.clear();
+            for (const Json& a : on->items()) for (const addons::Addon* known : addons::all()) if (a.string() == known->id) out.addons.insert(known->id);
+        }
         if (out.icon.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != out.icon.npos) out.icon.clear();
     } catch (const std::exception&) {}  // 아직 없거나 손으로 고치다 틀렸다
     return out;
@@ -70,26 +78,37 @@ Instance read(const fs::path& home, const std::string& otherwise, bool first) {
 
 }  // namespace
 
+std::wstring Instances::mark(const fs::path& at) {
+    std::error_code none;
+    wchar_t name[64];
+    swprintf_s(name, L"Local\\" APP_NAME ".%016llx", static_cast<unsigned long long>(std::hash<std::wstring>()(lower(fs::weakly_canonical(at, none).u8string()))));
+    return name;
+}
+
 bool Instance::running() const {
-    const HANDLE h = CreateFileW((home / kLock).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h != INVALID_HANDLE_VALUE) return CloseHandle(h), false;
-    return GetLastError() == ERROR_SHARING_VIOLATION;
+    const HANDLE h = OpenEventW(SYNCHRONIZE, FALSE, Instances::mark(home).c_str());
+    return h && CloseHandle(h);
 }
 
-std::shared_ptr<void> Instances::hold(const fs::path& home) {  // 프로그램이 죽어도 윈도우가 놓아 준다
-    const HANDLE h = CreateFileW((home / kLock).c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return nullptr;
-    return std::shared_ptr<void>(h, [](void* p) { CloseHandle(p); });
+std::shared_ptr<void> Instances::hold(const fs::path& home) {  // 마지막으로 든 창이 꺼지면 사라진다. 프로그램이 죽어도 윈도우가 놓아 준다
+    return {CreateEventW(nullptr, TRUE, FALSE, mark(home).c_str()), [](void* p) { if (p) CloseHandle(p); }};
 }
 
-Instances::Instances(fs::path base, std::string v) : first(std::move(base)), folder(first.parent_path() / "instances"), version(std::move(v)) { load(); }
+Instances::Instances(fs::path at, std::string v) : folder(std::move(at)), version(std::move(v)) {
+    load();
+}
 
 void Instances::load() {
-    list.assign(1, read(first, version, true));
+    list.clear();
     std::error_code none;
     for (const auto& e : fs::directory_iterator(folder, none))
-        if (const fs::path home = e.path() / ".minecraft"; fs::is_directory(home, none)) list.push_back(read(home, e.path().filename().u8string(), false));
-    std::stable_sort(list.begin() + 1, list.end(), [](const Instance& a, const Instance& b) { return lower(a.name) < lower(b.name); });
+        if (const fs::path home = e.path() / ".minecraft"; fs::is_directory(home, none)) list.push_back(read(home, e.path().filename().u8string()));
+    if (list.empty()) return void(add(version));
+    std::stable_sort(list.begin(), list.end(), [](const Instance& a, const Instance& b) { return lower(a.name) < lower(b.name); });
+}
+
+const Instance& Instances::latest() const {
+    return *std::max_element(list.begin(), list.end(), [](const Instance& a, const Instance& b) { return a.played < b.played; });
 }
 
 std::string Instances::fresh(const std::string& wanted) const {
@@ -113,7 +132,7 @@ std::size_t Instances::add(const std::string& name) {
     fs::path at = folder / base;
     for (int n = 2; fs::exists(at); n++) at = folder / (base + L" (" + std::to_wstring(n) + L")");
     fs::create_directories(at / ".minecraft");
-    write({at / ".minecraft", name});
+    write({at / ".minecraft", name, 0, addons::usual(at / ".minecraft"), {}});
     load();
     return indexOf(at / ".minecraft");
 }
@@ -124,15 +143,11 @@ std::size_t Instances::copy(std::size_t from, const std::string& name) {
     const Instance source = list.at(from);
     const std::size_t made = add(fresh(name));
     const fs::path to = list[made].home;
-    static const wchar_t* skipped[]{L"instance.json", L"instance.json.tmp", L"instance.lock", L"logs", L"crash-reports"};
-    static const wchar_t* shared[]{L"assets", L"versions", L"bin", L"accounts.json", L"accounts.json.tmp"};
     try {
-        for (const auto& e : fs::directory_iterator(source.home)) {
-            const std::wstring file = e.path().filename().wstring();
-            const auto same = [&](const wchar_t* s) { return !_wcsicmp(s, file.c_str()); };
-            if (std::any_of(std::begin(skipped), std::end(skipped), same) || (source.first && std::any_of(std::begin(shared), std::end(shared), same))) continue;
-            fs::copy(e.path(), to / e.path().filename(), fs::copy_options::recursive);
-        }
+        list[made].addons = source.addons, write(list[made]);
+        if (source.icon == "file") fs::copy_file(source.home.parent_path() / "icon.png", to.parent_path() / "icon.png");
+        for (const auto& e : fs::directory_iterator(source.home))
+            if (const fs::path file = e.path().filename(); file != "logs" && file != "crash-reports") fs::copy(e.path(), to / file, fs::copy_options::recursive);
     } catch (...) {  // 반만 베낀 것을 남기지 않는다. 방금 만든 폴더다
         std::error_code none;
         fs::remove_all(to.parent_path(), none);
@@ -146,20 +161,35 @@ void Instances::rename(std::size_t index, const std::string& name) {
     const Instance old = list.at(index);
     list.erase(list.begin() + std::ptrdiff_t(index));  // 자기 이름은 이미 있는 것으로 치지 않는다
     const std::string chosen = fresh(name);
-    write({old.home, chosen, old.played, old.icon});
+    write({old.home, chosen, old.played, old.addons, old.icon});
     load();
 }
 
 void Instances::dress(std::size_t index, const std::string& icon, const Image* picture) {
     Instance& i = list.at(index);
-    if (picture) picture->save(i.home / "icon.png");
+    if (picture) picture->save(i.home.parent_path() / "icon.png");
     i.icon = icon;
     write(i);
 }
 
+void Instances::equip(std::size_t index, std::set<std::string> on) {
+    Instance& i = list.at(index);
+    if (on.count("previews") && !i.addons.count("previews")) {  // 처음 켜면 팝업으로. 방식은 게임의 설정에서 바꾼다
+        const fs::path file = i.home / "options.txt";
+        std::ifstream in(file, std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        in.close();
+        if (text.find("equilient.linkPreviews:") == text.npos) std::ofstream(file, std::ios::binary | std::ios::app) << "equilient.linkPreviews:3\r\n";
+    }
+    i.addons = std::move(on);
+    write(i);
+}
+
+Instance Instances::at(const fs::path& home) { return read(home, {}); }
+
 void Instances::remove(std::size_t index) {
     const Instance gone = list.at(index);
-    if (gone.first || gone.running()) throw std::runtime_error("This instance is in use.");
+    if (list.size() < 2 || gone.running()) throw std::runtime_error("This instance cannot be deleted now.");
     std::wstring path = gone.home.parent_path().wstring();
     path.push_back(L'\0');  // 목록은 빈 글로 끝난다
     SHFILEOPSTRUCTW job{};

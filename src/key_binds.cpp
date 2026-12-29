@@ -1,4 +1,5 @@
 #include "key_binds.h"
+#include "addons.h"
 #include "component.h"
 #include <algorithm>
 #include <charconv>
@@ -46,7 +47,13 @@ std::vector<KeyBinds::Mapping> loadMappings() {
     if (keys.empty()) throw std::runtime_error("data/lobby_keys.tsv");
     int order = 0;
     // 우리가 더한 것. 바닐라의 갈래(0-7) 뒤에 온다. 미리보기만 Imgur Preview 모드처럼 처음부터 - 키이고, 나머지는 키가 없다
-    for (const auto& [name, key] : {std::pair("zoom", 0), std::pair("previews", int(SDL_SCANCODE_MINUS)), std::pair("closePopup", 0)}) keys.push_back({std::string("key.equilient.") + name, "key.category.equilient", 8, order++, key, key});
+    for (const auto& [name, key, always] : {std::tuple("zoom", 0, true), std::tuple("previews", int(SDL_SCANCODE_MINUS), false), std::tuple("closePopup", 0, false)})
+        if (always || addons::on("previews")) keys.push_back({std::string("key.equilient.") + name, "key.category.equilient", 8, order++, key, key});
+    int group = 9;
+    for (const addons::Addon* a : addons::active()) {
+        for (const addons::Key& more : a->keys) keys.push_back({more.name, more.category, group, int(&more - a->keys.data()), more.scancode, more.scancode});
+        group++;
+    }
     return keys;
 }
 

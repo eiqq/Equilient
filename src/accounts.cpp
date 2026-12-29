@@ -60,13 +60,14 @@ std::string unlocked(const std::string& text) {  // 다른 PC 나 다른 사용�
 
 }  // namespace
 
-Accounts::Accounts(std::filesystem::path path) : file(std::move(path)) {
+Accounts::Accounts(std::filesystem::path path, const Uuid& mine) : file(std::move(path)), current(mine), guest(mine != Uuid{}) {
     std::ifstream in(file, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(in), {}};
     if (text.empty()) return;
     try {
         const Json root = Json::parse(text);
-        current = unhex(root.string("active", {}));
+        chosen = unhex(root.string("active", {}));
+        if (!guest) current = chosen;
         for (const Json& saved : root.at("accounts").items()) {
             login::Player p;
             p.name = saved.at("name").string(), p.id = unhex(saved.at("id").string());
@@ -81,7 +82,9 @@ Accounts::Accounts(std::filesystem::path path) : file(std::move(path)) {
 
 void Accounts::reread() {
     const login::Player* mine = active();
-    std::vector<login::Player> now = Accounts(file).list;
+    Accounts saved(file);
+    std::vector<login::Player> now = std::move(saved.list);
+    if (guest) chosen = saved.chosen;
     if (mine && std::none_of(now.begin(), now.end(), [&](const login::Player& p) { return p.id == current; })) now.push_back(*mine);  // 지금 쓰는 것은 다른 창이 지웠어도 끌 때까지 쓴다
     list = std::move(now);
 }
@@ -93,7 +96,7 @@ login::Player* Accounts::active() {
 
 void Accounts::choose(std::size_t index) {
     if (index >= list.size() || list[index].id == current) return;
-    current = list[index].id;
+    chosen = current = list[index].id;
     reread();
     save();
 }
@@ -101,6 +104,7 @@ void Accounts::choose(std::size_t index) {
 void Accounts::remember(login::Player player) {
     reread();
     current = player.id;
+    if (!guest) chosen = current;
     if (login::Player* known = active()) *known = std::move(player);
     else list.push_back(std::move(player));
     save();
@@ -112,12 +116,12 @@ void Accounts::remove(std::size_t index) {
     reread();
     const auto it = std::find_if(list.begin(), list.end(), [&](const login::Player& p) { return p.id == gone; });
     if (it != list.end()) index = std::size_t(it - list.begin()), list.erase(it);
-    if (gone == current) current = list.empty() ? Uuid{} : list[std::min(index, list.size() - 1)].id;
+    if (gone == current) chosen = current = list.empty() ? Uuid{} : list[std::min(index, list.size() - 1)].id;
     save();
 }
 
 void Accounts::save() const {
-    std::string text = "{\n  \"active\": \"" + hex(current) + "\",\n  \"accounts\": [";
+    std::string text = "{\n  \"active\": \"" + hex(chosen) + "\",\n  \"accounts\": [";
     for (const login::Player& p : list) {
         if (p.name.find_first_of("\"\\") != p.name.npos) continue;
         text += std::string(&p == list.data() ? "" : ",") + "\n    {\"name\": \"" + p.name + "\", \"id\": \"" + hex(p.id) + "\", \"secret\": \"" +

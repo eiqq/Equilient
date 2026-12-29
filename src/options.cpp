@@ -70,10 +70,7 @@ struct OptionTable {
             ids.emplace(std::move(name), f.index);
             return fields.emplace_back(std::move(f));
         };
-        for (const std::string key : {"zoom", "previews", "closePopup"}) {
-            const int at = keys.find("key.equilient." + key);
-            ours("key_key.equilient." + key, KeyBinds::name(keys[at].defaultKey)).key = at;
-        }
+        for (int i = 0; i < keys.size(); i++) if (!ids.count("key_" + keys[i].name)) ours("key_" + keys[i].name, KeyBinds::name(keys[i].defaultKey)).key = i;  // 애드온이 더한 키
         ours("equilient.moreChatHistory", "false").flag = &Options::moreChatHistory;
         ours("equilient.videoAutoplay", "false").flag = &Options::videoAutoplay;
         ours("equilient.previewSound", "true").flag = &Options::previewSound;

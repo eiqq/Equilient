@@ -2,6 +2,7 @@
 // 켜면 처음 뜨는 런처 화면 (MultiMC 의 첫 창처럼). 인스턴스를 고르고, 만들고, 고치고, 지운다. 그 옆에서 계정을 넣고, 고르고, 뺀다. 새 판도 여기서 받는다
 // 인스턴스보다 위에 있는 것이라 어느 인스턴스의 설정, 팩, 언어도 닿지 않는다 (제작자). 바닐라에는 없다 (공식 런처가 하던 일)
 #include "accounts.h"
+#include "addons.h"
 #include "instances.h"
 #include "update.h"
 #include "widgets.h"
@@ -22,7 +23,7 @@ struct LauncherHooks {
     std::shared_ptr<update::Updater> updater;
     std::string client;                            // 마이크로소프트에 등록한 우리 앱의 번호. 비었으면 로그인 단추가 눌리지 않는다
     float display = 1;                             // 윈도우의 화면 배율 (150% 면 1.5)
-    std::function<void(const Instance&)> play;     // 고른 계정과 이 인스턴스로 타이틀에 간다
+    std::function<void(const Instance&)> play;     // 고른 계정과 이 인스턴스로 게임을 새 창에 켠다. 켜지 못하면 예외
     std::function<void(const std::filesystem::path&)> folder;  // 탐색기로 연다
     std::function<void(const std::string& id, const Image& image)> texture;         // 이 이름으로 그릴 수 있게 올린다
     std::function<std::optional<std::filesystem::path>()> choosePicture;            // 탐색기에서 그림을 고른다

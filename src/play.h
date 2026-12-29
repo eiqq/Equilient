@@ -1,5 +1,6 @@
 #pragma once
 // 서버 접속 하나: 연결하고, 받은 패킷을 부품들에 나눠 주고, 키로 논다 (ClientPacketListener, Minecraft.tick, Minecraft.handleKeybinds)
+#include "addons.h"
 #include "chat_screen.h"
 #include "chat_signing.h"
 #include "dialog_screen.h"
@@ -57,6 +58,7 @@ private:
     std::future<std::pair<bool, bool>> allowing;  // 계정의 설정: 글을 거른다, 채팅해도 된다
     std::future<std::unique_ptr<Connection>> dialing;
     std::unique_ptr<Connection> net;
+    std::unique_ptr<addons::Link> extensions;     // 켠 애드온들과 이 접속
     std::unique_ptr<Packs> packs;
     PlayerControl control;
     ChatSession chat;

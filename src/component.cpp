@@ -1,4 +1,5 @@
 #include "component.h"
+#include "addons.h"
 
 #include <algorithm>
 #include <charconv>
@@ -405,6 +406,7 @@ Language Language::load(const Resources& resources, const std::string& code) {
         {"options.equilient.videoVolume", "Volume"},
     };
     for (const auto& [key, text] : kOurs) out.entries.emplace(key, text);
+    for (const addons::Addon* a : addons::active()) for (const addons::Text& t : a->texts) out.entries.emplace(t.key, code == "ko_kr" ? t.korean : t.english);
 
     // DeprecatedTranslationsInfo: 옛 키를 지우거나 이름을 바꾼다. 팩이 덮어써도 게임에 든 것만 본다
     const auto stack = resources.readStack("lang/deprecated.json");

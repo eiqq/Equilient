@@ -7,19 +7,27 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <algorithm>
 #include <charconv>
 
 namespace mc {
 
 static std::runtime_error sdlError(const char* what) { return std::runtime_error(std::string(what) + ": " + SDL_GetError()); }
 
-Window::Window(const std::filesystem::path& natives, const std::string& title, int width, int height, bool hide) : hidden(hide) {
+Window::Window(const std::filesystem::path& natives, const std::string& title, int width, int height, bool hide, bool app) : hidden(hide) {
     SetDllDirectoryW(std::filesystem::absolute(natives).c_str());  // SDL3.dll 은 처음 부를 때 여기서 찾는다
     // RenderSystem.initBackendSystem
     for (const auto& [name, value] : {std::pair{"SDL_NO_SIGNAL_HANDLERS", "1"}, {"SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0"}, {"SDL_QUIT_ON_LAST_WINDOW_CLOSE", "0"}, {"SDL_MOUSE_FOCUS_CLICKTHROUGH", "1"}, {"SDL_ENABLE_SCREEN_KEYBOARD", "0"}, {"SDL_IME_IMPLEMENTED_UI", "composition"}})
         SDL_SetHint(name, value);
     if (!SDL_Init(SDL_INIT_VIDEO)) throw sdlError("Could not start SDL");
-    window = SDL_CreateWindow(title.c_str(), width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden ? SDL_WINDOW_HIDDEN : SDL_WindowFlags(0)));
+    if (app) {
+        const SDL_DisplayID display = SDL_GetPrimaryDisplay();
+        const float scale = std::max(1.f, SDL_GetDisplayContentScale(display));
+        SDL_Rect room{0, 0, width, height};
+        SDL_GetDisplayUsableBounds(display, &room);
+        width = std::min(int(float(width) * scale), room.w * 9 / 10), height = std::min(int(float(height) * scale), room.h * 9 / 10);
+    }
+    window = SDL_CreateWindow(title.c_str(), width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!window) throw sdlError("Could not create the window");
     SDL_SetWindowMinimumSize(window, 320, 240);
 }
@@ -152,6 +160,21 @@ std::string Window::refreshRate() const {
 
 void Window::setTitle(const std::string& title) { SDL_SetWindowTitle(window, title.c_str()); }
 
+void Window::show() { if (!hidden) SDL_ShowWindow(window); }
+
+void Window::setIcon(const std::vector<Image>& sizes) {
+    SDL_Surface* first = nullptr;
+    for (const Image& i : sizes) {
+        SDL_Surface* s = SDL_CreateSurfaceFrom(i.width, i.height, SDL_PIXELFORMAT_RGBA32, const_cast<std::uint8_t*>(i.rgba.data()), i.width * 4);
+        if (!first) first = s;
+        else if (s) SDL_AddSurfaceAlternateImage(first, s), SDL_DestroySurface(s);
+    }
+    if (first) SDL_SetWindowIcon(window, first), SDL_DestroySurface(first);
+    // 작업 표시줄은 창이 뜨자마자 아이콘을 묻고, 장치를 준비하느라 대답이 늦으면 창 종류의 아이콘을 쓴다. 그것도 같은 것으로
+    const HWND h = static_cast<HWND>(handle());
+    SetClassLongPtrW(h, GCLP_HICON, SendMessageW(h, WM_GETICON, ICON_BIG, 0)), SetClassLongPtrW(h, GCLP_HICONSM, SendMessageW(h, WM_GETICON, ICON_SMALL, 0));
+}
+
 std::vector<Window::Mode> Window::modes() const {
     std::vector<Mode> out;
     int n = 0;
@@ -198,7 +221,10 @@ bool Window::resting() const {
 
 void Window::quitShortcuts(bool on) { SDL_SetHint("SDL_WINDOWS_CLOSE_ON_ALT_F4", on ? "1" : "0"); }
 void* Window::handle() const { return SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr); }
-void Window::raise() { SDL_RaiseWindow(window); }
+void Window::raise() {
+    if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
+    SDL_RaiseWindow(window);
+}
 
 void Window::cursor(int next) {
     if (next == shape || hidden) return;
