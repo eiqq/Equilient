@@ -7,12 +7,14 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <winhttp.h>
+#include <shlwapi.h>
 
 #include <fstream>
 #include <memory>
 
 #pragma comment(lib, "winhttp")
 #pragma comment(lib, "bcrypt")
+#pragma comment(lib, "shlwapi")
 
 namespace mc {
 namespace {
@@ -42,7 +44,7 @@ bool validHttpUrl(const std::string& url) {
 namespace {
 
 // GET 이거나, body 가 있으면 JSON 을 POST 한다. 상태와 내용을 돌려준다
-int ask(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string* body, std::size_t limit, Bytes& out, const char* method = nullptr, const HttpProgress& progress = {}) {
+int ask(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string* body, std::size_t limit, Bytes& out, const char* method = nullptr, const HttpProgress& progress = {}, int hops = 0) {
     const std::wstring address = wide(url);
     URL_COMPONENTS parts{sizeof(URL_COMPONENTS)};
     wchar_t host[256];
@@ -59,6 +61,9 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
     if (!connection) fail("connect");
     const Handle request(WinHttpOpenRequest(connection.get(), method ? wide(method).c_str() : body ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
     if (!request) fail("request");
+    // 옮겨 간 주소는 우리가 따라간다. WinHTTP 는 그 주소의 # 을 떼지 않고 보내서 Dropbox 가 400 을 준다. 자바처럼 쿠키도 보내지 않는다
+    DWORD off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+    WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off);
     WinHttpAddRequestHeaders(request.get(), L"Accept: */*", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     for (const auto& [name, value] : headers) WinHttpAddRequestHeaders(request.get(), wide(name + ": " + value).c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     if (body && !method) WinHttpAddRequestHeaders(request.get(), L"Content-Type: application/json; charset=utf-8", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
@@ -66,6 +71,14 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
     if (!WinHttpSendRequest(request.get(), nullptr, 0, body ? const_cast<char*>(body->data()) : nullptr, length, length, 0) || !WinHttpReceiveResponse(request.get(), nullptr)) fail("응답");
     DWORD status = 0, size = sizeof status;
     WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size, nullptr);
+    if (DWORD n = 0; !body && status > 300 && status < 309 && hops < 20 && !WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_LOCATION, nullptr, nullptr, &n, nullptr) && n) {
+        std::wstring next(n / sizeof(wchar_t), L'\0'), full(address.size() + next.size() + 16, L'\0');
+        DWORD room = DWORD(full.size());
+        WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_LOCATION, nullptr, next.data(), &n, nullptr), next.resize(n / sizeof(wchar_t));
+        if (!PathIsURLW(next.c_str()) && UrlCombineW(address.c_str(), next.c_str(), full.data(), &room, 0) == S_OK) next.assign(full, 0, room);
+        const auto starts = [&](const wchar_t* with) { return _wcsnicmp(next.c_str(), with, wcslen(with)) == 0; };
+        if (starts(L"https://") || (starts(L"http://") && parts.nScheme == INTERNET_SCHEME_HTTP)) return ask(std::filesystem::path(next).u8string(), headers, body, limit, out, method, progress, hops + 1);
+    }
     if (!body && status != 200) return int(status);
     std::int64_t total = -1;
     if (DWORD length2 = 0, size2 = sizeof length2; progress && WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &length2, &size2, nullptr)) total = length2;
