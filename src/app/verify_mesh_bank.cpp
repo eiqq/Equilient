@@ -5,6 +5,7 @@
 #include "../mesh_bank.h"
 #include "../random.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <deque>
 
@@ -66,6 +67,57 @@ int main(int argc, char** argv) try {
                 std::memcpy(a, &cpu[i], 12), std::memcpy(b, &gpu[i], 12);
                 std::printf("다름 %zu: CPU %.9g %.9g %.9g / GPU %.9g %.9g %.9g\n", i / std::size_t(size), double(a[0]), double(a[1]), double(a[2]), double(b[0]), double(b[1]), double(b[2]));
             }
+    }
+    // 이어지는 프레임: 몇 개만 바꾸거나, 가운데서 빼거나 끼우거나, 확 늘리거나 줄여도 펴 놓은 것이 모두 맞는가 (안 바뀐 것은 다시 펴지 않는다)
+    {
+        struct Shown { MeshInstance m; int size; };
+        const auto make = [&] {
+            Shown s{};
+            s.m.mesh = &meshes[std::size_t(random.nextInt(int(meshes.size())))], s.size = random.nextInt(4) ? 36 : random.nextInt(2) ? 20 : 24;
+            s.m.pose.translate(real(200), real(80), real(200)).rotate(Quat::yxz(real(4), real(4), real(4)));
+            for (auto& n : s.m.normals) n = std::uint32_t(random.nextInt());
+            for (auto& c : s.m.tints) c = std::uint32_t(random.nextInt());
+            s.m.light = random.nextInt(16) << 4;
+            return s;
+        };
+        std::vector<Shown> shown;
+        for (int k = 0; k < 60; k++) shown.push_back(make());
+        for (int frame = 0; frame < 60; frame++) {
+            const auto any = [&] { return std::size_t(random.nextInt(int(shown.size()))); };
+            switch (frame ? random.nextInt(8) : 0) {
+                case 0: break;
+                case 1: for (int k = 0; k < 5; k++) shown[any()].m.tints[std::size_t(random.nextInt(12))] ^= 1u << random.nextInt(32); break;  // 틴트 한 비트. 팩이 거기에 투명도를 숨겨 둔다
+                case 2: for (int k = 0; k < 5; k++) shown[any()].m.pose.m[12 + random.nextInt(3)] += 0.001f; break;
+                case 3: shown[any()].m.light ^= 16; break;
+                case 4: if (shown.size() > 8) shown.erase(shown.begin() + std::ptrdiff_t(any())); break;
+                case 5: shown.insert(shown.begin() + std::ptrdiff_t(any()), make()); break;
+                case 6: for (int k = 0; k < 40; k++) shown.push_back(make()); break;
+                case 7: shown.resize(std::max<std::size_t>(8, shown.size() / 2)); break;
+            }
+            bank.begin();
+            std::vector<std::uint8_t> cpu;
+            int first = -1;
+            for (const Shown& s : shown) {
+                const std::size_t at = cpu.size();
+                cpu.resize(at + s.m.mesh->bytes(s.size));
+                s.m.write(&cpu[at], false, s.size);
+                if (const int f = bank.add(s.m, s.size); first < 0) first = f;
+            }
+            bank.run();
+            const auto gpu = device.read(bank.written(first, cpu.size()));
+            vertices += cpu.size() / 36;
+            if (cpu != gpu) wrong++, std::printf("이어지는 프레임 %d 에서 다름\n", frame);
+        }
+    }
+    // 먼 것부터 늘어놓기: 같은 거리와 0 이 섞여도 stable_sort 와 같은 답인가
+    for (int round = 0; round < 60; round++) {
+        std::vector<float> distances(std::size_t(random.nextInt(round % 3 ? 3000 : 70) + 1));
+        for (float& d : distances) d = random.nextInt(4) ? random.nextFloat() * (random.nextInt(2) ? 5000 : 1) : float(random.nextInt(5));
+        std::vector<std::uint32_t> got, want(distances.size());
+        for (std::size_t i = 0; i < want.size(); i++) want[i] = std::uint32_t(i);
+        std::stable_sort(want.begin(), want.end(), [&](std::uint32_t l, std::uint32_t r) { return distances[l] > distances[r]; });
+        farthestFirst(distances, got);
+        if (got != want) wrong++, std::printf("먼 것부터 늘어놓은 답이 다름 (%zu개)\n", distances.size());
     }
     // 엔티티 모델: 마디를 나눠 넣은 것(EntityModel::submit)이 한꺼번에 만든 것(EntityModel::render)과 같은가
     const EntityModels models = EntityModels::load("data/entity_models.bin");

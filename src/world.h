@@ -138,6 +138,7 @@ public:
     int chunkCapacity() const { return int(chunks.size()); }
     int loadedChunks() const { return chunkCount; }
     int viewCenterX = 0, viewCenterZ = 0;
+    std::uint32_t biomeChanges = 0;  // 청크가 오가거나 바이옴이 바뀔 때마다 커진다. 그대로면 biome 의 답도 그대로다
 
     int block(int x, int y, int z) const;               // 상태 번호. 없는 청크와 높이 밖은 0 (공기)
     int biome(int x, int y, int z) const;               // minecraft:worldgen/biome 번호
@@ -192,6 +193,7 @@ private:
     Dimension dim;
     int plains = 0, bedrock = 0, mobSpawner = -1, trialSpawner = -1;
     int serverDistance = 0, chunkRadius = 0, viewRange = 0;       // 캐시의 여유분은 시야에 넣지 않는다
+    int middleX = 0, middleZ = 0;                                 // 가운데 청크의 나머지. 다른 청크의 자리는 여기서 더하고 뺀다
     int chunkCount = 0;
     std::vector<std::unique_ptr<Chunk>> chunks;                   // 좌표를 viewRange 로 나눈 나머지 자리에
     std::vector<LightTask> lightQueue;
@@ -216,6 +218,7 @@ private:
     void forgetGlobals(const Chunk& c);
     void load(BlockEntity& e, Nbt data);
     std::size_t slot(int chunkX, int chunkZ) const;
+    void findMiddle();
     bool inRange(int chunkX, int chunkZ) const;
     Chunk* chunk(int chunkX, int chunkZ) const;
     int entityKey(BlockPos p) const { return (p.y - dim.minY) * 256 + (p.z & 15) * 16 + (p.x & 15); }

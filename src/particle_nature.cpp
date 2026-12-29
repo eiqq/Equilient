@@ -493,13 +493,12 @@ bool ParticleEngine::Impl::natureTick(P& p) {
 }
 
 void ParticleEngine::Impl::natureRender(P& p, float partial, float& size, int& light) {
-    const auto& t = p.type;
-    if (t == "block_marker") size = 0.5f;
-    if (t == "lava" || t.find("obsidian_tear") != std::string::npos) light = (light & 0xff0000) | 240;
-    if (t == "lava" || t == "firefly" || t == "falling_dust" || t == "noxious_gas" || t == "geyser_base" || t == "geyser_poof") {
+    if (p.look == Look::Marker) size = 0.5f;
+    if (p.look == Look::Lava || p.look == Look::Tear) light = (light & 0xff0000) | 240;
+    if (p.look == Look::Lava || p.look == Look::Firefly || p.look == Look::Puff) {
         const float progress = (float(p.age) + partial) / float(p.life);
-        if (t == "firefly") light = int(255 * fireflyFade(progress, 0.1f, 0.3f));
-        else if (t == "lava") size *= 1 - progress * progress;
+        if (p.look == Look::Firefly) light = int(255 * fireflyFade(progress, 0.1f, 0.3f));
+        else if (p.look == Look::Lava) size *= 1 - progress * progress;
         else size *= std::clamp(progress * 32, 0.0f, 1.0f);
     }
 }

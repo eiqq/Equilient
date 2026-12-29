@@ -64,7 +64,8 @@ MeshBank::~MeshBank() {
 }
 
 void MeshBank::begin() {
-    instances.clear(), total = 0;
+    count = 0, total = 0;
+    sent.clear();
     for (auto& list : chunks) list.clear();
 }
 
@@ -73,31 +74,52 @@ int MeshBank::add(const MeshInstance& m, int vertexSize) {
         m.mesh->stored = int(kept.size());
         kept.emplace_back(m.mesh, store.upload(m.mesh->faces.data(), std::uint32_t(m.mesh->faces.size())));
     }
-    const gpu::Arena::Piece& piece = kept[std::size_t(m.mesh->stored)].second;
-    const std::uint32_t index = std::uint32_t(instances.size() / 32);
-    const std::size_t at = instances.size();
-    instances.resize(at + 32);
-    std::uint32_t* to = &instances[at];
-    for (int i = 0; i < 12; i++) std::memcpy(to + i, &m.pose.m[i / 3 * 4 + i % 3], 4);
-    std::copy_n(m.normals, 6, to + 12);
-    for (int i = 0; i < MeshInstance::kTints; i++) to[18 + i] = (m.tints[i] & 0xFF00FF00u) | (m.tints[i] >> 16 & 255) | (m.tints[i] & 255) << 16;
-    to[30] = std::uint32_t(m.light), to[31] = std::uint32_t(m.overlay);
-    if (chunks.size() <= std::size_t(piece.page)) chunks.resize(std::size_t(piece.page) + 1);
-    auto& list = chunks[std::size_t(piece.page)];
+    std::uint32_t now[32];
+    for (int i = 0; i < 12; i++) std::memcpy(now + i, &m.pose.m[i / 3 * 4 + i % 3], 4);
+    std::copy_n(m.normals, 6, now + 12);
+    for (int i = 0; i < MeshInstance::kTints; i++) now[18 + i] = (m.tints[i] & 0xFF00FF00u) | (m.tints[i] >> 16 & 255) | (m.tints[i] & 255) << 16;
+    now[30] = std::uint32_t(m.light), now[31] = std::uint32_t(m.overlay);
+
     const int first = total, words = vertexSize / 4;
-    for (std::uint32_t done = 0; done < piece.size; done += 64) {
-        const std::uint32_t n = std::min(64u, piece.size - done);
-        list.push_back({index, piece.offset + done, n | std::uint32_t(words) << 16, std::uint32_t(total)});
-        total += int(n) * words * 4;
+    total += int(m.mesh->faces.size()) * words * 4;
+    const std::size_t i = count++;
+    const bool fresh = i == placed.size();
+    if (fresh) placed.emplace_back(), records.resize(records.size() + 32);
+    Placed& p = placed[i];
+    if (fresh || p.mesh != m.mesh || p.words != words || p.first != first || std::memcmp(&records[i * 32], now, sizeof now) != 0) {
+        p = {m.mesh, words, first};
+        std::memcpy(&records[i * 32], now, sizeof now);
+        expand(i);
     }
     return first;
 }
 
+void MeshBank::expand(std::size_t i) {
+    const Placed& p = placed[i];
+    const gpu::Arena::Piece& piece = kept[std::size_t(p.mesh->stored)].second;
+    const std::uint32_t index = std::uint32_t(sent.size() / 32);
+    sent.insert(sent.end(), &records[i * 32], &records[i * 32] + 32);
+    if (chunks.size() <= std::size_t(piece.page)) chunks.resize(std::size_t(piece.page) + 1);
+    int to = p.first;
+    for (std::uint32_t done = 0; done < piece.size; done += 64) {
+        const std::uint32_t n = std::min(64u, piece.size - done);
+        chunks[std::size_t(piece.page)].push_back({index, piece.offset + done, n | std::uint32_t(p.words) << 16, std::uint32_t(to)});
+        to += int(n) * p.words * 4;
+    }
+}
+
 void MeshBank::run() {
+    placed.resize(count), records.resize(count * 32);  // 이번에 안 나온 것의 자리는 앞의 것이 덮었을 수 있다
     if (!total) return;
     const VkDeviceSize need = VkDeviceSize(total) * 4;
-    if (!out || out->size < need) out = device.createBuffer(need + need / 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-    const gpu::Slice all = device.transient(instances.data(), instances.size() * 4);
+    if (!out || out->size < need) {  // 새 버퍼에는 아무것도 없다
+        out = device.createBuffer(need + need / 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        sent.clear();
+        for (auto& list : chunks) list.clear();
+        for (std::size_t i = 0; i < count; i++) expand(i);
+    }
+    if (sent.empty()) return;
+    const gpu::Slice all = device.transient(sent.data(), sent.size() * 4);
     device.barrier();  // 앞 프레임이 같은 버퍼를 다 읽은 다음에 쓴다
     for (std::size_t page = 0; page < chunks.size(); page++)
         for (std::size_t at = 0; at < chunks[page].size(); at += 65535) {

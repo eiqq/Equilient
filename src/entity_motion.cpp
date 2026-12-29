@@ -209,7 +209,7 @@ void orb(Entity& e,const MotionContext& c) {
     if (!target || length2(difference(target->pos,e.pos))>64) {
         target=nullptr;
         double best=64;
-        c.entities.each([&](const Entity& p) {
+        c.entities.eachActor([&](const Entity& p) {
             if (entityType(p.type).name!="minecraft:player") return;
             const double d=length2(difference(p.pos,e.pos));
             if (d<best) best=d,target=&p;

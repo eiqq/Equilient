@@ -6,6 +6,7 @@
 #include "mesher.h"
 #include "render_context.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <queue>
@@ -34,6 +35,8 @@ public:
     void update(World& world, const Camera& camera, double seconds, bool smartCull = true, int priority = 0, bool sorting = true);  // sorting: 반투명 면의 앞뒤를 맞춘다. 개선된 투명도에서는 필요 없다
     void draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas, const gpu::SamplerInfo& sampler, const gpu::Texture& lightmap, const char* pipeline = nullptr) const;  // pipeline: 다른 셰이더로 (개선된 투명도)
 
+    bool empty(Layer layer) const { return batches[int(layer)].empty(); }  // update 다음에: 이번 프레임에 그릴 것이 없다
+    bool faint() const { return !spots; }         // update 다음에: 보이는 비치는 면의 그림에 완전히 불투명한 점이 없다
     void clear();                                 // 차원이 바뀌었다
     bool busy() const { return pending != 0 || graphDirty || flooding || leftover; }  // 만드는 중인 구역이 있다
     bool shown(int x, int y, int z) const;        // 이 블록 자리의 구역이 만들어져서 30% 넘게 나타났는가 (엔티티를 그릴지 정한다)
@@ -83,7 +86,7 @@ private:
     struct Cell {
         SectionPos at{INT_MIN, INT_MIN, INT_MIN};
         enum State : std::uint8_t { Uncompiled, Empty, Compiled } state = Uncompiled;
-        bool dirty = true, flat = false, playerChanged = false;
+        bool dirty = true, flat = false, playerChanged = false, spots = false;
         std::uint32_t version = 0;
         std::uint64_t openFaces = 0;
         double since = 0;  // 처음 나타난 때. 0 이면 아직
@@ -100,7 +103,7 @@ private:
     struct Flood {
         SectionPos center{INT_MIN, INT_MIN, INT_MIN};
         Double3 eye{};
-        bool smartCull = true;
+        bool smartCull = true, tracing = false;
         std::uint32_t turn = 0, epoch = 0;
         std::vector<std::uint64_t> open;  // 구역마다: 열린 면 36비트와 kLoaded, kEmpty, kKnown
         std::vector<Node> nodes;
@@ -108,7 +111,7 @@ private:
     };
     static constexpr std::uint64_t kLoaded = 1ull << 36, kEmpty = 1ull << 37, kKnown = 1ull << 38;  // kKnown: 빈 구역이라고 이미 적어 두었다
     struct Batch { int page, order; int first, count; };  // order: 색인 버퍼. -1 이면 공용
-    struct Entry { int page, order; VkDrawIndexedIndirectCommand command; };
+    struct Entry { std::size_t batch; VkDrawIndexedIndirectCommand command; };
     struct Instance { std::int32_t at[3]; float seen; };
 
     RenderContext& gfx;
@@ -125,14 +128,17 @@ private:
     std::size_t resortAt = 0;                   // 정렬을 돌아가며 볼 차례
     SectionPos center{INT_MIN, INT_MIN, INT_MIN};
     std::array<int, 3> eighth{INT_MIN, INT_MIN, INT_MIN}, sortedAt{INT_MIN, INT_MIN, INT_MIN};
-    bool graphDirty = true, lastSmartCull = true;
+    bool graphDirty = true, lastSmartCull = true, moved = true;
+    std::chrono::steady_clock::time_point floodAt{};
     bool leftover = false;  // 보이는데 아직 시키지 않은 구역이 남았다
+    bool spots = false;     // 보이는 구역 가운데 SectionMesh::spots 인 것이 있다
+    bool uploaded = false;  // 이번 프레임에 올린 것이 있다 (장벽은 다 올린 다음에 한 번만)
     double now = 0;
     Stats last;
     std::vector<Batch> batches[3];
     // 프레임마다 다시 쓰는 메모리
     std::vector<Instance> instances;
-    std::vector<Entry> entries;
+    std::vector<Entry> entries[3];
     std::vector<VkDrawIndexedIndirectCommand> all;
     std::vector<Job> wanted, urgent;
     gpu::Slice commands, sections, uniform, quadIndices;
@@ -173,7 +179,7 @@ private:
     static std::vector<std::uint32_t> farFirst(const std::vector<Float3>& centers, const SectionPos& at, const Double3& eye);
     static std::array<int, 3> sideOf(const SectionPos& eye, const SectionPos& at);
     void resort(const Camera& camera);
-    void buildCommands(const Camera& camera);
+    void buildCommands(const Camera& camera, bool sorting);
 };
 
 }  // namespace mc

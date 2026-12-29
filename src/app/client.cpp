@@ -219,6 +219,7 @@ int wmain(int argc, wchar_t** argv) try {
     loadOptions();
     if (const int w = std::atoi(options.get("overrideWidth").c_str()), h = std::atoi(options.get("overrideHeight").c_str()); w > 0 && h > 0 && !sized) width = w, height = h;
     const bool testing = scripted;
+    profiling = scripted;
     auto saveOptions = [&] { if (!testing && !plain) options.save((home / "options.txt").u8string()); };
 
     const auto jar = Pack::open(installed ? installed->jar : fs::u8path(firstLine("dev/client.txt")));
@@ -602,7 +603,7 @@ int wmain(int argc, wchar_t** argv) try {
             window.pretend(std::move(e));
         }
         const std::vector<WindowEvent> events = window.poll();
-        const double cpu = cpuMillis();
+        const double cpu = scripted ? cpuMillis() : 0;
         for (const WindowEvent& e : events) quit = quit || e.kind == WindowEvent::Quit;
         if (!events.empty()) touched = seconds();
         now().ui.input(events);

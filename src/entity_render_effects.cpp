@@ -1,6 +1,8 @@
 #include "entity_render.h"
 
 #include <algorithm>
+#include <string_view>
+#include <unordered_map>
 
 namespace mc::entity {
 namespace {
@@ -108,11 +110,20 @@ float defaultShadow(const EntityView& v) {
         {1.5f, " ghast "},
         {2.0f, " happy_ghast "}
     };
-    const auto key = " " + t + " ";
-    for (const auto& group : groups) if (std::string_view(group.second).find(key) != std::string_view::npos) {
+    static const auto radii = [] {  // 이름마다의 반지름
+        std::unordered_map<std::string_view, float> out;
+        for (const auto& [radius, names] : groups)
+            for (std::string_view rest = names; !rest.empty();) {
+                const std::size_t end = std::min(rest.find(' '), rest.size());
+                if (end) out.emplace(rest.substr(0, end), radius);
+                rest.remove_prefix(std::min(end + 1, rest.size()));
+            }
+        return out;
+    }();
+    if (const auto group = radii.find(t); group != radii.end()) {
         const float baby = t == "goat" ? 0.55f : t == "turtle" ? 0.3f : t == "camel" || t == "armadillo" ? 0.6f :
                            t == "dolphin" ? 0.65f : t == "happy_ghast" ? 0.2375f : 0.5f;
-        float radius = group.first*v.scale*v.f("ageScale", v.baby ? baby : 1.0f);
+        float radius = group->second*v.scale*v.f("ageScale", v.baby ? baby : 1.0f);
         if (v.baby && (t == "villager" || t == "strider")) radius *= 0.5f;
         if (v.baby && t == "turtle") radius *= 0.83f;
         return radius;

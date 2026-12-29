@@ -15,12 +15,14 @@ struct Transform {  // com.mojang.math.Transformation
     Float3 translation{}, scale{1, 1, 1};
     Quat left, right;
     Mat4 matrix() const;
-    Transform mix(const Transform& to, float t) const;
+    Transform mix(const Transform& to, float t) const { return mix(to, t, left.arc(to.left), right.arc(to.right)); }
+    Transform mix(const Transform& to, float t, const Quat::Arc& leftArc, const Quat::Arc& rightArc) const;
 };
 
 struct DisplayState {
     bool ready = false;  // 메타데이터를 한 번도 못 받은 디스플레이는 그리지 않는다
     Transform from, to;
+    Quat::Arc leftArc, rightArc;  // from 과 to 의 회전 사이. 둘이 바뀔 때 함께 셈한다
     float shadowRadius[2] = {0, 0}, shadowStrength[2] = {1, 1};  // [앞, 뒤]
     int billboard = 0;                                           // 0 고정, 1 세로축, 2 가로축, 3 가운데
     int brightness = -1;                                         // -1 이면 주변 빛
@@ -38,7 +40,7 @@ struct DisplayState {
     std::int64_t startTick = -2147483648LL;
     int duration = 0;
     bool interpolating = false;
-    Transform transformation(float t) const { return !interpolating || t >= 1 ? to : from.mix(to, t); }
+    Transform transformation(float t) const { return !interpolating || t >= 1 ? to : from.mix(to, t, leftArc, rightArc); }
     int textOpacity(float t) const;
     int backgroundColor(float t) const;
     mutable float lastProgress = 0;
@@ -193,7 +195,7 @@ public:
     void recordPlaying(Int3 pos, bool playing);
     bool skyFlash = false;
     std::map<std::string, double> baseAttributes;  // 내 몸의 속성에서 덧붙은 것을 뺀 값. 되살아나면 이것만 남는다
-    void clear() { all.clear(); order.clear(); context.gameTime = 0; removedVehicle = -1; }
+    void clear() { all.clear(); order.clear(); actors.clear(); context.gameTime = 0; removedVehicle = -1; }
     MotionContext context{*this};
     bool justBoarded = false;  // SET_PASSENGERS 직후 하차 안내용
     std::uint64_t tickNumber = 0;  // 동결 중에도 플레이어와 그 탈것은 틱을 실행한다
@@ -203,6 +205,7 @@ public:
     Entity* find(int id);
     const Entity* find(int id) const { return const_cast<Entities*>(this)->find(id); }
     template <class F> void each(F f) const { for (std::size_t i = 0; i < order.size(); i++) f(static_cast<const Entity&>(*order[i])); }  // 나타난 순서. 도는 동안 지우지 않는다
+    template <class F> void eachActor(F f) const { for (std::size_t i = 0; i < actors.size(); i++) f(static_cast<const Entity&>(*actors[i])); }  // 디스플레이 셋만 뺀 것. 부딪히지도 겨눠지지도 않아서 그런 것을 찾을 때는 볼 까닭이 없다
     std::size_t size() const { return all.size(); }
     const Registries& registry() const { return registries; }
 
@@ -210,6 +213,7 @@ private:
     const Registries& registries;
     std::unordered_map<int, std::unique_ptr<Entity>> all;
     std::vector<Entity*> order;  // 나타난 차례
+    std::vector<Entity*> actors;  // order 에서 디스플레이를 뺀 것
     int removedVehicle = -1;
 
     void remove(int id);

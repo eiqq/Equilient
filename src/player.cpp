@@ -119,7 +119,7 @@ void PlayerControl::riptide(float strength) {
 }
 
 void PlayerControl::beforeSend(PlayerPhysics& player) const {
-    if (!player.spectator) game.entities.each([&](const Entity& e) {
+    if (!player.spectator) game.entities.eachActor([&](const Entity& e) {
         if (!(contacts[e.type] & Shulker) || e.lastTick != game.entities.tickNumber || e.standAnim <= e.oldStandAnim) return;
         if (e.vehicle == game.playerId) return;
         PhysicsVec push;
@@ -142,7 +142,7 @@ std::vector<Box> PlayerControl::obstacles() const {
 std::vector<PhysicsBox> PlayerControl::entities(const PhysicsBox& near) const {  // Entity.canBeCollidedWith
     std::vector<PhysicsBox> found;
     const Entity* me = game.entities.find(game.playerId);
-    game.entities.each([&](const Entity& e) {
+    game.entities.eachActor([&](const Entity& e) {
         const int flags = contacts[e.type];
         if (!(flags & (Boat | Shulker | Ghast)) || e.removed) return;
         if (me && (e.id == me->vehicle || e.vehicle == me->id)) return;
@@ -160,7 +160,7 @@ std::vector<PhysicsBox> PlayerControl::entities(const PhysicsBox& near) const { 
 
 bool PlayerControl::spinHit(const PhysicsBox& near) const {
     bool hit = false;
-    game.entities.each([&](const Entity& e) {
+    game.entities.eachActor([&](const Entity& e) {
         if (!hit && e.id != game.playerId && !e.removed && (contacts[e.type] & Living)) hit = overlap(boxOf(e, contacts[e.type] & Shulker), near);
     });
     return hit;
@@ -168,7 +168,7 @@ bool PlayerControl::spinHit(const PhysicsBox& near) const {
 
 std::vector<PhysicsVec> PlayerControl::pushers(const PhysicsBox& near) const {  // LivingEntity.pushEntities
     std::vector<PhysicsVec> found;
-    game.entities.each([&](const Entity& e) {
+    game.entities.eachActor([&](const Entity& e) {
         if (e.id == game.playerId || e.lastTick != game.entities.tickNumber || !(contacts[e.type] & Living)) return;
         if (overlap(boxOf(e, contacts[e.type] & Shulker), near) && teams::pushesPlayer(game, e)) found.push_back({e.pos[0], e.pos[1], e.pos[2]});
     });

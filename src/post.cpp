@@ -98,9 +98,19 @@ PostEffects::Chain PostEffects::load(const std::string& id, const std::string& t
                 info.uniforms.push_back({name, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_FORMAT_UNDEFINED});
                 pass.uniforms.emplace_back(name, uniformBlock(values));
             }
+        const std::vector<std::uint8_t> ones = Std140().vec4({1, 1, 1, 1}).data;
+        pass.copies = info.vertexShader == "minecraft:core/screenquad" && info.fragmentShader == "minecraft:post/blit" && gfx.untouched({"core/screenquad.vsh", "post/blit.fsh"}) && pass.output == kMain && pass.inputs.size() == 1 &&
+                      !pass.inputs[0].texture && !pass.inputs[0].depth && !pass.inputs[0].linear && pass.inputs[0].target != kMain && pass.uniforms.size() == 1 && pass.uniforms[0].second.data == ones;
         pass.pipeline = gfx.build(info);
         if (!pass.pipeline->error.empty()) return chain.error = pass.pipeline->error, chain;
         chain.passes.push_back(std::move(pass));
+    }
+    for (std::size_t i = 0; i < chain.passes.size(); i++) {  // 베낀 뒤에 그 그림을 또 쓰는 것이 있으면 맞바꿀 수 없다
+        Pass& copy = chain.passes[i];
+        for (std::size_t k = i + 1; copy.copies && k < chain.passes.size(); k++) {
+            const Pass& later = chain.passes[k];
+            copy.copies = later.output != copy.inputs[0].target && std::none_of(later.inputs.begin(), later.inputs.end(), [&](const Input& in) { return !in.texture && in.target == copy.inputs[0].target; });
+        }
     }
     return chain;
 }
@@ -139,16 +149,23 @@ void PostEffects::apply(const std::string& id, const gpu::TexturePtr& color, con
             kept.color = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, w, h, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
             kept.depth = device.createTexture(VK_FORMAT_D32_SFLOAT, w, h, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
         }
-        if (fresh || !t.persistent) {
-            device.clear(*kept.color, t.clear[0], t.clear[1], t.clear[2], t.clear[3]);
-            device.clearDepth(*kept.depth, 0);
-        }
+        if (fresh || !t.persistent) device.clear(*kept.color, t.clear[0], t.clear[1], t.clear[2], t.clear[3]);
+        if (fresh) device.clearDepth(*kept.depth, 0);  // 후처리의 파이프라인은 깊이를 쓰지 않으므로 한 번이면 된다
         images[name] = kept;
     }
 
     const gpu::Slice before = gfx.projection;
     gfx.projection = gfx.uniform(Std140().mat4(Mat4::ortho(float(color->width), float(color->height), 0.1f, 1000.0f, false)));
     for (const Pass& p : chain.passes) {
+        // 화면으로 그대로 베끼는 단계는 화면 전체를 한 번 더 그리는 대신 그림을 맞바꾼다. 그림의 바이트는 같다
+        if (p.copies)
+            if (const auto kept = chain.images.find(p.inputs[0].target); kept != chain.images.end() && !chain.targets[p.inputs[0].target].persistent) {
+                gpu::Texture &from = *kept->second.color, &to = *color;
+                if (from.width == to.width && from.height == to.height && from.format == to.format && from.mips == to.mips && from.layers == to.layers) {
+                    std::swap(from, to), std::swap(from.sampler, to.sampler);
+                    continue;
+                }
+            }
         const Images& out = images.at(p.output);
         std::vector<const gpu::Texture*> textures;
         Std140 info;

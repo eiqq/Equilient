@@ -96,6 +96,7 @@ EntityValue readEntityValue(Reader& r, const Registries& reg, int serializer) {
 
 std::vector<EntityDatum> readEntityData(Reader& r, const Registries& reg) {
     std::vector<EntityDatum> out;
+    out.reserve(8);
     for (int index; (index = r.u8()) != 255;) {
         const int serializer = r.varint();
         out.push_back({index, serializer, readEntityValue(r, reg, serializer)});
@@ -162,6 +163,7 @@ int entityField(const std::string& name) {
 
 std::vector<EntityValue> newEntityData(int type, const Registries& reg) {
     std::vector<EntityValue> out;
+    out.reserve(entityType(type).fields.size());
     for (const EntityField& f : entityType(type).fields) {
         const bool missing = !f.registry.empty() && reg.id(f.registry, std::get<std::string>(f.value)) < 0;
         out.push_back(missing ? EntityValue(reg.name(f.registry, 0)) : f.value);  // VariantUtils.getDefaultOrAny

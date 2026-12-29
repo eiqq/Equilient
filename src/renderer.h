@@ -65,6 +65,7 @@ public:
     Terrain::Stats terrainStats() { return terrain ? terrain->stats() : Terrain::Stats{}; }
     int drawnSections = 0;  // F3 이 볼 때만 센다 (Terrain::drawn)
     std::function<std::vector<Box>()> obstacles;  // F3 의 충돌 상자. 내 몸을 셈하는 쪽이 알려 준다
+    std::pair<bool, bool> shortcuts() const { return {used.skyLast, used.faint}; }  // 검사용
     std::string featureSummary() const { return features.summary(); }
     // 다른 부품이 함께 쓰는 것
     struct Parts {
@@ -118,6 +119,9 @@ private:
     gpu::TexturePtr lightmap, overlay, outline;
     // 개선된 투명도 (LevelRenderer.executeOit): 깊이의 범위, 막힌 것을 뺀 범위, 비침의 계수 둘, 색의 합, 구름과 지형이 따로 쓰는 깊이
     struct { gpu::TexturePtr bounds, culled, coeff[2], sum, clouds, terrain; } mix;
+    struct { bool skyLast = false, faint = false; } used;  // 지난 프레임에 지름길을 썼나: 하늘을 땅 다음에, 비침의 깊이 범위 두 단계 빼기
+    bool plainGround = false;  // 팩이 땅의 셰이더를 바꾸지 않았다
+    bool plainComposite = false, plainBounds = false;  // 개선된 투명도의 셰이더를 팩이 바꾸지 않았다: 합성에 드는 것, 깊이 범위에 드는 것
     void drawMixed(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Camera& camera, const gpu::SamplerInfo& chunkSampler, bool cloudy);
     int epoch = -1, viewDistance = 0;
     float flicker = 0;

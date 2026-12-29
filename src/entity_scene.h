@@ -39,7 +39,12 @@ public:
     void submit(Features& out, const Camera& camera, const Sight::Timing::Result& time, const Terrain& terrain, const ItemContext& level, int skyDarken);
 
 private:
-    struct Tag { StyledText text; int width = 0; };
+    struct Tag {
+        StyledText text;
+        int width = 0;
+        struct Ready { bool made = false, through = false; int offset = 0; std::uint32_t plate = 0, faint = 0; PreparedText front, back; };
+        mutable Ready ready;  // 늘어놓은 글. 이름과 바탕이 그대로인 동안 또 쓴다
+    };
     Assets a;
     BlockEntityCallbacks callbacks;
     struct Shown {

@@ -458,9 +458,9 @@ GuiRenderer::Frame GuiRenderer::prepare(const GuiGraphics& graphics) {
             split = true;
         }
         for (const auto& n : g.strata[stratum]) {
-            std::vector<Placed<Rect>> rects = n.rects;
+            std::vector<Placed<Rect>> added;  // 그림과 아이템이 놓이는 네모. 이 노드의 도형 뒤에 잇는다
             auto add = [&](const Placement& at, GuiRect box, const std::string& id, float u0 = 0, float u1 = 1, float v0 = 1, float v1 = 0) {
-                rects.push_back({at, {box, "gui_textured_premultiplied_alpha", id, 0xffffffff, 0xffffffff, u0, u1, v0, v1}});
+                added.push_back({at, {box, "gui_textured_premultiplied_alpha", id, 0xffffffff, 0xffffffff, u0, u1, v0, v1}});
             };
             for (const auto& p : n.pictures) {
                 const auto& data = p.data;
@@ -504,11 +504,24 @@ GuiRenderer::Frame GuiRenderer::prepare(const GuiGraphics& graphics) {
                 return std::make_tuple(bool(r.at.scissor), c.y, c.bottom(), c.x, c.right(),
                                        guiPipelineOrder(r.data.pipeline), textureSortKey(r.data.texture));
             };
-            std::stable_sort(rects.begin(), rects.end(), [&](const auto& a, const auto& b) { return order(a) < order(b); });
-            for (const auto& r : rects) r.data.write(batch(r.data.pipeline, r.data.texture, r.at.scissor), r.at.pose);
+            std::vector<std::pair<decltype(order(added.front())), const Placed<Rect>*>> sorted;  // 열쇠는 도형마다 한 번만 셈한다
+            sorted.reserve(n.rects.size() + added.size());
+            for (const auto& r : n.rects) sorted.emplace_back(order(r), &r);
+            for (const auto& r : added) sorted.emplace_back(order(r), &r);
+            std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& [key, r] : sorted) r->data.write(batch(r->data.pipeline, r->data.texture, r->at.scissor), r->at.pose);
             for (const auto& t : n.texts) {
                 const auto pose = t.at.pose.matrix();
+                const bool moves = TextQuad::onlyMoves(pose);
+                const TextQuad* last = nullptr;  // 같은 글자판의 글자가 이어지면 방금 쓴 묶음에 그대로 잇는다
+                Draw* open = nullptr;
                 for (const auto& q : t.data.quads) {
+                    if (last && q.page >= 0 && q.page == last->page && q.colored == last->colored) {
+                        q.write(open->vertices, pose, kFullBright, TextMode::Gui, moves);
+                        ++open->quads;
+                        continue;
+                    }
+                    last = nullptr;
                     std::string texture;
                     if (q.page >= 0) {
                         const auto& p = *pages.at(q.page);
@@ -517,8 +530,9 @@ GuiRenderer::Frame GuiRenderer::prepare(const GuiGraphics& graphics) {
                     else if (q.source && playerTexture) texture = playerTexture(*q.source);
                     if (texture.empty()) continue;
                     auto& d = batch(textPipeline(TextMode::Gui, q.colored), texture, t.at.scissor, true);
-                    q.write(d.vertices, pose, kFullBright, TextMode::Gui);
+                    q.write(d.vertices, pose, kFullBright, TextMode::Gui, moves);
                     ++d.quads;
+                    if (q.page >= 0) last = &q, open = &d;
                 }
             }
         }

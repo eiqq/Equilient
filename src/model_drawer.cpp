@@ -79,7 +79,7 @@ EntityPose layerPose(EntityPose p, const ItemLayer& l, bool leftHand, PoseSteps*
             const float side = leftHand ? -1.0f : 1.0f;
             if (steps) steps->op(p.pose, side * t.translation[0], t.translation[1], t.translation[2]);
             p.translate(side * t.translation[0], t.translation[1], t.translation[2]);
-            p.rotate(JomlMatrix::rotationXYZ(t.rotation[0] * kDegToRad, side * t.rotation[1] * kDegToRad, side * t.rotation[2] * kDegToRad));
+            p.rotate(t.turn(leftHand));
             p.scale(t.scale[0], t.scale[1], t.scale[2]);
         }
         if (steps) steps->op(p.pose, -0.5f, -0.5f, -0.5f);
@@ -478,6 +478,7 @@ void ModelDrawer::text(Features& out, const PreparedText& text, const Mat4& pose
     TextObjects objects(a.atlases, skins);  // 글자 사이의 아틀라스 그림과 플레이어 얼굴
     std::vector<std::uint8_t>* to = nullptr;  // 같은 그림의 글자가 이어지는 동안 그대로 쓴다
     const TextQuad* last = nullptr;
+    const bool moves = TextQuad::onlyMoves(pose);
     for (const TextQuad& q : text.quads) {
         if (q.page < 0) {
             objects.write(submit, q, pose, light, mode);
@@ -486,7 +487,7 @@ void ModelDrawer::text(Features& out, const PreparedText& text, const Mat4& pose
         }
         if (!to || q.page != last->page || q.colored != last->colored) to = &submit.vertices(textType(q.page, q.colored, mode));
         last = &q;
-        q.write(*to, pose, light, mode);
+        q.write(*to, pose, light, mode, moves);
     }
 }
 
@@ -515,7 +516,7 @@ void ModelDrawer::display(Features& out, const Entity& e, const Camera& camera, 
     bool same = true;
     if (yaw != look.yaw || pitch != look.pitch) look.yaw = yaw, look.pitch = pitch, look.turn = Quat::yxz(-kDegToRad * yaw, kDegToRad * pitch, 0), same = false;
     if (const Transform shape = d.transformation(t); std::memcmp(&shape, &look.shape, sizeof shape) != 0) look.shape = shape, look.matrix = shape.matrix(), same = false;
-    if (!same || edge) look.kept.clear(), look.steady = look.vain = false;
+    if (!same || edge) look.kept.clear(), look.steady = look.vain = look.whole.made = false;
     static const bool check = [] {
         char value[2];
         std::size_t size = 0;
@@ -526,9 +527,20 @@ void ModelDrawer::display(Features& out, const Entity& e, const Camera& camera, 
         still.reused++;
         if (!check) return;
     }
+    const bool isItem = kind == "minecraft:item_display", isBlock = kind == "minecraft:block_display", isText = !isItem && !isBlock;
+    const std::uint32_t background = !isText ? 0 : d.style & 4 ? textBackground : std::uint32_t(d.backgroundColor(t)), color = isText ? std::uint32_t(d.textOpacity(t) & 255) << 24 | 0xFFFFFF : 0;
+    Look::Whole& all = look.whole;
+    const bool settled = same && !edge && look.kept.empty() && all.origin == origin && all.light == light && all.skins == skins.revision && all.color == color && all.plate == background;
+    if (settled && all.made && !check) {
+        for (Features::Submit& s : all.submits)
+            s.types([&](RenderType& r) { if (r.glint || r.vertexSize == 20) r.textureMatrix = glint(r.textureMatrix.m[0] > 2 ? 8.0f : 0.5f); });  // 마법 부여 무늬만 흐른다. 아이템은 8배, 코드가 그리는 모델은 0.5배
+        out.replay(all.submits);
+        still.reused++;
+        return;
+    }
+    all.made = false, all.origin = origin, all.light = light, all.skins = skins.revision, all.color = color, all.plate = background;
     pose.rotate(look.turn);
     Recorder recorder;
-    const bool isItem = kind == "minecraft:item_display", isBlock = kind == "minecraft:block_display";
     const std::size_t before = out.count();
     if ((isItem || isBlock) && look.steady && !look.vain && !edge) record = &recorder, recorder.steps.op(pose, look.matrix.m[12], look.matrix.m[13], look.matrix.m[14]);  // 두 프레임째 그대로일 때만 적어 둔다
     look.steady = !edge;
@@ -558,12 +570,12 @@ void ModelDrawer::display(Features& out, const Entity& e, const Camera& camera, 
         else if (whole) look.kept = std::move(recorder.kept);
         else look.vain = true;
     }
-    if (!isItem && !isBlock) {
+    bool lasting = isBlock || (isItem && look.fixed);
+    if (isText) {
         const int flags = d.style;
-        const bool through = flags & 2;
+        const bool through = flags & 2, solid = color >> 24 == 255;
         const TextMode mode = through ? TextMode::SeeThrough : TextMode::PolygonOffset;
-        const int opacity = d.textOpacity(t) & 255;
-        const std::uint32_t background = flags & 4 ? textBackground : std::uint32_t(d.backgroundColor(t));
+        lasting = true;
         if (look.lines.empty())
             for (StyledText& line : a.font.split(flatten(Component::fromNbt(d.text), a.language), d.lineWidth)) {
                 const int w = a.font.width(line);
@@ -575,19 +587,23 @@ void ModelDrawer::display(Features& out, const Entity& e, const Camera& camera, 
         const int height = int(l.lines.size()) * kSpacing - 1;
         pose.rotateY(kPi).scale(-0.025f, -0.025f, -0.025f).translate(1.0f - float(l.width) / 2.0f, float(-height), 0);
         if (background) {
-            PreparedText plate;
-            plate.quads.push_back(a.font.background(-1, -1, float(l.width), float(height), background));
-            text(out, plate, pose, light, mode, through ? Features::SeeThrough : Features::Texts);
+            if (l.plate.quads.empty() || l.plateColor != background) l.plateColor = background, l.plate.quads.assign(1, a.font.background(-1, -1, float(l.width), float(height), background));
+            text(out, l.plate, pose, light, mode, through ? Features::SeeThrough : Features::Texts);
         }
-        const std::uint32_t color = std::uint32_t(opacity) << 24 | 0xFFFFFF;
         float y = 0;
         for (Look::Line& line : l.lines) {
             const float x = flags & 8 ? 0.0f : flags & 16 ? float(l.width - line.width) : float(l.width) / 2.0f - float(line.width) / 2.0f;
-            if (line.color != color || line.flags != flags || line.ready.obfuscated) line.color = color, line.flags = flags, line.ready = a.font.prepare(line.text, x, y, color, (flags & 1) != 0);
-            text(out, line.ready, pose, light, mode, through ? Features::SeeThrough : opacity == 255 ? Features::Solid : Features::Texts);
+            if (line.color != color || line.flags != flags || line.ready.obfuscated) {
+                line.color = color, line.flags = flags, line.ready = a.font.prepare(line.text, x, y, color, (flags & 1) != 0);
+                if (!through) groupByPage(line.ready);
+            }
+            lasting = lasting && !line.ready.obfuscated;
+            text(out, line.ready, pose, light, mode, through ? Features::SeeThrough : solid ? Features::Solid : Features::Texts);
             y += float(kSpacing);
         }
     }
+    // 두 프레임째 제자리인데 조각으로 적어 둘 수 없었던 것은 낸 것을 통째로 적어 둔다
+    if (settled && lasting && look.kept.empty() && (isText || look.vain) && to == &out) all.submits = out.since(before), all.made = !all.submits.empty();
 }
 
 }  // namespace mc

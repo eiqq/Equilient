@@ -114,6 +114,15 @@ struct ParticleEngine::Impl {
         std::vector<const Sprite*> frames;
     };
     enum Group { Quads, Pickup, Guardian, Hidden, Groups };
+    // 그릴 때 따로 다루는 종류. 프레임마다 입자마다 이름을 견주지 않게 만들 때 한 번 정한다
+    enum class Look : std::uint8_t { Plain, Shriek, Flash, DustTransition, VaultConnection, Portal, ReversePortal, Nearing, Vibration, Marker, Lava, Tear, Firefly, Puff };
+    static Look lookOf(const std::string& type) {
+        static const std::unordered_map<std::string_view,Look> known{{"shriek",Look::Shriek},{"flash",Look::Flash},{"dust_color_transition",Look::DustTransition},{"vault_connection",Look::VaultConnection},
+            {"portal",Look::Portal},{"reverse_portal",Look::ReversePortal},{"enchant",Look::Nearing},{"nautilus",Look::Nearing},{"vibration",Look::Vibration},{"block_marker",Look::Marker},{"lava",Look::Lava},
+            {"firefly",Look::Firefly},{"falling_dust",Look::Puff},{"noxious_gas",Look::Puff},{"geyser_base",Look::Puff},{"geyser_poof",Look::Puff}};
+        if (const auto it=known.find(type); it!=known.end()) return it->second;
+        return type.find("obsidian_tear")!=std::string::npos ? Look::Tear : Look::Plain;
+    }
     struct P : Snapshot {
         Impl* e;
         std::string_view provider;
@@ -129,6 +138,8 @@ struct ParticleEngine::Impl {
         int delay=0,block=0,id=-1,dest=-1;
         bool stopped=false,speedUp=false,animated=false,translucent=false,bySprite=false,noRender=false,directMove=false,debris=false;
         bool full=false,bright=false,ramp=false,glow=false,simple=false,fade=false,trail=false,twinkle=false,hit=false;
+        bool flame=false,upright=false;  // FlameParticle, TrialSpawnerDetectionParticle
+        Look look=Look::Plain;
         Group group=Quads;
         std::vector<Firework> fireworks;
         DrawPickup pickup;
@@ -140,7 +151,10 @@ struct ParticleEngine::Impl {
             if (it!=impl.defs.end()) {
                 def=&it->second;
                 provider=def->provider;
+                const auto family=provider.substr(0,provider.find('$'));
+                flame=family=="FlameParticle", upright=family=="TrialSpawnerDetectionParticle";
             }
+            look=lookOf(type);
         }
         void place(Double3 at) {
             pos=at;
@@ -224,6 +238,22 @@ struct ParticleEngine::Impl {
     bool used[Groups]{};  // 바닐라는 처음 쓸 때 묶음을 만들고, 비어도 둔다
     std::deque<P> pending;
     std::vector<Tracker> trackers;
+    // 그리는 동안에는 월드가 바뀌지 않는다. 같은 칸의 빛은 한 번만 찾고, 카메라를 보는 네 꼭짓점은 한 번만 돌린다
+    using Corners=std::array<Float3,4>;
+    struct Lit { Int3 at{INT_MIN,INT_MIN,INT_MIN}; int light=0; };
+    std::array<Lit,256> lit;
+    Corners facing{},upright{};
+    std::array<std::size_t,LayerCount> lastBytes{};
+    int lightAt(Int3 at) {
+        Lit& l=lit[(unsigned(at[0])*73856093u^unsigned(at[1])*19349663u^unsigned(at[2])*83492791u)>>7&255];
+        if (l.at!=at) l={at,cb.light(at)};
+        return l.light;
+    }
+    // 틱을 도는 동안에도 그렇다. 부딪힐 모양을 같은 자리의 입자끼리 나눠 쓴다
+    struct Near { Int3 lo{},hi{}; unsigned tick=0; std::vector<Box> shapes; };
+    mutable std::array<Near,64> nears;
+    unsigned ticks=0;
+    bool ticking=false;
     std::optional<Snapshot> removed;
 
     explicit Impl(ParticleEngine& parent) : owner(parent), cb(parent.cb) {}
@@ -259,9 +289,12 @@ Double3 ParticleEngine::Impl::collide(Box box,Double3 delta) const {
         lo[i]=mth::floor(box.min[i]+std::min(0.,delta[i])-1.e-7)-1;
         hi[i]=mth::floor(box.max[i]+std::max(0.,delta[i])+1.e-7)+1;
     }
-    std::vector<Box> shapes;
+    Near& near=nears[(unsigned(lo[0])*73856093u^unsigned(lo[1])*19349663u^unsigned(lo[2])*83492791u)>>7&63];
+    auto& shapes=near.shapes;
     constexpr std::string_view kMoving="minecraft:moving_piston";
-    for (int z=lo[2];z<=hi[2];++z) for (int y=lo[1];y<=hi[1];++y) for (int x=lo[0];x<=hi[0];++x) {
+    const bool known=ticking && near.tick==ticks && near.lo==lo && near.hi==hi;
+    if (!known) near.lo=lo,near.hi=hi,near.tick=ticking?ticks:0,shapes.clear();
+    if (!known) for (int z=lo[2];z<=hi[2];++z) for (int y=lo[1];y<=hi[1];++y) for (int x=lo[0];x<=hi[0];++x) {
         // BlockCollisions: 둘레의 옆 칸은 넘쳐 나오는 모양만, 두 면이 만나는 칸은 움직이는 피스톤만, 꼭짓점의 칸은 아예 보지 않는다
         const int edge=(x==lo[0]||x==hi[0])+(y==lo[1]||y==hi[1])+(z==lo[2]||z==hi[2]);
         if (edge==3) continue;
@@ -276,6 +309,7 @@ Double3 ParticleEngine::Impl::collide(Box box,Double3 delta) const {
             shapes.push_back(b);
         }
     }
+    if (shapes.empty()) return delta;
     // Entity 는 세로를 먼저, 그 뒤에는 더 많이 움직이는 축부터 푼다.
     const int horizontal=std::abs(delta[0])<std::abs(delta[2])?2:0;
     for (int axis:{1,horizontal,2-horizontal}) {
@@ -397,6 +431,10 @@ void ParticleEngine::bindBlocks(const Blocks& blocks,const std::filesystem::path
     cb.terrain=[&blocks](int s){return s>=0 && s<blocks.size() && blocks[s].is(BlockFacts::TerrainParticles) &&
         !blocks[s].is(BlockFacts::Air) && blocks.type(s).name!="minecraft:moving_piston";};
     cb.invisible=[&blocks](int s){return s<0 || s>=blocks.size() || !blocks[s].is(BlockFacts::HasModel);};
+    cb.fluidOf=[&blocks](int state){
+        const auto& b=blocks[state];
+        return int(b.fluid)+(b.fluid!=Fluid::None && !b.is(BlockFacts::FluidSource)?2:0);
+    };
     cb.fluid=[this,&blocks](Int3 p){
         const auto& b=blocks[cb.block(p)];
         return int(b.fluid)+(b.fluid!=Fluid::None && !b.is(BlockFacts::FluidSource)?2:0);
@@ -582,6 +620,8 @@ void ParticleEngine::clear() {
 void ParticleEngine::tick() {
     auto& e=*impl;
     tickExplosions();
+    if (++e.ticks==0) ++e.ticks;
+    e.ticking=true;
     for (auto& g:e.groups) {
         g.erase(std::remove_if(g.begin(),g.end(),[&](Impl::P& p) {
             e.update(p);
@@ -597,6 +637,7 @@ void ParticleEngine::tick() {
         e.emit(t);
         return t.p.dead;
     }),trackers.end());
+    e.ticking=false;
     // 새 입자의 첫 화면은 나이가 0인 채로 그린다.
     for (auto& p:e.pending) {
         auto& group=e.groups[p.group];

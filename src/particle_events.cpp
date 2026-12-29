@@ -990,11 +990,11 @@ void ParticleEngine::animateBlock(Int3 pos, LegacyRandom& r, int markerState) {
     }
 
     // 유체 애니메이션 뒤의 물방울과 환경 입자는 월드 쪽 난수를 쓴다.
-    const int fluid = cb.fluid(pos);
+    const int fluid = cb.fluidOf ? cb.fluidOf(state) : cb.fluid(pos);  // 틱마다 1,334칸이라 같은 칸을 또 찾지 않는다
     if (fluid) {
         const bool water = fluid == 1 || fluid == 3;
         if (water) {
-            if (fluid == 3 && !flag(pos,BlockFacts::FluidFalling)) {
+            if (fluid == 3 && !eventFlag(cb,state,BlockFacts::FluidFalling)) {
                 if (!r.nextInt(64)) {
                     const float volume = r.nextFloat()*0.25f+0.75f;
                     eventSound(cb,"block.water.ambient",center,volume,r.nextFloat()+0.5f);
@@ -1015,7 +1015,7 @@ void ParticleEngine::animateBlock(Int3 pos, LegacyRandom& r, int markerState) {
         option.blockState = state;
         add(option,center);
     }
-    if (cb.ambient && !flag(pos,BlockFacts::FullCollision))
+    if (cb.ambient && !eventFlag(cb,state,BlockFacts::FullCollision))
         for (const auto& pair : cb.ambient(pos)) if (level.nextFloat() <= pair.second) add(pair.first,eventOffset(pos,level,0,1));
 }
 

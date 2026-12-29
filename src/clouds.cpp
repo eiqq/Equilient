@@ -10,6 +10,8 @@ int floorMod(int a, int n) { return (a % n + n) % n; }
 }
 
 Clouds::Clouds(RenderContext& context, const Resources& resources) : gfx(context) {
+    for (const std::string n : {"oit_clouds_", "oit_flat_clouds_"})
+        gfx.derive(n + "bounds_only", "minecraft:pipeline/" + n + "depth_bounds", [](gpu::PipelineInfo& i) { i.targets[0].blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT; });
     const auto png = resources.read("minecraft:textures/environment/clouds.png");
     const auto image = png ? Image::decode(png->data(), png->size()) : std::nullopt;
     if (!image) return;
@@ -59,6 +61,7 @@ void Clouds::prepare(const Float4& color, bool fancy, float bottomY, int range, 
     if (cells.empty()) return;
     const int radius = int(std::ceil(float(range * 16) / 12.0f));
     const float bottom = float(bottomY - y), top = bottom + 4;
+    base = bottom, reach = float(radius + 2) * 12;
     const Position position = top < 0 ? Above : bottom > 0 ? Below : Inside;
     const float offset = float(gameTime % (width * 400ll)) + partial;
     double cloudX = x + double(offset * 0.030000001f), cloudZ = z + double(3.96f);

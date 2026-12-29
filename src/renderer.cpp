@@ -56,14 +56,17 @@ struct Renderer::Assets {
         const bool clear = s->transparency.translucent || f->transparency.translucent || (o && o->transparency.translucent);
         const bool holes = s->transparency.transparent || f->transparency.transparent || (o && o->transparency.transparent);
         m.layer = clear ? Layer::Translucent : holes ? Layer::Cutout : Layer::Solid;
+        m.faint = s->faint && f->faint && (!o || o->faint);
         return m;
     }
+
+    Mesher::Options meshing(const Game& game, const Options& o) const { return {o.ao, o.cutoutLeaves, o.biomeBlendRadius, blockModels.culledOnly(game.blocks.size())}; }
 
     Assets(Baked& b, const Game& game, const Options& o, const std::filesystem::path& data)
         : atlases(b.atlases), blocks(atlases.at("minecraft:blocks")), textures(b.gfx.device, b.resources), blockModels(b.blockModels), itemModels(b.resources, b.models, game.registries, &o.keys), tints(loadBiomeTints(game.registries, b.resources)),
           mesher(game.blocks, tints, [this](int state, std::int64_t seed, std::vector<const ModelPart*>& out) { blockModels.parts(state, seed, out); },
                  fluid(blocks.atlas, "minecraft:block/water_still", "minecraft:block/water_flow", "minecraft:block/water_overlay"),
-                 fluid(blocks.atlas, "minecraft:block/lava_still", "minecraft:block/lava_flow", nullptr), {o.ao, o.cutoutLeaves, o.biomeBlendRadius}),
+                 fluid(blocks.atlas, "minecraft:block/lava_still", "minecraft:block/lava_flow", nullptr), meshing(game, o)),
           language(b.language), fonts(b.fonts), font(fonts),
           drawer(b.gfx.device, {b.resources, game.registries, game.blocks, blockModels, itemModels, atlases, textures, fonts, font, language, data}),
           entities({game, o, drawer, itemModels, blockModels, textures, font, language}), blockEntities({game, o, drawer}), special(drawer.blockEntities, drawer.callbacks) {
@@ -76,6 +79,10 @@ Renderer::Renderer(std::shared_ptr<Baked> b, Game& g, const Options& o, const st
     : baked(std::move(b)), gfx(baked->gfx), resources(baked->resources), game(g), options(o), bank(gfx.device, gfx.shaderCompiler()), features(gfx.device), post(baked->post), clouds(gfx, resources), outliner(data), gizmos(gfx.device) {
     features.bank = &bank;
     assets = std::make_unique<Assets>(*baked, g, o, data);
+    plainComposite = gfx.untouched({"core/screenquad.vsh", "core/oit_composite.fsh", "include/oit.glsl", "include/oit_common.glsl", "include/oit_sample.glsl", "include/oit_depth_sample.glsl", "include/projection.glsl"});
+    plainGround = gfx.untouched({"core/terrain.vsh", "core/terrain.fsh", "include/projection.glsl", "include/globals.glsl", "include/terrainglobals.glsl", "include/fog.glsl", "include/texture_sampling.glsl"});
+    plainBounds = plainComposite && gfx.untouched({"core/blit_screen.fsh", "core/blit_depth.fsh", "core/oit_depth_bounds_cull.fsh", "core/terrain.vsh", "core/terrain.fsh", "core/clouds.vsh", "core/clouds.fsh", "core/rendertype_entity_shadow.vsh", "core/rendertype_entity_shadow.fsh", "core/rendertype_lines.vsh",
+                                                   "core/rendertype_lines.fsh", "include/oit_add_transmittance.glsl", "include/oit_depth_bounds.glsl", "include/texture_sampling.glsl", "include/terrainglobals.glsl", "include/globals.glsl", "include/dynamictransforms.glsl"});
     problems = gfx.problems;
     problems.insert(problems.end(), post.problems.begin(), post.problems.end());
     problems.insert(problems.end(), assets->fonts.problems.begin(), assets->fonts.problems.end());
@@ -257,6 +264,7 @@ void Renderer::updateLightmap() {  // 틱마다 한 번, 부분 틱은 언제나
 
 void Renderer::drawMixed(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Camera& camera, const gpu::SamplerInfo& chunkSampler, bool cloudy) {
     gpu::Device& device = gfx.device;
+    if (plainComposite && !cloudy && terrain->empty(Layer::Translucent) && features.empty(Features::Mixed) && border->empty() && rain->empty()) return;  // 섞을 것이 없으면 마지막 합성이 모든 픽셀을 버린다
     const int w = color->width, h = color->height;
     if (!mix.sum || mix.sum->width != w || mix.sum->height != h) {
         const auto make = [&](VkFormat f) { return device.createTexture(f, w, h, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT); };
@@ -279,9 +287,15 @@ void Renderer::drawMixed(const gpu::TexturePtr& color, const gpu::TexturePtr& de
         features.draw(Features::Mask, pass, gfx, camera.view);
     };
     if (masked) mask();
+    // 완전히 불투명한 조각(알파 0.99 넘게)이 하나도 나올 수 없으면 범위의 알파 칸은 모두 0이다. 그러면 범위를 베껴서(blit) 그 뒤를 자르는(cull) 두 단계는 아무것도 바꾸지 않으므로 뺀다.
+    // 그때는 합성이 보는 가까운 깊이(B)에 구름이 섞이지 않게 구름은 RG 만 적는다. 아이템, 엔티티, 글자가 하나라도 비치면 원래대로 한다 (팩은 틴트로 투명도를 바꾸기도 한다)
+    const bool faint = plainBounds && terrain->faint() && border->empty() && rain->empty() && features.faint(Features::Mixed);
+    used.faint = faint;
+    const gpu::TexturePtr& culled = faint ? mix.bounds : mix.culled;
     const std::array<float, 4> zero{0, 0, 0, 0}, nothing{-std::numeric_limits<float>::max(), 0, 0, 0};
     static const char* const kPhases[] = {"depth_bounds", "transmittance", "accumulate"};
     static const char* const kTerrain[] = {"oit_terrain_multidraw_depth_bounds", "oit_terrain_multidraw_transmittance", "oit_terrain_multidraw_accumulate"};
+    static const char* const kMarks[] = {" 비침: 깊이 범위", " 비침: 투과", " 비침: 쌓기"};
     for (int s = 0; s < 3; s++) {
         const auto targets = [&](bool first, const gpu::TexturePtr& bounds) {
             using Color = gpu::RenderPass::Color;
@@ -290,32 +304,37 @@ void Renderer::drawMixed(const gpu::TexturePtr& color, const gpu::TexturePtr& de
         };
         const auto inputs = [&](gpu::RenderPass& pass) {
             pass.setTexture("Sampler1", *overlay, linear), pass.setTexture("Sampler2", *lightmap, linear);
-            if (s > 0) pass.setTexture("DepthBoundsSampler", *mix.culled, nearest);
+            if (s > 0) pass.setTexture("DepthBoundsSampler", *culled, nearest);
             if (s == 2) pass.setTexture("Coeff0", *mix.coeff[0], nearest), pass.setTexture("Coeff1", *mix.coeff[1], nearest);
         };
-        {
-            gpu::RenderPass pass(device, targets(true, mix.bounds), {(masked ? mix.terrain : depth).get(), {}});
-            inputs(pass);
-            terrain->draw(Layer::Translucent, pass, assets->blocks.texture(), chunkSampler, *lightmap, kTerrain[s]);
-        }
-        {
-            gpu::RenderPass pass(device, targets(false, mix.bounds), {depth.get(), {}});
+        const auto water = [&](gpu::RenderPass& pass) { inputs(pass), terrain->draw(Layer::Translucent, pass, assets->blocks.texture(), chunkSampler, *lightmap, kTerrain[s]); };
+        const auto rest = [&](gpu::RenderPass& pass) {
             inputs(pass);
             features.draw(Features::Mixed, pass, gfx, camera.view, kPhases[s]);
             border->draw(pass, kPhases[s]);
             rain->draw(pass, camera.view, *lightmap, kPhases[s]);
+        };
+        if (masked) {
+            { gpu::RenderPass pass(device, targets(true, mix.bounds), {mix.terrain.get(), {}}); water(pass); }
+            gpu::RenderPass pass(device, targets(false, mix.bounds), {depth.get(), {}});
+            rest(pass);
+        } else {
+            gpu::RenderPass pass(device, targets(true, mix.bounds), {depth.get(), {}});
+            water(pass), rest(pass);
         }
-        if (s == 0) {  // executeDepthBoundsCull
+        device.mark(kMarks[s]);
+        if (s == 0 && !faint) {  // executeDepthBoundsCull
             gpu::RenderPass pass(device, {{mix.culled.get(), {}}}, {depth.get(), {}});
             cover(pass, "blit_depth_bounds", "InSampler", *mix.bounds);
             cover(pass, "oit_depth_bounds_cull", "DepthBoundsSampler", *mix.bounds);
         }
         if (cloudy) {
-            gpu::RenderPass pass(device, targets(false, mix.culled), {mix.clouds.get(), {}});
+            gpu::RenderPass pass(device, targets(false, culled), {mix.clouds.get(), {}});
             if (s == 0) cover(pass, "blit_depth_during_depth_bounds", "InSampler", *depth);
             inputs(pass);
-            clouds.draw(pass, camera.view, kPhases[s]);
+            clouds.draw(pass, camera.view, s == 0 && faint ? "bounds_only" : kPhases[s]);
         }
+        device.mark(" 비침: 자르기와 구름");
         if (s == 0 && masked) mask();
     }
     gpu::RenderPass pass(device, {{color.get(), {}}}, {depth.get(), {}});
@@ -336,10 +355,9 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         viewDistance = reach;
         epoch = game.epoch;
         terrain.reset();
-        assets->mesher.set({options.ao, options.cutoutLeaves, options.biomeBlendRadius});
+        assets->mesher.set(assets->meshing(game, options));
         assets->blockEntities.clear();
-        bool vanillaVertex = resources.readStack("minecraft:shaders/core/terrain.vsh").size() == 1;
-        for (const char* include : {"globals", "projection", "terrainglobals"}) vanillaVertex = vanillaVertex && resources.readStack("minecraft:shaders/include/" + std::string(include) + ".glsl").size() == 1;
+        const bool vanillaVertex = gfx.untouched({"core/terrain.vsh", "include/globals.glsl", "include/projection.glsl", "include/terrainglobals.glsl"});
         terrain = std::make_unique<Terrain>(gfx, world, assets->mesher, assets->blocks.atlas.width, assets->blocks.atlas.height,
                                             Terrain::Options{viewDistance, options.chunkSectionFadeInTime, vanillaVertex});
         terrain->rebuilt = [this](SectionPos at, std::int64_t started) { if (!transient.empty()) transient.rebuilt(at, started); };
@@ -438,15 +456,19 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     { PROFILE("비"); rain->prepare(world, game.registries, camera, gameTime, partial, rainLevel, options.weatherRadius, game.seaLevel); }
     border->prepare(game.border, camera, partial, distance, far, seconds);
     const Float4 cloudColor = env.get("visual/cloud_color", partial);
-    const bool cloudy = options.clouds != Options::Clouds::Off && cloudColor[3] > 0;
+    bool cloudy = options.clouds != Options::Clouds::Off && cloudColor[3] > 0;
     if (cloudy) { PROFILE("구름"); clouds.prepare(cloudColor, options.clouds == Options::Clouds::Fancy, env.number("visual/cloud_height", partial), options.cloudRange, eye[0], eye[1], eye[2], gameTime, partial); }
+    if (cloudy) {  // 구름이 화면 밖이면 그리지 않는다. 걸음에 흔들린 마지막 투영으로 본다
+        Camera last = camera;
+        last.updateFrustum();
+        cloudy = clouds.inSight(last);
+    }
 
     PROFILE("명령 적기와 나머지");
     device.mark("올리기, 모델 펴기");
-    device.clear(*color, f.color[0], f.color[1], f.color[2], 0);
-    device.clearDepth(*depth, 0);
+    std::optional<SkyState> dome;
     if (f.renderSky && game.skybox != "none") {
-        SkyState s;
+        SkyState& s = dome.emplace();
         s.box = game.skybox == "end" ? SkyState::Box::End : SkyState::Box::Overworld;
         s.sunAngle = env.number("visual/sun_angle", partial) * kDegToRad;
         s.moonAngle = env.number("visual/moon_angle", partial) * kDegToRad;
@@ -458,12 +480,20 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         s.color = skyColor(partial);
         s.endFlash = game.sight.end.intensity(partial), s.endFlashX = game.sight.end.x, s.endFlashY = game.sight.end.y;
         s.darkDisc = game.darkDisc(partial);
-        gpu::RenderPass pass(device, {{color.get(), {}}}, {depth.get(), {}});
-        sky->render(pass, camera.view, s);
+    }
+    // 바닐라는 하늘을 먼저 칠하고 땅으로 덮는다. 불투명한 땅은 섞지 않고 덮어쓰므로, 땅을 먼저 그리고 아직 빈 픽셀에만 하늘을 칠해도 그림이 같다. 가려질 하늘을 셈하지 않는다 (팩의 하늘은 무거울 수 있다).
+    // 그다음의 엔티티와 글자는 섞을 수 있으니 하늘 뒤에 그린다
+    const bool skyLast = used.skyLast = plainGround && sky->canFollow;
+    used.faint = false;
+    std::optional<std::array<float, 4>> fresh = std::array<float, 4>{f.color[0], f.color[1], f.color[2], 0};
+    std::optional<float> freshDepth = 0.0f;
+    if (dome && !skyLast) {
+        gpu::RenderPass pass(device, {{color.get(), std::exchange(fresh, std::nullopt)}}, {depth.get(), std::exchange(freshDepth, std::nullopt)});
+        sky->render(pass, camera.view, *dome);
         device.mark("하늘");
     }
     {
-        gpu::RenderPass pass(device, {{color.get(), {}}}, {depth.get(), {}});
+        gpu::RenderPass pass(device, {{color.get(), fresh}}, {depth.get(), freshDepth});
         const gpu::SamplerInfo chunkSampler{true, true, false, false, options.anisotropy(), 1000};
         const gpu::SamplerInfo linear{true, true, false, false, 1, 0};
         auto shared = [&] {
@@ -475,6 +505,10 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         device.mark("지형 불투명");
         terrain->draw(Layer::Cutout, pass, assets->blocks.texture(), chunkSampler, *lightmap);
         device.mark("지형 구멍(잎)");
+        if (dome && skyLast) {
+            pass.setDepthRange(0, 0), sky->render(pass, camera.view, *dome, true), pass.setDepthRange(0, 1);
+            device.mark("하늘");
+        }
         draw(Features::Opaque);
         gizmos.draw(Features::Opaque, pass, gfx);
         if (!options.improvedTransparency) {

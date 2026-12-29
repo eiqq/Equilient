@@ -241,6 +241,27 @@ int guiGpuCheck(const Resources& resources) {
         if (old != errors) std::printf("GUI GPU %dx 프레임 %d 오류 %d, 글자 %d, 하트 %d\n", scale, frames, errors - old, letters, heart);
     }
     device.waitIdle();
+    // 개선된 투명도에서 짝 셰이더가 없는 것(고대비 블록 테두리의 검은 선)이 맨 앞에 와도 뒤의 것을 그린다. 전에는 "Missing uniform" 으로 게임이 꺼졌다
+    {
+        Features lines(device);
+        for (const char* name : {"secondary_block_outline", "lines_depth_bias"}) {
+            RenderType type;
+            type.pipeline = name, type.vertexSize = 24;
+            lines.submit(Features::ShapeOutlines, Features::ShapeOutline).vertices(type).resize(24 * 4);
+        }
+        lines.prepare(true);
+        const auto bounds = device.createTexture(VK_FORMAT_R32G32B32A32_SFLOAT, 32, 32, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT), deep = device.createTexture(VK_FORMAT_D32_SFLOAT, 32, 32, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        device.clearDepth(*deep, 0);
+        gfx.projection = gfx.uniform(Std140().mat4(Mat4{})), gfx.globals = gfx.uniform(Std140().ivec3(0, 0, 0).f(1).vec3({}).f(0).vec2(32, 32).i(0).i(0));
+        gfx.fog = gfx.uniform(Std140().vec4({}).f(1).f(2).f(3).f(4).f(5).f(6)), gfx.lighting = gfx.uniform(Std140().vec3({0, 1, 0}).vec3({0, 1, 0}));
+        gpu::RenderPass pass(device, {{bounds.get(), std::array<float, 4>{0, 0, 0, 0}}}, {deep.get(), {}});
+        checked++;
+        try {
+            lines.draw(Features::Mixed, pass, gfx, Mat4{}, "depth_bounds");
+        } catch (const std::exception& e) {
+            errors++, std::printf("GUI GPU 짝 없는 테두리 다음 것을 그리다 멈춤: %s\n", e.what());
+        }
+    }
     std::printf("GUI GPU %d프레임, 픽셀 채널 %d개, 오류 %d개, Vulkan 지적 %d개\n", frames, checked, errors, device.validationMessages());
     return errors || device.validationMessages() ? 1 : 0;
 }

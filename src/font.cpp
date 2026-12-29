@@ -675,14 +675,37 @@ std::string textPipeline(TextMode mode, bool colored) {
 
 bool textSorted(TextMode mode, bool colored) { return mode == TextMode::PolygonOffset || (mode == TextMode::SeeThrough && !colored); }
 
-void TextQuad::write(std::vector<std::uint8_t>& out, const Mat4& pose, int light, TextMode mode) const {
+bool TextQuad::onlyMoves(const Mat4& pose) {
+    Mat4 move;
+    std::copy_n(pose.m + 12, 3, move.m + 12);
+    return std::memcmp(pose.m, move.m, sizeof move.m) == 0;
+}
+
+void groupByPage(PreparedText& text) {
+    auto& quads = text.quads;
+    std::vector<std::pair<int, bool>> seen;
+    std::vector<std::size_t> rank;
+    for (const TextQuad& q : quads) {
+        if (q.page < 0) return;  // 아틀라스 그림과 얼굴은 어느 그림을 쓰는지 여기서 모른다. 그대로 둔다
+        const std::pair key{q.page, q.colored};
+        const std::size_t at = std::size_t(std::find(seen.begin(), seen.end(), key) - seen.begin());
+        if (at == seen.size()) seen.push_back(key);
+        rank.push_back(at);
+    }
+    if (seen.size() < 2) return;
+    std::vector<TextQuad> grouped;
+    grouped.reserve(quads.size());
+    for (std::size_t r = 0; r < seen.size(); r++)
+        for (std::size_t i = 0; i < quads.size(); i++)
+            if (rank[i] == r) grouped.push_back(std::move(quads[i]));
+    quads = std::move(grouped);
+}
+
+void TextQuad::write(std::vector<std::uint8_t>& out, const Mat4& pose, int light, TextMode mode, bool onlyMoves) const {
     const bool lit = mode == TextMode::Normal || mode == TextMode::PolygonOffset;
     const std::size_t stride = lit ? 28 : 24, at = out.size();
     out.resize(at + stride * 4);
     const auto& m = pose.m;
-    Mat4 move;
-    std::copy_n(m + 12, 3, move.m + 12);
-    const bool onlyMoves = std::memcmp(m, move.m, sizeof m) == 0;  // JOML 은 이동뿐이면 더하기만 한다 (좌표가 무한대일 때 다르다)
     for (int i = 0; i < 4; i++) {
         std::uint8_t* p = out.data() + at + stride * std::size_t(i);
         float f[5] = {x[i], y[i], z, u[i], v[i]};

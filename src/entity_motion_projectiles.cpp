@@ -210,7 +210,7 @@ bool entityHit(Entity& e, const MotionContext& c, Double3& to, bool arrow = fals
     for (std::size_t i = 0; i < 3; ++i) area.min[i] += std::min(e.motion[i], 0.0), area.max[i] += std::max(e.motion[i], 0.0);
     struct Hit { int id; double distance; Double3 point; };
     std::vector<Hit> hits;
-    c.entities.each([&](const Entity& target) {
+    c.entities.eachActor([&](const Entity& target) {
         if (e.id == target.id || !alive(target)) return;
         const auto& name = entityType(target.type).name;
         if (!pickable(target) && !(n == "minecraft:fishing_bobber" && name == "minecraft:item")) return;
@@ -457,7 +457,7 @@ bool brushTarget(const Entity& e, const MotionContext& c) {
     if (!blockHit(c, eye, to)) return false;
     const auto ray = minus(to, eye);
     bool clear = true;
-    c.entities.each([&](const Entity& other) {
+    c.entities.eachActor([&](const Entity& other) {
         if (clear && other.id != e.id && alive(other) && pickable(other) && intersection(bounds(other), eye, ray) < 1)
             clear = false;
     });

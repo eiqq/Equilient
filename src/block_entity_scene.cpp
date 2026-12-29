@@ -178,7 +178,7 @@ void BlockEntityScene::surroundings(BlockEntityAnimation& anim, const Shown& s) 
     auto nearest = [&](double range) -> std::optional<Double3> {  // 관전자가 아닌 가장 가까운 플레이어까지
         static const int kPlayer = a.game.registries.id("minecraft:entity_type", "player");
         std::optional<Double3> best;
-        a.game.entities.each([&](const Entity& e) {
+        a.game.entities.eachActor([&](const Entity& e) {
             if (e.type != kPlayer) return;
             const auto info = a.game.players.find(e.uuid);
             if (info != a.game.players.end() && info->second.gameMode == 3) return;

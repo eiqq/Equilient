@@ -212,39 +212,48 @@ void Render::draw(const EntityModel& model, const EntityPose& p, const std::stri
                   std::uint32_t color, const std::string& sprite, bool foil) const {
     RenderType rt;
     rt.pipeline = pipeline;
-    const bool translucent = pipeline == "entity_translucent";
+    const bool translucent = pipeline == "entity_translucent", shine = foil && pipeline == "glint";
     rt.sort = translucent || pipeline == "banner_pattern";
-    Bytes bytes;
-    model.render(bytes, p, light, overlay, color);
     auto id = texture;
+    std::optional<Float4> uv;
     if (!sprite.empty()) {
         id = "minecraft:textures/atlas/" + (texture == "minecraft:chests" ? "chest" : splitId(texture).second) + ".png";
-        Float4 uv{0,0,1,1};
+        uv = Float4{0,0,1,1};
         if (cb.atlasSprite) {
             auto& s = cb.atlasSprite(texture, sprite);
-            uv = {s.u0,s.v0,s.u1,s.v1};
+            uv = Float4{s.u0,s.v0,s.u1,s.v1};
         } else if (cb.sprite) uv = cb.sprite(sprite);
-        for (std::size_t i = 16; i < bytes.size(); i += 36) {
-            float t[2];
-            std::memcpy(t, bytes.data()+i, sizeof(t));
-            for (int j = 0; j < 2; ++j) t[j] = uv[j] + (uv[j+2]-uv[j])*t[j];
-            std::memcpy(bytes.data()+i, t, sizeof(t));
-        }
     }
     if (foil) {
         const std::string glint = "minecraft:textures/misc/enchanted_glint_item.png";
         if (cb.glint) rt.textureMatrix = cb.glint(.5f);
-        if (pipeline == "glint") {
-            id = glint;
-            rt.vertexSize = 20;
+        if (shine) id = glint, rt.vertexSize = 20;
+        else if (cb.texture) rt.glint = cb.texture(glint);
+    }
+    const auto phase = translucent ? Features::TranslucentModels : Features::Solid;
+    if (features && !cb.observe) {  // 펴 둔 조각과 행렬만 낸다. 정점은 GPU 가 펴고, 값은 아래에서 굽는 것과 비트까지 같다 (verify_mesh_bank)
+        if (cb.texture && !id.empty()) rt.texture = cb.texture(id);
+        static ModelPlacement placed;
+        placed.place(model, p);
+        model.submit(features->submit(phase, Features::Model, distanceSqOf(p.pose), order), rt, placed, light, overlay, color, &models, uv ? &*uv : nullptr);
+    } else {
+        Bytes bytes;
+        model.render(bytes, p, light, overlay, color);
+        if (uv) for (std::size_t i = 16; i < bytes.size(); i += 36) {
+            float t[2];
+            std::memcpy(t, bytes.data()+i, sizeof(t));
+            for (std::size_t j = 0; j < 2; ++j) t[j] = (*uv)[j] + ((*uv)[j+2]-(*uv)[j])*t[j];
+            std::memcpy(bytes.data()+i, t, sizeof(t));
+        }
+        if (shine) {
             for (std::size_t i = 0; i < bytes.size()/36; ++i) {
                 std::memmove(bytes.data()+20*i, bytes.data()+36*i, 12);
                 std::memmove(bytes.data()+20*i+12, bytes.data()+36*i+16, 8);
             }
             bytes.resize(bytes.size()/36*20);
-        } else if (cb.texture) rt.glint = cb.texture(glint);
+        }
+        submit(phase, Features::Model, rt, id, std::move(bytes), distanceSqOf(p.pose));
     }
-    submit(translucent ? Features::TranslucentModels : Features::Solid, Features::Model, rt, id, std::move(bytes), distanceSqOf(p.pose));
     // 깃발은 받침과 천을 둘 다 제출한 다음 무늬 위에 균열을 얹는다.
     if (breaking() && type != "banner" && type != "decorated_pot" &&
         (type != "conduit" || sprite == "minecraft:entity/conduit/base" || sprite == "minecraft:entity/conduit/cage"))

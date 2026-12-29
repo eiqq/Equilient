@@ -159,7 +159,7 @@ int verifyParticleEvents() {
     e.tick();
     check(ok && e.count() == 64 && hitSounds == 1, "level event destroy");
     e.clear();
-    e.cb.fluid = [](Int3) { return 3; };
+    e.cb.fluidOf = nullptr, e.cb.fluid = [](Int3) { return 3; };
     e.create(option("bubble"),origin);
     e.create(option("sulfur_bubbles"),origin);
     e.tick();

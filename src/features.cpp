@@ -11,12 +11,21 @@
 
 namespace mc {
 
-const std::string* PipelineName::intern(std::string_view s) {
-    static std::unordered_map<std::string_view, std::unique_ptr<const std::string>> all;  // 열쇠는 값의 글자를 가리킨다
+const PipelineName::Known* PipelineName::intern(std::string_view s) {
+    static std::unordered_map<std::string_view, std::unique_ptr<const Known>> all;  // 열쇠는 값의 글자를 가리킨다
     if (const auto it = all.find(s); it != all.end()) return it->second.get();
-    auto made = std::make_unique<const std::string>(s);
-    const std::string* p = made.get();
-    return all.emplace(*p, std::move(made)), p;
+    auto made = std::make_unique<const Known>(Known{std::string(s)});
+    const Known* p = made.get();
+    return all.emplace(p->text, std::move(made)), p;
+}
+
+PipelineName::Shape PipelineName::look() const {
+    const std::string& topology = gpu::PipelineInfo::get("minecraft:pipeline/" + name->text).topologyName;
+    for (const char* n : {"armor_cutout_no_cull", "armor_cutout_no_cull_glint", "armor_decal_cutout_no_cull", "armor_translucent", "entity_cutout_z_offset", "entity_shadow", "lines", "lines_translucent", "lines_translucent_no_depth_write",
+                          "lines_depth_bias", "secondary_block_outline", "debug_filled_box"})
+        if (name->text == n) name->pull = 1;
+    if (name->text == "entity_solid_z_offset_forward") name->pull = -1;
+    return name->shape = topology == "QUADS" ? Shape::Quads : topology == "LINES" ? Shape::Lines : topology == "TRIANGLES" ? Shape::Triangles : Shape::Strip;
 }
 
 Features::Submit::Part& Features::Submit::next(const RenderType& type) {
@@ -44,8 +53,20 @@ Features::Submit& Features::submit(Phase phase, Kind kind, float distanceSq, int
     s.used = 0;
     s.kind = kind;
     s.distanceSq = distanceSq;
+    s.phase = phase, s.order = order;
     submits[phase == SeeThrough ? 0 : order][phase].push_back(&s);  // 맨 위에 그리는 것은 번호와 상관없이 한 줄로 세운다
     return s;
+}
+
+std::vector<Features::Submit> Features::since(std::size_t before) const {
+    std::vector<Submit> out(taken - before);
+    for (std::size_t i = before; i < taken; i++) {
+        const Submit& from = *pool[i];
+        Submit& to = out[i - before];
+        to.kind = from.kind, to.distanceSq = from.distanceSq, to.phase = from.phase, to.order = from.order, to.used = from.used;
+        to.parts.assign(from.parts.begin(), from.parts.begin() + std::ptrdiff_t(from.used));
+    }
+    return out;
 }
 
 void Features::clear() {
@@ -59,16 +80,34 @@ bool RenderType::operator==(const RenderType& o) const {
     return pulled == o.pulled && texture == o.texture && glint == o.glint && mask == o.mask && second == o.second && pipeline == o.pipeline && sampler.has_value() == o.sampler.has_value() && (!sampler || (!(*sampler < *o.sampler) && !(*o.sampler < *sampler))) && std::memcmp(textureMatrix.m, o.textureMatrix.m, sizeof textureMatrix.m) == 0;
 }
 
-Features::Shape Features::shapeOf(const std::string& pipeline) {
-    static std::unordered_map<std::string, Shape> known;
-    const auto [it, fresh] = known.try_emplace(pipeline, Shape::Quads);
-    if (fresh) {
-        const std::string& name = gpu::PipelineInfo::get("minecraft:pipeline/" + pipeline).topologyName;
-        if (name == "LINES") it->second = Shape::Lines;
-        else if (name == "TRIANGLES") it->second = Shape::Triangles;
-        else if (name != "QUADS") it->second = Shape::Strip;
+void farthestFirst(const std::vector<float>& distances, std::vector<std::uint32_t>& sequence) {
+    const std::size_t n = distances.size();
+    sequence.resize(n);
+    if (n < 48) {
+        std::iota(sequence.begin(), sequence.end(), 0u);
+        return std::stable_sort(sequence.begin(), sequence.end(), [&](std::uint32_t l, std::uint32_t r) { return distances[l] > distances[r]; });
     }
-    return it->second;
+    // 0 이상인 실수는 비트의 크기 순서가 곧 값의 순서다. 뒤집은 비트를 한 바이트씩 네 번 늘어놓는다
+    static_assert(sizeof(float) == 4);
+    thread_local std::vector<std::uint64_t> from, to;
+    from.resize(n), to.resize(n);
+    std::uint32_t starts[4][256]{};
+    for (std::size_t i = 0; i < n; i++) {
+        const float d = distances[i] + 0.0f;  // -0 은 0 으로
+        std::uint32_t bits;
+        std::memcpy(&bits, &d, 4), bits = ~bits;
+        from[i] = std::uint64_t(bits) << 32 | i;
+        for (int k = 0; k < 4; k++) starts[k][bits >> k * 8 & 255]++;
+    }
+    for (int k = 0; k < 4; k++) {
+        const int shift = 32 + k * 8;
+        if (starts[k][from[0] >> shift & 255] == n) continue;  // 모두 같은 바이트다
+        std::uint32_t at = 0;
+        for (std::uint32_t& s : starts[k]) at += std::exchange(s, at);
+        for (const std::uint64_t v : from) to[starts[k][v >> shift & 255]++] = v;
+        from.swap(to);
+    }
+    for (std::size_t i = 0; i < n; i++) sequence[i] = std::uint32_t(from[i]);
 }
 
 // 먼 면부터 (MeshData.sortQuads, VertexSorting.DISTANCE_TO_ORIGIN). 바닐라처럼 정점은 그대로 두고 인덱스만 늘어놓는다
@@ -88,56 +127,42 @@ void Features::sort(Draw& d) {
         for (const MeshInstance& m : p->meshes)
             for (const QuadMesh::Face& f : m.mesh->faces) add(m.pose.point({f.x[0], f.y[0], f.z[0]}), m.pose.point({f.x[2], f.y[2], f.z[2]}));
     }
-    sequence.resize(keys.size());
-    std::iota(sequence.begin(), sequence.end(), 0u);
-    std::stable_sort(sequence.begin(), sequence.end(), [&](std::uint32_t l, std::uint32_t r) { return keys[l] > keys[r]; });
+    farthestFirst(keys, sequence);
     auto* to = reinterpret_cast<std::uint32_t*>(device.reserve(sequence.size() * 24, 16, d.indices));
     for (const std::uint32_t q : sequence)
         for (const std::uint32_t k : {0u, 1u, 2u, 2u, 3u, 0u}) *to++ = q * 4 + k;
     device.flush(d.indices);
 }
 
-// RenderTypes 의 setLayeringTransform: 겹치는 면이 이기도록 눈 쪽으로(1) 아주 조금 당기거나 뒤로(-1) 민다
-static float pullOf(const RenderType& t) {
-    static std::unordered_map<const std::string*, float> known;
-    if (t.pulled) return 1;
-    const std::string& name = t.pipeline.str();
-    const auto [it, fresh] = known.try_emplace(&name, 0.0f);
-    if (fresh) {
-        for (const char* n : {"armor_cutout_no_cull", "armor_cutout_no_cull_glint", "armor_decal_cutout_no_cull", "armor_translucent", "entity_cutout_z_offset", "entity_shadow", "lines", "lines_translucent", "lines_translucent_no_depth_write",
-                              "lines_depth_bias", "secondary_block_outline", "debug_filled_box"})
-            if (name == n) it->second = 1;
-        if (name == "entity_solid_z_offset_forward") it->second = -1;
-    }
-    return it->second;
-}
-
 void Features::arrange(List& list, bool ordered, std::vector<Draw>& out) {
-    std::stable_sort(list.begin(), list.end(), [&](const auto& a, const auto& b) { return ordered ? a->distanceSq > b->distanceSq : a->kind < b->kind; });
+    if (list.empty()) return;
+    if (ordered) std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a->distanceSq > b->distanceSq; });
+    else if (!std::is_sorted(list.begin(), list.end(), [](const auto& a, const auto& b) { return a->kind < b->kind; })) {  // 종류는 열하나뿐이라 칸에 나눠 담았다가 잇는다
+        for (Submit* s : list) kinds[s->kind].push_back(s);
+        list.clear();
+        for (List& k : kinds) list.insert(list.end(), k.begin(), k.end()), k.clear();
+    }
     int kind = -1;
-    std::size_t groupStart = out.size();
+    std::size_t groupStart = out.size(), recent = out.size();
     for (const Submit* s : list) {
-        if (s->kind != kind) {
-            kind = s->kind;
-            groupStart = out.size();
-        }
+        if (s->kind != kind) kind = s->kind, groupStart = recent = out.size();
         for (std::size_t i = 0; i < s->used; i++) {
             const Submit::Part& part = s->parts[i];
             std::size_t size = part.data.size();
             for (const MeshInstance& m : part.meshes) size += m.mesh->bytes(part.type.vertexSize);
             if (!size) continue;
-            const Shape shape = shapeOf(part.type.pipeline);
+            const Shape shape = part.type.pipeline.shape();
             // 순서가 상관없으면 같은 종류끼리 한데 모으고, 상관있으면 바로 앞과 같을 때만 잇는다. 띠는 이어 붙이면 모양이 달라진다
-            auto into = out.end();
+            std::size_t into = out.size();
             if (shape == Shape::Strip) {
-            } else if (!ordered) {
-                into = std::find_if(out.begin() + std::ptrdiff_t(groupStart), out.end(), [&](const Draw& d) { return d.type == part.type; });
-            } else if (out.size() > groupStart && out.back().type == part.type) {
-                into = std::prev(out.end());
-            }
-            if (into == out.end()) out.push_back({part.type, shape, pullOf(part.type), {}, 0, {}, {}, 0}), into = std::prev(out.end());
-            into->parts.push_back(&part);
-            into->size += size;
+            } else if (recent < out.size() && out[recent].type == part.type) into = recent;
+            else if (!ordered) into = std::size_t(std::find_if(out.begin() + std::ptrdiff_t(groupStart), out.end(), [&](const Draw& d) { return d.type == part.type; }) - out.begin());
+            if (into == out.size()) out.push_back({part.type, shape, part.type.pulled ? 1.0f : part.type.pipeline.pull(), true, {}, 0, {}, {}, 0});
+            recent = into;
+            Draw& d = out[into];
+            d.parts.push_back(&part);
+            d.size += size;
+            d.models = d.models && !part.meshes.empty();
         }
     }
 }
@@ -166,7 +191,7 @@ void Features::prepare(bool mixed) {
             if (d.shape == Shape::Quads && d.type.sort && !mixed) sort(d);
             else if (d.shape == Shape::Quads) device.quadIndices(d.vertices / 4);
             else if (d.shape == Shape::Lines) device.lineIndices(d.vertices / 4);
-            if (bank && std::all_of(d.parts.begin(), d.parts.end(), [](const Submit::Part* p) { return !p->meshes.empty(); })) {  // 모델로만 된 묶음은 GPU 에 맡긴다
+            if (bank && d.models) {  // 모델로만 된 묶음은 GPU 에 맡긴다
                 for (const Submit::Part* p : d.parts)
                     for (const MeshInstance& m : p->meshes)
                         if (const int at = bank->add(m, d.type.vertexSize); d.first < 0) d.first = at;
@@ -201,7 +226,7 @@ static std::string oitName(const std::string& pipeline, const std::string& step)
 }
 
 void Features::draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, const Mat4& view, const char* oit) const {
-    bool changed = false;
+    bool changed = false, bound = false;
     const Mat4* last = nullptr;
     float pull = 0;
     for (const Draw& d : draws[stage]) {
@@ -213,7 +238,7 @@ void Features::draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, cons
         }
         if (!pipeline->error.empty()) continue;  // 팩의 셰이더가 틀렸다. 이것만 안 보이게 두고 계속한다
         pass.setPipeline(pipeline);
-        if (&d == draws[stage].data()) gfx.bindDefaults(pass);
+        if (!std::exchange(bound, true)) gfx.bindDefaults(pass);  // 목록의 첫 것은 위에서 건너뛰었을 수 있다
         if (!last || pull != d.pull || std::memcmp(last->m, d.type.textureMatrix.m, sizeof last->m) != 0) {
             last = &d.type.textureMatrix, pull = d.pull;
             Mat4 seen = view;
@@ -235,6 +260,17 @@ void Features::draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, cons
             pass.draw(d.vertices);
         }
     }
+}
+
+bool Features::faint(Stage stage) const {
+    for (const Draw& d : draws[stage]) {
+        const std::string& name = d.type.pipeline.str();
+        if (name != "entity_shadow" && name != "lines_translucent" && name != "lines_translucent_no_depth_write") return false;
+        for (const Submit::Part* p : d.parts)
+            for (std::size_t i = 15; i < p->data.size(); i += std::size_t(d.type.vertexSize))  // 정점의 색은 자리 다음의 네 바이트
+                if (p->data[i] > 252) return false;
+    }
+    return true;
 }
 
 std::string Features::summary() const {

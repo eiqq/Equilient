@@ -66,7 +66,9 @@ struct TextQuad {
     std::shared_ptr<const FontDescription> source;
 
     // POSITION_TEX_LIGHTMAP_COLOR(28바이트) 또는 POSITION_TEX_COLOR(24바이트) 정점 넷을 이어 붙인다
-    void write(std::vector<std::uint8_t>& out, const Mat4& pose, int light, TextMode mode) const;
+    void write(std::vector<std::uint8_t>& out, const Mat4& pose, int light, TextMode mode) const { write(out, pose, light, mode, onlyMoves(pose)); }
+    void write(std::vector<std::uint8_t>& out, const Mat4& pose, int light, TextMode mode, bool moves) const;  // moves: onlyMoves(pose). 한 줄에 한 번만 셈하려고
+    static bool onlyMoves(const Mat4& pose);  // 이동뿐인 행렬인가. JOML 은 이동뿐이면 더하기만 한다 (좌표가 무한대일 때 다르다)
 };
 
 struct PreparedText {
@@ -75,6 +77,10 @@ struct PreparedText {
     bool any = false;              // 아래 테두리가 있는가 (GUI 가 겹침을 따질 때 쓴다)
     int left = 0, top = 0, width = 0, height = 0;
 };
+
+// 같은 글자판(page)의 면끼리 모은다. 먼저 나온 판이 앞이고 판 안의 순서는 그대로다. 한글은 글자마다 판이 갈려 조각이 많아진다.
+// 순서를 따지지 않는 단계(Features::arrange 가 어차피 같은 그림끼리 모은다)에 낼 글에만 쓴다. 그러면 그려지는 차례가 모으지 않은 것과 같다
+void groupByPage(PreparedText& text);
 
 class Font {
 public:

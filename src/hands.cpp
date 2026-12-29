@@ -452,7 +452,7 @@ EntityPose layerPose(EntityPose p, const ItemLayer& l, bool left) {
         if (t.present) {
             const float side = left ? -1.f : 1.f;
             p.translate(side*t.translation[0],t.translation[1],t.translation[2]);
-            p.rotate(JomlMatrix::rotationXYZ(t.rotation[0]*kDegToRad,side*t.rotation[1]*kDegToRad,side*t.rotation[2]*kDegToRad));
+            p.rotate(t.turn(left));
             p.scale(t.scale[0],t.scale[1],t.scale[2]);
         }
         p.translate(-.5f,-.5f,-.5f);
@@ -528,6 +528,9 @@ void Hud3d::Callbacks::submitItem(const ItemStack& stack, const ItemRender& rend
         const std::string path = atlas == "minecraft:blocks" ? "textures/atlas/blocks.png" : "textures/atlas/items.png";
         for (bool clear : {true,false}) {
             Bytes bytes;
+            const auto count = std::count_if(l.model->quads.begin(), l.model->quads.end(), [&](const Quad& q) { return (q.layer == Layer::Translucent) == clear; });
+            if (!count) continue;
+            bytes.reserve(std::size_t(count) * 4 * (decal ? 44 : 36));
             for (const Quad& q : l.model->quads) {
                 if ((q.layer == Layer::Translucent) != clear) continue;
                 constexpr Float3 unit[] = {{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};

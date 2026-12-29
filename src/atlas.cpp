@@ -762,6 +762,12 @@ Atlas::Atlas(const Resources& resources, std::string_view name, int mipmapLevels
         all.push_back(std::move(loaded[i]->sprite));
     }
     missingIndex = byName.at(kMissing);
+    for (Sprite& s : all)
+        s.faint = s.transparency.translucent && std::all_of(s.mips.begin(), s.mips.end(), [](const Image& m) {
+            for (std::size_t k = 3; k < m.rgba.size(); k += 4)
+                if (m.rgba[k] > 252) return false;
+            return true;
+        });
 }
 
 const Sprite* Atlas::get(std::string_view name) const {

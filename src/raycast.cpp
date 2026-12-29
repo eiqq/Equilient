@@ -359,7 +359,7 @@ const std::vector<Target>& candidates(const Game& game, const Entity& source, co
     };
     const SectionPos lo{mth::floor(area.min[0] - 2) >> 4, mth::floor(area.min[1] - 4) >> 4, mth::floor(area.min[2] - 2) >> 4};
     const SectionPos hi{mth::floor(area.max[0] + 2) >> 4, mth::floor(area.max[1]) >> 4, mth::floor(area.max[2] + 2) >> 4};
-    game.entities.each([&](const Entity& e) {
+    game.entities.eachActor([&](const Entity& e) {
         if (&e == &source) return;
         if (e.dragon) {  // 부위는 본체 구역과 무관하게 마지막에 검사한다.
             for (int i = 0; i < 8; ++i) {

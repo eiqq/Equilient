@@ -91,6 +91,7 @@ struct Pipeline {
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     std::vector<UniformInfo> uniforms;  // 바인딩 번호 순서. 셰이더가 실제로 쓰는 것만
     std::string error;                  // 비어 있지 않으면 만들지 못한 것
+    bool writesDepth = false;           // 조각 셰이더가 깊이를 직접 적는다 (gl_FragDepth)
 };
 using PipelinePtr = std::shared_ptr<Pipeline>;
 
@@ -132,7 +133,7 @@ public:
 
     // 이번 프레임에만 쓰는 메모리 (유니폼, 정점). align 은 2의 거듭제곱
     Slice transient(const void* data, std::size_t size, std::size_t align = 256);
-    void upload(const Buffer& to, VkDeviceSize offset, const void* data, std::size_t size);
+    void upload(const Buffer& to, VkDeviceSize offset, const void* data, std::size_t size, bool wait = true);  // wait 가 거짓이면 장벽을 부른 쪽이 나중에 친다
     void upload(const Texture& to, const void* pixels, int width, int height, int x = 0, int y = 0, int mip = 0, int layer = 0);
     void clear(const Texture& t, float r, float g, float b, float a);
     void clearDepth(const Texture& t, float value);
@@ -181,7 +182,7 @@ public:
     Arena(Device& device, VkBufferUsageFlags usage, std::size_t unit, std::uint32_t unitsPerPage);
     ~Arena();
     Arena(const Arena&) = delete;
-    Piece upload(const void* data, std::uint32_t units);
+    Piece upload(const void* data, std::uint32_t units, bool barrier = true);  // barrier 가 거짓이면 다 올린 다음, 읽기 전에 부른 쪽이 Device::barrier 를 한 번 한다
     void release(Piece& piece);  // 빈 조각이면 아무 일도 하지 않는다
     Slice page(int i) const;
     std::size_t bytes() const;   // 잡아 둔 전체 크기
@@ -239,6 +240,7 @@ public:
     void setVertexBuffer(int slot, const Slice& buffer);
     void setIndexBuffer(const Slice& buffer, VkIndexType type = VK_INDEX_TYPE_UINT32);
     void setScissor(int x, int y, int width, int height);
+    void setDepthRange(float near, float far);  // 조각의 깊이(0~1)를 이 사이로 옮긴다. 열 때는 0, 1
     void pushConstants(const void* data, std::size_t size);
     void draw(int vertices, int instances = 1, int firstVertex = 0, int firstInstance = 0);
     void drawIndexed(int indices, int instances = 1, int firstIndex = 0, int vertexOffset = 0, int firstInstance = 0);
@@ -256,6 +258,7 @@ private:
     PipelinePtr pipeline;
     std::vector<Bound> bound;  // [uniformId]
     bool hasDepth, dirty = false;
+    int width = 0, height = 0;
 
     void bind(std::string_view name, const Bound& value);
     void pushDescriptors();

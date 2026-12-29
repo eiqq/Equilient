@@ -3,7 +3,9 @@
 #include "gpu.h"
 #include "matrix.h"
 
-#include <unordered_map>
+#include <functional>
+#include <initializer_list>
+#include <map>
 
 namespace mc {
 
@@ -38,7 +40,9 @@ public:
     std::vector<std::string> problems;  // 만들지 못한 파이프라인
 
     gpu::PipelinePtr pipeline(std::string_view name) const;  // "gui" 또는 "minecraft:pipeline/gui"
+    bool untouched(std::initializer_list<const char*> files) const;  // 팩이 이 셰이더들("core/terrain.vsh")을 하나도 바꾸지 않았나. 결과가 바닐라 셰이더에서만 같은 지름길을 쓸 때 묻는다
     gpu::PipelinePtr build(const gpu::PipelineInfo& info) { return device.createPipeline(info, shaders, compiler); }
+    void derive(const std::string& name, std::string_view from, const std::function<void(gpu::PipelineInfo&)>& change);  // 있는 것을 조금 바꾼 파이프라인을 name 으로 더한다
     const ShaderCompiler& shaderCompiler() const { return compiler; }
 
     // RenderSystem.bindDefaultUniforms 가 묶는 것들. 비어 있으면 넘어간다
@@ -51,7 +55,8 @@ public:
 
 private:
     const ShaderCompiler& compiler;
-    std::unordered_map<std::string, gpu::PipelinePtr> pipelines;
+    const Resources& resources;
+    std::map<std::string, gpu::PipelinePtr, std::less<>> pipelines;  // 긴 이름과 짧은 이름 모두
 };
 
 }  // namespace mc

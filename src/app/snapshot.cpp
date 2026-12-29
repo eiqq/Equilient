@@ -37,7 +37,7 @@ int wmain(int argc, wchar_t** argv) try {
     double wait = 1;
     std::string list;
     int freeze = 0;
-    int live = 0, drawn = 0, shift = 0, clock = 0, bench = 0, copies = 0, crowd = 0, kWidth = 1280, kHeight = 720;
+    int live = 0, drawn = 0, shift = 0, clock = 0, bench = 0, copies = 0, crowd = 0, steady = 0, keep = -1, kWidth = 1280, kHeight = 720;
     std::optional<float> yaw;
     bool between = false, roam = false;
     std::vector<std::pair<std::string, std::string>> sets;
@@ -58,6 +58,8 @@ int wmain(int argc, wchar_t** argv) try {
         else if (a == L"--size") { const std::wstring s = argv[++i]; kWidth = std::stoi(s), kHeight = std::stoi(s.substr(s.find(L'x') + 1)); }
         else if (a == L"--between") between = true;  // 마지막 멈춤으로 가는 동안은 패킷마다도 그린다
         else if (a == L"--list") list = fs::path(argv[++i]).u8string();  // 이 글자가 든 종류의 엔티티를 적는다
+        else if (a == L"--steady") steady = std::stoi(argv[++i]);  // 고치기 전후를 견준다 (dev/tools/same.py): 프레임 번호로만 정해지는 길을 가며 프레임마다 그림의 지문을 적는다
+        else if (a == L"--keep") keep = std::stoi(argv[++i]);  // 그 프레임의 그림을 남긴다
         else if (a == L"--freeze") freeze = std::stoi(argv[++i]);  // 서버가 /tick freeze 로 몇 번째 멈췄을 때의 장면인가 (dev/tools/show.py)
         else (capture.empty() ? capture : output.empty() ? output : reference) = a;
     }
@@ -171,12 +173,11 @@ int wmain(int argc, wchar_t** argv) try {
     // 지형이 다 만들어질 때까지 돌리고, 서서히 나타나는 것이 끝나도록 시간을 더 보낸다
     int frames = 0, quiet = 0;
     for (; quiet < 5 && seconds() - built < 60; frames++) {
-        game.tick();
-        renderer.tick();
+        if (!steady) game.tick(), renderer.tick();
         renderer.render(game.world, color, depth, when(now), now);
         device.submit();
         quiet = renderer.busy() ? 0 : quiet + 1;
-        now += 0.05;
+        if (!steady) now += 0.05;
         if (renderer.busy()) Sleep(2);
     }
     for (int i = 0; i < int(wait * 20); i++) {
@@ -184,7 +185,40 @@ int wmain(int argc, wchar_t** argv) try {
         renderer.tick();
         now += 0.05;
     }
+    if (steady) {  // 가만히 → 돌아보며 걷기 → 제자리로 돌아와 가만히 → 돌아보기만
+        Entity* me = game.entities.find(game.playerId);
+        if (!me) throw std::runtime_error("내가 없음");
+        const Double3 from = me->pos;
+        const float yaw0 = me->yRot;
+        for (int k = 0; k < steady; k++) {
+            if (k % 3 == 0) game.tick(), renderer.tick();
+            const int walk = k >= 8 && k < 28 ? k - 7 : 0, turn = k >= 36 ? k - 35 : walk;
+            me->pos = me->old = {from[0] + walk * 0.37, from[1] - walk * 0.11, from[2] + walk * 0.23};
+            me->yRot = me->oldYRot = yaw0 + float(turn) * 9;
+            now += 1 / 60.0;
+            const float partial = float(k % 3 + 1) / 3;
+            for (int calm = 0, tries = 0; calm < 4 && tries < 4000; tries++) {
+                renderer.render(game.world, color, depth, when(now, partial), now), device.submit();
+                calm = renderer.busy() ? 0 : calm + 1;
+                if (!calm) Sleep(1);
+            }
+            Image view;
+            view.width = kWidth, view.height = kHeight, view.rgba = device.read(*color);
+            std::uint64_t hash = 14695981039346656037ull;
+            for (std::size_t i = 0; i < view.rgba.size(); i += 4) {
+                std::uint32_t rgb = 0;
+                std::memcpy(&rgb, &view.rgba[i], 3), hash = (hash ^ rgb) * 1099511628211ull, view.rgba[i + 3] = 255;
+            }
+            std::printf("프레임 %d %016llx\n", k, static_cast<unsigned long long>(hash));
+            if (k + 1 == steady) std::printf("지름길 %d %d\n", renderer.shortcuts().first, renderer.shortcuts().second);
+            if (k == keep) view.flipVertically(), fs::create_directories(output.parent_path()), view.save(output);
+        }
+        const int bad = device.validationMessages();
+        if (bad) std::printf("Vulkan 검증 지적 %d개\n", bad);
+        return bad ? 1 : 0;
+    }
     if (bench) {  // 이 스레드가 쓴 CPU 시간만 잰다
+        profiling = true;
         Interaction interaction(game, "data");
         interaction.inventory.item(0) = newItemStack("minecraft:diamond_sword"), interaction.inventory.item(1) = newItemStack("minecraft:oak_stairs"), interaction.inventory.item(40) = newItemStack("minecraft:shield");
         renderer.play(interaction);

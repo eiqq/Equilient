@@ -368,8 +368,16 @@ void ParticleEngine::Impl::update(P& p) {
     }
 }
 
+static std::array<Float3,4> particleCorners(const Quat& q) { return {q.rotate({1,-1,0}),q.rotate({1,1,0}),q.rotate({-1,1,0}),q.rotate({-1,-1,0})}; }
+
 ParticleEngine::Layers ParticleEngine::extract(const Camera& cam,float partial) {
     Layers out;
+    for (std::size_t i=0;i<out.size();++i) out[i].reserve(impl->lastBytes[i]);
+    impl->lit.fill({});
+    impl->facing=particleCorners(cam.rotation);
+    Quat flat=cam.rotation;
+    flat.x=flat.z=0;
+    impl->upright=particleCorners(flat);
     for (auto& p:impl->groups[Impl::Quads]) {
         const auto delta=particleDelta(p.pos,cam.position);
         const float x=float(delta[0]),y=float(delta[1]),z=float(delta[2]);
@@ -393,32 +401,32 @@ ParticleEngine::Layers ParticleEngine::extract(const Camera& cam,float partial) 
         m.rotateX((60-150*a)*kDegToRad).scale(.42553192f,-.42553192f,-.42553192f).translate(0,-.56f,3.5f);
         cb.guardian(m,(alpha<<24)|0xffffff);
     }
+    for (std::size_t i=0;i<out.size();++i) impl->lastBytes[i]=out[i].size()+out[i].size()/8;
     return out;
 }
 
 void ParticleEngine::Impl::render(P& p,const Camera& cam,float partial,Layers& out) {
-    const auto& t=p.type;
-    const auto f=particleFamily(p.provider);
-    if (t=="shriek" && p.delay>0) return;
+    const Look look=p.look;
+    if (look==Look::Shriek && p.delay>0) return;
     if (p.twinkle && p.age>=p.life/3 && ((p.age+p.life)/3)%2) return;
     const float age=float(p.age)+partial, a=age/float(p.life);
     float size=p.size;
-    int light=p.full?15728880:cb.light(particleCell(p.pos));
+    int light=p.full?15728880:lightAt(particleCell(p.pos));
     if (p.bright) light=(light&0xff0000)|240;
     if (p.ramp) size*=particleUnit(a*32);
-    if (f=="FlameParticle") size*=1-a*a*.5f;
-    if (t=="flash") {
+    if (p.flame) size*=1-a*a*.5f;
+    if (look==Look::Flash) {
         p.alpha=.6f-(age-1)*.25f*.5f;
         size=7.1f*mth::sin((age-1)*.25f*kPi);
-    } else if (t=="dust_color_transition") {
+    } else if (look==Look::DustTransition) {
         for (int i=0;i<3;++i) p.color[i]=mth::lerp(age/(float(p.life)+1),p.from[i],p.to[i]);
-    } else if (t=="shriek") {
+    } else if (look==Look::Shriek) {
         p.alpha=1-particleUnit(a);
         size*=particleUnit(a*.75f);
-    } else if (t=="vault_connection") p.alpha=mth::clampedLerp((a-.25f)/.75f,0,.6f);
-    else if (t=="portal") size*=1-(1-a)*(1-a);
-    else if (t=="reverse_portal") size*=1-age/(float(p.life)*1.5f);
-    if (p.glow || t=="portal" || t=="reverse_portal" || t=="enchant" || t=="nautilus") {
+    } else if (look==Look::VaultConnection) p.alpha=mth::clampedLerp((a-.25f)/.75f,0,.6f);
+    else if (look==Look::Portal) size*=1-(1-a)*(1-a);
+    else if (look==Look::ReversePortal) size*=1-age/(float(p.life)*1.5f);
+    if (p.glow || look==Look::Portal || look==Look::ReversePortal || look==Look::Nearing) {
         float b=float(p.age)/float(p.life);
         b*=b; b*=b;
         light=(light&0xff0000)|std::min(240,(light&255)+int(particleUnit(p.glow?a:b)*240));
@@ -436,33 +444,37 @@ void ParticleEngine::Impl::render(P& p,const Camera& cam,float partial,Layers& o
     for (int i=0;i<3;++i) pos[i]=float(mth::lerp(double(partial),p.prev[i],p.pos[i])-cam.position[i]);
     const float u0=p.u0==0?sprite->u0:sprite->u(p.u0), u1=p.u1==1?sprite->u1:sprite->u(p.u1);
     const float v0=p.v0==0?sprite->v0:sprite->v(p.v0), v1=p.v1==1?sprite->v1:sprite->v(p.v1);
-    auto quad=[&](const Quat& q) {
-        Vertices buffer;
-        buffer.data.swap(data);
-        auto corner=[&](float x,float y,float u,float v) {
-            auto point=q.rotate({x,y,0});
+    auto put=[&](const Corners& turned) {
+        struct Vertex { float at[3],uv[2]; std::uint32_t rgba; int light; } four[4];
+        static_assert(sizeof(Vertex)==28);
+        const float us[]={u1,u1,u0,u0}, vs[]={v1,v0,v0,v1};
+        for (std::size_t c=0;c<4;++c) {
+            Vertex& o=four[c];
             // 도착 틱의 진동은 위치와 방향이 모두 NaN 이다. 회전의 NaN 을 보존한다.
-            for (int i=0;i<3;++i) point[i]=std::isnan(p.rot)?p.rot:point[i]*size+pos[i];
-            buffer.at(point).uv(u,v).color(color).light(light);
-        };
-        corner(1,-1,u1,v1); corner(1,1,u1,v0); corner(-1,1,u0,v0); corner(-1,-1,u0,v1);
-        buffer.data.swap(data);
+            for (std::size_t i=0;i<3;++i) o.at[i]=std::isnan(p.rot)?p.rot:turned[c][i]*size+pos[i];
+            o.uv[0]=us[c],o.uv[1]=vs[c];
+            o.rgba=(color&0xff00ff00u)|(color>>16&255)|(color&255)<<16;
+            o.light=light;
+        }
+        const auto* bytes=reinterpret_cast<const std::uint8_t*>(four);
+        data.insert(data.end(),bytes,bytes+sizeof four);
     };
-    if (t=="shriek") {
+    auto quad=[&](const Quat& q) { put(particleCorners(q)); };
+    if (look==Look::Shriek) {
         quad(Quat::axis(1,0,0,-1.0472f));
         quad(Quat::yxz(-kPi,1.0472f,0));
-    } else if (t=="vibration") {
+    } else if (look==Look::Vibration) {
         if (std::isnan(p.rot)) { quad({}); quad({}); return; }
         const float sway=mth::sin((age-kPi*2)*.05f)*2;
         const float y=mth::lerp(partial,p.rotO,p.rot), x=mth::lerp(partial,p.pitchO,p.pitch)+kPi/2;
         const auto turn=Quat::axis(0,1,0,sway);
         quad(Quat::yxz(y,-x,0)*turn);
         quad(Quat::yxz(-kPi+y,x,0)*turn);
-    } else {
+    } else if (p.roll==0) put(p.upright?upright:facing);
+    else {
         Quat q=cam.rotation;
-        if (f=="TrialSpawnerDetectionParticle") q.x=q.z=0;
-        if (p.roll!=0) q=q*Quat::axis(0,0,1,mth::lerp(partial,p.oldRoll,p.roll));
-        quad(q);
+        if (p.upright) q.x=q.z=0;
+        quad(q*Quat::axis(0,0,1,mth::lerp(partial,p.oldRoll,p.roll)));
     }
 }
 #endif

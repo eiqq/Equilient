@@ -19,7 +19,7 @@ public:
 private:
     struct Target { int width = 0, height = 0; bool persistent = false; Float4 clear{}; };  // 크기 0 은 화면 크기
     struct Input { std::string sampler, target; bool depth = false, linear = false; gpu::TexturePtr texture; };
-    struct Pass { gpu::PipelinePtr pipeline; std::vector<Input> inputs; std::string output; std::vector<std::pair<std::string, Std140>> uniforms; };
+    struct Pass { gpu::PipelinePtr pipeline; std::vector<Input> inputs; std::string output; std::vector<std::pair<std::string, Std140>> uniforms; bool copies = false; };  // copies: 화면으로 그대로 베끼기만 한다
     struct Images { gpu::TexturePtr color, depth; };
     struct Chain { std::map<std::string, Target> targets; std::vector<Pass> passes; std::map<std::string, Images> images; std::string error; };
 

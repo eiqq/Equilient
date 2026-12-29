@@ -1,5 +1,6 @@
 #include "mesher.h"
 
+#include "atlas.h"
 #include "image.h"
 
 #include <algorithm>
@@ -25,9 +26,10 @@ struct Work {  // 스레드마다 하나 두고 다시 쓴다
     std::array<std::uint32_t, 18 * 18> solid;        // [(y+1)*18 + z+1] 의 비트 x+1: 여섯 면이 다 꽉 막힌 블록
     std::array<std::vector<BlockVertex>, 3> out;
     std::vector<const ModelPart*> parts;
-    std::array<std::uint8_t, 4096> opaque;
-    std::array<std::uint16_t, 4096> queue;
+    std::array<std::uint32_t, 8200> rows;           // 아직 가 볼 줄(위 16비트)과 그 줄의 칸들. 이어진 칸 묶음은 2,048개를 넘지 않고 하나마다 넷까지 넣는다
     std::array<std::array<int, 17 * 256>, 4> tints;  // [종류 - 1][(y+1)*256 + z*16 + x]. 0 이면 아직 모름
+    std::array<std::array<std::uint8_t, 17>, 4> asked;  // 그 판에서 하나씩 셈한 칸 수
+    std::array<std::int8_t, kWide * kWide> swamp;    // 늪의 풀 무늬. 높이와 상관없다. -1 이면 아직 모름
     std::array<std::uint16_t, 17 * kWide * kWide> biomes;
     std::array<Fiddle, 600> fiddles;
 };
@@ -173,7 +175,7 @@ struct Mesher::Job {
     const Blocks& blocks = m.blocks;
     const float* shade = r.netherShade ? blocks.netherShade : blocks.dayShade;
     const int ox = r.at.x * 16, oy = r.at.y * 16, oz = r.at.z * 16;
-    bool oneBiome = true, biomesReady = false, tintsReady[4]{};
+    bool oneBiome = true, biomesReady = false, swampReady = false, tintsReady[4]{};
 
     const BlockFacts& facts(int c) const { return blocks[w.state[std::size_t(c)]]; }
     int lightAt(const BlockFacts& f, int c) const {  // LightCoordsUtil.getLightCoords
@@ -256,7 +258,7 @@ struct Mesher::Job {
         return known = r.biomes[corner(best)];
     }
 
-    int colorIn(int biome, TintSource::Kind kind, int x, int z) const {  // BiomeColors 의 ColorResolver 들
+    int colorIn(int biome, TintSource::Kind kind, int x, int z) {  // BiomeColors 의 ColorResolver 들
         const BiomeTint& t = m.tints[std::size_t(biome)];
         switch (kind) {
             case TintSource::Foliage: return t.foliage;
@@ -267,19 +269,48 @@ struct Mesher::Job {
         if (t.grassModifier == BiomeTint::DarkForest) return int(0xFF000000u | unsigned(((t.grass & 16711422) + 2634762) >> 1));
         if (t.grassModifier == BiomeTint::Swamp) {
             static const SwampNoise noise;
-            return noise.get((ox + x) * 0.0225, (oz + z) * 0.0225) < -0.1 ? -11766212 : -9801671;
+            if (!swampReady) swampReady = true, w.swamp.fill(-1);
+            std::int8_t& dark = w.swamp[std::size_t((z + kReach) * kWide + x + kReach)];
+            if (dark < 0) dark = noise.get((ox + x) * 0.0225, (oz + z) * 0.0225) < -0.1;
+            return dark ? -11766212 : -9801671;
         }
         return t.grass;
     }
 
+    // 판 하나(종류, 높이)를 한꺼번에: 둘레의 색을 한 번씩만 구하고, 네모난 창을 가로로 민 다음 세로로 밀며 더한다. 정수의 합이라 칸마다 처음부터 더한 것과 같다
+    void blendLayer(TintSource::Kind kind, int y, std::array<int, 17 * 256>& table) {
+        const int reach = m.options.biomeBlend, before = reach * 2, side = 16 + before, n = (before + 1) * (before + 1);
+        constexpr std::uint64_t kField = (1 << 21) - 1;  // 색 하나에 21비트. 225칸을 더해도 넘치지 않는다
+        std::uint64_t across[16][kWide];
+        for (int z = 0; z < side; z++) {
+            std::uint64_t cells[kWide], sum = 0;
+            for (int x = 0; x < side; x++) {
+                const int c = colorIn(biomeAt(x - reach, y, z - reach), kind, x - reach, z - reach);
+                cells[x] = std::uint64_t(channel(c, 16)) << 42 | std::uint64_t(channel(c, 8)) << 21 | std::uint64_t(channel(c, 0));
+            }
+            for (int x = 0; x < before; x++) sum += cells[x];
+            for (int x = 0; x < 16; x++) sum += cells[x + before], across[x][z] = sum, sum -= cells[x];
+        }
+        for (int x = 0; x < 16; x++) {
+            std::uint64_t sum = 0;
+            for (int z = 0; z < before; z++) sum += across[x][z];
+            for (int z = 0; z < 16; z++) {
+                sum += across[x][z + before];
+                table[std::size_t((y + 1) * 256 + z * 16 + x)] = rgb(int(sum >> 42) / n, int(sum >> 21 & kField) / n, int(sum & kField) / n);
+                sum -= across[x][z];
+            }
+        }
+    }
+
     int biomeColor(TintSource::Kind kind, int x, int y, int z) {  // ClientLevel.calculateBlockTint
         auto& table = w.tints[std::size_t(kind - 1)];
-        if (!std::exchange(tintsReady[kind - 1], true)) table.fill(0);
+        if (!std::exchange(tintsReady[kind - 1], true)) table.fill(0), w.asked[std::size_t(kind - 1)].fill(0);
         int& known = table[std::size_t((y + 1) * 256 + z * 16 + x)];
         if (known) return known;
         const int reach = m.options.biomeBlend;
         if (reach == 0) return known = colorIn(biomeAt(x, y, z), kind, x, z);
         if (oneBiome && (kind != TintSource::Grass || m.tints[r.biomes[0]].grassModifier != BiomeTint::Swamp)) return known = int(0xFF000000u | unsigned(colorIn(r.biomes[0], kind, x, z)));
+        if (++w.asked[std::size_t(kind - 1)][std::size_t(y + 1)] > 8) return blendLayer(kind, y, table), known;  // 드문드문 묻는 판은 아래처럼 하나씩이 빠르다
         int red = 0, green = 0, blue = 0;
         for (int dz = -reach; dz <= reach; dz++)
             for (int dx = -reach; dx <= reach; dx++) {
@@ -410,6 +441,7 @@ struct Mesher::Job {
                     for (int v = 0; v < 4; v++)
                         four[v] = {q.pos[v][0] + at[0], q.pos[v][1] + at[1], q.pos[v][2] + at[2], bytes(lit.color[v]), q.uv[v][0], q.uv[v][1], std::uint32_t(withEmission(lit.light[v], q.lightEmission))};
                     auto& to = w.out[solid ? 0 : std::size_t(q.layer)];
+                    if (!solid && q.layer == Layer::Translucent && !(q.sprite && q.sprite->faint)) out.spots = true;
                     to.insert(to.end(), four, four + 4);
                 }
             }
@@ -498,6 +530,7 @@ struct Mesher::Job {
 
         const FluidModel& look = m.fluids[f.fluid == Fluid::Water ? 0 : 1];
         auto& to = w.out[std::size_t(look.layer)];
+        if (look.layer == Layer::Translucent && !look.faint) out.spots = true;
         const int color = look.tinted ? biomeColor(TintSource::Water, px, py, pz) : -1;
         const float self = height(f, f.fluid, c);
         float ne = 1, nw = 1, se = 1, sw = 1;
@@ -568,27 +601,34 @@ struct Mesher::Job {
         constexpr std::uint64_t kAll = (std::uint64_t(1) << 36) - 1;
         if (opaque < 256) return kAll;
         if (opaque == 4096) return 0;
+        // 가로 16칸을 한 줄(비트)로 한꺼번에 퍼뜨린다. 겉면에 닿은 빈 칸에서 시작해 이어진 것마다 닿은 면들을 서로 잇는다
+        unsigned open[256];
+        for (int y = 0; y < 16; y++)
+            for (int z = 0; z < 16; z++) open[y * 16 + z] = ~(w.solid[std::size_t((y + 1) * 18 + z + 1)] >> 1) & 0xFFFF;
         std::uint64_t result = 0;
-        for (int start = 0; start < 4096; start++) {
-            const auto edge = [](int v) { return v == 0 || v == 15; };
-            if (w.opaque[std::size_t(start)] || !(edge(start & 15) || edge(start >> 4 & 15) || edge(start >> 8))) continue;
-            unsigned faces = 0;
-            std::size_t head = 0, tail = 0;
-            const auto visit = [&](int cell) {
-                if (!std::exchange(w.opaque[std::size_t(cell)], std::uint8_t(1))) w.queue[tail++] = std::uint16_t(cell);
-            };
-            for (visit(start); head < tail;) {
-                const int cell = w.queue[head++], x = cell & 15, z = cell >> 4 & 15, y = cell >> 8;
-                y == 0 ? void(faces |= 1u << kD) : visit(cell - 256);
-                y == 15 ? void(faces |= 1u << kU) : visit(cell + 256);
-                z == 0 ? void(faces |= 1u << kN) : visit(cell - 16);
-                z == 15 ? void(faces |= 1u << kS) : visit(cell + 16);
-                x == 0 ? void(faces |= 1u << kW) : visit(cell - 1);
-                x == 15 ? void(faces |= 1u << kE) : visit(cell + 1);
+        for (unsigned start = 0; start < 256; start++) {
+            const unsigned outer = start < 16 || start >= 240 || (start & 15) == 0 || (start & 15) == 15 ? 0xFFFF : 0x8001;
+            while (const unsigned left = open[start] & outer) {
+                unsigned faces = 0;
+                std::size_t waiting = 0;
+                w.rows[waiting++] = start << 16 | (left & (0u - left));
+                while (waiting) {
+                    const unsigned at = w.rows[--waiting], row = at >> 16, y = row >> 4, z = row & 15;
+                    unsigned found = at & open[row];
+                    if (!found) continue;
+                    for (unsigned up = open[row], down = up, by = 1; by < 16; by *= 2) found |= (up & found << by) | (down & found >> by), up &= up << by, down &= down >> by;  // 막힌 칸을 만날 때까지 양쪽으로
+                    open[row] &= ~found;
+                    if (found & 1) faces |= 1u << kW;
+                    if (found & 0x8000) faces |= 1u << kE;
+                    if (y == 0) faces |= 1u << kD; else w.rows[waiting++] = (row - 16) << 16 | found;
+                    if (y == 15) faces |= 1u << kU; else w.rows[waiting++] = (row + 16) << 16 | found;
+                    if (z == 0) faces |= 1u << kN; else w.rows[waiting++] = (row - 1) << 16 | found;
+                    if (z == 15) faces |= 1u << kS; else w.rows[waiting++] = (row + 1) << 16 | found;
+                }
+                for (int a = 0; a < 6; a++)
+                    if (faces >> a & 1) result |= std::uint64_t(faces) << (a * 6);
+                if (result == kAll) return result;
             }
-            for (int a = 0; a < 6; a++)
-                if (faces >> a & 1) result |= std::uint64_t(faces) << (a * 6);
-            if (result == kAll) break;
         }
         return result;
     }
@@ -604,9 +644,9 @@ struct Mesher::Job {
         int opaque = 0;
         for (int z = 0; z < 16; z++)  // BlockPos.betweenClosed: x 가 가장 빠르고 z 가 가장 느리다
             for (int y = 0; y < 16; y++) {
-                const std::uint32_t hidden = buried(y, z), solid = w.solid[std::size_t((y + 1) * 18 + z + 1)] >> 1;
+                const std::uint32_t hidden = buried(y, z);
+                for (unsigned left = w.solid[std::size_t((y + 1) * 18 + z + 1)] >> 1 & 0xFFFF; left; left &= left - 1) opaque++;
                 for (int x = 0; x < 16; x++) {
-                    opaque += w.opaque[std::size_t(cellIndex(x, y, z))] = std::uint8_t(solid >> x & 1);
                     const int c = spot(x, y, z), state = w.state[std::size_t(c)];
                     if (state == 0) continue;
                     const BlockFacts& f = blocks[state];

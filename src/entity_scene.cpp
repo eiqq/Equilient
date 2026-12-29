@@ -64,8 +64,7 @@ void EntityScene::tick() {
         // 같은 번호로 새로 나타난 것은 나이가 되돌아간다
         it = e && !e->display && e->age >= it->second.view.tickCount ? std::next(it) : views.erase(it);
     }
-    a.game.entities.each([&](const Entity& e) {
-        if (e.display) return;
+    a.game.entities.eachActor([&](const Entity& e) {
         Shown& s = views[e.id];
         EntityView& v = s.view;
         if (eyes && e.id == a.game.playerId) {
@@ -239,11 +238,18 @@ void EntityScene::drawItem(const ItemStack& stack, ItemDisplayContext where, con
 void EntityScene::drawTag(const Tag& tag, const EntityPose& pose, int light, bool through, int offset) {  // SubmitNodeCollection.submitNameTag
     const auto plate = a.drawer.textBackground;
     const float x = -float(tag.width) / 2, y = float(offset);
+    Tag::Ready& r = tag.ready;
+    if (!r.made || r.through != through || r.offset != offset || r.plate != plate || r.faint != faintText || r.front.obfuscated || r.back.obfuscated) {  // §k 는 프레임마다 바뀐다
+        r.made = true, r.through = through, r.offset = offset, r.plate = plate, r.faint = faintText;
+        r.front = through ? a.font.prepare(tag.text, x, y, 0xFFFFFFFF, false) : PreparedText{};
+        r.back = a.font.prepare(tag.text, x, y, faintText, false, plate, through ? TextMode::SeeThrough : TextMode::Normal);
+        groupByPage(through ? r.front : r.back);
+    }
     if (through) {
-        a.drawer.text(*out, a.font.prepare(tag.text, x, y, 0xFFFFFFFF, false), pose.pose, lightWithEmission(light, 2), TextMode::Normal, Features::Solid);
-        a.drawer.text(*out, a.font.prepare(tag.text, x, y, faintText, false, plate, TextMode::SeeThrough), pose.pose, light, TextMode::SeeThrough, Features::SeeThrough);
+        a.drawer.text(*out, r.front, pose.pose, lightWithEmission(light, 2), TextMode::Normal, Features::Solid);
+        a.drawer.text(*out, r.back, pose.pose, light, TextMode::SeeThrough, Features::SeeThrough);
     } else {
-        a.drawer.text(*out, a.font.prepare(tag.text, x, y, faintText, false, plate), pose.pose, light, TextMode::Normal, Features::NameTags);
+        a.drawer.text(*out, r.back, pose.pose, light, TextMode::Normal, Features::NameTags);
     }
 }
 
@@ -325,7 +331,7 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
     a.game.entities.each([&](const Entity& e) {
         const float partial = a.game.running() || frozen(e) ? time.entity : time.player;
         const Double3 at = e.at(partial);
-        if (eyes ? !eyes->shouldRender(a.game, e, camera, viewScale) : &e == watching) return;  // 1인칭에서는 보고 있는 몸을 그리지 않는다
+        if (&e != watching ? eyes && e.id == a.game.playerId : !eyes || !eyes->shouldRender(a.game, e, camera, viewScale)) return;  // 1인칭에서는 보고 있는 몸을 그리지 않는다
         if (!visible(e, at, camera, terrain, partial, viewScale)) return;
         if (gizmos) gizmos->entity(a.game, e, partial, viewOf(e.id));
         current = &e, drawn++;

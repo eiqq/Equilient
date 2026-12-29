@@ -81,6 +81,8 @@ void RainAndSnow::prepare(const World& world, const Registries& registries, cons
         first = b;
         columns.assign(1024, {});
     }
+    const bool settled = seen == &world && seenChanges == world.biomeChanges;
+    seen = &world, seenChanges = world.biomeChanges;
     LegacyRandom random(0);
     const int wrapped = int(gameTime & 131071);
     for (int z = cz - radius; z <= cz + radius; z++)
@@ -89,8 +91,9 @@ void RainAndSnow::prepare(const World& world, const Registries& registries, cons
             if (y0 == y1) continue;
             // 범위가 한 칸 움직여도 새로 들어온 열만 기온을 계산한다.
             auto& col = columns[std::size_t((x & 31) + (z & 31) * 32)];
-            const int index = world.biome(x, cy, z);
-            if (col.biome != index || col.x != x || col.y != cy || col.z != z || col.sea != seaLevel) {
+            const bool here = col.biome >= 0 && col.x == x && col.y == cy && col.z == z && col.sea == seaLevel;
+            const int index = here && settled ? col.biome : world.biome(x, cy, z);  // 바이옴 찾기가 무겁다. 청크가 그대로면 답도 그대로다
+            if (!here || col.biome != index) {
                 col = {x, cy, z, index, seaLevel, None};
                 if (const Nbt* b = registries.value(key, index); b && b->i32("has_precipitation")) {
                     const auto* mod = b->find("temperature_modifier");

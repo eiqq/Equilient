@@ -23,6 +23,13 @@ Float3 normalized(Float3 n) {
     return r > 0 && std::isfinite(r) ? Float3{n[0] * r, n[1] * r, n[2] * r} : Float3{};
 }
 
+// 밝은 곳의 비네트는 색이 0이다. 섞는 식이 바탕 × (1 - 색) 이라 화면 전체를 그려도 그대로다
+bool blackOnly(const Draw& d) {
+    for (std::size_t i = 20; i < d.vertices.size(); i += 24)
+        if (d.vertices[i] || d.vertices[i + 1] || d.vertices[i + 2]) return false;
+    return true;
+}
+
 gpu::Slice itemLight(RenderContext& gfx, bool block) {
     JomlMatrix m;
     if (block) m = m.scale(1, -1, 1) * JomlMatrix::rotation(1, 1.0821041f) * JomlMatrix::rotation(0, 3.2375858f);
@@ -226,8 +233,9 @@ struct GuiGpu::Impl {
     std::unordered_map<std::string, Target> pictures;
     std::unordered_map<std::string, Page> pages;
     gpu::Slice flat, block;
+    const bool plainVignette;  // 팩이 비네트의 셰이더를 바꾸지 않았다
 
-    explicit Impl(Assets assets) : a(std::move(assets)), gfx(a.gfx), device(gfx.device) {
+    explicit Impl(Assets assets) : a(std::move(assets)), gfx(a.gfx), device(gfx.device), plainVignette(gfx.untouched({"core/position_tex_color.vsh", "core/position_tex_color.fsh"})) {
         white = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 0);
         device.clear(*white, 1, 1, 1, 1);
     }
@@ -423,7 +431,7 @@ void GuiGpu::render(const GuiRenderer::Frame& frame, const gpu::TexturePtr& colo
         pass.setUniform("DynamicTransforms", transforms);
         for (int i = begin; i < end; ++i) {
             const auto& d = frame.draws[std::size_t(i)];
-            if (!d.quads) continue;
+            if (!d.quads || (g.plainVignette && d.pipeline == "vignette" && blackOnly(d))) continue;
             if (d.scissor) {
                 const auto& r = *d.scissor;
                 const int x0 = std::clamp(r.x * scale, 0, w), y0 = std::clamp(r.y * scale, 0, h);

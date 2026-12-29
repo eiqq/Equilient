@@ -5,8 +5,8 @@
 
 namespace mc {
 
-RenderContext::RenderContext(gpu::Device& dev, const ShaderCompiler& c, const Resources& resources)
-    : device(dev), shaders(ShaderFiles::load(resources)), compiler(c) {
+RenderContext::RenderContext(gpu::Device& dev, const ShaderCompiler& c, const Resources& r)
+    : device(dev), shaders(ShaderFiles::load(r)), compiler(c), resources(r) {
     device.quadIndices(262144);  // 렌더패스 안에서는 버퍼를 못 만드니 미리 넉넉히
     device.lineIndices(16384);
     std::vector<const gpu::PipelineInfo*> infos;
@@ -16,12 +16,25 @@ RenderContext::RenderContext(gpu::Device& dev, const ShaderCompiler& c, const Re
     std::transform(std::execution::par, infos.begin(), infos.end(), made.begin(), [&](const gpu::PipelineInfo* i) { return build(*i); });
     for (std::size_t i = 0; i < infos.size(); i++) {
         if (!made[i]->error.empty()) problems.push_back(infos[i]->name + ": " + made[i]->error);
-        pipelines[infos[i]->name] = made[i];
+        const std::string& name = infos[i]->name;
+        pipelines[name] = made[i];
+        if (const std::string prefix = "minecraft:pipeline/"; name.compare(0, prefix.size(), prefix) == 0) pipelines[name.substr(prefix.size())] = made[i];
     }
 }
 
+void RenderContext::derive(const std::string& name, std::string_view from, const std::function<void(gpu::PipelineInfo&)>& change) {
+    gpu::PipelineInfo info = gpu::PipelineInfo::get(from);
+    change(info);
+    pipelines[name] = build(info);
+}
+
+bool RenderContext::untouched(std::initializer_list<const char*> files) const {
+    return std::all_of(files.begin(), files.end(), [&](const char* f) { return resources.readStack("minecraft:shaders/" + std::string(f)).size() == 1; });
+}
+
 gpu::PipelinePtr RenderContext::pipeline(std::string_view name) const {
-    const auto it = pipelines.find(gpu::PipelineInfo::get(name.find(':') == std::string_view::npos ? "minecraft:pipeline/" + std::string(name) : std::string(name)).name);
+    if (const auto it = pipelines.find(name); it != pipelines.end()) return it->second;
+    const auto it = pipelines.find(gpu::PipelineInfo::get(name.find(':') == std::string_view::npos ? "minecraft:pipeline/" + std::string(name) : std::string(name)).name);  // 필드와 등록할 때의 이름이 다른 둘
     if (it == pipelines.end()) throw std::runtime_error("없는 파이프라인: " + std::string(name));
     return it->second;
 }

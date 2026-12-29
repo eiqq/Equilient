@@ -11,18 +11,24 @@ constexpr int kFullBright = 15728880;  // 하늘 15, 블록 15
 
 class PipelineName {  // 같은 이름은 같은 주소. 프레임마다 수천 번 베끼고 견주므로 글자를 들고 다니지 않는다
 public:
-    PipelineName() : name(intern({})) {}
+    enum class Shape : std::int8_t { Unknown, Quads, Lines, Triangles, Strip };
+    PipelineName() : name(none()) {}
     PipelineName(const char* s) : name(intern(s)) {}
     PipelineName(std::string_view s) : name(intern(s)) {}
     PipelineName(const std::string& s) : name(intern(s)) {}
-    const std::string& str() const { return *name; }
-    operator const std::string&() const { return *name; }
-    PipelineName& operator+=(const char* tail) { return *this = PipelineName(*name + tail); }
+    const std::string& str() const { return name->text; }
+    operator const std::string&() const { return name->text; }
+    PipelineName& operator+=(const char* tail) { return *this = PipelineName(name->text + tail); }
     bool operator==(const PipelineName& o) const { return name == o.name; }
+    Shape shape() const { return name->shape != Shape::Unknown ? name->shape : look(); }  // 무엇을 그리는 파이프라인인가
+    float pull() const { return shape(), name->pull; }  // 겹치는 면이 이기도록 눈 쪽으로(1) 아주 조금 당기거나 뒤로(-1) 민다 (RenderTypes 의 setLayeringTransform)
 
 private:
-    const std::string* name;
-    static const std::string* intern(std::string_view s);
+    struct Known { std::string text; mutable Shape shape = Shape::Unknown; mutable float pull = 0; };  // 뒤의 둘은 처음 물을 때 찾아 둔다
+    const Known* name;
+    static const Known* intern(std::string_view s);
+    static const Known* none() { static const Known* const empty = intern({}); return empty; }
+    Shape look() const;
 };
 
 struct RenderType {
@@ -76,12 +82,15 @@ public:
         MeshInstance& mesh(const RenderType& type) { return meshes(type).emplace_back(); }  // 하나만. 받은 것을 채운다
         MeshInstance& kept() { return parts[0].meshes[0]; }              // mesh 로 하나만 넣은 것
         RenderType& type() { return parts[0].type; }
+        template <class F> void types(F f) { for (std::size_t i = 0; i < used; i++) f(parts[i].type); }
 
     private:
         friend class Features;
         struct Part { RenderType type; std::vector<std::uint8_t> data; std::vector<MeshInstance> meshes; };  // 둘 중 하나만 쓴다
         std::vector<Part> parts;  // 앞의 used 개만 쓴다. 나머지는 다음 프레임에 다시 쓸 메모리다
         std::size_t used = 0;
+        Phase phase = Solid;
+        int order = 0;
         Part& next(const RenderType& type);
         Kind kind = Custom;
         float distanceSq = 0;
@@ -92,11 +101,14 @@ public:
     // 부르는 쪽이 들고 있는 것을 또 낸다. 이번 프레임을 다 그릴 때까지 살아 있어야 한다
     void again(Phase phase, Kind kind, Submit& s, float distanceSq) { s.kind = kind, s.distanceSq = distanceSq, submits[0][phase].push_back(&s); }
     std::size_t count() const { return taken; }                                           // submit 을 부른 수
+    std::vector<Submit> since(std::size_t before) const;                                  // count 가 before 이던 때부터 낸 것의 사본. replay 로 또 낸다
+    void replay(std::vector<Submit>& all) { for (Submit& s : all) submits[s.phase == SeeThrough ? 0 : s.order][s.phase].push_back(&s); }  // 이번 프레임을 다 그릴 때까지 살아 있어야 한다
     void prepare(bool mixed = false);                                                     // 렌더패스 밖에서: 순서를 정하고 정점을 올린다. mixed: 개선된 투명도 (차례가 상관없다)
     // oit: 비어 있지 않으면 그 단계(depth_bounds, transmittance, accumulate)의 셰이더로 그린다
     void draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, const Mat4& view, const char* oit = nullptr) const;
     void clear();
     bool empty(Stage stage) const { return draws[stage].empty(); }
+    bool faint(Stage stage) const;  // 그림자와 옅은 선뿐이라 어느 조각의 알파도 252 를 넘지 않는다. 셰이더가 바닐라일 때의 이야기다
     std::string summary() const;  // 무엇이 몇 점 그려졌는가 (살펴볼 때)
     // 검사용: 넣은 것을 f(번호, 단계, 종류, 거리, 렌더 타입, 정점) 으로 하나씩
     template <class F> void inspect(F f) const {
@@ -120,9 +132,9 @@ public:
     explicit Features(gpu::Device& device) : device(device) {}
 
 private:
-    enum class Shape { Quads, Lines, Triangles, Strip };
+    using Shape = PipelineName::Shape;
     using List = std::vector<Submit*>;
-    struct Draw { RenderType type; Shape shape; float pull = 0; std::vector<const Submit::Part*> parts; std::size_t size = 0; gpu::Slice buffer, indices; int vertices = 0, first = -1; };  // indices: 줄을 세운 것만
+    struct Draw { RenderType type; Shape shape; float pull = 0; bool models = true; std::vector<const Submit::Part*> parts; std::size_t size = 0; gpu::Slice buffer, indices; int vertices = 0, first = -1; };  // indices: 줄을 세운 것만
     gpu::Device& device;
     std::map<int, std::array<List, kPhases>> submits;  // order 순
     std::vector<std::unique_ptr<Submit>> pool;         // 앞의 taken 개를 이번 프레임이 쓴다
@@ -133,10 +145,13 @@ private:
     std::vector<std::uint32_t> sequence;
     std::vector<Draw> draws[kStages];
 
-    static Shape shapeOf(const std::string& pipeline);
-    static void arrange(List& list, bool ordered, std::vector<Draw>& out);
+    List kinds[ShapeOutline + 1];  // 종류별로 나눠 담을 때 쓰는 메모리
+
+    void arrange(List& list, bool ordered, std::vector<Draw>& out);
     void sort(Draw& d);
 };
+
+void farthestFirst(const std::vector<float>& distances, std::vector<std::uint32_t>& sequence);  // 0 이상인 거리의 번호를 먼 것부터. 같은 거리는 넣은 차례대로 (stable_sort 와 같은 답)
 
 // 정점 쓰기 (DefaultVertexFormat.ENTITY: 위치, 색, UV0, 덧씌움, 빛, 법선)
 class QuadWriter {

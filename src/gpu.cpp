@@ -676,17 +676,24 @@ VkSampler Device::sampler(const SamplerInfo& s) {
 }
 
 int uniformId(std::string_view name) {
+    // 이름은 거의 코드에 적힌 글자라 주소가 늘 같다. 주소로 먼저 찾고 글자까지 같은지 확인한다
+    struct Recent { const char* at = nullptr; std::string_view text; int id = 0; };
+    thread_local std::array<Recent, 64> recent;
+    Recent& r = recent[reinterpret_cast<std::uintptr_t>(name.data()) >> 3 & 63];
+    if (r.at == name.data() && r.text == name) return r.id;
+
     static std::shared_mutex lock;
     static std::unordered_map<std::string_view, int> ids;
     static std::deque<std::string> names;  // ids 의 열쇠가 가리키는 글자
+    const auto known = [&](const auto& it) { r = {name.data(), it->first, it->second}; return r.id; };
     {
         std::shared_lock guard(lock);
-        if (const auto it = ids.find(name); it != ids.end()) return it->second;
+        if (const auto it = ids.find(name); it != ids.end()) return known(it);
     }
     std::unique_lock guard(lock);
-    if (const auto it = ids.find(name); it != ids.end()) return it->second;
+    if (const auto it = ids.find(name); it != ids.end()) return known(it);
     names.emplace_back(name);
-    return ids[names.back()] = int(ids.size());
+    return known(ids.emplace(names.back(), int(ids.size())).first);
 }
 
 PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& files, const ShaderCompiler& compiler) {
@@ -713,6 +720,8 @@ PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& 
         auto& words = code[int(stage)];
         words.resize(spv.spv.size() / 4);
         std::memcpy(words.data(), spv.spv.data(), spv.spv.size());
+        if (stage == Stage::Fragment)
+            for (std::size_t at = 5; at + 2 < words.size() && words[at] >> 16; at += words[at] >> 16) out->writesDepth = out->writesDepth || ((words[at] & 0xFFFF) == 16 && words[at + 2] == 12);  // OpExecutionMode, DepthReplacing
         reflections.emplace_back(words);
         // 두 단계가 쓰는 유니폼에 이름 순서대로 번호를 붙여 고쳐 쓴다 (바닐라 PipelineBuilder)
         for (const auto& v : reflections.back().descriptors) {
@@ -928,11 +937,11 @@ std::uint8_t* Device::reserve(std::size_t size, std::size_t align, Slice& out) {
     return static_cast<std::uint8_t*>(b.mapped) + out.offset;
 }
 
-void Device::upload(const Buffer& to, VkDeviceSize offset, const void* data, std::size_t size) {
+void Device::upload(const Buffer& to, VkDeviceSize offset, const void* data, std::size_t size, bool wait) {
     const Slice from = transient(data, size, 16);
     const VkBufferCopy region{from.offset, offset, size};
     vkCmdCopyBuffer(commands(), from.buffer, to.handle, 1, &region);
-    barrier();
+    if (wait) barrier();
 }
 
 void Device::upload(const Texture& to, const void* pixels, int width, int height, int x, int y, int mip, int layer) {
@@ -1222,7 +1231,7 @@ RenderPass::RenderPass(Device& dev, const std::vector<Color>& colors, const Dept
     Device::Impl& impl = device.impl();
     if (impl.inPass) throw std::runtime_error("렌더패스가 겹침");
     impl.inPass = true;
-    int width = depth.texture ? depth.texture->width : 0, height = depth.texture ? depth.texture->height : 0;
+    if (depth.texture) width = depth.texture->width, height = depth.texture->height;
     std::vector<VkRenderingAttachmentInfo> attachments;
     for (const Color& c : colors) {
         VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -1253,8 +1262,7 @@ RenderPass::RenderPass(Device& dev, const std::vector<Color>& colors, const Dept
     info.pColorAttachments = attachments.data();
     info.pDepthAttachment = depth.texture ? &depthInfo : nullptr;
     vkCmdBeginRenderingKHR(cmd, &info);
-    const VkViewport viewport{0, 0, float(width), float(height), 0, 1};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    setDepthRange(0, 1);
     setScissor(0, 0, width, height);
 }
 
@@ -1292,6 +1300,11 @@ void RenderPass::setTexture(std::string_view name, const Texture& texture, const
 
 void RenderPass::setVertexBuffer(int slot, const Slice& b) { vkCmdBindVertexBuffers(cmd, std::uint32_t(slot), 1, &b.buffer, &b.offset); }
 void RenderPass::setIndexBuffer(const Slice& b, VkIndexType type) { vkCmdBindIndexBuffer(cmd, b.buffer, b.offset, type); }
+
+void RenderPass::setDepthRange(float near, float far) {
+    const VkViewport viewport{0, 0, float(width), float(height), near, far};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+}
 
 void RenderPass::setScissor(int x, int y, int width, int height) {
     const VkRect2D rect{{x, y}, {std::uint32_t(width), std::uint32_t(height)}};
@@ -1362,7 +1375,7 @@ struct Arena::Page {
 Arena::Arena(Device& device, VkBufferUsageFlags usage, std::size_t unit, std::uint32_t unitsPerPage) : device(device), usage(usage), unit(unit), unitsPerPage(unitsPerPage) {}
 Arena::~Arena() = default;
 
-Arena::Piece Arena::upload(const void* data, std::uint32_t units) {
+Arena::Piece Arena::upload(const void* data, std::uint32_t units, bool barrier) {
     if (units == 0) return {};
     VmaVirtualAllocationCreateInfo info{};
     info.size = units;
@@ -1379,7 +1392,7 @@ Arena::Piece Arena::upload(const void* data, std::uint32_t units) {
         check(vmaVirtualAllocate(p->block, &info, &id, &at), "버퍼 나누기");
         pages.push_back(std::move(p));
     }
-    device.upload(*pages[page]->buffer, at * unit, data, std::size_t(units) * unit);
+    device.upload(*pages[page]->buffer, at * unit, data, std::size_t(units) * unit, barrier);
     return {int(page), std::uint32_t(at), units, id};
 }
 

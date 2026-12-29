@@ -3,6 +3,9 @@
 #include "random.h"
 #include "vertices.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace mc {
 namespace {
 
@@ -12,11 +15,18 @@ Float3 normalize(const Float3& v, float length = 1) {
 }
 Float3 cross(const Float3& a, const Float3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 
+constexpr const char* kPipelines[] = {"sky", "sunrise_sunset", "celestial", "stars", "end_sky"};
+bool touchesDepth(const RenderContext& gfx) {
+    return std::any_of(std::begin(kPipelines), std::end(kPipelines), [&](const char* n) { return gfx.pipeline(n)->writesDepth; });
+}
+
 }  // namespace
 
 Sky::Sky(RenderContext& context, const std::function<Float4(const std::string&)>& uv, gpu::TexturePtr atlas, gpu::TexturePtr end)
-    : gfx(context), celestials(std::move(atlas)), endSkyTexture(std::move(end)) {
+    : canFollow(!touchesDepth(context)), gfx(context), celestials(std::move(atlas)), endSkyTexture(std::move(end)) {
     gpu::Device& device = gfx.device;
+    for (const std::string n : kPipelines)  // 깊이가 비어 있는 곳만 통과한다. 조각의 깊이는 setDepthRange 로 0 이 된다
+        gfx.derive(n + "_behind", "minecraft:pipeline/" + n, [](gpu::PipelineInfo& i) { i.hasDepth = true, i.depthWrite = false, i.depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL; });
     auto disc = [&](float y) {
         Vertices v;
         const float x = (y > 0 ? 1.0f : -1.0f) * 512.0f;
@@ -85,7 +95,7 @@ Sky::Sky(RenderContext& context, const std::function<Float4(const std::string&)>
 }
 
 void Sky::draw(gpu::RenderPass& pass, std::string_view pipeline, const gpu::BufferPtr& vertices, const Mat4& modelView, const Float4& color, int count, bool quads, int base) const {
-    pass.setPipeline(gfx.pipeline(pipeline));
+    pass.setPipeline(gfx.pipeline(std::string(pipeline) + suffix));
     pass.setUniform("DynamicTransforms", gfx.transforms(modelView, color));
     pass.setVertexBuffer(0, {vertices->handle, 0, vertices->size});
     if (!quads) return pass.draw(count);
@@ -93,8 +103,9 @@ void Sky::draw(gpu::RenderPass& pass, std::string_view pipeline, const gpu::Buff
     pass.drawIndexed(count * 6, 1, 0, base);
 }
 
-void Sky::render(gpu::RenderPass& pass, const Mat4& view, const SkyState& s) const {
+void Sky::render(gpu::RenderPass& pass, const Mat4& view, const SkyState& s, bool behind) const {
     if (s.box == SkyState::Box::None) return;
+    suffix = behind ? "_behind" : "";
     gfx.bindDefaults(pass);
     auto body = [&](const Mat4& pose, float height, float scale) { return (view * pose).translate(0, height, 0).scale(scale, 1, scale); };
     if (s.box == SkyState::Box::End) {

@@ -66,6 +66,7 @@ public:
         std::function<bool(int)> burnable;
         std::function<std::optional<std::vector<int>>(Int3)> vault;  // 금고가 없는 곳과 연결된 사람이 없는 금고를 구별한다
         std::function<int(Int3)> block, light, fluid;  // 유체 0 없음, 1 물, 2 용암, 흐르면 +2
+        std::function<int(int)> fluidOf;               // 이미 아는 상태의 유체. 비우면 fluid 로 묻는다
         std::function<float(Int3)> fluidHeight;
         std::function<double(Double3)> surface;
         std::function<bool(Int3)> air, raining;

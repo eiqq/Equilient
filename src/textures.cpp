@@ -204,12 +204,13 @@ void AtlasTexture::draw() {
     const auto blit = gfx.pipeline("animate_sprite_blit"), interpolate = gfx.pipeline("animate_sprite_interpolate");
     for (std::size_t m = 0; m < mips.size(); m++) {
         gpu::RenderPass pass(gfx.device, {{mips[m].get(), {}}});
+        bool bound = false;
         for (const Animated& a : animated) {
             if (!a.dirty && !a.sprite->interpolate) continue;
             const auto& frames = a.sprite->frames;
             const auto& now = frames[std::size_t(a.frame)];
             pass.setPipeline(a.sprite->interpolate ? interpolate : blit);
-            gfx.bindDefaults(pass);
+            if (!std::exchange(bound, true)) gfx.bindDefaults(pass);
             if (a.sprite->interpolate) {
                 pass.setTexture("CurrentSprite", *a.frames.at(now.index), nearest);
                 pass.setTexture("NextSprite", *a.frames.at(frames[std::size_t((a.frame + 1) % int(frames.size()))].index), nearest);

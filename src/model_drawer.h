@@ -86,6 +86,8 @@ private:
         int width = 0;       // 글자: 가장 긴 줄 (Display.TextDisplay.CachedInfo)
         struct Line { StyledText text; int width; PreparedText ready; std::uint32_t color = 0; int flags = -1; };  // ready: color 와 flags 로 늘어놓은 글자
         std::vector<Line> lines;
+        PreparedText plate;               // 글자 뒤의 판
+        std::uint32_t plateColor = 0;
         float yaw = 0, pitch = 0;
         Quat turn;
         Transform shape;
@@ -93,6 +95,8 @@ private:
         std::vector<Kept> kept;  // 비었으면 처음부터 만든다
         bool steady = false;     // 지난 프레임에도 이 모습이었다
         bool vain = false;       // 적어 봤지만 다시 쓸 수 없는 모델이었다
+        // 위의 길로 못 하는 것(머리, 방패, 상자, 글자): 카메라까지 제자리면 낸 것을 통째로 또 낸다
+        struct Whole { bool made = false; Float3 origin{}; int light = 0, skins = 0; std::uint32_t color = 0, plate = 0; std::vector<Features::Submit> submits; } whole;
     };
     gpu::Device& device;
     Assets a;

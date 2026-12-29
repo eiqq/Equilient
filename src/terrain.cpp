@@ -77,6 +77,7 @@ Terrain::Built Terrain::build(const Job& job) {
             const float plane = (&water[0].x)[axis];
             b.flat = std::all_of(water.begin(), water.end(), [&](const BlockVertex& v) { return (&v.x)[axis] == plane; });
         }
+        if (b.flat) b.groups[2] = groupByFacing(b.mesh.layers[2]);  // 잔잔한 물은 앞뒤 두 장이다. 정렬하지 않으니 불투명처럼 등진 쪽을 뺀다
         if (!water.empty() && !b.flat) b.order = farFirst(b.mesh.centers, job.at, job.eye);
     } catch (...) {
         b.error = std::current_exception();
@@ -110,9 +111,11 @@ std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockVertex>& v) 
         next += groups[i].count;
         if (groups[i].count) out.push_back(groups[i]);
     }
-    std::vector<BlockVertex> sorted(v.size());
+    if (out.size() < 2) return out;  // 이미 한 묶음이다
+    thread_local std::vector<BlockVertex> sorted;
+    sorted.resize(v.size());
     for (std::size_t q = 0; q < quads; q++) std::memcpy(&sorted[std::size_t(at[facing[q]]++) * 4], &v[q * 4], 4 * sizeof(BlockVertex));
-    v = std::move(sorted);
+    v.swap(sorted);
     return out;
 }
 
@@ -164,22 +167,23 @@ void Terrain::take(Built& b) {
     if (b.error) std::rethrow_exception(b.error);
     Cell& c = cells[b.cell];
     if (c.version != b.version) return;  // 그사이 다시 시켰거나 다른 자리가 되었다
+    uploaded = true;
     if (b.turn) {  // 순서만
         if (b.turn <= c.sortTaken) return;
         c.sortTaken = b.turn;
         orderArena.release(c.order);
-        c.order = orderArena.upload(b.order.data(), std::uint32_t(b.order.size() / 6));
+        c.order = orderArena.upload(b.order.data(), std::uint32_t(b.order.size() / 6), false);
         return;
     }
     for (auto& p : c.vertices) vertexArena.release(p);
     orderArena.release(c.order);
     for (int i = 0; i < 3; i++) {
         const auto& v = b.mesh.layers[std::size_t(i)];
-        c.vertices[i] = vertexArena.upload(v.data(), std::uint32_t(v.size() / 4));
+        c.vertices[i] = vertexArena.upload(v.data(), std::uint32_t(v.size() / 4), false);
         c.groups[i] = std::move(b.groups[i]);
     }
-    c.flat = b.flat;
-    c.order = orderArena.upload(b.order.data(), std::uint32_t(b.order.size() / 6));
+    c.flat = b.flat, c.spots = b.mesh.spots;
+    c.order = orderArena.upload(b.order.data(), std::uint32_t(b.order.size() / 6), false);
     c.centers = b.order.empty() ? nullptr : std::make_shared<const std::vector<Float3>>(std::move(b.mesh.centers));
     c.side = b.block == sortedAt ? b.side : std::array<int, 3>{2, 2, 2};  // 만드는 사이 카메라가 다른 칸으로 갔으면 다시 정렬하게 한다
     c.sortTaken = c.sortAsked;                                              // 만들기 전에 시킨 정렬의 답은 버린다
@@ -206,7 +210,7 @@ void Terrain::floodLoop() {
 
 void Terrain::startFlood(const World& world, const Camera& camera, bool smartCull) {
     Flood& f = flood;
-    f.center = center, f.eye = camera.position, f.smartCull = smartCull, f.turn = floodTurn;
+    f.center = center, f.eye = camera.position, f.smartCull = smartCull, f.tracing = tracing, f.turn = floodTurn;
     f.open.assign(cells.size(), 0);
     const int radius = options.renderDistance;
     for (int z = center.z - radius; z <= center.z + radius; z++)
@@ -234,7 +238,7 @@ void Terrain::takeFlood(const World& world) {
     flooding = false;
     if (flood.turn != floodTurn) return;  // 차원이 바뀌었다
     epoch++;
-    if (tracing) traced = flood.nodes, tracedEpoch = flood.epoch;
+    if (tracing && flood.tracing) traced = flood.nodes, tracedEpoch = flood.epoch;
     else traced.clear();
     for (const SectionPos& p : flood.emptied)  // 그사이 움직였으면 범위를 벗어난 것이 있다 (cellAt 이 거른다)
         if (Cell* c = cellAt(p.x, p.y, p.z); c && c->state != Cell::Empty && world.loaded(p.x, p.z) && world.empty(p)) {
@@ -259,9 +263,15 @@ void Terrain::spread(Flood& f) const {
     f.epoch++;
     f.nodes.resize(cells.size());
     f.queue.clear(), f.reached.clear(), f.emptied.clear();
+    // 자리마다 나머지를 셈하지 않게 미리 적어 둔다
+    constexpr std::uint64_t kAllOpen = (1ull << 36) - 1;
+    const int west = middleSection.x - radius - 2, north = middleSection.z - radius - 2;
+    std::vector<int> column(std::size_t(radius * 2 + 5)), row(column.size());
+    for (std::size_t i = 0; i < column.size(); i++) column[i] = mod(west + int(i), grid), row[i] = mod(north + int(i), grid) * height;
+    const auto slot = [&](int x, int y, int z) { return std::size_t((row[std::size_t(z - north)] + y - bottom) * grid + column[std::size_t(x - west)]); };
     const auto inside = [&](int x, int y, int z) { return y >= bottom && y < bottom + height && std::abs(x - middleSection.x) <= radius && std::abs(z - middleSection.z) <= radius; };
     const auto visit = [&](const SectionPos& s, int from, std::uint8_t went, int step = 0) {
-        f.nodes[indexOf(s.x, s.y, s.z)] = {f.epoch, std::uint8_t(from < 0 ? 0 : 1 << from), went, std::uint16_t(step)};
+        f.nodes[slot(s.x, s.y, s.z)] = {f.epoch, std::uint8_t(from < 0 ? 0 : 1 << from), went, std::uint16_t(step)};
         f.queue.push_back(s);
     };
     if (inside(middleSection.x, middleSection.y, middleSection.z)) visit(middleSection, -1, 0);
@@ -287,7 +297,7 @@ void Terrain::spread(Flood& f) const {
     const double top = (bottom + height) * 16, floor = bottom * 16;
     for (std::size_t head = 0; head < f.queue.size(); head++) {
         const SectionPos s = f.queue[head];
-        const std::size_t i = indexOf(s.x, s.y, s.z);
+        const std::size_t i = slot(s.x, s.y, s.z);
         const std::uint64_t open = f.open[i];
         if (!(open & kLoaded)) continue;
         if (!(open & kEmpty)) f.reached.push_back(s);
@@ -296,6 +306,12 @@ void Terrain::spread(Flood& f) const {
         for (int d = 0; d < 6; d++) {
             const int x = s.x + kSteps[d][0], y = s.y + kSteps[d][1], z = s.z + kSteps[d][2];
             if (!inView(middleSection, radius, x, z) || std::abs(y - middleSection.y) > radius || y < bottom || y >= bottom + height) continue;
+            const std::size_t next = slot(x, y, z);
+            const bool seen = f.nodes[next].seen == f.epoch;
+            if (seen && !f.tracing) {  // 이미 퍼진 곳에 더해지는 것은 들어온 쪽(from)뿐이다. 그것은 일부만 열린 구역을 지날 때만 쓰이니, 나머지는 아래의 비싼 검사를 할 것도 없다
+                const std::uint64_t there = f.open[next], faces = there & kAllOpen;
+                if (!(there & kLoaded) || (there & kEmpty) || faces == 0 || faces == kAllOpen) continue;
+            }
             const Node node = f.nodes[i];
             if (f.smartCull && (node.went >> opposite(d) & 1)) continue;
             if (f.smartCull && node.from && !(open & kEmpty)) {  // 아직 만들지 않은 구역은 열린 면이 하나도 없다
@@ -321,15 +337,14 @@ void Terrain::spread(Flood& f) const {
                     for (int a = 0; a < 3; a++) at[a] += step[a];
                     if (at[1] > top || at[1] < floor) break;
                     const int cx = section(at[0]), cy = section(at[1]), cz = section(at[2]);
-                    if (!inside(cx, cy, cz) || f.nodes[indexOf(cx, cy, cz)].seen != f.epoch) {
+                    if (!inside(cx, cy, cz) || f.nodes[slot(cx, cy, cz)].seen != f.epoch) {
                         clear = false;
                         break;
                     }
                 }
                 if (!clear) continue;
             }
-            const std::size_t next = indexOf(x, y, z);
-            if (f.nodes[next].seen == f.epoch) f.nodes[next].from |= std::uint8_t(1 << d);
+            if (seen) f.nodes[next].from |= std::uint8_t(1 << d);
             else visit({x, y, z}, d, std::uint8_t(node.went | 1 << d), node.step + 1);
         }
     }
@@ -373,59 +388,71 @@ void Terrain::resort(const Camera& camera) {
     for (std::size_t left = std::max<std::size_t>(visible.size() / 8, 15); left-- > 0; resortAt++) consider(cells[visible[resortAt % visible.size()]], false);
 }
 
-void Terrain::buildCommands(const Camera& camera) {
+// 층마다 같은 버퍼를 쓰는 것끼리 처음 나온 차례(가까운 것부터)로 묶는다. 앞뒤를 맞춰야 하는 반투명 면만 먼 것부터 늘어놓고, 버퍼가 바뀔 때마다 끊는다 (LevelRenderer.extractSectionDrawGroups)
+void Terrain::buildCommands(const Camera& camera, bool sorting) {
     static_assert(sizeof(Instance) == 16);
     instances.resize(visible.size());
-    all.clear();
     std::uint32_t largest = 1;
     last = {int(visible.size()), int(reached.size()), 0, 0, vertexArena.bytes() + orderArena.bytes()};
+    std::size_t recent[3]{};
+    for (int layer = 0; layer < 3; layer++) entries[layer].clear(), batches[layer].clear();
+    spots = false;
+    const auto batchOf = [&](int layer, int page, int order, bool inOrder) {
+        auto& list = batches[layer];
+        std::size_t& at = recent[layer];
+        const auto same = [&](const Batch& b) { return b.page == page && b.order == order; };
+        if (at < list.size() && same(list[at])) return at;
+        at = inOrder ? list.size() : std::size_t(std::find_if(list.begin(), list.end(), same) - list.begin());
+        if (at == list.size()) list.push_back({page, order, 0, 0});
+        return at;
+    };
+    const auto add = [&](int layer, std::size_t i, const Cell& c, std::uint32_t first, std::uint32_t count) {
+        const auto& piece = c.vertices[layer];
+        const bool water = layer == int(Layer::Translucent), own = water && !c.flat;
+        const std::size_t batch = batchOf(layer, piece.page, own ? c.order.page : -1, water && sorting);
+        batches[layer][batch].count++;
+        entries[layer].push_back({batch, {count * 6, 1, own ? c.order.offset * 6 : 0, std::int32_t((piece.offset + first) * 4), std::uint32_t(i)}});
+        if (!own) largest = std::max(largest, count);
+        last.quads += int(count);
+    };
+    const auto pick = [&](int layer, std::size_t i, const Cell& c, const Float3& corner) {
+        if (!c.vertices[layer]) return;
+        if (c.groups[layer].empty()) return add(layer, i, c, 0, c.vertices[layer].size);
+        std::uint32_t first = 0, count = 0;
+        for (const Group& g : c.groups[layer]) {
+            if (options.facingCull && g.facing < 6) {
+                const float eye = -corner[g.facing < 2 ? 1 : g.facing < 4 ? 2 : 0];
+                if (g.facing % 2 ? eye < g.plane - 0.01f : eye > g.plane + 0.01f) continue;
+            }
+            if (count && first + count == g.first) {
+                count += g.count;
+                continue;
+            }
+            if (count) add(layer, i, c, first, count);
+            first = g.first, count = g.count;
+        }
+        if (count) add(layer, i, c, first, count);
+    };
     for (std::size_t i = 0; i < visible.size(); i++) {
         const Cell& c = cells[visible[i]];
+        spots = spots || c.spots;
         instances[i] = {{c.at.x * 16, c.at.y * 16, c.at.z * 16}, options.fadeSeconds <= 0 ? 1.0f : std::min(1.0f, float((now - c.since) / options.fadeSeconds))};
+        const Float3 corner = cornerOf(c.at, camera.position);
+        for (int layer = 0; layer < (sorting ? 2 : 3); layer++) pick(layer, i, c, corner);
     }
-    for (int layer = 0; layer < 3; layer++) {
-        entries.clear();
-        bool onePage = true;
-        auto add = [&](std::size_t i, const Cell& c, std::uint32_t first, std::uint32_t count, bool ordered) {
-            const auto& piece = c.vertices[layer];
-            onePage = onePage && (entries.empty() || entries.back().page == piece.page);
-            entries.push_back({piece.page, ordered ? c.order.page : -1, {count * 6, 1, ordered ? c.order.offset * 6 : 0, std::int32_t((piece.offset + first) * 4), std::uint32_t(i)}});
-            if (!ordered) largest = std::max(largest, count);
-            last.quads += int(count);
-        };
-        if (layer == int(Layer::Translucent)) {
-            for (std::size_t i = visible.size(); i-- > 0;)
-                if (const Cell& c = cells[visible[i]]; c.vertices[2]) add(i, c, 0, c.vertices[2].size, !c.flat);
-        } else {
-            for (std::size_t i = 0; i < visible.size(); i++) {
-                const Cell& c = cells[visible[i]];
-                if (!c.vertices[layer]) continue;
-                const Float3 corner = cornerOf(c.at, camera.position);
-                std::uint32_t first = 0, count = 0;
-                for (const Group& g : c.groups[layer]) {
-                    if (options.facingCull && g.facing < 6) {
-                        const float eye = -corner[g.facing < 2 ? 1 : g.facing < 4 ? 2 : 0];
-                        if (g.facing % 2 ? eye < g.plane - 0.01f : eye > g.plane + 0.01f) continue;
-                    }
-                    if (count && first + count == g.first) {
-                        count += g.count;
-                        continue;
-                    }
-                    if (count) add(i, c, first, count, false);
-                    first = g.first, count = g.count;
-                }
-                if (count) add(i, c, first, count, false);
-            }
-            if (!onePage) std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.page < b.page; });
+    if (sorting)
+        for (std::size_t i = visible.size(); i-- > 0;)
+            if (const Cell& c = cells[visible[i]]; c.vertices[2]) pick(2, i, c, cornerOf(c.at, camera.position));
+    int total = 0;
+    for (auto& list : batches)
+        for (Batch& b : list) b.first = std::exchange(total, total + b.count), b.count = 0;
+    all.resize(std::size_t(total));
+    for (int layer = 0; layer < 3; layer++)
+        for (const Entry& e : entries[layer]) {
+            Batch& b = batches[layer][e.batch];
+            all[std::size_t(b.first + b.count++)] = e.command;
         }
-        batches[layer].clear();
-        for (const Entry& e : entries) {
-            if (batches[layer].empty() || batches[layer].back().page != e.page || batches[layer].back().order != e.order) batches[layer].push_back({e.page, e.order, int(all.size()), 0});
-            batches[layer].back().count++;
-            all.push_back(e.command);
-        }
-    }
-    last.commands = int(all.size());
+    last.commands = total;
     if (all.empty()) return;
     commands = gfx.device.transient(all.data(), all.size() * sizeof all[0], 16);
     sections = gfx.device.transient(instances.data(), instances.size() * sizeof(Instance), 16);
@@ -452,10 +479,15 @@ void Terrain::update(World& world, const Camera& camera, double seconds, bool sm
         if (c->state == Cell::Uncompiled || !world.loaded(s.x, s.z) || world.empty(s) != (c->state == Cell::Empty)) graphDirty = true;
     }); }
     const std::array<int, 3> cell{mth::floor(camera.position[0] / 8), mth::floor(camera.position[1] / 8), mth::floor(camera.position[2] / 8)};
-    if (cell != eighth || smartCull != lastSmartCull) graphDirty = true;
+    if (cell != eighth || smartCull != lastSmartCull) graphDirty = moved = true;
     eighth = cell, lastSmartCull = smartCull;
     { PROFILE(" 보이는 구역 받기"); takeFlood(world); }
-    if (graphDirty && !flooding) { PROFILE(" 보이는 구역 시키기"); startFlood(world, camera, smartCull); }
+    // 청크가 이어서 오는 동안에는 답을 받고 다시 시키는 일이 잦아지지 않게 사이를 둔다. 카메라가 옮겨 간 때는 바로 시킨다
+    if (const auto clock = std::chrono::steady_clock::now(); graphDirty && !flooding && (moved || clock - floodAt > std::chrono::milliseconds(20))) {
+        PROFILE(" 보이는 구역 시키기");
+        floodAt = clock, moved = false;
+        startFlood(world, camera, smartCull);
+    }
 
     visible.clear();
     wanted.clear(), urgent.clear();
@@ -490,6 +522,7 @@ void Terrain::update(World& world, const Camera& camera, double seconds, bool sm
         std::for_each(std::execution::par, urgent.begin(), urgent.end(), [&](const Job& j) { built[std::size_t(&j - urgent.data())] = build(j); });
         for (Built& b : built) ++pending, take(b);
     }
+    if (std::exchange(uploaded, false)) gfx.device.barrier();
     if (sorting) { PROFILE(" 정렬 시키기"); resort(camera); }
     if (!wanted.empty()) {
         pending += int(wanted.size());
@@ -498,7 +531,7 @@ void Terrain::update(World& world, const Camera& camera, double seconds, bool sm
         wake.notify_all();
     }
     PROFILE(" 그리기 명령");
-    buildCommands(camera);
+    buildCommands(camera, sorting);
 }
 
 void Terrain::draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas, const gpu::SamplerInfo& sampler, const gpu::Texture& lightmap, const char* pipeline) const {

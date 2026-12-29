@@ -7,6 +7,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 namespace mc {
 
@@ -42,6 +43,8 @@ constexpr const char* kItemDisplayContexts[] = {"none", "thirdperson_lefthand", 
 struct ItemTransform {  // 모델의 display 한 칸
     bool present = false;  // 없으면 바닐라 NO_TRANSFORM (가운데 맞추기만 한다)
     Float3 rotation{}, translation{}, scale{1, 1, 1};
+    mutable std::optional<Quat> turns[2]{};  // turn 이 채운다
+    const Quat& turn(bool leftHand) const;   // 손에 맞춘 회전. 처음 물을 때 한 번만 셈한다. 그리는 스레드에서만
 };
 
 struct ItemGeometry {  // 아이템으로 쓸 때의 모델
@@ -88,6 +91,7 @@ public:
     // 이 상태의 모델 조각들. seed 는 바닐라 BlockState.getSeed(pos). 모르는 번호는 missing
     void parts(int stateId, std::int64_t seed, std::vector<const ModelPart*>& out) const;
     const Sprite* particle(int stateId) const;  // 부술 때 튀는 그림
+    std::vector<bool> culledOnly(int states) const;  // [상태] 어느 씨앗에서도 여섯 방향에 붙은 면뿐인가 (Mesher::Options)
     int itemFrame(bool glowing, bool map) const { return firstFrame + (glowing ? 2 : 0) + (map ? 1 : 0); }  // 액자 엔티티의 모델도 blockstates 에 있다. parts 에 넘길 번호
 
 private:

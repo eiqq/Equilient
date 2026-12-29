@@ -129,7 +129,7 @@ public:
     LightEngine(World& world, bool sky) : w(world), sky(sky), minY(world.minSection() - 1), count(world.sectionCount() + 2) {}
 
     int value(int x, int y, int z) const;
-    Region::Light view(SectionPos s) const;
+    void views(SectionPos middle, std::array<Region::Light, 27>& out) const;  // 둘레 27구역의 보이는 빛 [dx+1 + (dy+1)*3 + (dz+1)*9]
     void checkBlock(BlockPos p) { toCheck.insert(World::packed(p)); }
     void updateSection(SectionPos s, bool empty);
     void setEnabled(int cx, int cz, bool on);
@@ -175,12 +175,24 @@ private:
     bool inconsistent = false;
     std::int64_t lastKey[2]{};
     Column* lastColumn[2]{};
+    std::uint64_t epoch = nextEpoch();       // find 가 기억한 기둥이 아직 있는가. 기둥을 지울 때마다, 그리고 엔진마다 다르다
+    static std::uint64_t nextEpoch() { static std::atomic<std::uint64_t> last{0}; return ++last; }
     std::int64_t chunkKey = 0;               // run() 안에서만: 방금 본 청크
     const World::Chunk* lastChunk = nullptr;
     bool chunkKnown = false;
 
-    const Layer* visible(SectionPos s, bool& flat) const;
-    const Column* find(int cx, int cz) const { const auto it = columns.find(columnKey(cx, cz)); return it == columns.end() ? nullptr : &it->second; }
+    const Layer* visible(const Column* c, int sy, bool& flat) const;
+    const Column* find(int cx, int cz) const {
+        struct Recent { std::uint64_t epoch = 0; std::int64_t key = 0; const Column* column = nullptr; };
+        thread_local Recent recent[2];  // 블록빛과 하늘빛 하나씩. 가까운 자리를 이어서 묻는 일이 많다. 스레드마다 따로라 고치지 않는 동안에는 여럿이 함께 물어도 된다
+        Recent& r = recent[sky];
+        const std::int64_t key = columnKey(cx, cz);
+        if (r.epoch == epoch && r.key == key) return r.column;
+        const auto it = columns.find(key);
+        if (it == columns.end()) return nullptr;
+        r = {epoch, key, &it->second};
+        return r.column;
+    }
     Column* column(int cx, int cz);
     Column& make(int cx, int cz);
     Slot* slot(int sx, int sy, int sz) {
@@ -243,27 +255,32 @@ LightEngine::Column& LightEngine::make(int cx, int cz) {
 }
 
 // 보이는 빛. 하늘빛은 자료가 없는 구역이면 위로 올라가며 처음 만난 자료의 맨 아래 층(flat)을 쓴다. 끝까지 없으면 nullptr
-const LightEngine::Layer* LightEngine::visible(SectionPos s, bool& flat) const {
-    const Column* c = find(s.x, s.z);
-    const int top = !c ? s.y : !sky ? s.y + 1 : c->visibleTop != kNoTop ? c->visibleTop : s.y;
-    for (int y = s.y; y < top; y++) {
+const LightEngine::Layer* LightEngine::visible(const Column* c, int sy, bool& flat) const {
+    const int top = !c ? sy : !sky ? sy + 1 : c->visibleTop != kNoTop ? c->visibleTop : sy;
+    for (int y = sy; y < top; y++) {
         if (y < minY || y >= minY + count) continue;
-        flat = y != s.y;
+        flat = y != sy;
         if (const Layer& l = c->slots[std::size_t(y - minY)].visible) return &l;
     }
     return nullptr;
 }
 
-Region::Light LightEngine::view(SectionPos s) const {
-    bool flat = false;
-    const Layer* l = visible(s, flat);
-    if (!l) return {nullptr, std::uint8_t(sky ? 15 : 0), false};
-    return {*l, 0, flat};
+void LightEngine::views(SectionPos middle, std::array<Region::Light, 27>& out) const {
+    for (std::size_t i = 0; i < 9; i++) {  // 기둥은 하나에 한 번만 찾는다
+        const Column* c = find(middle.x + int(i % 3) - 1, middle.z + int(i / 3) - 1);
+        for (std::size_t y = 0; y < 3; y++) {
+            bool flat = false;
+            const Layer* l = visible(c, middle.y + int(y) - 1, flat);
+            Region::Light& to = out[i % 3 + y * 3 + i / 3 * 9];
+            if (l) to = {*l, 0, flat};
+            else to = {nullptr, std::uint8_t(sky ? 15 : 0), false};
+        }
+    }
 }
 
 int LightEngine::value(int x, int y, int z) const {
     bool flat = false;
-    const Layer* l = visible({x >> 4, y >> 4, z >> 4}, flat);
+    const Layer* l = visible(find(x >> 4, z >> 4), y >> 4, flat);
     return l ? (*l)->get(cellIndex(x, flat ? 0 : y, z)) : sky ? 15 : 0;
 }
 
@@ -585,6 +602,7 @@ void LightEngine::swap() {
         if (std::any_of(slots.begin(), slots.end(), [](const Slot& s) { return s.state || s.updating || s.visible || s.queued; })) continue;
         columns.erase(c);
         lastColumn[0] = lastColumn[1] = nullptr;
+        epoch = nextEpoch();
     }
     stale.clear();
 }
@@ -643,6 +661,7 @@ bool World::handle(int packet, Reader r) {
             return true;
         }
         case in::CHUNKS_BIOMES: {
+            biomeChanges++;
             std::vector<std::pair<int, int>> changed;
             for (int n = r.varint(); n-- > 0;) {
                 const std::int64_t v = r.i64();
@@ -659,6 +678,7 @@ bool World::handle(int packet, Reader r) {
         }
         case in::SET_CHUNK_CACHE_CENTER:
             viewCenterX = r.varint(), viewCenterZ = r.varint();
+            findMiddle();
             return true;
         case in::SET_CHUNK_CACHE_RADIUS: setRadius(r.varint()); return true;
         case in::BLOCK_ENTITY_DATA: {
@@ -723,6 +743,8 @@ void World::setRadius(int serverRadius) {
     auto old = std::move(chunks);
     chunkRadius = radius;
     viewRange = radius * 2 + 1;
+    biomeChanges++;
+    findMiddle();
     chunks.clear();
     chunks.resize(std::size_t(viewRange) * std::size_t(viewRange));
     chunkCount = 0;
@@ -735,9 +757,14 @@ void World::setRadius(int serverRadius) {
 
 bool World::inRange(int x, int z) const { return std::abs(x - viewCenterX) <= chunkRadius && std::abs(z - viewCenterZ) <= chunkRadius; }
 
-std::size_t World::slot(int x, int z) const {
-    const auto mod = [this](int v) { return std::size_t((v % viewRange + viewRange) % viewRange); };
-    return mod(z) * std::size_t(viewRange) + mod(x);
+void World::findMiddle() {
+    const auto mod = [this](int v) { return (v % viewRange + viewRange) % viewRange; };
+    middleX = mod(viewCenterX), middleZ = mod(viewCenterZ);
+}
+
+std::size_t World::slot(int x, int z) const {  // 범위 안(inRange)의 것만. 좌표를 viewRange 로 나눈 나머지와 같다
+    const auto wrap = [this](int v) { return std::size_t(v < 0 ? v + viewRange : v >= viewRange ? v - viewRange : v); };
+    return wrap(middleZ + z - viewCenterZ) * std::size_t(viewRange) + wrap(middleX + x - viewCenterX);
 }
 
 World::Chunk* World::chunk(int x, int z) const {
@@ -844,6 +871,7 @@ World::Decoded World::decode(Reader r, const Shape& s) const {
 }
 
 void World::place(Decoded d) {
+    biomeChanges++;
     const int x = d.chunk->x, z = d.chunk->z;
     if (inRange(x, z)) {
         auto& at = chunks[slot(x, z)];
@@ -884,6 +912,7 @@ std::vector<BlockPos> World::globalBlockEntities() const {
 }
 
 void World::unload(Chunk& c) {
+    biomeChanges++;
     forgetGlobals(c);
     c.entities.clear();
     light->each([&](LightEngine& e) { e.setEnabled(c.x, c.z, false); });
@@ -1173,13 +1202,18 @@ std::shared_ptr<const Region> World::snapshot(SectionPos at) const {
         const SectionPos s{at.x + i % 3 - 1, at.y + i / 3 % 3 - 1, at.z + i / 9 - 1};
         const Chunk* c = near[i % 3 + i / 9 * 3];
         if (const int y = s.y - minSection(); c && y >= 0 && y < sectionCount() && !c->sections[std::size_t(y)]->onlyAir()) out->sections[std::size_t(i)] = c->sections[std::size_t(y)];
-        out->blockLight[std::size_t(i)] = light->block.view(s);
-        if (light->hasSky) out->skyLight[std::size_t(i)] = light->sky.view(s);
     }
-    for (int i = 0; i < 600; i++) {
-        const int x = i % 10 - 3, z = i / 10 % 10 - 3, y = std::clamp(at.y * 4 + i / 100 - 1 - (dim.minY >> 2), 0, (dim.height >> 2) - 1);
-        const Chunk* c = near[(x >> 2) + 1 + ((z >> 2) + 1) * 3];
-        out->biomes[std::size_t(i)] = c ? c->sections[std::size_t(y >> 2)]->biomes[std::size_t((x & 3) + (z & 3) * 4 + (y & 3) * 16)] : std::uint16_t(plains);
+    light->block.views(at, out->blockLight);
+    if (light->hasSky) light->sky.views(at, out->skyLight);
+    for (int i = 0; i < 60; i++) {  // 가로 한 줄(쿼트 -3~6)을 청크마다 끊어 한꺼번에 옮긴다
+        const int z = i % 10 - 3, y = std::clamp(at.y * 4 + i / 10 - 1 - (dim.minY >> 2), 0, (dim.height >> 2) - 1);
+        std::uint16_t* const row = &out->biomes[std::size_t(i * 10)];
+        static constexpr std::size_t kTo[] = {0, 3, 7}, kFrom[] = {1, 0, 0}, kCount[] = {3, 4, 3};
+        for (std::size_t k = 0; k < 3; k++) {
+            const Chunk* c = near[k + std::size_t((z >> 2) + 1) * 3];
+            if (c) std::copy_n(&c->sections[std::size_t(y >> 2)]->biomes[kFrom[k] + std::size_t(z & 3) * 4 + std::size_t(y & 3) * 16], kCount[k], row + kTo[k]);
+            else std::fill_n(row + kTo[k], kCount[k], std::uint16_t(plains));
+        }
     }
     if (const Chunk* c = near[4]) {
         const int first = entityKey({0, at.y * 16, 0});

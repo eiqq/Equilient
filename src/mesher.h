@@ -22,6 +22,7 @@ struct FluidModel {  // 물과 용암의 그림. 층은 세 그림의 투명함�
     Uv still, flow, overlay;
     bool hasOverlay = false;  // 유리·얼음·잎에 닿은 옆면은 overlay 로 그린다 (물)
     bool tinted = false;      // 바이옴의 물 색을 곱한다 (물)
+    bool faint = false;       // 세 그림이 모두 Sprite::faint 다
 };
 
 struct BiomeTint {
@@ -38,6 +39,7 @@ struct SectionMesh {
     std::vector<Float3> centers;                     // 반투명 면들의 가운데 (정렬용)
     std::uint64_t openFaces = 0;                     // 비트 [a + b*6]: a 면으로 들어와 b 면으로 나갈 수 있는가 (VisibilitySet)
     std::vector<BlockPos> blockEntities;             // 따로 그릴 블록 엔티티의 자리
+    bool spots = false;                              // 비치는 층에 완전히 불투명한 점이 있을 수 있다 (유리의 테두리, 레드스톤 가루...)
 
     bool sees(Direction a, Direction b) const { return (openFaces >> (int(a) + int(b) * 6) & 1) != 0; }
     bool drawable() const { return !layers[0].empty() || !layers[1].empty() || !layers[2].empty(); }

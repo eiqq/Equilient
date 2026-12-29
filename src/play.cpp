@@ -358,6 +358,12 @@ void Play::packet(State state, const Packet& p) {
         game.handle(state, p);
         return show(state, p);
     }
+    switch (p.id) {  // 엔티티가 움직였다는 것은 엔티티 목록만 본다. 사람과 디스플레이가 많은 서버에서는 틱마다 수백 개가 와서, 아래의 스무 곳에 돌리지 않는다
+        case in_::MOVE_ENTITY_POS: case in_::MOVE_ENTITY_POS_ROT: case in_::MOVE_ENTITY_ROT: case in_::ENTITY_POSITION_SYNC: case in_::TELEPORT_ENTITY: case in_::ROTATE_HEAD: case in_::SET_ENTITY_MOTION:
+            game.handle(state, p);
+            return;
+        default: break;
+    }
     const std::string before = p.id == in_::RESPAWN ? game.world.dimension().name : std::string();
     const bool dead = game.health <= 0;
     static const Language none;  // 첫 장면을 만들기 전에 온 말

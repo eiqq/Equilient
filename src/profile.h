@@ -28,14 +28,21 @@ inline std::vector<ProfileStage*>& profileStages() {
     return all;
 }
 
+inline bool profiling = false;  // 재는 프로그램이 켠다. 재는 일도 프레임마다 수십 번의 시스템 호출이라 평소에는 하지 않는다
+
 class ProfileScope {
 public:
-    explicit ProfileScope(ProfileStage& s) : stage(s), cpu(cpuMillis()), begun(std::chrono::steady_clock::now()) {}
-    ~ProfileScope() { stage.cpu += cpuMillis() - cpu, stage.wall += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count(), stage.count++; }
+    explicit ProfileScope(ProfileStage& s) : stage(s), on(profiling) {
+        if (on) cpu = cpuMillis(), begun = std::chrono::steady_clock::now();
+    }
+    ~ProfileScope() {
+        if (on) stage.cpu += cpuMillis() - cpu, stage.wall += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count(), stage.count++;
+    }
 
 private:
     ProfileStage& stage;
-    double cpu;
+    const bool on;
+    double cpu = 0;
     std::chrono::steady_clock::time_point begun;
 };
 

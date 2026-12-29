@@ -162,14 +162,14 @@ Mat4 Transform::matrix() const {
     return m;
 }
 
-Transform Transform::mix(const Transform& to, float t) const {
+Transform Transform::mix(const Transform& to, float t, const Quat::Arc& leftArc, const Quat::Arc& rightArc) const {
     Transform o;
     for (std::size_t i = 0; i < 3; i++) {
         o.translation[i] = mth::lerp(t, translation[i], to.translation[i]);
         o.scale[i] = mth::lerp(t, scale[i], to.scale[i]);
     }
-    o.left = left.slerp(to.left, t);
-    o.right = right.slerp(to.right, t);
+    o.left = left.slerp(to.left, t, leftArc);
+    o.right = right.slerp(to.right, t, rightArc);
     return o;
 }
 
@@ -263,6 +263,7 @@ Entity& Entities::add(int id, int type) {
     if (e->display) e->glide.kind = Glide::Linear;  // 틱 수는 메타데이터가 정한다
     if (e->cart && context.newMinecarts) e->glide.kind = Glide::Direct;
     order.push_back(e.get());
+    if (!e->display) actors.push_back(e.get());
     return *(all[id] = std::move(e));
 }
 
@@ -351,7 +352,7 @@ void Entities::setData(Entity& e, std::vector<EntityDatum> values) {
     }
     const Fields& f = fields();
     for (const int i : indices) {  // 값이 그대로여도 받은 것만으로 보간이 다시 시작된다
-        if (i >= f.firstOfKind) e.display->contentChanged = true;
+        if (i >= f.firstOfKind && i != f.background && i != f.opacity) e.display->contentChanged = true;  // 글자판의 바탕색과 투명도는 따로 옮긴다. 글을 다시 나눌 일이 아니다
         if (i == f.start) e.display->startChanged = true;
         else if (i == f.duration) e.display->durationChanged = true;
         else if (i == f.moveDuration) e.glide.steps = value<int>(e, i);
@@ -382,6 +383,7 @@ void Entities::updateDisplay(Entity& e) {
     d.from = smooth ? d.transformation(t) : now;
     d.interpolating = smooth;
     d.to = now;
+    if (smooth) d.leftArc = d.from.left.arc(now.left), d.rightArc = d.from.right.arc(now.right);
     auto step = [&](float (&pair)[2], float to) { pair[0] = smooth ? mth::lerp(t, pair[0], pair[1]) : to, pair[1] = to; };
     step(d.shadowRadius, value<float>(e, f.shadowRadius));
     step(d.shadowStrength, value<float>(e, f.shadowStrength, 1));
@@ -574,7 +576,7 @@ void Entities::remove(int id) {
     Entity* e = find(id);
     if (!e) return;
     unlink(*e);
-    order.erase(std::remove(order.begin(), order.end(), e), order.end());
+    for (auto* list : {&order, &actors}) list->erase(std::remove(list->begin(), list->end(), e), list->end());
     all.erase(id);
 }
 
@@ -610,7 +612,7 @@ bool Entities::handle(int packet, Reader r) {
                     if (v->vehicle == id) { removedVehicle = id; break; }
                 if (const Entity* e = find(id)) unlink(*e), gone.insert(e);
             }
-            order.erase(std::remove_if(order.begin(), order.end(), [&](const Entity* e) { return gone.count(e) != 0; }), order.end());
+            for (auto* list : {&order, &actors}) list->erase(std::remove_if(list->begin(), list->end(), [&](const Entity* e) { return gone.count(e) != 0; }), list->end());
             for (const int id : ids) all.erase(id);
             return true;
         }

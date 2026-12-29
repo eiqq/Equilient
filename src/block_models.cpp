@@ -55,6 +55,13 @@ JomlMatrix JomlMatrix::rotation(const Quat& q) {
     return o;
 }
 
+const Quat& ItemTransform::turn(bool leftHand) const {
+    auto& q = turns[leftHand];
+    const float side = leftHand ? -1.0f : 1.0f;
+    if (!q) q = JomlMatrix::rotationXYZ(rotation[0] * kDegToRad, side * rotation[1] * kDegToRad, side * rotation[2] * kDegToRad);
+    return *q;
+}
+
 Quat JomlMatrix::rotationXYZ(float x, float y, float z) {
     const float sx = sin(x * 0.5f), cx = cosFromSin(sx, x * 0.5f), sy = sin(y * 0.5f), cy = cosFromSin(sy, y * 0.5f), sz = sin(z * 0.5f), cz = cosFromSin(sz, z * 0.5f);
     const float cycz = cy * cz, sysz = sy * sz, sycz = sy * cz, cysz = cy * sz;
@@ -996,6 +1003,14 @@ BlockModels::BlockModels(const Resources& resources, const Models& models, const
 const Sprite* BlockModels::particle(int stateId) const {
     const Sprite* p = stateId >= 0 && stateId < int(states.size()) ? states[std::size_t(stateId)].particle : nullptr;
     return p ? p : missing->particle;
+}
+
+std::vector<bool> BlockModels::culledOnly(int count) const {
+    std::vector<bool> out(std::size_t(count), missing->faces[6].empty());
+    for (std::size_t i = 0; i < std::min(states.size(), out.size()); i++)
+        if (states[i].particle)
+            out[i] = std::all_of(states[i].choices.begin(), states[i].choices.end(), [](const Choice* c) { return std::all_of(c->options.begin(), c->options.end(), [](const auto& o) { return o.first->faces[6].empty(); }); });
+    return out;
 }
 
 void BlockModels::parts(int stateId, std::int64_t seed, std::vector<const ModelPart*>& out) const {

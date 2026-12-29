@@ -48,6 +48,7 @@ struct Sprite {
     std::vector<Frame> frames;  // 비어 있으면 움직이지 않는다
     int framesPerRow = 1;
     bool interpolate = false;
+    bool faint = false;  // 비치는 그림인데 어느 밉에도 알파 252 를 넘는 점이 없다 (개선된 투명도는 0.99 를 넘으면 완전히 불투명하다고 본다). 아틀라스를 만들 때 정한다
     Scaling scaling;
 
     float u(float t) const { return u0 + (u1 - u0) * t; }

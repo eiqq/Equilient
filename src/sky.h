@@ -19,13 +19,15 @@ class Sky {
 public:
     // uv(스프라이트 이름) -> u0, v0, u1, v1 (천체 아틀라스)
     Sky(RenderContext& context, const std::function<Float4(const std::string&)>& uv, gpu::TexturePtr celestials, gpu::TexturePtr endSky);
-    void render(gpu::RenderPass& pass, const Mat4& view, const SkyState& state) const;
+    void render(gpu::RenderPass& pass, const Mat4& view, const SkyState& state, bool behind = false) const;  // behind: 아직 아무것도 안 그려진(깊이 0) 픽셀에만
+    const bool canFollow;  // behind 로 그려도 되나. 팩의 하늘 셰이더가 깊이를 직접 적으면 안 된다
 
 private:
     RenderContext& gfx;
     gpu::TexturePtr celestials, endSkyTexture;
     gpu::BufferPtr top, bottom, stars, sunrise, sun, moon, flash, endSky;
     int starQuads = 0;
+    mutable const char* suffix = "";  // render 가 정한다
 
     void draw(gpu::RenderPass& pass, std::string_view pipeline, const gpu::BufferPtr& vertices, const Mat4& modelView, const Float4& color, int count, bool quads,
               int baseVertex = 0) const;

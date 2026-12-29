@@ -60,15 +60,22 @@ struct Quat {
         return {w * q.x + (x * q.w + (y * q.z + -z * q.y)), w * q.y + (-x * q.z + (y * q.w + z * q.x)), w * q.z + (x * q.y + (-y * q.x + z * q.w)), w * q.w + (-x * q.x + (-y * q.y + -z * q.z))};
     }
     Quat conjugate() const { return {-x, -y, -z, w}; }
-    Quat slerp(const Quat& to, float t) const {
+    struct Arc { float omega = 0, sinom = 0; bool bent = false, near = true; };  // 두 회전 사이의 각. t 와 상관없어서 두 끝이 그대로인 동안 또 쓴다
+    Arc arc(const Quat& to) const {
         const float cosom = x * to.x + (y * to.y + (z * to.z + w * to.w)), abs = std::fabs(cosom);
-        float a = 1 - t, b = t;
-        if (1 - abs > 1e-6f) {
-            const float sinSqr = 1 - abs * abs, sinom = 1.0f / std::sqrt(sinSqr), omega = float(std::atan2(double(sinSqr * sinom), double(abs)));
-            a = joml::sin((1 - t) * omega) * sinom;
-            b = joml::sin(t * omega) * sinom;
+        Arc r;
+        r.near = cosom >= 0, r.bent = 1 - abs > 1e-6f;
+        if (r.bent) {
+            const float sinSqr = 1 - abs * abs;
+            r.sinom = 1.0f / std::sqrt(sinSqr), r.omega = float(std::atan2(double(sinSqr * r.sinom), double(abs)));
         }
-        b = cosom >= 0 ? b : -b;
+        return r;
+    }
+    Quat slerp(const Quat& to, float t) const { return slerp(to, t, arc(to)); }
+    Quat slerp(const Quat& to, float t, const Arc& r) const {
+        float a = 1 - t, b = t;
+        if (r.bent) a = joml::sin((1 - t) * r.omega) * r.sinom, b = joml::sin(t * r.omega) * r.sinom;
+        b = r.near ? b : -b;
         return {a * x + b * to.x, a * y + b * to.y, a * z + b * to.z, a * w + b * to.w};
     }
     Float3 rotate(const Float3& v) const {  // Quaternionf.transform
