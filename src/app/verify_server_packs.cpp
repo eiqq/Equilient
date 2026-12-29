@@ -15,6 +15,44 @@ void check(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
 
+// 풀지 못하게 막아 둔 서버 팩들 (이름 끝의 /, 거짓 크기, 앞에 붙은 것, ZIP64). 자바의 ZipFile 은 모두 읽으므로 바닐라에서는 보인다
+void zips() {
+    const auto put = [](std::string& s, std::uint64_t v, int n) { for (; n-- > 0; v >>= 8) s += char(v & 255); };
+    const auto make = [&](bool wide, const std::string& front, const std::string& tail, std::int64_t claimed) {
+        std::string out = front, list;
+        for (const auto& [name, text] : {std::pair<std::string, std::string>{"pack.mcmeta", R"({"pack":{"description":"x","min_format":97,"max_format":97}})"}, {"assets/a/b.txt", "hello"}}) {
+            std::string data = "\x01";  // 줄이지 않은 deflate 덩이 하나
+            put(data, text.size(), 2), put(data, ~text.size(), 2), data += text;
+            const std::string full = name == "pack.mcmeta" ? name : name + tail;
+            const std::uint64_t at = out.size() - front.size(), size = claimed < 0 ? text.size() : std::uint64_t(claimed);
+            put(out, 0x04034b50, 4), put(out, 20, 2), put(out, 0, 2), put(out, 8, 2), put(out, 0, 8), put(out, data.size(), 4), put(out, size, 4), put(out, full.size(), 2), put(out, 0, 2), out += full + data;
+            put(list, 0x02014b50, 4), put(list, 20, 2), put(list, 20, 2), put(list, 0, 2), put(list, 8, 2), put(list, 0, 8), put(list, data.size(), 4), put(list, wide ? 0xffffffff : size, 4);
+            put(list, full.size(), 2), put(list, wide ? 20 : 0, 2), put(list, 0, 6), put(list, 0, 4), put(list, wide ? 0xffffffff : at, 4), list += full;
+            if (wide) put(list, 1, 2), put(list, 16, 2), put(list, size, 8), put(list, at, 8);
+        }
+        const std::uint64_t at = out.size() - front.size(), whole = out.size() + list.size() - front.size();
+        out += list;
+        if (wide) {
+            put(out, 0x06064b50, 4), put(out, 44, 8), put(out, 45, 2), put(out, 45, 2), put(out, 0, 8), put(out, 2, 8), put(out, 2, 8), put(out, list.size(), 8), put(out, at, 8);
+            put(out, 0x07064b50, 4), put(out, 0, 4), put(out, whole, 8), put(out, 1, 4);
+        }
+        put(out, 0x06054b50, 4), put(out, 0, 4), put(out, wide ? 0xffff : 2, 2), put(out, wide ? 0xffff : 2, 2), put(out, wide ? 0xffffffff : list.size(), 4), put(out, wide ? 0xffffffff : at, 4), put(out, 0, 2);
+        return std::vector<std::uint8_t>(out.begin(), out.end());
+    };
+    const auto reads = [](const std::vector<std::uint8_t>& zip) {
+        const auto pack = Pack::fromZip(zip);
+        return pack->read("pack.mcmeta").value_or("").size() > 20 && pack->read("assets/a/b.txt").value_or("") == "hello";
+    };
+    check(reads(make(false, "", "", -1)), "보통 zip");
+    check(reads(make(true, "", "", -1)) && reads(make(true, "stub", "", -1)), "ZIP64");
+    check(reads(make(false, "something in front", "", -1)), "앞에 다른 것이 붙은 zip");
+    check(reads(make(false, "", "/", -1)), "이름 끝에 / 를 붙인 파일");
+    check(reads(make(false, "", "", 0)) && reads(make(false, "", "", 3)) && reads(make(false, "", "", 4000000000)), "거짓 크기");
+    bool refused = false;
+    try { refused = !Pack::fromZip(make(false, "", "", 3), true)->read("assets/a/b.txt"); } catch (const std::exception&) { refused = true; }
+    check(refused, "애드온의 꾸러미는 거짓 크기를 받지 않는다");
+}
+
 void packs() {
     using S = Session;
     check(validHttpUrl("https://example.invalid/a?x=2") && validHttpUrl("http://127.0.0.1:1234/a"), "HTTP(S)");
@@ -110,7 +148,7 @@ void servers() {
 }  // namespace
 
 int main() try {
-    packs();
+    zips(), packs();
     servers();
     return std::puts("server packs OK"), 0;
 } catch (const std::exception& e) {

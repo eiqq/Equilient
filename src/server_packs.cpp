@@ -25,7 +25,7 @@ std::shared_ptr<Pack> openPack(const std::filesystem::path& file) {
     try {
         auto pack = Pack::open(file);
         auto raw = pack->read("pack.mcmeta");
-        if (!raw) return {};
+        if (!raw) throw std::runtime_error("pack.mcmeta 가 없음");
         // PackMetadataSection.FALLBACK_TYPE은 버전을 못 읽어도 설명만 있으면 받는다.
         const Json meta = Json::parse(*raw);
         Component::fromJson(meta.at("pack").at("description"));
@@ -44,7 +44,8 @@ std::shared_ptr<Pack> openPack(const std::filesystem::path& file) {
             }
         }
         return pack;
-    } catch (const std::exception&) {
+    } catch (const std::exception& why) {
+        std::printf("서버 리소스팩을 읽지 못함: %s · %s\n", why.what(), file.u8string().c_str());
         return {};  // 파일은 다 받았으므로 FAILED_RELOAD 대상
     }
 }
@@ -154,8 +155,9 @@ void ServerPacks::poll() {
                     if (e->removed) throw std::runtime_error("취소된 팩");
                     e->total = total, e->bytes = bytes;
                 });
-            } catch (const std::exception&) {
+            } catch (const std::exception& why) {
                 e->failed = true;
+                if (!e->removed) std::printf("서버 리소스팩을 받지 못함: %s · %s\n", why.what(), e->request.url.c_str());
             }
             e->done = true;
         }
@@ -170,7 +172,8 @@ void ServerPacks::apply(const std::function<void(const List&)>& load) {
     try {
         if (std::find(next.begin(), next.end(), nullptr) != next.end()) throw std::runtime_error("잘못된 리소스팩");
         load(next);
-    } catch (const std::exception&) {
+    } catch (const std::exception& why) {
+        std::printf("서버 리소스팩을 쓰지 못함: %s\n", why.what());
         // 새 팩만 실패시킨 뒤, 서버가 빼지 않은 이전 팩으로 장면을 복구한다.
         std::vector<Uuid> failed;
         wanted.erase(std::remove_if(wanted.begin(), wanted.end(), [&](const auto& e) {

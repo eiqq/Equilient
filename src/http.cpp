@@ -49,13 +49,17 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
     parts.lpszHostName = host, parts.dwHostNameLength = 256;
     parts.dwUrlPathLength = parts.dwExtraInfoLength = DWORD(-1);
     if (!WinHttpCrackUrl(address.c_str(), 0, 0, &parts)) fail("bad address");
-    const std::wstring path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+    std::wstring path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+    path.resize(std::min(path.size(), path.find(L'#')));  // 조각은 보내지 않는다. 서버들이 리소스팩 주소 끝에 #해시 를 붙여 둔다
     static const HINTERNET session = WinHttpOpen(L"Minecraft Java/" MC_NAME, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);  // 하나만 두면 같은 서버와의 연결을 이어 쓴다. 끌 때 닫지 않는다 (뒤에서 쓰는 중일 수 있다)
     if (!session) fail("start");
+    static const bool patient = WinHttpSetTimeouts(session, 0, 60000, 60000, 300000);  // 물어봐야 그때 팩을 묶는 서버가 있다. 자바는 끝없이 기다린다
+    (void)patient;
     const Handle connection(WinHttpConnect(session, host, parts.nPort, 0));
     if (!connection) fail("connect");
     const Handle request(WinHttpOpenRequest(connection.get(), method ? wide(method).c_str() : body ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
     if (!request) fail("request");
+    WinHttpAddRequestHeaders(request.get(), L"Accept: */*", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     for (const auto& [name, value] : headers) WinHttpAddRequestHeaders(request.get(), wide(name + ": " + value).c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     if (body && !method) WinHttpAddRequestHeaders(request.get(), L"Content-Type: application/json; charset=utf-8", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     const DWORD length = body ? DWORD(body->size()) : 0;

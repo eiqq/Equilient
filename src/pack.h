@@ -41,7 +41,8 @@ public:
     bool filters(std::string_view ns, std::string_view path) const;  // 이 팩이 아래 팩의 이 자원을 가리는가
 
 private:
-    struct Entry { std::filesystem::path file; std::uint32_t offset = 0, packed = 0, size = 0; int method = 0; };
+    struct Entry { std::filesystem::path file; std::uint32_t offset = 0, packed = 0, size = 0; int method = 0; bool folder = false; };  // folder: 이름이 / 로 끝나는데 내용이 있다
+    bool strict = false;  // 애드온의 꾸러미: 적힌 크기가 거짓이면 읽지 않는다
     struct Bytes {  // zip 전체. 파일은 메모리에 펴지 않고 윈도우가 필요한 곳만 읽게 한다 (팩 하나가 수십~수백 MB 다)
         const std::uint8_t* at = nullptr;
         std::size_t length = 0;

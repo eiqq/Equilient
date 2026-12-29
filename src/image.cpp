@@ -54,4 +54,12 @@ bool inflateRaw(const std::uint8_t* in, std::size_t size, std::vector<std::uint8
     return stbi_zlib_decode_noheader_buffer(reinterpret_cast<char*>(out.data()), int(out.size()), reinterpret_cast<const char*>(in), int(size)) == int(out.size());
 }
 
+std::vector<std::uint8_t> inflateRaw(const std::uint8_t* in, std::size_t size) {
+    int n = 0;
+    char* p = stbi_zlib_decode_noheader_malloc(reinterpret_cast<const char*>(in), int(size), &n);
+    std::vector<std::uint8_t> out(p, p + (p ? n : 0));
+    stbi_image_free(p);
+    return out;
+}
+
 }  // namespace mc
