@@ -10,12 +10,14 @@
 
 namespace mc::addons::lua {
 
-constexpr int kApi = 2;
+constexpr int kApi = 3;
 constexpr std::size_t kPackages = 256, kFiles = 4096;
 constexpr std::uint64_t kPackageBytes = 64u << 20, kManifestBytes = 256u << 10, kScriptBytes = 1u << 20;  // 펴기 전에 본다
 
 struct Running;
 struct Loaded : Package {
+    bool enabled = false;
+    std::vector<std::weak_ptr<Loaded>> peers;
     struct Option { std::string id, saved; Setting::Kind kind; };  // Lua 가 부르는 이름과 Options::extra 의 이름
     std::filesystem::path path;                             // .eqa 나 폴더
     std::deque<std::string> words;                          // addon 의 글자들이 가리키는 곳

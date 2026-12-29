@@ -1,0 +1,302 @@
+#include "script.h"
+
+#include "../../chat_link.h"
+#include "../../sound.h"
+#include "../../widgets.h"
+
+#include <cmath>
+
+namespace mc::addons::lua {
+void openShare(lua_State*);
+
+bool active(const Running& r) {
+    return r.joined && !r.stale && r.view() && r.script && !r.script->off && !r.script->stopping;
+}
+
+namespace {
+bool no(lua_State* l) { return lua_isboolean(l, -1) && !lua_toboolean(l, -1); }
+
+template<class Fn> bool ask(Script::Event e, Fn handle) {
+    bool allow = true;
+    for (auto* r = runningHead; r; r = r->next) {
+        if (!active(*r) || !r->script->wants(e)) continue;
+        auto& s = *r->script;
+        const auto start = Clock::now();
+        const auto& list = s.handlers[e];
+        for (std::size_t i = 0, n = list.size(); i < n && !s.off; ++i) {
+            bool cancel = false;
+            if (s.call([&](lua_State* l) {
+                lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
+                handle(l);
+                cancel = no(l);
+            }, Script::left(start))) allow &= !cancel;
+        }
+    }
+    return allow;
+}
+
+bool press(const std::string& id, bool pressed) {
+    return ask(Script::Press, [&](lua_State* l) {
+        lua_pushstring(l, id.c_str()), lua_pushboolean(l, pressed), lua_call(l, 2, 1);
+    });
+}
+bool slot(int i, int button, int action) {
+    ScreenLock lock;
+    static const char* const actions[] = {"click","shift","swap","clone","drop","drag","collect"};
+    if (unsigned(action) >= std::size(actions)) return true;
+    if (action == Inventory::Swap) button = button == 40 ? 0 : button + 1;
+    else if (action == Inventory::Clone) button = 2;
+    else if (action != Inventory::Throw) button = button == 1 ? 3 : button == 2 ? 2 : 1;
+    return ask(Script::Slot, [&](lua_State* l) {
+        if (i < 0) lua_pushnil(l);
+        else lua_pushinteger(l, i + 1);
+        lua_pushinteger(l, button), lua_pushstring(l, actions[action]), lua_call(l, 3, 1);
+    });
+}
+bool send(std::string& text, bool command) {
+    ScreenLock lock;
+    bool secret = false;
+    return ask(Script::Send, [&](lua_State* l) {
+        if (secret) return;
+        lua_pushlstring(l, text.data(), text.size()), lua_pushboolean(l, command), lua_call(l, 2, 1);
+        if (lua_type(l, -1) == LUA_TSTRING) {
+            text = str(l, -1, 4096);
+            secret = command && ChatSession::signIn(ChatSession::normalize(text));
+        }
+    });
+}
+std::string resource(lua_State* l, int index) {
+    luaL_checktype(l, index, LUA_TSTRING);
+    auto id = str(l, index, 256);
+    const auto colon = id.find(':');
+    if (id.empty() || colon == 0 || colon + 1 == id.size() || id.find("..") != id.npos ||
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_./-:") != id.npos ||
+        (colon != id.npos && (id.find(':', colon + 1) != id.npos || id.find('/') < colon)))
+        luaL_argerror(l, index, "invalid resource id");
+    return fullId(id);
+}
+
+bool sound(SoundRequest& request) {
+    ScreenLock lock;
+    static const char* const categories[] = {"master","music","records","weather","blocks","hostile","neutral","players","ambient","voice","ui"};
+    auto& r = request;
+    return ask(Script::Sound, [&](lua_State* l) {
+        lua_createtable(l, 0, 8);
+        lua_pushstring(l, r.id.c_str()), lua_setfield(l, -2, "id");
+        lua_pushstring(l, categories[unsigned(r.source)]), lua_setfield(l, -2, "category");
+        const auto number = [&](const char* key, double v) { lua_pushnumber(l, v), lua_setfield(l, -2, key); };
+        number("x", r.position[0]), number("y", r.position[1]), number("z", r.position[2]);
+        number("volume", r.volume), number("pitch", r.pitch);
+        lua_pushboolean(l, r.relative), lua_setfield(l, -2, "relative");
+        lua_call(l, 1, 1);
+        if (!lua_istable(l, -1)) return;
+        std::optional<std::string> id;
+        std::optional<float> volume, pitch;
+        if (option(l, -1, "id")) id = resource(l, -1), lua_pop(l, 1);
+        if (option(l, -1, "volume")) volume = float(range(l, -1, 0, 1024)), lua_pop(l, 1);
+        if (option(l, -1, "pitch")) pitch = float(range(l, -1, .5, 2)), lua_pop(l, 1);
+        if (id) r.id = *id;
+        if (volume) r.volume = *volume, r.volumeSampler = {};
+        if (pitch) r.pitch = *pitch, r.pitchSampler = {};
+    });
+}
+
+void leaving(const Departure& info, Reconnect& plan) {
+    ScreenLock lock;
+    static const char* const names[] = {"left", "kicked", "lost", "transfer", "failed"};
+    for (auto* r = runningHead; r; r = r->next) {
+        auto* s = r->script.get();
+        if (!s || !r->view() || r->stale || s->stopping || !s->wants(Script::Leave)) continue;
+        if (!r->joined && info.kind != Departure::Failed && !info.attempt) continue;
+        const auto& list = s->handlers[Script::Leave];
+        const auto start = Clock::now();
+        const auto& address = info.address.empty() ? r->view()->at.ui.address : info.address;
+        double wait = 0;
+        s->retry.reset();
+        s->stopped = false;
+        for (std::size_t i = 0, n = list.size(); i < n && !s->off; ++i) {
+            double seconds = 0;
+            if (s->call([&](lua_State* l) {
+                lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
+                lua_createtable(l, 0, 5);
+                auto field = [&](const char* key, const std::string& value) {
+                    lua_pushlstring(l, value.data(), value.size()), lua_setfield(l, -2, key);
+                };
+                lua_pushstring(l, names[info.kind]), lua_setfield(l, -2, "kind");
+                field("address", address), field("target", info.target), field("reason", info.reason);
+                lua_pushinteger(l, info.attempt), lua_setfield(l, -2, "attempt");
+                lua_call(l, 1, 1);
+                if (lua_istable(l, -1) && option(l, -1, "reconnect")) seconds = range(l, -1, 3, 600);
+            }, Script::left(start))) wait = std::max(wait, seconds);
+        }
+        if (!r->joined && !s->off) s->stop(false);
+        if (wait && !s->off) {
+            s->retry = std::make_shared<const double>(wait);
+            plan.waits.push_back(s->retry);
+        }
+    }
+}
+
+float factor(const std::string& name) {
+    static const std::string all = "*";
+    double scale = 1;
+    for (auto* r = runningHead; r; r = r->next) if (active(*r) && !r->particles.empty()) {
+        for (const auto* key : {&all, &name}) {
+            const auto it = r->particles.find(*key);
+            if (it == r->particles.end()) continue;
+            if (it->second.hide) return 0;
+            scale *= it->second.scale;
+        }
+    }
+    return float(std::clamp(scale, 1e-6, 1e6));
+}
+template<bool hide> int rule(lua_State* l) {
+    auto& r = script(l).owner;
+    luaL_checktype(l, 1, LUA_TSTRING);
+    luaL_checkany(l, 2);
+    auto id = str(l, 1, 256);
+    if (id != "*") {
+        auto parts = splitId(resource(l, 1));
+        if (parts.first != "minecraft") return luaL_argerror(l, 1, "unknown particle namespace");
+        id = parts.second;
+    }
+    if (r.particles.size() >= 1024 && !r.particles.count(id) && !lua_isnil(l, 2)) return luaL_error(l, "too many particle rules");
+    if constexpr (hide) {
+        if (!lua_isnil(l, 2)) luaL_checktype(l, 2, LUA_TBOOLEAN);
+        r.particles[id].hide = lua_toboolean(l, 2) != 0;
+    } else r.particles[id].scale = lua_isnil(l, 2) ? 1 : range(l, 2, .1, 4);
+    if (!r.particles[id].hide && r.particles[id].scale == 1) r.particles.erase(id);
+    return r.hooks(), 0;
+}
+
+std::string label(lua_State* l, const char* key) {
+    if (!option(l, 2, key)) return {};
+    luaL_checktype(l, -1, LUA_TSTRING);
+    auto text = str(l, -1, 1024);
+    if (text.find_first_of("\r\n\0", 0, 3) != text.npos) luaL_error(l, "command: invalid text");
+    return lua_pop(l, 1), text;
+}
+int command(lua_State* l) {
+    static std::uint64_t order = 0;
+    luaL_checktype(l, 1, LUA_TSTRING);
+    const auto name = str(l, 1, 32);
+    if (!validId(name) || ChatSession::signIn(name)) return luaL_argerror(l, 1, "invalid or reserved command name");
+    auto& s = script(l);
+    auto& all = s.commands;
+    auto it = all.find(name);
+    Script::Local next;
+    if (!lua_isnil(l, 2)) {
+        luaL_checktype(l, 2, LUA_TTABLE);
+        if (it == all.end() && all.size() >= 64) return luaL_error(l, "at most 64 commands");
+        next.help = label(l, "help"), next.usage = label(l, "usage");
+        if (!option(l, 2, "run")) return luaL_error(l, "command: missing run");
+        luaL_checktype(l, -1, LUA_TFUNCTION);
+        if (option(l, 2, "complete")) {
+            luaL_checktype(l, -1, LUA_TFUNCTION);
+            next.complete = luaL_ref(l, LUA_REGISTRYINDEX);
+        }
+        next.run = luaL_ref(l, LUA_REGISTRYINDEX);
+        next.order = it == all.end() ? ++order : it->second.order;
+    }
+    if (it != all.end()) s.forget(it->second.run), s.forget(it->second.complete), all.erase(it);
+    if (next.run >= 0) all.emplace(name, std::move(next));
+    if (s.owner.script.get() == &s) s.owner.commands();
+    return 0;
+}
+int words(lua_State* l, const std::string& text) {
+    lua_newtable(l);
+    int n = 0;
+    for (std::size_t at = 0;;) {
+        at = text.find_first_not_of(" \t", at);
+        if (at == text.npos) break;
+        const auto end = text.find_first_of(" \t", at);
+        lua_pushlstring(l, text.data() + at, std::min(end, text.size()) - at), lua_rawseti(l, -2, ++n);
+        at = end;
+    }
+    return n;
+}
+Command makeCommand(Running& r, const std::string& name, const Script::Local& spec) {
+    Command cmd;
+    cmd.help = spec.help, cmd.usage = spec.usage;
+    cmd.run = [&r, name](const std::string& text) {
+        if (!active(r) || !r.script->commands.count(name)) return;
+        Script& s = *r.script;
+        s.runningCommand = true;
+        s.call([&](lua_State* l) {
+            lua_rawgeti(l, LUA_REGISTRYINDEX, s.commands.at(name).run);
+            words(l, text), lua_pushlstring(l, text.data(), text.size()), lua_call(l, 2, 0);
+        });
+        s.runningCommand = false;
+    };
+    if (spec.complete >= 0) cmd.complete = [&r, name](const std::string& text) {
+        ScreenLock lock;
+        std::vector<std::string> out;
+        if (!active(r) || !r.script->commands.count(name)) return out;
+        Script& s = *r.script;
+        if (!s.call([&](lua_State* l) {
+            lua_rawgeti(l, LUA_REGISTRYINDEX, s.commands.at(name).complete);
+            const int n = words(l, text);
+            lua_pushinteger(l, n + (text.empty() || text.back() == ' ' || text.back() == '\t'));
+            lua_call(l, 2, 1);
+            luaL_checktype(l, -1, LUA_TTABLE);
+            const auto count = std::min<std::size_t>(100, lua_rawlen(l, -1));
+            for (std::size_t i = 1; i <= count; ++i) {
+                lua_rawgeti(l, -1, lua_Integer(i)), luaL_checktype(l, -1, LUA_TSTRING);
+                std::size_t size = 0;
+                lua_tolstring(l, -1, &size);
+                if (size && size <= 256) {
+                    auto value = str(l, -1, 256);
+                    if (utf32(value).size() <= 64 && value.find_first_of("\n\r\0", 0, 3) == value.npos && widgets::utf8(utf16(value)) == value)
+                        out.push_back(std::move(value));
+                }
+                lua_pop(l, 1);
+            }
+        })) out.clear();
+        return out;
+    };
+    return cmd;
+}
+}
+
+void Running::hooks() {
+    Controls::leaving = nullptr;
+    Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr;
+    Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr;
+    for (auto* r = runningHead; r; r = r->next) {
+        if (!r->stale && r->view() && r->script && r->script->wants(Script::Leave)) Controls::leaving = leaving;
+        if (!active(*r)) continue;
+        const auto& s = *r->script;
+        if (s.wants(Script::Press)) Controls::press = press;
+        if (s.wants(Script::Slot)) Controls::slot = slot;
+        if (s.wants(Script::ScreenEvent) || s.wants(Script::Closed)) Controls::screen = decorate;
+        if (s.wants(Script::Sound)) Controls::sound = sound;
+        if (s.wants(Script::Send)) Controls::send = send;
+        if (!r->particles.empty()) Controls::particle = factor;
+    }
+}
+
+void clearCommands(ScreenHost& ui) {
+    ui.extraCommands.clear(), ++ui.commandRevision;
+    std::map<std::string, std::uint64_t> first;
+    for (auto* r = runningHead; r; r = r->next) if (active(*r) && &r->view()->at.ui == &ui) {
+        for (const auto& [name, cmd] : r->script->commands)
+            if (!first.count(name) || first[name] > cmd.order) first[name] = cmd.order;
+    }
+    for (auto* r = runningHead; r; r = r->next) if (active(*r) && &r->view()->at.ui == &ui) {
+        for (auto& [name, cmd] : r->script->commands) {
+            const auto full = std::string(r->package.addon.id) + ":" + name;
+            auto& entry = ui.extraCommands[full] = makeCommand(*r, name, cmd);
+            if (!ui.clientCommands.count(name) && first[name] == cmd.order) ui.extraCommands[name] = entry;
+            else if (!std::exchange(cmd.warned, true)) r->log("Already in use: /" + name + "  Use /" + full);
+        }
+    }
+}
+void Running::commands() {
+    if (view()) clearCommands(view()->at.ui);
+}
+void openHooks(lua_State* l) {
+    library(l, "client", {{"command", safe<command>}});
+    library(l, "particles", {{"hide", safe<rule<true>>}, {"scale", safe<rule<false>>}});
+    openShare(l);
+}
+}  // namespace mc::addons::lua

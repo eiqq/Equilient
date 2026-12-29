@@ -15,6 +15,7 @@ public:
     std::deque<std::string> history;
     bool submit(std::string_view input, bool remember = true);
     bool submitTyped(std::string_view input);  // 초안과 기록을 건드리지 않고 채팅창의 글자 제한과 권한을 적용한다
+    static bool signIn(std::string_view command);
     static std::string normalize(std::string_view input);
     bool receive(int packet, Reader body, bool shown = true);  // HudFeed에도 같은 패킷을 준다
     void runCommand(std::string command);  // 클릭으로 실행할 때는 권한·서명·파싱 오류를 먼저 확인

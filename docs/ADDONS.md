@@ -76,12 +76,13 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `api` | yes | `1` or `2`. Use `2` for anything added in the second version, so that an older client says it is too old instead of failing in the middle: `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
+| `api` | yes | `1`, `2` or `3`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
 | `id` | yes | 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. Must differ from every other add-on of the instance and from the built-in ones. It names the saved settings and the saved data, so do not change it later. |
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
 | `version`, `author` | no | Short texts shown in grey in the launcher's list. |
 | `minecraft` | no | List of game versions the add-on is made for, for example `["26.4", "26.4.1"]`. In an instance of another version the add-on is refused. Without this field it runs on every version. |
+| `needs` | no | Up to 16 different ids of add-ons to start before this one. A missing, invalid or switched-off dependency or a circle prevents loading. The launcher updates the reason as you switch add-ons on and off. |
 | `keys` | no | List of keys, at most 32. See below. |
 | `settings` | no | List of settings, at most 64. See below. |
 
@@ -139,7 +140,7 @@ General rules of the functions below:
 | Event | Arguments | When |
 | --- | --- | --- |
 | `"join"` | | The player entered a world or server. Also once after a reload inside a world. |
-| `"leave"` | | The player left it. |
+| `"leave"` | `info` | The player left, lost the connection or could not reconnect. Runs before `"stop"`. See “Leaving and reconnecting” below. |
 | `"dimension"` | `name` | The dimension changed, for example to `"minecraft:the_nether"`. |
 | `"tick"` | | 20 times per second while in a world. |
 | `"hud"` | `g` | The HUD is drawn. See "Drawing". |
@@ -148,6 +149,131 @@ General rules of the functions below:
 | `"wheel"` | `amount` | The wheel turned while playing with no screen open. The amount can be fractional. Return `true` to use it and keep the hotbar still. |
 | `"stop"` | | Save any remaining data here. Called on leaving a world, switching off, reloading or quitting. The usual time, memory and file limits apply. Joining again starts another session with the same script variables. |
 | `"key"` | `id`, `pressed` | One of the add-on's keys was pressed (`true`) or released (`false`). Works in play, over the HUD and in containers. Chat, other screens and text fields keep their keys private. |
+
+### Leaving and reconnecting
+
+```lua
+client.on("leave", function(info)
+  if info.kind ~= "lost" and info.kind ~= "kicked" and info.kind ~= "failed" then return end
+  if info.attempt < 3 then return {reconnect = 10 * (info.attempt + 1)} end
+end)
+```
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `"left"` for leaving on purpose, `"kicked"` for a disconnect sent by the server, `"lost"` for a broken connection, `"transfer"` for a move to another server, `"failed"` for an unsuccessful reconnect. |
+| `reason` | The text shown to the player, in plain text. Empty when there is no message. |
+| `address` | The server the player left. |
+| `target` | Where a transfer goes, otherwise an empty string. |
+| `attempt` | Zero when leaving a world. A failed reconnect gives 1, then 2 and so on until the player joins again. |
+
+Return `{reconnect = seconds}` to offer another try after a kick, loss or failed attempt. Use 3 to 600 seconds. The longest wait requested by an enabled add-on wins. Return nothing to sit this one out. Each handler gets its own table. The client ignores requests after a voluntary exit, a transfer, a failed login, and the game's own messages for a ban, the whitelist, a name in use or a login elsewhere. Many servers write their own messages. Check `info.reason` for those, as the `reconnect` example does.
+
+The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only the same server and account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
+
+### Before the game acts
+
+The new events below work while in a world. The client asks add-ons in order of id, then their functions in registration order. Every handler gets a turn, even after a veto. One `false` wins. A change to a sound or a line of chat is what the next function receives. An error leaves that handler's decision out. Return nothing to leave things alone.
+
+| Event | Arguments | What can change |
+| --- | --- | --- |
+| `"press"` | `id, pressed` | A control in play, with no screen open. The id is the one in Controls, for example `"key.attack"`, `"key.use"`, `"key.drop"`, `"key.hotbar.3"` or `"key.togglePerspective"`. Return `false` on a press to swallow the press, its repeats and its release. Escape and unbound buttons are private. Use `"key"` for your own bindings. |
+| `"slot"` | `slot, button, action` | A player action in an open inventory or container, before the items change or a packet goes out. Return `false` to cancel. Slots start at 1 as in `screen.slots()`. A click outside gives `nil`. |
+| `"screen"` | `info, s` | A game screen has been laid out, including a resize or reload. Add widgets now. On the first layout only, return `false` to refuse opening it. A refused server container is closed with the server too. |
+| `"closed"` | `info` | The screen went away. Laying it out again and refusing the first layout do not count as closing it. |
+| `"sound"` | `info` | A sound is starting. `info` holds `id, category, x, y, z, volume, pitch, relative`. Loops get one call. Return `false` to skip the sound and subtitle, or a table such as `{volume = 0.3, pitch = 1, id = "minecraft:block.note_block.pling"}`. Each field is optional. Volume ranges from 0 to 1024 and pitch from 0.5 to 2. |
+| `"send"` | `text, command` | The player sends chat. A command has `command == true` and comes without its leading slash. Return `false` to cancel, or a replacement string. The same character filter, length, permissions and signing apply. A command stays a command. |
+
+The slot actions are `"click"`, `"shift"`, `"clone"`, `"drag"`, `"collect"`, `"drop"` and `"swap"`. Mouse buttons are 1 left, 2 middle and 3 right. Drop uses 0 for one and 1 for the stack. Swap gives the hotbar number 1 to 9, or 0 for the offhand. A drag checks the destinations before it sends anything.
+
+Calls to `input`, `screen.click`, `client.sound`, `client.chat` and `particle` skip their corresponding filters. A sign-in command skips add-ons altogether. The client checks the first word, ignoring case and any namespace. The reserved names are `login l log register reg changepassword changepass cp unregister unreg auth authme 2fa totp email recovery captcha pin premium password`.
+
+### Adding to game screens
+
+`info.name` is one of `inventory`, `creative`, `container`, `chat`, `sign`, `book`, `block` (block editors), `dialog`, `advancements`, `statistics`, `social`, `options`, `pause`, `death`, `disconnect`, `loading`, `confirm`, `message`, `credits`, `conduct`, `demo` or `restrictions`. `info.type` gives the menu id, for example `"minecraft:generic_9x3"`. `info.title` gives its public heading. Both are empty strings when unavailable. A panel can also give its rectangle in `info.x, info.y, info.w, info.h`.
+
+Use the eight widget methods and `widget:set` from “Screens” below. Use `s:draw(function(g, mouseX, mouseY) ... end)` for a drawing each frame above the game screen and below your widgets. Only your widgets take clicks. Click a field to type in it. Escape goes to the game except while the player is choosing a binding. The contents of game fields stay private. The next layout replaces your widgets and drawing functions. You cannot call `s:close()` or `s:layout()` on a game screen. Use `screen.close()` from a button to close a menu that the player could dismiss.
+
+The pause menu, death, loading, disconnecting, confirmations, required dialogs and other screens needed to leave or keep the connection ignore vetoes. On these screens the left margin is available for drawing and controls. Screens dealing with addresses, accounts or passwords are private.
+
+A complete `main.lua` for a button on the inventory follows.
+
+```lua
+client.on("screen", function(info, s)
+  if info.name ~= "inventory" then return end
+  s:button{x = info.x + info.w + 2, y = info.y, w = 56, text = "Count",
+           on = function()
+             local n = 0
+             for _, item in ipairs(screen.slots()) do
+               if item then n = n + item.count end
+             end
+             client.message(tostring(n) .. " items")
+           end}
+end)
+```
+
+### Commands
+
+A complete `main.lua` for `/greet` follows.
+
+```lua
+client.command("greet", {
+  help = "Say hello on this screen",
+  usage = "<name>",
+  complete = function(words, i)
+    if i == 1 then return {"Alex", "Steve"} end
+    return {}
+  end,
+  run = function(words, text)
+    client.message("Hello, " .. (words[1] or "everyone") .. "!")
+  end
+})
+```
+
+| Function or field | What it does |
+| --- | --- |
+| `client.command(name, options)` | Registers or replaces a local command. Use up to 64 names per add-on, each 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. The sign-in names above are reserved. Pass `nil` for the options to remove a command. |
+| `help`, `usage` | Optional tooltip and grey hint after the name, up to 1024 bytes each. |
+| `run(words, text)` | Required. Gets the words after the name, starting at 1, and that whole part as one string. An error puts a red line in chat. |
+| `complete(words, i)` | Optional. Gets the words up to the cursor and the number of the word being completed. Runs when the text or cursor changes. Return a list of up to 100 strings of up to 64 characters. Tab uses the same popup as server commands. |
+
+With add-on id `hello`, the command is always available as `/hello:greet`. The short name wins over the server. If the client or an earlier registration owns it, the log tells you to use the long name. Typed commands go into history and stay local. `client.chat("/greet")` also runs the command. A server's clickable `run_command` cannot run it.
+
+### Libraries and shared functions
+
+A library is an ordinary add-on. Here are all three files of one.
+
+`labels/addon.json`
+```json
+{"api": 3, "id": "labels", "name": "Labels"}
+```
+
+`labels/main.lua`
+```lua
+share.offer("count", function(items) return #items end)
+```
+
+`labels/sub/file.lua`
+```lua
+return function(n) return tostring(n) .. " slots" end
+```
+
+A second add-on can use both. Put `{"api":3,"id":"bag","name":"Bag","needs":["labels"]}` in its `addon.json` and this in its `main.lua`.
+
+```lua
+local label = require "labels:sub.file"
+client.on("screen", function(info)
+  if info.name == "inventory" then
+    client.message(label(share.call("labels", "count", screen.slots())))
+  end
+end)
+```
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `require "id:sub.file"` | module | Loads `sub/file.lua` from an enabled add-on once in the caller's state. Code uses the caller's storage, permissions and limits. An unprefixed `require` in that file looks in the library. |
+| `share.offer(name, fn)` | | Makes a function in your state available to other add-ons. Pass `nil` to withdraw it. Up to 64 functions, with names of 1 to 64 letters, digits, underscores, dots or hyphens. |
+| `share.call(id, name, ...)` | results or nil | Calls the offered function. A missing add-on or function gives `nil`. Arguments and results are copies. Use nil, booleans, finite numbers, strings and tables as for `json.encode`. Up to 1024 values and 4 MB in each direction. Errors and time count for the caller. Calls in a circle, into a stopping add-on or more than 12 levels deep raise an error. |
 
 ### client
 
@@ -168,7 +294,7 @@ General rules of the functions below:
 | `client.fps()` | integer | Frames drawn in the last second. |
 | `client.language()` | string | The game's language, for example `"en_us"` or `"ko_kr"`. |
 | `client.version()` | string, string | The version of Equilient and of Minecraft, for example `"0.1.0"`, `"26.4.1"`. |
-| `client.copy(text)` | | Puts text on the clipboard. Works only inside a `key` handler; elsewhere it raises an error. The clipboard cannot be read. |
+| `client.copy(text)` | | Puts text on the clipboard. Use it inside the add-on's `key` event, a player `click` or `key` in its own screen, or a widget callback triggered by a click or key, including buttons and list rows on game screens. Other calls raise an error. There is no function to read the clipboard. |
 | `client.log(...)` | | Same as `print`. |
 
 ### player
@@ -183,6 +309,7 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `player.velocity()` | x, y, z | Movement in the last tick, in blocks per tick. |
 | `player.health()` | health, max, absorption | 20 is ten hearts. |
 | `player.vehicle()` | table or nil | What the player rides, with `number`, `id`, `name`, `health`, `maxHealth`, `jump` and `canJump`. The jump charge goes from 0 to 1. A vehicle without hearts has zero health. On foot this gives `nil`. |
+| `player.attack()` | charge, ticks | The crosshair attack charge from 0 to 1 and the time in ticks for a full charge at the current server-set attack speed. Gives `nil` outside play, while dead or spectating, or without a usable attack speed. |
 | `player.using()` | item, ticks | The item in use, in the same form as `player.item`, and how many ticks it has been in use. Gives `nil` with nothing in use. |
 | `player.food()` | food, saturation | `food` from 0 to 20. |
 | `player.xp()` | level, progress | `progress` from 0 to 1 towards the next level. |
@@ -225,6 +352,8 @@ The last add-on to set a language or brand wins. Giving it back restores the pre
 
 ### Chat
 
+The normal signing rules also apply to messages and commands submitted or changed by an add-on. `chat.sign(false)` stops signing from the next connection on.
+
 The second argument of a `"chat"` handler is a table. Only the fields the client knows are present.
 
 | Field | Meaning |
@@ -240,6 +369,7 @@ Return `false` to hide a message or `{before = "[", after = "]"}` to add text ar
 | --- | --- | --- |
 | `chat.limit(n)` | | Keeps 100 to 16384 chat lines. |
 | `chat.sent_limit(n)` | | Remembers 100 to 1000 sent messages for the up and down keys. |
+| `chat.sign(on)` | | With `false`, the client does not announce a chat key and sends messages and commands unsigned, from the next connection on. A connection that has announced its key keeps signing. `true` or `nil` gives signing back. One add-on asking for unsigned chat is enough. Servers with `enforce-secure-profile=true` refuse unsigned messages, and signed chat is what lets players report messages, so tell the people who use your add-on. |
 
 The largest request wins, including the player's setting. Pass `nil` to withdraw a request. Raising the limit cannot bring back discarded lines.
 
@@ -250,14 +380,18 @@ The largest request wins, including the player's setting. Pass `nil` to withdraw
 | `input.hold(key, on)` | boolean | Holds or releases `"forward"`, `"back"`, `"left"`, `"right"`, `"jump"`, `"sneak"`, `"sprint"`, `"attack"` or `"use"`. Holds end when a screen opens, on reload, on leaving the server and when the add-on stops. Releasing a key leaves the player's own press and other add-ons' holds alone. |
 | `input.press(key)` | boolean | Presses one of those keys once. Also accepts `"drop"`, `"swap"`, `"pick"`, `"inventory"` and hotbar numbers `1` to `9`. A movement key lasts for one movement update. |
 | `screen.title()` | string or nil | The displayed heading of a container or a titled game screen while in a world. Gives `nil` with no screen or no public heading. |
+| `screen.close()` | boolean | Tries Escape on the current game menu or container, including its usual packets. Gives `true` if the screen changed or closed. Gives `false` for the pause menu, death screen, private or protected screens, required dialogs, choosing a key, add-on screens and calls during layout, drawing, filtering or closing. |
 | `screen.slots()` | list or nil | The open container's slots in menu order, including the player slots it shows. Each is an item like `player.item` or `false` for empty. Gives `nil` outside a container. |
+| `screen.hovered()` | slot or nil | The slot under the mouse, numbered as in `screen.slots()`. |
+| `screen.position(slot)` | x, y, playerSlot or nil | Top left of a visible slot. The third result is its player inventory number when applicable, 1 to 9 hotbar, 10 to 36 backpack, 37 to 40 boots through helmet, 41 offhand. |
+| `screen.cursor()` | item or nil | The stack on the cursor in a container. |
 | `screen.click(slot, button, shift)` | boolean | Presses and releases the mouse at the centre of a slot. Slot numbers start at 1, as in `screen.slots()`. Use `"left"` (default) or `"right"`, also accepted as 1 or 3. Set `shift` to `true` for a shift-click. A missing or covered slot gives `false`. |
 
 Movement, hotbar keys and turning work while playing with no screen open. Up to 16 key presses, new holds and slot clicks together per tick. A return value of `false` means the action could not be taken. Use `key.down` for the add-on's own controls.
 
 ### Screens
 
-Use `client.open{...}` in a world. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. The game keeps running behind it. Changes of screen and requests to lay out again take effect after the callback returns.
+Use `client.open{...}` in a world. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. A local command typed in normal chat can replace the chat screen too. After Escape closes an add-on screen or inventory, automatic opening and `input.press("inventory")` wait for another key press in play. The game keeps running behind the screen. Changes of screen and requests to lay out again take effect after the callback returns.
 
 Here is a complete `main.lua` for an add-on with a key called `"notes"` in `addon.json`.
 
@@ -296,12 +430,14 @@ Each call below gives you a widget. Use `x`, `y`, `w`, `h` for its rectangle (de
 | --- | --- |
 | `s:button{...}` | `on = function()` |
 | `s:field{...}` | `hint`, `max` (1 to 4096, default 256), `on = function(text)` |
+| `s:text{...}` | Multi-line editor with scrolling, selection, Korean input and the usual clipboard keys. Takes `text`, `hint`, `max` (1 to 16384 UTF-16 units, default 4096), optional `lines` (1 to 1024 wrapped lines) and `on = function(text)`. Default size 100 by 60, minimum 16 by 17. |
+| `s:key{...}` | `key = "toggle"` names a key from your own `addon.json`. Shows its button and conflicts as in Controls. Click and press a key or mouse button, or use Escape to unbind. The choice is saved in Controls. `on = function(name)` receives a name such as `"k"`, `"mouse.left"` or `"unknown"` for unbound. |
 | `s:toggle{...}` | `value` (boolean), `on = function(value)` |
 | `s:choice{...}` | `options = {"A", "B"}` (2 to 128 strings), `value` (index starting at 1), `on = function(index)` |
 | `s:slider{...}` | `min`, `max`, `step`, `value`, `unit`, `on = function(value)`. The default range is 0 to 100 in steps of 1. |
 | `s:list{...}` | `row` (height in pixels, 4 to 1024), `count` (up to 1000000), `draw = function(g, i, x, y, w, h, hovered)`, `on = function(i, button)`. Only visible rows are drawn. Row numbers start at 1. |
 
-Change a widget with `widget:set{text = "Saved", active = false}`. You can change `text`, `value`, `active` and `visible` as applicable. For lists you can also set `count`, `scroll` in pixels and `selected` (0 clears the selection). Updating values this way does not call `on`. A widget is valid until the next layout or close.
+Change a widget with `widget:set{text = "Saved", active = false}`. You can change `text`, `value`, `tooltip`, `active` and `visible` as applicable. A key button gets its label from Controls. For lists you can also set `count`, `scroll` in pixels and `selected` (0 clears the selection). Updating values this way does not call `on`. A widget is valid until the next layout or close.
 
 Each layout allows 2048 widgets, 64 KB of labels and hints, 32 million square pixels of widget area and 4096 visible list rows in total. Drawing the screen and its visible rows shares one time and drawing allowance per frame. Use a list for a large collection, so that scrolling can skip rows outside the window.
 
@@ -320,7 +456,8 @@ A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The 
 
 | Function | Result | Meaning |
 | --- | --- | --- |
-| `key.down(id)` | boolean | Whether a key of this add-on is held. Follows the same screen rules as the `key` event. |
+| `key.down(id)` | boolean | For an add-on key, follows the same rules as the `key` event. For a game control such as `"key.forward"`, gives `true` only for a player's own press while playing with no screen open. Holds from `input` and latched toggles do not count. |
+| `key.reset(id)` | | Restores the default binding of a key declared by this add-on and saves it in Controls. Game controls and other add-ons' keys cannot be changed. |
 | `key.name(id)` | string | The button name from Controls for a key of this add-on or a game key such as `"key.jump"`. |
 | `camera.view()` | 1, 2 or 3 | 1 first person, 2 from behind, 3 from the front. |
 | `camera.view(n)` | | Switches the view, like F5. |
@@ -328,6 +465,8 @@ A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The 
 | `camera.zoom()` | number | This add-on's present zoom, including any transition in progress. |
 | `camera.fov(factor, options)` | | Multiplies the field of view by 0.1 to 2 in projection space. Values above 1 widen the view. Takes `time` and `ease`, defaults to immediate and leaves the mouse alone. |
 | `camera.fov()` | number | This add-on's present field of view factor. |
+| `particles.hide(id, on)` | | Hide new particles of this type. Use a Minecraft id such as `"minecraft:smoke"` or `"*"` for all. Any add-on hiding one wins. |
+| `particles.scale(id, factor)` | | Multiply the stored size of new particles by 0.1 to 4. All matching factors multiply, including `"*"`. The combined factor stays between 0.000001 and 1000000. Effects that draw at a fixed size can ignore the stored size. Both kinds of rule last until changed, stopped or reloaded. Pass `nil` to withdraw one. Up to 1024 ids per add-on. |
 | `particle(name, x, y, z, vx, vy, vz)` | | Shows one particle at a position with a velocity (default 0). Only simple particles work, for example `"minecraft:flame"`, `"minecraft:heart"`, `"minecraft:happy_villager"`; ones that need extra data (dust colours, block particles) do nothing. At most 256 per tick. |
 | `setting(id)` | boolean or number | The value of one of the add-on's settings: boolean for a toggle, number for a slider, number of the option (from 1) for a choice. |
 | `save.get()` | table | What was stored with `save.set`; an empty table at first. |
@@ -427,9 +566,9 @@ Use `w` only during the handler. Up to 1024 shapes and labels together and 8192 
 
 ## What is not possible
 
-- A script can read its package and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.open()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, open connections or read the clipboard.
+- A script can read its package, require modules of enabled add-ons and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.open()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, connect to an address of its choice, choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
 - It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
-- `tostring` of a table or function does not show its memory address. A script cannot take over another screen or see what is typed there. It gets the clipboard only when the player pastes it into one of the add-on's own fields.
+- `tostring` of a table or function does not show its memory address. A script can add its own controls to some game screens and refuse some of them. It can close a dismissible game menu. It cannot inspect game widgets or drafts, prevent pausing, disconnecting or quitting. Only the built-in key picker uses Escape to clear a binding. The `send` event gets submitted messages and commands except the sign-in commands above. A player can paste into a field on an add-on screen or a multi-line field over a game screen. A single-line field over a game screen still blocks paste.
 
 Servers have their own rules about what a client may show or do. Keeping to them is up to the author of an add-on and the player who installs it.
 
@@ -439,4 +578,4 @@ Install only add-ons you trust. An add-on can read incoming chat, the address of
 
 Zip the contents of the add-on's folder, so that `addon.json` is at the top of the zip and not inside another folder, and rename the file to `name.eqa`. Others choose it with `Add add-on...` on the launcher's `Edit` screen, drag it onto that screen, or put it into their instance's `addons` folder. A `.eqa` file and a folder work the same way; a folder is easier to edit.
 
-Six complete add-ons are in `examples/addons`. `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates a few columns per tick and shows entities as dots (M). `mount_hud` moves the mount's health and keeps food and experience visible. `zoom` uses C and the wheel. `chat_log` saves daily files and opens a searchable list with H.
+Ten complete add-ons are in `examples/addons`. `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates a few columns per tick and shows entities as dots (M). `mount_hud` moves the mount's health and keeps food and experience visible. `zoom` uses C and the wheel. `chat_log` saves daily files and opens a searchable list with H. `sorter` sorts with R, a button or `/sort name`, `/sort count` or `/sort type`. `locks` uses K over a slot and shares its locks with `sorter`. It groups storage locks by container type. It blocks picking items while backpack or hotbar slots are locked, and loading a saved toolbar while hotbar slots are locked. `quiet` lists recent sounds and particle filters with `/quiet`. `reconnect` increases the wait after each failure. Adjust the first wait, extra wait and attempt limit in its settings. Use `/reconnect` to edit words that stop retries, one per line.

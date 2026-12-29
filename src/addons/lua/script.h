@@ -57,7 +57,7 @@ struct Adjustments {
         std::uint64_t order = 0;
     };
     std::array<Part, HudParts::Count> parts{};
-    bool hud = false, wheel = false, filter = false;
+    bool hud = false, wheel = false, filter = false, unsignedChat = false;
     int history = 100, sent = 100;
     std::string language, brand;
     std::uint64_t languageOrder = 0, brandOrder = 0;
@@ -126,6 +126,10 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     Clock::time_point opened, informed;
     unsigned changesSent = 0;
     void refresh(bool send = true);
+    void commands();
+    void hooks();
+    struct Rule { bool hide = false; double scale = 1; };
+    std::map<std::string, Rule> particles;
     void updateHud(Hud& hud);
     void leave();
 
@@ -139,9 +143,14 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     void announce(const std::string& channel = {});        // minecraft:register. 비우면 듣는 것 모두
 };
 
+struct ScreenLock {
+    static inline int depth = 0;
+    ScreenLock() { ++depth; }
+    ~ScreenLock() { --depth; }
+};
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -151,9 +160,24 @@ public:
     std::array<std::vector<int>, Events> handlers;      // client.on 으로 건 함수들 (레지스트리의 자리)
     std::map<std::string, std::vector<int>> listeners;  // net.on
     bool off = false;                // 꺼졌다. 다시 읽을 때까지 부르지 않는다
-    bool inKey = false;              // key 를 다루는 중 (client.copy 는 이때만)
+    bool inKey = false, gesture = false;
+    std::function<void()> afterClose;
+    std::shared_ptr<const double> retry;              // key 를 다루는 중 (client.copy 는 이때만)
     bool inClick = false, stopping = false, stopped = false, processing = false, closing = false;
-    Page* page = nullptr;
+    Page *page = nullptr, *layer = nullptr;
+    struct Local {
+        int run = LUA_NOREF, complete = LUA_NOREF;
+        std::string help, usage;
+        std::uint64_t order = 0;
+        bool warned = false;
+    };
+    std::map<std::string, Local> commands;
+    std::map<std::string, int> offers;
+    std::set<std::string> requiring;
+    bool busy = false, runningCommand = false;
+    std::string* borrowed = nullptr;
+    Clock::time_point until() const { return deadline; }
+    void detachLayer();
     std::unique_ptr<Screen> pending;
     void stop(bool end);
     void settle();
@@ -253,6 +277,8 @@ public:
     const int serial;                               // 화면마다 다른 수
     std::string texture(const std::string& file);  // 그릴 때 쓸 이름. 꾸러미의 그림이면 처음 쓸 때 올린다
     std::string texture(Picture& p);               // client.picture 의 그림. 이 화면에 아직 없으면 올린다
+    int binding(const std::string& id) const;
+    void rebind(int index, int value);
     bool down(const std::string& id, bool& known) const;  // 애드온의 키가 눌려 있는가
     const std::vector<Mark>& sketch(float partial);       // 세계에 그릴 것들. 틱이 지났거나 w:smooth 면 world 를 불러 새로 받는다
     std::uint32_t color(int state, int x, int y, int z);  // 위에서 본 블록의 색 (0xRRGGBB). 모르면 0xff000000 (공기, 그림을 아직 읽지 못함)
@@ -316,6 +342,13 @@ void openAct(lua_State* l);     // input, screen, file, 그리고 player 와 cli
 void openFiles(lua_State* l);
 void openControls(lua_State* l);
 void openScreens(lua_State* l);
+void openHooks(lua_State* l);
+bool decorate(ScreenHost&, Screen&, const Panel&, std::shared_ptr<Screen>&);
+bool validId(const std::string& id);
+bool active(const Running& r);
+Script* peer(const std::string& id);
+void clearCommands(ScreenHost&);
+int module(lua_State* l);
 std::string uuidText(const Uuid& id);
 inline bool option(lua_State* l, int index, const char* name) {
     index = lua_absindex(l, index);

@@ -15,6 +15,8 @@
 
 namespace mc {
 class ChatGuest;
+class Screen;
+struct SoundRequest;
 class RenderContext;
 class SceneLook;
 struct ChatPlace;
@@ -24,10 +26,45 @@ struct ScreenHost;
 namespace mc::addons {
 
 // 플레이어의 설정은 그대로 두고, 켜 둔 동안에만 덧씌운다
+struct Panel {
+    const char* name = nullptr;
+    bool protectedMenu = false;
+    std::string type = {};
+    int x = 0, y = 0, w = 0, h = 0;
+};
+struct Command {
+    std::string help, usage;
+    std::function<void(const std::string&)> run;
+    std::function<std::vector<std::string>(const std::string&)> complete;
+};
+struct Departure {
+    enum Kind { Left, Kicked, Lost, Transfer, Failed } kind = Left;
+    std::string address, target, reason;
+    int attempt = 0;
+};
+struct Reconnect {
+    std::vector<std::weak_ptr<const double>> waits;
+    std::function<void()> connect;
+    double delay() const;
+};
 struct Controls {
+    static inline void (*leaving)(const Departure&, Reconnect&) = nullptr;
+    static inline bool (*press)(const std::string&, bool) = nullptr;
+    static inline bool (*slot)(int, int, int) = nullptr;
+    static inline bool (*screen)(ScreenHost&, Screen&, const Panel&, std::shared_ptr<Screen>&) = nullptr;
+    static inline bool (*sound)(SoundRequest&) = nullptr;
+    static inline float (*particle)(const std::string&) = nullptr;
+    static inline bool (*send)(std::string&, bool) = nullptr;
+    static inline bool acting = false;
+    struct Action {
+        bool prior = acting;
+        Action() { acting = true; }
+        ~Action() { acting = prior; }
+    };
     struct Lens { double magnification = 1, mouse = 1; };
     static inline Lens (*lens)(double seconds) = nullptr;
     static inline bool (*wheel)(double amount) = nullptr;
+    static inline bool unsignedChat = false;  // 다음 접속부터 열쇠를 알리지 않는다. 열쇠가 없으면 서명도 없다
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
 };
@@ -90,6 +127,8 @@ struct Listed { explicit Listed(const Addon& a); };  // 애드온의 .cpp 에 st
 
 // 빌드하지 않고 넣는 애드온: 인스턴스의 addons 폴더에 둔 .eqa 나 폴더 (docs/ADDONS.md). addon 이 가리키는 글은 읽은 쪽이 이것과 함께 들고 있다
 struct Package {
+    std::vector<std::string> needs;
+    std::function<void()> enable;
     Addon addon{"", {"", ""}, {"", ""}, {}, {}, nullptr};
     std::string version, author, file;  // file: addons 폴더 안에서의 이름
     std::string problem;                // 쓸 수 없는 까닭. 런처에 빨갛게 보이고 켤 수 없다. 비었으면 멀쩡하다

@@ -10,6 +10,7 @@
 #include "../particles.h"
 #include "../scene_look.h"
 #include "../version.h"
+#include "../widgets.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -76,8 +77,9 @@ std::unique_ptr<SceneLook> look(RenderContext& gfx) {
     return {};
 }
 
-std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path& folder, const std::string& version) {
+std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path& folder, const std::string& version, const std::set<std::string>& off) {
     std::vector<std::shared_ptr<const Package>> out;
+    std::map<std::string, Package*> byId;
     std::error_code none;
     if (loaders().empty() || !std::filesystem::is_directory(folder, none)) return out;
     std::set<std::string> taken;
@@ -85,16 +87,49 @@ std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path
     for (const Loader* l : loaders())
         for (auto& p : l->read(folder, version)) {
             if (p->problem.empty() && !taken.insert(p->addon.id).second) p->problem = phrase("addon.json: another add-on already uses the id ", "addon.json: 다른 애드온이 이미 쓰는 id입니다: ") + std::string(p->addon.id);
+            if (p->problem.empty()) byId.emplace(p->addon.id, p.get());
             out.push_back(std::move(p));
         }
+    std::set<Package*> done;
+    std::vector<Package*> path;
+    std::function<bool(Package&)> check = [&](Package& p) {
+        if (!p.problem.empty() || done.count(&p)) return p.problem.empty();
+        const auto cycle = std::find(path.begin(), path.end(), &p);
+        if (cycle != path.end()) {
+            for (auto i = cycle; i != path.end(); ++i)
+                (*i)->problem = phrase("addon.json: circular needs: ", "addon.json: 서로 필요로 합니다: ") + std::string(p.addon.id);
+            return false;
+        }
+        path.push_back(&p);
+        for (const auto& id : p.needs) {
+            const auto it = byId.find(id);
+            if (it != byId.end() && !off.count(id) && check(*it->second)) continue;
+            if (p.problem.empty()) p.problem = phrase("addon.json: needs ", "addon.json: 필요한 애드온 ") + id +
+                (off.count(id) ? phrase(" (switched off)", " (꺼짐)") : it == byId.end() ? phrase(" (missing)", " (없음)") : phrase(" (cannot be used)", " (쓸 수 없음)"));
+            break;
+        }
+        path.pop_back(), done.insert(&p);
+        return p.problem.empty();
+    };
+    for (const auto& pair : byId) check(*pair.second);
     return out;
 }
 
 void load(const std::filesystem::path& folder, const std::set<std::string>& off) {
-    for (auto& p : packages(folder)) {
+    std::map<std::string, std::shared_ptr<const Package>> ready;
+    for (auto& p : packages(folder, MC_NAME, off)) {
         if (!p->problem.empty()) std::printf("애드온 %s 을(를) 읽지 못함: %s\n", p->file.c_str(), p->problem.c_str());
-        else if (!off.count(p->addon.id)) std::printf("애드온 %s %s (%s)\n", p->addon.id, p->version.c_str(), p->file.c_str()), loaded.push_back(std::move(p));
+        else if (!off.count(p->addon.id)) ready.emplace(p->addon.id, p);
     }
+    std::set<std::string> done;
+    std::function<void(const Package&)> start = [&](const Package& p) {
+        if (!done.insert(p.addon.id).second) return;
+        for (const auto& id : p.needs) start(*ready.at(id));
+        if (p.enable) p.enable();
+        std::printf("애드온 %s %s (%s)\n", p.addon.id, p.version.c_str(), p.file.c_str());
+        loaded.push_back(ready.at(p.addon.id));
+    };
+    for (const auto& pair : ready) start(*pair.second);
 }
 
 bool adopt(const std::filesystem::path& from, const std::filesystem::path& folder) {
@@ -134,6 +169,38 @@ void reload() {
 }
 
 // ---- 본체가 해 주는 일. 애드온을 부른 동안의 접속(now)에 한다 ----
+double Reconnect::delay() const {
+    double seconds = 0;
+    for (const auto& wait : waits) if (auto live = wait.lock()) seconds = std::max(seconds, *live);
+    return seconds;
+}
+
+// 다시 이어도 소용없는 까닭: 차단, 화이트리스트, 다른 곳에서 로그인. 서버가 제 말로 적은 것은 애드온이 info.reason 으로 가린다
+static bool refused(const Component& c) {
+    static constexpr std::string_view keys[] = {"disconnect.loginFailedInfo", "multiplayer.disconnect.banned", "multiplayer.disconnect.ip_banned", "multiplayer.disconnect.not_whitelisted",
+        "multiplayer.disconnect.duplicate_login", "multiplayer.disconnect.name_taken", "multiplayer.disconnect.unverified_username"};
+    if (c.type == Component::Translate) for (const auto key : keys) if (c.text.compare(0, key.size(), key) == 0) return true;
+    return std::any_of(c.with.begin(), c.with.end(), refused) || std::any_of(c.extra.begin(), c.extra.end(), refused);
+}
+
+Reconnect depart(Departure info, const Component& reason, const Language* language, bool denied) {
+    if (!Controls::leaving) return {};
+    static const Language none;
+    std::u16string line;
+    for (const auto& part : flatten(reason, language ? *language : none)) line += part.text;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (line[i] == 0xa7 && i + 1 < line.size()) ++i;
+        else line[n++] = line[i];
+    }
+    info.reason = widgets::utf8(std::u16string_view(line).substr(0, n));
+    Reconnect retry;
+    Controls::leaving(info, retry);
+    if (retry.waits.empty() || denied || info.kind == Departure::Left || info.kind == Departure::Transfer ||
+        refused(reason)) return {};
+    return retry;
+}
+
 struct Desk {
     static inline Link* now = nullptr;
     struct Turn {
@@ -152,6 +219,7 @@ struct Desk {
             Reader r(bytes, size);
             made = readParticle(r, now->to.game.registries), last.assign(bytes, bytes + size);
         } catch (const std::exception&) { return 0; }
+        Controls::Action action;
         engine->add(made, vec(pos), vec(velocity), force != 0, force != 0);
         return 1;
     }
@@ -194,6 +262,7 @@ template <class F> void Link::each(F f) {  // 애드온이 던진 것이 접속�
     for (const auto& s : open) try { f(*s); } catch (const std::exception& e) { std::printf("애드온: %s\n", e.what()); }
 }
 void Link::event(Event what) {
+    if (what == Leave && Controls::leaving) depart({}, {}, nullptr);
     if (what != Dimension) mount = {};
     each([&](Session& s) { s.event(what); });
 }

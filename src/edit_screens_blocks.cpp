@@ -51,6 +51,7 @@ int rotationId(const std::string& name) {
 }
 
 class Form : public WidgetScreen {
+    addons::Panel panel() const override { return {"block"}; }
     bool inGameUi() const override { return true; }
     struct Label {
         int x, y, mask;

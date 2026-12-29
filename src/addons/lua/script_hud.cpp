@@ -217,11 +217,13 @@ View::View(Running& r, const ChatPlace& place) : on(r), at(place), serial(++view
     else if (at.watch && on.script->wants(Script::World)) at.watch(true);
     for (const auto& [id, name] : on.package.keys) bound.push_back(at.ui.options.keys.find(name)), held.push_back(false);
     if (at.watch && (!bound.empty() || !on.holds.empty() || !on.taps.empty())) at.watch(false);
-    on.refresh(false);
+    on.refresh(false), on.commands();
 }
 View::~View() {
     if (on.views.size() == 1 && on.script && !on.joined) on.script->stop(false);
     on.views.erase(std::remove(on.views.begin(), on.views.end(), this), on.views.end());
+    if (!at.ui.extraCommands.empty()) clearCommands(at.ui);
+    on.hooks(), on.commands();
     if (at.feed && at.feed->hud.custom) on.updateHud(at.feed->hud);
     KeyBinds* next = on.view() ? &on.view()->at.ui.options.keys : nullptr;
     if (on.keys != next) on.release(), on.keys = next;
@@ -294,6 +296,18 @@ void View::spare(int scancode, bool pressed) {
             held[i] = pressed;
             key(on.script.get(), on.package.keys[i].first, pressed);
         }
+}
+int View::binding(const std::string& id) const {
+    for (const auto& entry : on.package.keys)
+        if (entry.first == id) return at.ui.options.keys.find(entry.second);
+    return -1;
+}
+void View::rebind(int index, int value) {
+    auto& keys = at.ui.options.keys;
+    if (keys[index].key == value) return;
+    keys.bind(index, value);
+    for (std::size_t i = 0; i < bound.size(); ++i) if (bound[i] == index) held[i] = false;
+    if (at.ui.saveControls) at.ui.saveControls();
 }
 bool View::down(const std::string& id, bool& known) const {
     for (std::size_t i = 0; i < bound.size(); i++)
@@ -375,6 +389,7 @@ void View::filter(const Component& line, const ChatInfo& info, ChatEdit& edit) {
 }
 
 bool View::paint(GuiGraphics& g, int fn, const std::function<int(lua_State*)>& push, DrawingBudget& budget, Drawing& out, bool& animate) {
+    ScreenLock lock;
     auto& s = *on.script;
     const auto from = out.size();
     Canvas page{*this, g, out, budget};

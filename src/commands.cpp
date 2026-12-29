@@ -1,4 +1,5 @@
 #include "commands.h"
+#include "chat_link.h"
 
 #include "gen/packet_ids.h"
 #include "sound.h"
@@ -1265,6 +1266,36 @@ void Commands::update(ScreenHost& host, const std::string& text, int cursor, boo
         finish();
         return;
     }
+    if (skip && !commandsOnly && !host.extraCommands.empty()) {
+        const auto name = std::string_view(text).substr(1);
+        const auto token = name.substr(0, name.find_first_of(" \t"));
+        const auto it = host.extraCommands.find(token);
+        if (it != host.extraCommands.end() && !ChatSession::signIn(name)) {
+            const int after = 1 + int(token.size());
+            result.parsed = parsed.parsed = int(input.size());
+            if (!request || !cursorPos) return;
+            const auto command = it->second;
+            result.usageStart = after;
+            if (!command.usage.empty()) {
+                auto line = lit(command.usage);
+                line.style.color = 0xaaaaaa;
+                result.usage.push_back(std::move(line));
+            }
+            if (cursorPos > after && command.complete) {
+                if (completed != text || completedAt != cursorPos) {
+                    completed = text, completedAt = cursorPos;
+                    answers = command.complete(utf8(partial.substr(after + 1)));
+                    completionRevision = host.commandRevision;
+                } else if (completionRevision != host.commandRevision) answers.clear();
+                result.start = lastWord(partial);
+                const auto prefix = lower(utf8(partial.substr(result.start)));
+                for (const auto& value : answers) if (starts(lower(value),prefix)) result.suggestions.push_back({value,{}});
+            }
+            finish();
+            return;
+        }
+        completedAt = -1;
+    }
     if (skip && !commandsOnly && !host.clientCommands.empty()) {
         const auto name = std::string_view(text).substr(1);
         if (host.clientCommands.count(name.substr(0,name.find_first_of(" \t")))) {
@@ -1317,6 +1348,18 @@ void Commands::update(ScreenHost& host, const std::string& text, int cursor, boo
         for (const auto& command : host.clientCommands) if (starts(command.first,b.pattern)) {
             b.add(command.first);
             if (!b.pattern.empty()) result.pending = false;
+        }
+    }
+    if (skip && !commandsOnly && !host.extraCommands.empty() && lastWord(partial) <= skip) {
+        const auto prefix = lower(utf8(partial.substr(skip)));
+        auto& list = result.suggestions;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const auto& entry) { return host.extraCommands.count(entry.text); }), list.end());
+        for (auto it = host.extraCommands.lower_bound(prefix); it != host.extraCommands.end() && starts(it->first, prefix); ++it) {
+            Suggestion entry{it->first, {}};
+            if (!it->second.help.empty()) entry.tooltip = lit(it->second.help);
+            list.push_back(std::move(entry));
+            result.start = skip;
+            if (!prefix.empty()) result.pending = false;
         }
     }
     if (result.pending && host.send) {

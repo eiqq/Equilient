@@ -1008,14 +1008,20 @@ class Creative final : public Screen {
                 if (!custom(j) && !(inventory() && j == 46) && sameStack(lastMoved, stack(j))) click(j, 0, Inventory::QuickMove);
         return true;
     }
+#endif
+
     void spread() {  // quickCraftToSlots
+        if (addons::Controls::slot && !addons::Controls::acting) {
+            bool allow = true;
+            for (int j = 0; j < slotCount(); ++j) if (draggedTo[j])
+                if (addons::Controls::slot) allow &= addons::Controls::slot(j, dragging, Inventory::QuickCraft);
+            if (!allow) return draggedTo.fill(false), void(draggedCount = 0);
+        }
         click(-999, dragging * 4, Inventory::QuickCraft);
         for (int j = 0; j < slotCount(); ++j) if (draggedTo[j]) click(j, dragging * 4 + 1, Inventory::QuickCraft);
         click(-999, dragging * 4 + 2, Inventory::QuickCraft);
         draggedTo.fill(false), draggedCount = 0;
     }
-#endif
-
     bool valid() const { return !closedByUser && !inv.containerId() && inv.size() == int(sent.size()); }
     const Tab& tab() const { return book->tabs[selected]; }
     bool visible(int i) const { return showOp || i != book->op; }
@@ -1389,7 +1395,17 @@ class Creative final : public Screen {
             if (action == Inventory::QuickMove) cursor.count = stackLimit(product);
         } else if (button == 0 || (!cursor.empty() && --cursor.count <= 0)) cursor = {};
     }
-    void click(int i, int button, Inventory::Action action) {
+    void click(int i, int button, Inventory::Action action, [[maybe_unused]] bool remember = false) {
+        if (addons::Controls::slot && action != Inventory::QuickCraft && !addons::Controls::acting && !addons::Controls::slot(i, button, action)) {
+            twice = false, previous = -1;
+#if MC >= 260400
+            byKeys.twice = false;
+#endif
+            return;
+        }
+#if MC < 260400
+        if (remember) lastMoved = stack(i);
+#endif
         if ((custom(i) || (inventory() && i == 46)) && !host.byKeys()) {
             box.moveCursorTo(box.length());
             box.setHighlightPos(0);
@@ -1485,8 +1501,7 @@ class Creative final : public Screen {
         int button = event.button == 3 ? 1 : event.button == 1 ? 0 : event.button;
         if (containers::Bindings{host.options.keys, -event.button}.pick()) click(i, button, Inventory::Clone);
         else if (i != -999 && event.mods.shift()) {
-            lastMoved = stack(i);
-            click(i, button, Inventory::QuickMove);
+            click(i, button, Inventory::QuickMove, true);
         } else click(i, button, Inventory::Pickup);
     }
     void close() {
@@ -1605,6 +1620,13 @@ public:
         drawSlots(g, ctx, mx, my, partial);
         tooltip(g, mx, my);
         if (box.visible) box.drawPreedit(g);
+    }
+    addons::Panel panel() const override { return {"creative", false, inv.type(), left, top, 195, 136}; }
+    int hoveredSlot() const override { return hover; }
+    int playerSlot(int i) const override { return custom(i) ? -1 : inv.playerIndex(target(i)); }
+    std::optional<GuiRect> slotBox(int i) const override {
+        if (!slotItem(i) || (inventory() && i < 5)) return {};
+        return GuiRect{left + slots[i].x, top + slots[i].y, 16, 16};
     }
     const Component* screenTitle() const override { return &tab().title; }
     const ItemStack* slotItem(int i) const override { return valid() && i >= 0 && i < slotCount() ? &stack(i) : nullptr; }
@@ -1765,9 +1787,7 @@ public:
             skip = false;
             return true;
         } else if (dragging >= 0 && draggedCount > 0) {
-            click(-999, dragging * 4, Inventory::QuickCraft);
-            for (int j = 0; j < slotCount(); ++j) if (draggedTo[j]) click(j, dragging * 4 + 1, Inventory::QuickCraft);
-            click(-999, dragging * 4 + 2, Inventory::QuickCraft);
+            spread();
         } else if (!inv.carried().empty()) pickup(i, event);
         dragging = -1;
         return false;

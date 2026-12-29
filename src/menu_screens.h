@@ -42,7 +42,7 @@ ScreenPtr win(ScreenHost&, std::string player, std::function<void(GuiGraphics&)>
 void demoEvent(ScreenHost&, Hud&, float value);
 ScreenPtr death(ScreenHost&, std::optional<Component> cause, int score, bool hardcore = false);
 ScreenPtr disconnected(ScreenHost&, Component title, Component reason, Action back = {},
-                       std::string reportLink = {}, Action openReport = {}, Component button = Component::translatable("gui.toMenu"));
+                       std::string reportLink = {}, Action openReport = {}, Component button = Component::translatable("gui.toMenu"), addons::Reconnect retry = {});
 ScreenPtr message(ScreenHost&, Component title, bool inWorld = false);
 ScreenPtr reconfiguring(ScreenHost&, Action disconnect);
 ScreenPtr waiting(ScreenHost&, Component title, Component message = {}, Component label = {}, Action button = {},

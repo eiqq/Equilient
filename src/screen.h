@@ -2,6 +2,7 @@
 #include <set>
 
 // 게임 위에 뜨는 화면(가방, 채팅, 메뉴)이 갖추는 것과, 화면이 바깥에 시키는 일. 바닐라 Screen, GuiEventListener, client.input
+#include "addons/addon_api.h"
 #include "gui.h"
 #include "interaction.h"
 #include "options.h"
@@ -64,6 +65,11 @@ struct ScreenHost {
     InputType input = InputType::Mouse;  // Minecraft.lastInputType
     std::string serverName;
     std::map<std::string, std::function<void()>, std::less<>> clientCommands;
+    std::map<std::string, addons::Command, std::less<>> extraCommands;
+    unsigned commandRevision = 0;
+    bool escaped = false;
+    std::function<void()> saveControls;
+    std::function<bool(int)> playerDown;
     bool localCommand(std::string_view command) const {
         if (clientCommands.empty()) return false;
         const auto it = clientCommands.find(command.substr(0, command.find_first_of(" \t")));
@@ -93,6 +99,13 @@ public:
     virtual void closed() {}                                                                     // 다른 화면으로 바뀌거나 닫힐 때 (Screen.removed)
     virtual bool inGameUi() const { return false; }
     virtual bool showsActiveEffects() const { return false; }
+    virtual addons::Panel panel() const { return {}; }
+    virtual void refused() {}
+    virtual bool choosingKey() const { return false; }
+    virtual bool guestScreen() const { return false; }
+    virtual int hoveredSlot() const { return -1; }
+    virtual std::optional<GuiRect> slotBox(int) const { return {}; }
+    virtual int playerSlot(int) const { return -1; }
     virtual bool pauseMenu() const { return false; }
     virtual bool allowGlobalShortcut() const { return true; }
     virtual bool inputCaptured() const { return false; }                                         // 글자 칸이 키를 받는 중이다 (isInputCaptured)

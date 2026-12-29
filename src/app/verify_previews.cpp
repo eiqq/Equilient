@@ -642,6 +642,12 @@ static void screens(const fs::path& home) {
         check(c.blockedUsers == std::vector<std::string>{"금지", "User"}, "공백과 중복을 빼고 차단");
         drawScreen(), click(432,92);
         check(c.blockedUsers == std::vector<std::string>{"금지"}, "차단 해제");
+        click(217,40);
+        for (char32_t ch : std::u32string(U"하")) current->typed(ch);
+        current->preedit(Preedit{"늘", 1, 0});
+        click(403,40);
+        check(c.blockedUsers == std::vector<std::string>{"금지", "하늘"}, "조합 중인 한글까지 차단");
+        drawScreen(), click(432,92);
         click(300,340);
     }
     check(title() == "imgurpreview.screen.config", "설정으로 돌아옴");

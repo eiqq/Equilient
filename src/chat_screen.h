@@ -8,6 +8,7 @@ namespace mc {
 // 접속마다 ChatSession과 Hud를 유지하고 채팅을 열 때마다 화면만 만든다.
 class ChatScreen : public WidgetScreen {
 public:
+    addons::Panel panel() const override { return {"chat", sleeping}; }
     Portal inPortal() const override { return Portal::Keep; }
     const Component* screenTitle() const override { static const auto title = Component::translatable("chat_screen.title"); return &title; }
     ChatScreen(ScreenHost&, ChatSession&, Hud&, std::string initial = {}, bool sleeping = false);

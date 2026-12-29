@@ -72,6 +72,10 @@ private:
     std::unordered_map<std::string, std::vector<std::string>> tags;
     std::u16string input;
     Parse parsed;
+    std::string completed;
+    int completedAt = -1;
+    unsigned completionRevision = 0;
+    std::vector<std::string> answers;
     void finish();
 };
 }  // namespace mc

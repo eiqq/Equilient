@@ -44,7 +44,7 @@ int key(lua_State* l, bool hold) {
     if (hold && i > 8) return luaL_argerror(l, 1, "not a hold key");
     if (hold) luaL_checktype(l, 2, LUA_TBOOLEAN);
     Running& on = script(l).owner;
-    if (!playing(on) || !on.keys) return result(l, false);
+    if (!playing(on) || !on.keys || (i == 12 && host(on).escaped)) return result(l, false);
     const int which = on.keys->find(i < 13 ? std::string("key.") + actions[i] : std::string("key.hotbar.") + names[i]);
     if (which < 0) return result(l, false);
     if (hold && !lua_toboolean(l, 2)) return on.lift(which), result(l, true);
@@ -75,6 +75,21 @@ int chat(lua_State* l) {
     return result(l, true);
 }
 
+int closeMenu(lua_State* l) {
+    if (lua_gettop(l)) return luaL_error(l, "screen.close takes no arguments");
+    auto& s = script(l);
+    if (ScreenLock::depth || s.borrowed || s.stopping || s.closing || s.canvas) return result(l, false);
+    auto* menu = current(s.owner);
+    if (!menu || menu->guestScreen() || menu->choosingKey()) return result(l, false);
+    const auto info = menu->panel();
+    if (!info.name || info.protectedMenu) return result(l, false);
+    auto& ui = host(s.owner);
+    const auto serial = menu->serial;
+    ScreenLock lock;
+    menu->key({41, 27});
+    const auto* next = ui.now();
+    return result(l, !next || next->serial != serial);
+}
 int title(lua_State* l) {
     Running& on = script(l).owner;
     Screen* screen = current(on);
@@ -98,6 +113,32 @@ int slots(lua_State* l) {
     }
     return 1;
 }
+int hovered(lua_State* l) {
+    if (lua_gettop(l)) return luaL_error(l, "hovered takes no arguments");
+    Screen* menu = current(script(l).owner);
+    const int i = menu ? menu->hoveredSlot() : -1;
+    if (i < 0 || !menu->slotItem(i)) return lua_pushnil(l), 1;
+    return lua_pushinteger(l, i + 1), 1;
+}
+int cursor(lua_State* l) {
+    if (lua_gettop(l)) return luaL_error(l, "cursor takes no arguments");
+    Running& r = script(l).owner;
+    Screen* menu = current(r);
+    if (menu && menu->slotItem(0) && pushItem(l, host(r).play.inventory.carried(), host(r).language)) return 1;
+    return lua_pushnil(l), 1;
+}
+int position(lua_State* l) {
+    const int i = integer(l, 1, 1, 1024) - 1;
+    Screen* menu = current(script(l).owner);
+    if (!menu || !menu->slotItem(i)) return lua_pushnil(l), 1;
+    const auto box = menu->slotBox(i);
+    if (!box) return lua_pushnil(l), 1;
+    lua_pushinteger(l, box->x), lua_pushinteger(l, box->y);
+    const int own = menu->playerSlot(i);
+    if (own < 0) lua_pushnil(l);
+    else lua_pushinteger(l, own + 1);
+    return 3;
+}
 int click(lua_State* l) {
     Running& on = script(l).owner;
     const auto i = luaL_checkinteger(l, 1);
@@ -108,6 +149,7 @@ int click(lua_State* l) {
     Screen* screen = current(on);
     if (!screen || !screen->slotItem(int(i) - 1) || !action(on)) return result(l, false);
     script(l).check(l);
+    Controls::Action acting;
     return result(l, screen->slot(int(i) - 1, b, lua_toboolean(l, 3) != 0));
 }
 
@@ -117,7 +159,7 @@ void openAct(lua_State* l) {
     library(l, "input", {{"hold", safe<hold>}, {"press", safe<press>}});
     library(l, "player", {{"look", safe<look>}, {"select", safe<selectSlot>}});
     library(l, "client", {{"chat", safe<chat>}});
-    library(l, "screen", {{"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}});
+    library(l, "screen", {{"close", safe<closeMenu>}, {"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}, {"cursor", safe<cursor>}, {"hovered", safe<hovered>}, {"position", safe<position>}});
 }
 
 }  // namespace mc::addons::lua

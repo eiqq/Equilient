@@ -86,6 +86,14 @@ template<bool sent> int history(lua_State* l) {
     return r.refresh(false), 0;
 }
 
+int sign(lua_State* l) {
+    luaL_checkany(l, 1);
+    if (!lua_isnil(l, 1)) luaL_checktype(l, 1, LUA_TBOOLEAN);
+    auto& r = script(l).owner;
+    r.changes.unsignedChat = lua_isboolean(l, 1) && !lua_toboolean(l, 1);
+    return r.refresh(false), 0;
+}
+
 template<bool brand> int identity(lua_State* l) {
     luaL_checkany(l, 1);
     auto& r = script(l).owner;
@@ -224,9 +232,10 @@ void Running::updateHud(Hud& hud) {
 }
 
 void Running::refresh(bool send) {
+    hooks();
     Controls::wheel = nullptr, Controls::lens = nullptr;
     Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100;
-    Controls::brand = Controls::language = nullptr;
+    Controls::brand = Controls::language = nullptr, Controls::unsignedChat = false;
     std::uint64_t brand = 0, lang = 0;
     for (auto* r = runningHead; r; r = r->next) {
         const auto& c = r->changes;
@@ -234,7 +243,7 @@ void Running::refresh(bool send) {
         if (!c.language.empty() && c.languageOrder > lang) Controls::language = &c.language, lang = c.languageOrder;
         Controls::chatLimit = std::max(Controls::chatLimit, c.history);
         Controls::sentLimit = std::max(Controls::sentLimit, c.sent);
-        Controls::filters += c.filter;
+        Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat;
         if (!r->joined) continue;
         if (c.wheel) Controls::wheel = wheel;
         if (c.zoom.to != 1 || c.fov.to != 1 || (c.zoom.duration && seconds() < c.zoom.start + c.zoom.duration) ||
@@ -261,7 +270,7 @@ void openControls(lua_State* l) {
     library(l, "client", {{"text", safe<translate>}});
     library(l, "camera", {{"zoom", safe<camera<true>>}, {"fov", safe<camera<false>>}});
     library(l, "server", {{"language", safe<identity<false>>}, {"brand", safe<identity<true>>}});
-    library(l, "chat", {{"limit", safe<history<false>>}, {"sent_limit", safe<history<true>>}});
+    library(l, "chat", {{"limit", safe<history<false>>}, {"sent_limit", safe<history<true>>}, {"sign", safe<sign>}});
     library(l, "hud", {{"move", safe<part<Move>>}, {"show", safe<part<Show>>}, {"scale", safe<part<Scale>>}, {"box", safe<part<Box>>}, {"replace", safe<part<Replace>>}});
 }
 

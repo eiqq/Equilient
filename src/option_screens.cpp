@@ -201,6 +201,7 @@ struct OptionCycle : CycleButton {
 };
 
 struct MenuScreen : WidgetScreen {
+    addons::Panel panel() const override { return {"options"}; }
     OptionHooks hooks;
     Options& opts;
     bool removed = false;
@@ -293,6 +294,7 @@ class SettingsPanel final : public MenuScreen {
     bool regroup = false;                    // 보일 줄이 달라졌다
     std::unique_ptr<SelectionList> area;
     int offset = 0, selectedKey = -1, lastScroll = -1;
+    bool choosingKey() const override { return selectedKey >= 0; }
     std::int64_t lastKeySelection = -20;
     bool bar = false, control = false, canReset = false;
     Button* reset = nullptr;
@@ -694,29 +696,7 @@ void SettingsPanel::updateKeys() {
     for (auto& row : keyRows) {
         int i = row.index;
         if (row.reset) row.reset->active = bindings[i].key != bindings[i].defaultKey, canReset |= row.reset->active;
-        auto text = bindings.display(i, *host.language);
-        auto surround = [&](bool selecting) {
-            text.style.color = 0xffffff;
-            if (selecting) text.style.underlined = true;
-            auto result = literal(selecting ? "> " : "[ ");
-            result.style.color = 0xffff55;
-            result.extra.push_back(std::move(text));
-            result.extra.push_back(literal(selecting ? " <" : " ]"));
-            text = std::move(result);
-        };
-        row.change->tooltip.reset();
-        auto conflicts = bindings.conflicts(i);
-        if (!conflicts.empty()) {
-            Component list;
-            for (int other : conflicts) {
-                if (!list.extra.empty()) list.extra.push_back(literal(", "));
-                list.extra.push_back(tr(bindings[other].name));
-            }
-            row.change->tooltip = Component::translatable("controls.keybinds.duplicateKeybinds", {std::move(list)});
-            surround(false);
-        }
-        if (i == selectedKey) surround(true);
-        row.change->message = std::move(text);
+        row.change->showKey(i, i == selectedKey);
     }
 #if MC >= 260400
     if (reset) reset->active = canReset;  // updateResetAllButton

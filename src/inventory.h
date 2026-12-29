@@ -55,6 +55,7 @@ public:
     bool openedMount() const { return mountOpened; }
     void close(const Send& send);
     int containerId() const { return screen.id; }
+    int playerIndex(int slot) const;
     int stateId() const { return menu().state; }
     const std::string& type() const { return menu().type; }
     const Nbt& title() const { return menu().title; }

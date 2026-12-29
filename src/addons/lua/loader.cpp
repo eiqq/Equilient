@@ -160,6 +160,15 @@ void manifest(Loaded& p, const Pack& files, const std::string& version) {
         for (const Json& v : versions->items()) made += (made.empty() ? "" : ", ") + text(v, "\"minecraft\"", 16), p.addon.without.erase(v.string());
         if (p.addon.without.count(version)) bad("made for Minecraft " + made + ", this is " + version, "Minecraft " + made + " 용입니다. 이것은 " + version + " 입니다");
     }
+    if (const Json* list = j.find("needs")) {
+        if (!list->is(Type::Array) || list->items().size() > 16) bad("needs must list up to 16 ids", "needs에는 id를 16개까지 적습니다");
+        std::set<std::string> seen;
+        for (const auto& v : list->items()) {
+            if (!v.is(Type::String) || !named(v.string(), kId) || device(v.string()) || !seen.insert(v.string()).second)
+                bad("invalid or repeated id in needs", "needs의 id가 잘못되었거나 겹칩니다");
+            p.needs.push_back(v.string());
+        }
+    }
     if (const Json* list = j.find("keys")) keys(p, *list);
     if (const Json* list = j.find("settings")) settings(p, *list);
 }
@@ -203,6 +212,7 @@ std::shared_ptr<Loaded> one(const fs::path& at, const std::string& version) {
         p->problem = phrase("This is not a zip file, or it cannot be read.", "zip 파일이 아니거나 읽을 수 없습니다.");
     }
     Loaded* raw = p.get();  // 애드온은 프로그램이 끝날 때까지 남는다 (addons.cpp)
+    p->enable = [raw] { raw->enabled = true; };
     p->addon.open = [raw](const Host& host) { return connect(*raw, host); };
     p->addon.chat = [raw](const ChatPlace& place) { return attach(*raw, place); };
     return p;
@@ -219,7 +229,12 @@ std::vector<std::shared_ptr<Package>> read(const fs::path& folder, const std::st
     std::sort(found.begin(), found.end());
     if (found.size() > kPackages) std::printf("애드온이 %zu개보다 많아 나머지는 읽지 않음\n", kPackages), found.resize(kPackages);
     std::vector<std::shared_ptr<Package>> out;
-    for (const fs::path& at : found) out.push_back(one(at, version));
+    std::vector<std::weak_ptr<Loaded>> peers;
+    for (const fs::path& at : found) {
+        auto p = one(at, version);
+        peers.push_back(p), out.push_back(std::move(p));
+    }
+    for (const auto& p : peers) p.lock()->peers = peers;
     return out;
 }
 

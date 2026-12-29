@@ -5,6 +5,7 @@
 #include "random.h"
 #include "widgets.h"
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 
@@ -75,6 +76,7 @@ struct Lines {
 };
 
 class Question final : public WidgetScreen {
+    addons::Panel panel() const override { return {"confirm", true}; }
 public:
     using WidgetScreen::WidgetScreen;
     Component title, body, yes, no;
@@ -130,6 +132,7 @@ public:
 };
 
 class Death final : public WidgetScreen {
+    addons::Panel panel() const override { return {"death", true}; }
 public:
     Portal inPortal() const override { return Portal::Keep; }
     using WidgetScreen::WidgetScreen;
@@ -216,6 +219,7 @@ public:
 };
 
 class Pause final : public WidgetScreen {
+    addons::Panel panel() const override { return {"pause", true}; }
 public:
     using WidgetScreen::WidgetScreen;
     bool pauseMenu() const override { return true; }
@@ -344,6 +348,7 @@ ScreenPtr confirmLink(ScreenHost& host, std::string url, bool trusted, Answer an
 
 ScreenPtr codeOfConduct(ScreenHost& host, ScreenPtr parent, const std::string& text, std::function<void(bool, bool)> answer) {
     struct Conduct final : WidgetScreen {
+    addons::Panel panel() const override { return {"conduct", true}; }
         using WidgetScreen::WidgetScreen;
         ScreenPtr below;
         Component body;
@@ -416,9 +421,45 @@ ScreenPtr resourcePacks(ScreenHost& host, std::vector<PackRequest> pending, Pack
 namespace mc::menus {
 namespace {
 class Disconnection final : public WidgetScreen {
+    addons::Panel panel() const override { return {"disconnect", true}; }
 public:
     using WidgetScreen::WidgetScreen;
     Action back, report;
+    addons::Reconnect retry;
+    std::int64_t since = 0;
+    int seconds = 0, timerY = 0;
+    Button *again = nullptr, *cancel = nullptr;
+    Component counter;
+
+    void stop() {
+        retry = {};
+        if (again) again->visible = cancel->visible = false;
+    }
+    void closed() override { stop(); }
+    void reconnect() {
+        if (!retry.connect || !retry.delay() || (host.now && host.now() != this)) return stop();
+        auto now = std::move(retry.connect);
+        stop();
+        now();
+    }
+    void tick() override {
+        if (!retry.connect) return;
+        const double wait = retry.delay();
+        if (!wait || !host.millis || (host.now && host.now() != this)) return stop();
+        const int left = int(std::ceil(wait - double(host.millis() - since) / 1000));
+        if (left <= 0) return reconnect();
+        if (seconds == left) return;
+        seconds = left;
+        counter = Component::literal(korean ? std::to_string(left) + "초 후 다시 연결" : "Reconnecting in " + std::to_string(left) + "s");
+    }
+    bool key(const KeyPress& e) override {
+        if (e.key == 41 && retry.connect) {
+            stop();
+            if (back) back(); else close();
+            return true;
+        }
+        return WidgetScreen::key(e);
+    }
     std::string url;
     Component title, reason, label;
     const Component* screenTitle() const override { return &title; }
@@ -433,10 +474,20 @@ public:
         int span = std::max({tw + 20, lines.w + 20, 204});
         auto left = [=](int n) { return (w - span) / 2 + (span - n) / 2; };
         titleX = left(tw), bodyX = left(lines.w) + lines.w / 2;
-        top = (h - 49 - lines.h() - 24 * (1 + int(!url.empty()) + int(bool(report)))) / 2;
+        again = cancel = nullptr;
+        const bool countdown = retry.connect && retry.delay() && host.millis;
+        top = (h - 49 - lines.h() - 24 * (1 + int(!url.empty()) + int(bool(report))) - (countdown ? 40 : 0)) / 2;
         int x = left(200), y = top + 51 + lines.h();
+        if (countdown) {
+            y = std::max(0, std::min(y, h - 64 - 24 * (int(!url.empty()) + int(bool(report)))));
+            timerY = y;
+            again = &add<Button>({x, y+14, 118, 20}, Component::literal(phrase("Reconnect now", "지금 다시 연결")), [this] { reconnect(); });
+            cancel = &add<Button>({x+122, y+14, 78, 20}, Component::literal(phrase("Cancel", "취소")), [this] { stop(); });
+            y += 38;
+        }
         if (!url.empty()) {
             add<Button>({x, y, 200, 20}, tr("gui.report_to_server"), [this] {
+                stop();
                 auto restore = std::make_shared<ScreenPtr>(disconnected(host, title, reason, back, url, report, label));
                 host.open(confirmLink(host, url, false, [&s = host, restore, link = url](bool ok) {
                     if (ok && s.browse) s.browse(link);
@@ -445,17 +496,19 @@ public:
             });
             y += 24;
         }
-        if (report) { add<Button>({x, y, 200, 20}, tr("gui.open_report_dir"), report); y += 24; }
-        add<Button>({x, y, 200, 20}, label, [this] { if (back) back(); else close(); });
+        if (report) { add<Button>({x, y, 200, 20}, tr("gui.open_report_dir"), [this] { stop(); report(); }); y += 24; }
+        add<Button>({x, y, 200, 20}, label, [this] { stop(); if (back) back(); else close(); });
     }
     void draw(GuiGraphics& g, int x, int y, float a) override {
         background(host, g, false);
         g.text(title, titleX, top + 10, white);
         lines.draw(g, bodyX, top + 39);
+        if (retry.connect && seconds) g.centeredText(counter, width / 2, timerY, white);
         drawWidgets(g, x, y, a);
     }
 };
 class Reconfiguring final : public WidgetScreen {
+    addons::Panel panel() const override { return {"loading", true}; }
 public:
     using WidgetScreen::WidgetScreen;
     Action disconnect;
@@ -474,6 +527,7 @@ public:
     }
 };
 class Message final : public WidgetScreen {
+    addons::Panel panel() const override { return {"message", true}; }
 public:
     using WidgetScreen::WidgetScreen;
     Component title, body, label;
@@ -518,6 +572,7 @@ public:
     }
 };
 class Win final : public Screen {
+    addons::Panel panel() const override { return {"credits", true}; }
 public:
     Portal inPortal() const override { return Portal::Keep; }
     using Screen::Screen;
@@ -631,6 +686,7 @@ public:
 };
 
 class Loading final : public Screen {
+    addons::Panel panel() const override { return {"loading", true}; }
 public:
     using Screen::Screen;
     std::shared_ptr<Terrain> info;
@@ -673,8 +729,9 @@ ScreenPtr reconfiguring(ScreenHost& host, Action disconnect) {
     return screen;
 }
 
-ScreenPtr disconnected(ScreenHost& host, Component title, Component reason, Action back, std::string url, Action report, Component button) {
+ScreenPtr disconnected(ScreenHost& host, Component title, Component reason, Action back, std::string url, Action report, Component button, addons::Reconnect retry) {
     auto screen = std::make_unique<Disconnection>(host);
+    if (retry.connect && retry.delay() && host.millis) screen->since = host.millis(), screen->retry = std::move(retry);
     screen->title = std::move(title), screen->reason = std::move(reason), screen->label = std::move(button);
     screen->back = std::move(back), screen->report = std::move(report), screen->url = std::move(url);
     return screen;
@@ -699,6 +756,7 @@ void demoEvent(ScreenHost& host, Hud& hud, float value) {
     auto movement = [&](const char* id) { return Component::translatable(id, {key("key.forward"), key("key.left"), key("key.back"), key("key.right")}); };
     if (value == 0) {
         struct Demo final : WidgetScreen {
+    addons::Panel panel() const override { return {"demo", true}; }
             using WidgetScreen::WidgetScreen;
             Component controls;
             Lines title, help, full;
@@ -766,6 +824,7 @@ ScreenPtr loading(ScreenHost& host, std::shared_ptr<Terrain> info) {
 }
 ScreenPtr restrictions(ScreenHost& host, Action back, Action settings) {
     struct Restrictions final : WidgetScreen {
+    addons::Panel panel() const override { return {"restrictions", true}; }
         using WidgetScreen::WidgetScreen;
         Action previous, options;
         TextLabel *reason = nullptr, *permissions = nullptr;

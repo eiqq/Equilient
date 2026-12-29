@@ -12,6 +12,8 @@
 
 namespace mc {
 
+struct Component;
+struct Language;
 class Game;
 class KeyBinds;
 class ParticleEngine;
@@ -27,10 +29,11 @@ std::vector<const Addon*> active();                              // 켠 것들. 
 std::unique_ptr<SceneLook> look(RenderContext& gfx);              // 켠 것 가운데 월드의 빛을 바꾸는 것. 없으면 빈 것
 
 // 패키지 (addon_api.h 의 Package). 읽는 쪽(Loader)이 없으면 늘 비어 있다
-std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path& folder, const std::string& version = MC_NAME);  // 런처는 고른 버전으로 본다
+std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path& folder, const std::string& version = MC_NAME, const std::set<std::string>& off = {});  // 런처는 고른 버전으로 본다
 void load(const std::filesystem::path& folder, const std::set<std::string>& off);          // 게임을 켤 때 enable 다음에 한 번. off: 런처에서 끈 것
 bool adopt(const std::filesystem::path& from, const std::filesystem::path& folder);        // 끌어다 놓은 .eqa 나 폴더를 addons 폴더로 베낀다. 패키지가 아니면 거짓, 못 베끼면 예외
-void reload();                                                                              // 자원을 다시 읽을 때 (F3+T)
+void reload();  // 자원을 다시 읽을 때 (F3+T)
+Reconnect depart(Departure info, const Component& reason, const Language* language, bool denied = false);
 
 // 서버 하나와 이어진 동안. 애드온들과 이 접속을 잇는다
 struct Bridge {

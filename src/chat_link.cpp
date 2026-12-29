@@ -255,6 +255,19 @@ void ChatSession::restoreHistory(std::deque<std::string> saved) {
     history = savedCommands;
 }
 
+bool ChatSession::signIn(std::string_view command) {
+    static constexpr std::string_view names[] = {"login","l","log","register","reg","changepassword","changepass","cp","unregister","unreg",
+                                                "auth","authme","2fa","totp","email","recovery","captcha","pin","premium","password"};
+    while (!command.empty() && (command.front() == '/' || static_cast<unsigned char>(command.front()) <= 32)) command.remove_prefix(1);
+    auto first = command.substr(0, command.find_first_of(" \t\r\n"));
+    first.remove_prefix(first.rfind(':') + 1);
+    while (!first.empty() && first.front() == '/') first.remove_prefix(1);
+    if (first.empty() || first.size() > 14) return false;
+    std::string word(first);
+    for (auto& c : word) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+    return std::find(std::begin(names), std::end(names), word) != std::end(names);
+}
+
 bool ChatSession::submitTyped(std::string_view input) {
     if (host.options.chatVisibility == 2) return false;
     EditBox box(host, {0, 0, 320, 12});
@@ -262,16 +275,23 @@ bool ChatSession::submitTyped(std::string_view input) {
     box.insertText(std::string(input));
     const auto text = normalize(box.value());
     if (text.empty()) return false;
-    if (host.options.chatVisibility != 0 || !host.game.chatAllowed) {
-        if (box.value().front() != '/' || commands.containsMessage(host.game, std::string_view(text).substr(1))) return false;
+    if (text[0] == '/' && !host.clientCommands.empty() && (host.escaped || (host.now && host.now()))) {
+        const auto cmd = std::string_view(text).substr(1);
+        if (host.clientCommands.count(cmd.substr(0, cmd.find(' ')))) return false;
     }
+    if (host.options.chatVisibility != 0 || !host.game.chatAllowed) {
+        if (box.value().front() != '/') return false;
+        const auto cmd = std::string_view(text).substr(1);
+        if (!host.extraCommands.count(cmd.substr(0, cmd.find(' '))) && commands.containsMessage(host.game, cmd)) return false;
+    }
+    addons::Controls::Action acting;
     return submit(box.value(), false);
 }
 
 bool ChatSession::submit(std::string_view input, bool remember) {
-    const auto text = normalize(input);
+    auto text = normalize(input);
     if (text.empty()) return false;
-    if (!host.send) return text[0] == '/' && host.localCommand(std::string_view(text).substr(1));
+    if (!host.send && host.extraCommands.empty()) return text[0] == '/' && host.localCommand(std::string_view(text).substr(1));
     const bool command = text[0] == '/';
     if (remember) {
         if (history.empty() || history.back() != text) {
@@ -286,8 +306,34 @@ bool ChatSession::submit(std::string_view input, bool remember) {
     }
     using namespace packets::play_out;
     Writer body;
+    if (remember && addons::Controls::send && (!command || !signIn(std::string_view(text).substr(1)))) {
+        std::string edit = text.substr(command ? 1 : 0);
+        const bool local = command && host.extraCommands.count(edit.substr(0, edit.find(' ')));
+        if (!addons::Controls::send(edit, command)) return false;
+        if (edit != std::string_view(text).substr(command ? 1 : 0)) {
+            EditBox box(host, {0,0,320,12});
+            box.setMaxLength(256);
+            box.insertText(command ? "/" + edit : edit);
+            text = normalize(box.value());
+            if (text.empty() || command != (text.front() == '/') || host.options.chatVisibility == 2) return false;
+            const auto cmd = std::string_view(text).substr(command ? 1 : 0);
+            const bool nextLocal = command && host.extraCommands.count(cmd.substr(0, cmd.find(' ')));
+            if (local && !nextLocal) return false;
+            if ((host.options.chatVisibility != 0 || !host.game.chatAllowed) && (!command || (!nextLocal && commands.containsMessage(host.game, cmd)))) return false;
+        } else if (local && !host.extraCommands.count(edit.substr(0, edit.find(' ')))) return false;
+    }
     const std::string_view value = std::string_view(text).substr(command ? 1 : 0);
+    if (command && !host.extraCommands.empty() && !signIn(value)) {
+        const auto end = value.find(' ');
+        const auto it = host.extraCommands.find(value.substr(0, end));
+        if (it != host.extraCommands.end()) {
+            auto run = it->second.run;
+            run(end == value.npos ? std::string() : std::string(value.substr(end + 1)));
+            return true;
+        }
+    }
     if (command && host.localCommand(value)) return true;
+    if (!host.send) return false;
     if (sender) return sender(value, command), true;
     body.utf(value);
     if (command && !commands.needsSigning(host.game, value)) {

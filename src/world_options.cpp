@@ -225,22 +225,24 @@ public:
 
 // 확인 창과 규칙 목록에서 돌아올 때 선택, 스크롤, 포커스를 그대로 이어 간다.
 class OptionsPage final : public Screen {
+    addons::Panel panel() const override { return {"options"}; }
 public:
-    std::shared_ptr<General> panel;
-    OptionsPage(ScreenHost& h, std::shared_ptr<General> body) : Screen(h), panel(std::move(body)) { panel->refresh(false); }
-    void layout(int w, int h) override { Screen::layout(w, h); panel->layout(w, h); }
-    void initialFocus() override { panel->initialFocus(); }
-    void tick() override { panel->tick(); }
-    void draw(GuiGraphics& g, int x, int y, float t) override { panel->draw(g, x, y, t); }
-    void moved(double x, double y) override { panel->moved(x, y); }
-    bool pressed(const MousePress& e) override { return panel->pressed(e); }
-    bool released(const MousePress& e) override { return panel->released(e); }
-    bool dragged(const MousePress& e, double dx, double dy) override { return panel->dragged(e, dx, dy); }
-    bool scrolled(double x, double y, double dx, double dy) override { return panel->scrolled(x, y, dx, dy); }
-    bool key(const KeyPress& e) override { return panel->key(e); }
+    std::shared_ptr<General> content;
+    OptionsPage(ScreenHost& h, std::shared_ptr<General> body) : Screen(h), content(std::move(body)) { content->refresh(false); }
+    void layout(int w, int h) override { Screen::layout(w, h); content->layout(w, h); }
+    void initialFocus() override { content->initialFocus(); }
+    void tick() override { content->tick(); }
+    void draw(GuiGraphics& g, int x, int y, float t) override { content->draw(g, x, y, t); }
+    void moved(double x, double y) override { content->moved(x, y); }
+    bool pressed(const MousePress& e) override { return content->pressed(e); }
+    bool released(const MousePress& e) override { return content->released(e); }
+    bool dragged(const MousePress& e, double dx, double dy) override { return content->dragged(e, dx, dy); }
+    bool scrolled(double x, double y, double dx, double dy) override { return content->scrolled(x, y, dx, dy); }
+    bool key(const KeyPress& e) override { return content->key(e); }
 };
 
 class LockQuestion final : public WidgetScreen {
+    addons::Panel panel() const override { return {"confirm", true}; }
     std::shared_ptr<General> parent;
     bool keyboard;
     int left = 0, top = 0, span = 0;
@@ -332,7 +334,7 @@ bool worldOptionsPacket(ScreenHost& host, Screen* open, const Packet& packet) {
             auto& data = level(host);
             data.difficulty = difficulty;
             data.locked = locked;
-            if (auto* page = dynamic_cast<OptionsPage*>(open)) page->panel->refresh(true);
+            if (auto* page = dynamic_cast<OptionsPage*>(open)) page->content->refresh(true);
             return true;
         }
         case in::ENTITY_EVENT:
@@ -347,7 +349,7 @@ bool worldOptionsPacket(ScreenHost& host, Screen* open, const Packet& packet) {
 }
 
 int world_options_detail::screenFocus(Screen* open) {
-    if (auto* page = dynamic_cast<OptionsPage*>(open)) return page->panel->focusId();
+    if (auto* page = dynamic_cast<OptionsPage*>(open)) return page->content->focusId();
     int focus = gameRulesFocus(open);
     if (focus >= 0) return focus;
     if (auto* screen = dynamic_cast<WidgetScreen*>(open)) {

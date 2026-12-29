@@ -57,6 +57,7 @@ public:
 };
 
 class Book : public WidgetScreen {
+    addons::Panel panel() const override { return {"book"}; }
     bool inGameUi() const override { return true; }
 protected:
     int page = 0, left = 0, indicatorX = 0;
@@ -273,6 +274,7 @@ bool blankTitle(const std::string& value) {
 }
 
 class TitleEditor final : public WidgetScreen {
+    addons::Panel panel() const override { return {"book"}; }
     bool inGameUi() const override { return true; }
     std::shared_ptr<Draft> draft;
     EditBox* title = nullptr;

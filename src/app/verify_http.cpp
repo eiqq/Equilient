@@ -4,6 +4,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include "../connection.h"
 #include "../http.h"
 
 #include <algorithm>
@@ -38,6 +39,30 @@ std::string escaped(const std::string& s) {  // 자바는 날것으로 보낸다
     char b[4];
     for (const char c : s) if (const auto u = static_cast<unsigned char>(c); u <= 32 || u >= 127 || std::strchr("\"<>\\^`{|}", c)) std::snprintf(b, sizeof b, "%%%02X", u), out += b; else out += c;
     return out;
+}
+
+// 닫은 것과 끊어 버린 것을 가린다. 그 앞에 온 패킷은 먼저 준다
+bool ends(bool broken) {
+    const SOCKET door = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int n = sizeof a;
+    if (bind(door, reinterpret_cast<sockaddr*>(&a), n) || listen(door, 1) || getsockname(door, reinterpret_cast<sockaddr*>(&a), &n)) return false;
+    std::thread server([&] {
+        const SOCKET s = accept(door, nullptr, nullptr);
+        send(s, "\x02\x07\x2a", 3, 0), Sleep(200);
+        const linger off{1, 0};
+        if (broken) setsockopt(s, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&off), sizeof off);
+        closesocket(s), closesocket(door);
+    });
+    bool got = false, right = false;
+    try {
+        Connection c("127.0.0.1", ntohs(a.sin_port));
+        c.startReading({});
+        for (Packet p; c.receive(p, 5000);) got = p.id == 7 && p.body == Bytes{42};
+    } catch (const ConnectionClosed& e) { right = e.reset == broken; }
+    server.join();
+    return got && right;
 }
 
 // 다른 줄 알고 두는 것
@@ -138,6 +163,7 @@ int main(int argc, char** argv) try {
         if (!wrong.empty() && known != std::end(kKnown)) std::printf("  알고 있음: %s · %s\n", known->first, known->second);
         else if (!wrong.empty()) bad++, std::printf("다름: %s · %s\n", name.substr(0, 90).c_str(), wrong.c_str());
     }
+    for (const bool broken : {false, true}) if (!ends(broken)) bad++, std::printf("다름: 연결이 %s\n", broken ? "끊김" : "닫힘");
     std::printf("경우 %d개, 다른 것 %d개, 바닐라에서는 안 되는데 우리는 되는 것 %d개\n", count, bad, easier);
     return bad != 0 || count == 0;
 } catch (const std::exception& e) {

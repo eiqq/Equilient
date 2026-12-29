@@ -24,14 +24,16 @@ View& view(lua_State* l) {  // 붙어 있는 화면. Lua 는 화면이 있는 �
 
 // ---- client ----
 int listen(lua_State* l) {
-    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", nullptr};
+    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", "press", "slot", "screen", "closed", "sound", "send", nullptr};
     const auto event = std::size_t(luaL_checkoption(l, 1, nullptr, kEvents));
+    if (str(l, 1, 32) != kEvents[event]) return luaL_argerror(l, 1, "unknown event");
     auto& list = script(l).handlers[event];
     luaL_checktype(l, 2, LUA_TFUNCTION);
     if (list.size() >= kHandlers) return luaL_error(l, "too many handlers for one event");
     lua_settop(l, 2);
     if (event == Script::World && list.empty() && view(l).at.watch) view(l).at.watch(true);
     list.push_back(luaL_ref(l, LUA_REGISTRYINDEX));
+    if (event >= Script::Press || event == Script::Leave) self(l).hooks();
     if (event == Script::Wheel || event == Script::Chat) {
         (event == Script::Wheel ? self(l).changes.wheel : self(l).changes.filter) = true;
         self(l).refresh(false);
@@ -52,6 +54,8 @@ int sound(lua_State* l) {
     Running& on = self(l);
     std::string name = str(l, 1, 128);
     const float volume = float(std::clamp(luaL_optnumber(l, 2, 1), 0.0, 1.0)), pitch = float(std::clamp(luaL_optnumber(l, 3, 1), 0.5, 2.0));
+    if ((!lua_isnoneornil(l, 2) && !std::isfinite(lua_tonumber(l, 2))) || (!lua_isnoneornil(l, 3) && !std::isfinite(lua_tonumber(l, 3))))
+        return luaL_error(l, "sound: not a finite number");
     for (const char c : name) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || among("_.:/-", c))) return luaL_argerror(l, 1, "not a sound name");
     if (const auto now = Clock::now(); now - on.since > std::chrono::seconds(1)) on.since = now, on.played = 0;
     const ScreenHost& ui = view(l).at.ui;
@@ -66,6 +70,7 @@ int sound(lua_State* l) {
         }
         name = id;
     }
+    Controls::Action acting;
     return ui.sound(name, volume, pitch), 0;
 }
 int screen(lua_State* l) {
@@ -86,9 +91,10 @@ int date(lua_State* l) {
 int fps(lua_State* l) { return lua_pushinteger(l, self(l).view() ? self(l).view()->fps : 0), 1; }
 int language(lua_State* l) { return lua_pushstring(l, view(l).at.ui.options.lang.c_str()), 1; }
 int version(lua_State* l) { return lua_pushliteral(l, APP_VERSION), lua_pushliteral(l, MC_NAME), 2; }
-int copy(lua_State* l) {  // 누른 키에 답할 때만. 틱마다 클립보드를 덮어쓰지 못한다. 읽는 길은 없다
+int copy(lua_State* l) {  // 직접 누른 키와 클릭에 답할 때만
+    luaL_checktype(l, 1, LUA_TSTRING);
     const std::string text = str(l, 1, 65536);
-    if (!script(l).inKey) return luaL_error(l, "client.copy works only while handling a key event");
+    if (!script(l).inKey && !script(l).gesture) return luaL_error(l, "client.copy requires a player click or key");
     if (const ScreenHost& ui = view(l).at.ui; ui.copy) ui.copy(text);
     return 0;
 }
@@ -125,8 +131,29 @@ int hear(lua_State* l) {
 }
 
 // ---- key, camera, particle, setting ----
+int resetKey(lua_State* l) {
+    luaL_checktype(l, 1, LUA_TSTRING);
+    if (lua_gettop(l) != 1) return luaL_error(l, "key.reset expects one key");
+    auto& v = view(l);
+    const int i = v.binding(str(l, 1, 64));
+    if (i < 0) return luaL_argerror(l, 1, "expected one of this add-on's keys");
+    v.rebind(i, v.at.ui.options.keys[i].defaultKey);
+    return 0;
+}
 int down(lua_State* l) {
-    const std::string id = str(l, 1, 64);
+    luaL_checktype(l, 1, LUA_TSTRING);
+    if (lua_gettop(l) != 1) return luaL_error(l, "key.down expects one key");
+    const std::string id = str(l, 1, 128);
+    if (id.rfind("key.", 0) == 0 && id.rfind("key.addon.", 0) != 0) {
+        const auto& ui = view(l).at.ui;
+        const auto& keys = ui.options.keys;
+        const int i = keys.find(id);
+        if (i < 0) return luaL_argerror(l, 1, "unknown control");
+        const auto& k = keys[i];
+        const auto& r = self(l);
+        const bool playing = r.joined && !(ui.now ? ui.now() != nullptr : r.screen);
+        return lua_pushboolean(l, playing && k.key && (ui.playerDown ? ui.playerDown(k.key) : !k.toggle && k.down)), 1;
+    }
     bool known = false;
     const bool held = view(l).down(id, known);
     return known ? (lua_pushboolean(l, held), 1) : luaL_argerror(l, 1, "this add-on has no such key (addon.json)");
@@ -296,7 +323,7 @@ void openClient(lua_State* l) {
                           {"time", safe<time>}, {"date", safe<date>}, {"fps", safe<fps>}, {"language", safe<language>}, {"version", safe<version>}, {"copy", safe<copy>}});
     lua_getglobal(l, "client"), lua_getglobal(l, "print"), lua_setfield(l, -2, "log"), lua_pop(l, 1);
     library(l, "net", {{"send", safe<send>}, {"on", safe<hear>}});
-    library(l, "key", {{"down", safe<down>}});
+    library(l, "key", {{"down", safe<down>}, {"reset", safe<resetKey>}});
     library(l, "camera", {{"view", safe<camera>}});
     library(l, "save", {{"get", safe<saveGet>}, {"set", safe<saveSet>}});
     library(l, "json", {{"encode", safe<jsonEncode>}, {"decode", safe<jsonDecode>}});

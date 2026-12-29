@@ -284,6 +284,7 @@ public:
 };
 
 class RulesScreen final : public WidgetScreen {
+    addons::Panel panel() const override { return {"options"}; }
     struct Controls {
         TextLabel* title = nullptr;
         EditBox* search = nullptr;

@@ -48,14 +48,18 @@ public:
         std::optional<ServerTarget> transfer;
         std::string bugReport;
         std::filesystem::path report;
-        std::unique_ptr<Screen> screen(ScreenHost& host, std::function<void()> back) const;
+        bool kicked = false, denied = false;
+        std::unique_ptr<Screen> screen(ScreenHost& host, std::function<void()> back, addons::Reconnect retry = {}) const;
     };
     std::optional<Ending> ending;        // 끝났다. asked: 스스로 나왔다
+    int attempt = 0;
+    addons::Reconnect finish();
     void leave() { ending = Ending{{}, {}, true, {}}; }
     void pause();
     std::vector<std::shared_ptr<Pack>> serverPacks() const;
 
 private:
+    bool finished = false;
     class Packs;
     std::future<std::pair<bool, bool>> allowing;  // 계정의 설정: 글을 거른다, 채팅해도 된다
     std::future<std::pair<std::unique_ptr<Connection>, ServerAddress>> dialing;  // 연결과, 첫 인사에 적을 주소
@@ -101,6 +105,7 @@ private:
     std::unique_ptr<Screen> instead();             // 화면을 닫았을 때 대신 뜰 것
     void fail(const std::exception& e);
     void packetError(const std::exception& e);
+    void report(const std::exception& e);          // storeDisconnectionReport
 };
 
 }  // namespace mc

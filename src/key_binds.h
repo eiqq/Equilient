@@ -20,6 +20,7 @@ public:
     int size() const { return static_cast<int>(mappings.size()); }
     int find(const std::string& name) const;
     const Mapping& operator[](int i) const { return mappings[i]; }
+    unsigned revision = 0;
     void bind(int i, int key);
     void reset();
     std::vector<int> conflicts(int i) const;
@@ -28,6 +29,8 @@ public:
     static int parse(const std::string& name);
     static std::string name(int key);
     void setToggle(int i, bool toggle);
+    bool filtering() const { return !blocked.empty(); }
+    bool intercept(int key, bool down, bool repeat, bool playing);
     void set(int key, bool down);
     void click(int key);
     bool consumeClick(int i);
@@ -43,7 +46,7 @@ public:
     void setAll(const bool* keyboard, int count);
 private:
     std::vector<Mapping> mappings;
-    std::vector<int> byKey;
+    std::vector<int> byKey, blocked;
     std::vector<std::pair<int, const void*>> taps;
     void index();
 };

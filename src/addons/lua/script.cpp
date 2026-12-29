@@ -64,23 +64,6 @@ int reseed(lua_State* l) {  // math.randomseed: Lua 의 것은 씨앗에 상태�
     return lua_call(l, 2, 0), 0;
 }
 
-int require(lua_State* l) {  // require "sub.file": 같은 꾸러미의 sub/file.lua 를 한 번만 돌린다
-    std::string path = luaL_checkstring(l, 1);
-    bool fine = !path.empty() && path.front() != '.' && path.back() != '.' && path.find("..") == path.npos;
-    for (const char c : path) fine &= (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
-    if (!fine) return luaL_error(l, "require: '%s' is not a module name (use \"folder.file\")", path.c_str());
-    lua_pushvalue(l, 1);
-    if (lua_rawget(l, lua_upvalueindex(1)) != LUA_TNIL) return 1;
-    std::replace(path.begin(), path.end(), '.', '/');
-    path += ".lua";
-    const std::string code = script(l).file(path, kScriptBytes);
-    if (luaL_loadbufferx(l, code.data(), code.size(), ("@" + path).c_str(), "t") != LUA_OK) return lua_error(l);
-    lua_pushvalue(l, 1), lua_call(l, 1, 1);
-    if (lua_isnil(l, -1)) lua_pop(l, 1), lua_pushboolean(l, 1);
-    lua_pushvalue(l, 1), lua_pushvalue(l, -2), lua_rawset(l, lua_upvalueindex(1));
-    return 1;
-}
-
 struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 본체가 이것을 부른 동안에만 쓸 수 있어서, Lua 가 시킨 일은 쌓아 두었다가 여기서 한다
     Running& on;
     const Host& host;
@@ -105,14 +88,14 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         sync();
         if (what == addons::Join) {
             on.joined = true, on.greet = false, on.announce();
-            if (on.script) on.script->stopped = false;
-            on.refresh(false);
+            if (on.script) on.script->stopped = false, on.script->retry.reset();
+            on.refresh(false), on.commands();
         }
         if (Script* s = on.script.get()) {
             if (what == addons::Dimension) {
                 const std::string name = on.view() ? on.view()->at.ui.game.world.dimension().name : std::string();
                 s->fire(Script::Dimension, [&](lua_State* l) { return lua_pushlstring(l, name.data(), name.size()), 1; });
-            } else s->fire(what == addons::Join ? Script::Join : Script::Leave);
+            } else if (what == addons::Join) s->fire(Script::Join);
         }
         flush();
         if (what == addons::Leave) on.leave();
@@ -177,7 +160,11 @@ int whole(lua_State* l, int index, int least, int most) {
 }
 
 // ---- 도는 패키지 ----
-Running::Running(Loaded& p) : package(p), next(runningHead) { runningHead = this; }
+Running::Running(Loaded& p) : package(p) {
+    Running** at = &runningHead;
+    while (*at && std::string_view((*at)->package.addon.id) < p.addon.id) at = &(*at)->next;
+    next = *at, *at = this;
+}
 Running::~Running() {
     Running** link = &runningHead;
     while (*link != this) link = &(*link)->next;
@@ -206,7 +193,7 @@ void Running::leave() {
 
 void Running::start() {
     if (script) script->stop(true);
-    release(), says.clear(), actions = 0;
+    release(), says.clear(), particles.clear(), actions = 0;
     changes = {}, sends.clear(), puffs.clear(), look.reset();
     script.reset();  // 옛 상태를 먼저 닫는다
     for (const std::string& file : std::exchange(sounds, {})) if (view() && view()->at.offer) view()->at.offer(file, {});
@@ -284,8 +271,8 @@ void Script::stop(bool end) {
     if (stopping) return;
     stopping = true;
     const bool disabled = std::exchange(off, false), language = !owner.changes.language.empty();
-    inKey = inClick = false;
-    closeScreen();
+    inKey = inClick = gesture = false;
+    detachLayer(), closeScreen();
     if (!std::exchange(stopped, true)) fire(Stop);
     flush(*this, true);
     off |= disabled;
@@ -296,6 +283,9 @@ void Script::stop(bool end) {
         owner.says.clear(), owner.sends.clear(), owner.puffs.clear(), owner.look.reset();
         owner.refresh(restore);
     }
+    owner.particles.clear();
+    if (end || off) commands.clear(), offers.clear(), retry.reset();
+    owner.hooks(), owner.commands();
     stopping = false;
 }
 
@@ -306,9 +296,9 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, LUA_STRLIBNAME), lua_pushnil(l), lua_setfield(l, -2, "dump"), lua_getfield(l, -1, "rep"), lua_pushcclosure(l, safe<repeat>, 1), lua_setfield(l, -2, "rep"), lua_pop(l, 1);
     lua_getglobal(l, LUA_MATHLIBNAME), lua_getfield(l, -1, "randomseed"), lua_pushcclosure(l, safe<reseed>, 1), lua_pushvalue(l, -1), lua_setfield(l, -3, "randomseed"), lua_call(l, 0, 0), lua_pop(l, 1);
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
-    lua_newtable(l), lua_pushcclosure(l, safe<require>, 1), lua_setglobal(l, "require");
+    lua_newtable(l), lua_pushstring(l, owner.package.addon.id), lua_pushcclosure(l, safe<module>, 2), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
-    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l);
+    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l), openHooks(l);
 }
 
 std::string Script::file(const std::string& path, std::uint64_t most) const {
@@ -318,16 +308,34 @@ std::string Script::file(const std::string& path, std::uint64_t most) const {
 }
 
 bool Script::guarded(lua_CFunction body, void* arg, int ms) {
-    if (off || current == this) return false;
+    if (off || busy) return false;
+    busy = true;
     Script* const before = std::exchange(current, this);
     limit = ms, deadline = Clock::now() + std::chrono::milliseconds(ms), spent = false, thread = L;
+    if (borrowed && before) deadline = before->until();
     lua_settop(L, 0);
     lua_pushcfunction(L, traced), lua_pushcfunction(L, body), lua_pushlightuserdata(L, arg);  // 여기까지는 메모리를 쓰지 않는다. 나머지는 모두 보호된 안에서 한다
     const int status = lua_pcall(L, 1, 0, 1);
     if (late()) spent = true;
-    current = before;
+    current = before, busy = false;
+    if (borrowed) {
+        if (spent) lua_sethook(L, hook, LUA_MASKCOUNT, kEvery);
+        if (status != LUA_OK || spent) {
+            std::size_t size = 0;
+            const char* text = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &size) : nullptr;
+            *borrowed = text ? std::string(text, std::min<std::size_t>(size, 4000)) : "share.call: took too long";
+        }
+        lua_settop(L, 0);
+        return status == LUA_OK && !spent;
+    }
     if (status != LUA_OK || spent) failed(status);
     lua_settop(L, 0);
+    if (afterClose) {
+        const bool key = std::exchange(inKey, false), click = std::exchange(inClick, false), user = std::exchange(gesture, false);
+        auto notify = std::exchange(afterClose, {});
+        if (!off) notify();
+        inKey = key, inClick = click, gesture = user;
+    }
     if (!stopping && !closing) {
         if (off && !processing) stop(true);
         else if (status != LUA_OK && (page || pending)) closeScreen();
@@ -344,7 +352,7 @@ void Script::failed(int status) {
     while (cut && cut < whole.size() && (whole[cut] & 0xc0) == 0x80) cut--;  // 글자의 가운데에서 자르지 않는다
     const std::string first = whole.substr(0, cut);
     std::printf("애드온 %s 의 오류: %s\n", owner.package.addon.id, whole.c_str());
-    if (told.size() < 64 && told.insert(first).second) owner.say(first);  // 같은 말은 한 번만 알린다
+    if (runningCommand || (told.size() < 64 && told.insert(first).second)) owner.say(first);  // 같은 말은 한 번만 알린다
     const char* why = status == LUA_ERRMEM ? phrase("it ran out of memory (64 MB)", "메모리를 다 썼습니다 (64 MB)")
                       : spent ? phrase("it took too long", "너무 오래 걸렸습니다") : ++errors >= kErrors ? phrase("too many errors", "오류가 너무 많습니다") : nullptr;
     if (!why) return;

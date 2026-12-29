@@ -33,7 +33,7 @@ public:
     void tick() { if (screen) screen->tick(), settle(); }
     void draw(GuiGraphics& g, float partial, bool pointer = true);  // 화면, 툴팁. pointer 가 거짓이면 마우스가 없는 셈 친다 (extractWithoutMouse)
     void settle();                              // 한 프레임의 입력과 틱이 끝난 뒤
-    void refresh() { if (screen) screen->layout(width, height); }  // 글꼴이나 언어가 바뀌었다
+    void refresh() { if (screen) arrange(false); }  // 글꼴이나 언어가 바뀌었다
     std::pair<double, double> mouse() const;    // GUI 좌표
     int width = 0, height = 0;
 
@@ -56,6 +56,8 @@ private:
     bool escaping = false;    // 마지막 키가 Esc 다
 #endif
 
+    std::shared_ptr<Screen> extra;
+    void arrange(bool first);
     void grab();
     void button(const WindowEvent& e, bool down);
     void key(const WindowEvent& e, bool down);

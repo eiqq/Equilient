@@ -30,7 +30,8 @@ struct Packet {
 };
 
 struct ConnectionClosed : std::runtime_error {
-    using std::runtime_error::runtime_error;
+    explicit ConnectionClosed(bool broken = false) : std::runtime_error(broken ? "Internal Exception: java.net.SocketException: Connection reset" : "closed"), reset(broken) {}
+    bool reset;  // 닫은 것이 아니라 끊어 버렸다 (RST)
 };
 
 Uuid offlineUuid(std::string_view name);  // 바닐라 UUIDUtil.createOfflinePlayerUUID

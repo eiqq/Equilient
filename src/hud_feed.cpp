@@ -209,8 +209,7 @@ void HudFeed::hands(const Entity& me) {
     in.offhand = slot(bag.item(40), 1);
     static constexpr std::pair<const char*, int> kArmor[] = {{"feet", 36}, {"legs", 37}, {"chest", 38}, {"head", 39}};
     for (const auto& [name, index] : kArmor) if (!bag.item(index).empty()) in.equipment.emplace_back(name, bag.item(index));
-    in.attackDelay = float(20.0 / me.attribute("minecraft:attack_speed", 4));
-    in.strength = std::clamp(float(play->attackTicks()) / in.attackDelay, 0.0f, 1.0f);
+    std::tie(in.strength, in.attackDelay) = play->attackGauge(me);
     in.scoping = play->usingItem() && play->activeItem().item == "minecraft:spyglass";
 }
 

@@ -94,6 +94,15 @@ int grounded(lua_State* l) {
     const Here at(l);
     return at.me ? (lua_pushboolean(l, at.me->onGround), 1) : 0;
 }
+int attack(lua_State* l) {
+    if (lua_gettop(l)) return luaL_error(l, "player.attack takes no arguments");
+    const Here at(l);
+    if (!at.me || at.game.spectator() || at.game.health <= 0) return 0;
+    const auto [strength, ticks] = at.view.at.ui.play.attackGauge(*at.me);
+    if (!(ticks > 0) || !std::isfinite(ticks)) return 0;
+    lua_pushnumber(l, strength), lua_pushnumber(l, ticks);
+    return 2;
+}
 int selected(lua_State* l) {
     const Here at(l);
     return at.me ? (lua_pushinteger(l, at.view.at.ui.play.inventory.selected() + 1), 1) : 0;
@@ -433,7 +442,7 @@ void openWorld(lua_State* l) {
     library(l, "player", {{"vehicle", ask<vehicle>}, {"using", ask<usingItem>}});
     library(l, "player", {{"name", ask<name>}, {"pos", ask<pos>}, {"rotation", ask<rotation>}, {"velocity", ask<velocity>}, {"health", ask<health>}, {"food", ask<food>},
                           {"xp", ask<xp>}, {"armor", ask<armor>}, {"air", ask<air>}, {"gamemode", ask<gamemode>}, {"sneaking", ask<sneaking>}, {"sprinting", ask<sprinting>},
-                          {"grounded", ask<grounded>}, {"selected", ask<selected>}, {"item", ask<item>}, {"effects", ask<effects>}, {"target", ask<target>}});
+                          {"grounded", ask<grounded>}, {"attack", ask<attack>}, {"selected", ask<selected>}, {"item", ask<item>}, {"effects", ask<effects>}, {"target", ask<target>}});
     library(l, "world", {{"time", ask<worldTime>}, {"weather", ask<weather>}, {"dimension", ask<dimension>}, {"biome", ask<biome>},
                          {"block", ask<block>}, {"state", ask<state>}, {"top", ask<top>}, {"color", ask<color>}, {"light", ask<light>},
                          {"scan", ask<scan>}, {"entities", ask<entities>}, {"entity", ask<entity>}});

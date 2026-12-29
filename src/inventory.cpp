@@ -300,6 +300,7 @@ ItemStack& Inventory::at(Menu& target, int index) {
     int mapped = (target.mountType >= 0 ? mount : definitions.at(target.type)).rules.at(index).playerSlot;
     return mapped < 0 ? target.slots.at(index) : item(mapped);
 }
+int Inventory::playerIndex(int index) const { return index >= 0 && index < size() ? layout().rules[index].playerSlot : -1; }
 const ItemStack& Inventory::slot(int index) const {
     int mapped = layout().rules.at(index).playerSlot;
     return mapped < 0 ? menu().slots.at(index) : item(mapped);

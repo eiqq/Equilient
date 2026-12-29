@@ -140,7 +140,7 @@ void Connection::send(int id, const Writer& body) {
         const int n = ::send(sock, reinterpret_cast<const char*>(frame.data.data() + sent), int(frame.data.size() - sent), 0);
         if (n <= 0) {
             if (reader.joinable()) return;  // 받는 스레드가 끊긴 것을 안다. 그 앞에 온 것(강퇴 사유)부터 처리하고 알린다
-            throw ConnectionClosed("보내는 중에 연결이 끊김");
+            throw ConnectionClosed();
         }
         sent += std::size_t(n);
     }
@@ -244,7 +244,7 @@ bool Connection::read(Packet& out, int timeoutMs) {
         const int n = ready < 0 ? -1 : recv(sock, reinterpret_cast<char*>(in.data() + old), 65536, 0);
         in.resize(old + std::size_t(std::max(n, 0)));
         if (opening && n > 0) opening->apply(in.data() + old, std::size_t(n));
-        if (n <= 0) throw ConnectionClosed("서버가 연결을 끊음");
+        if (n <= 0) throw ConnectionClosed(n < 0 && WSAGetLastError() == WSAECONNRESET);
         heard = steady_clock::now();
     }
     out.at = steady_clock::now();

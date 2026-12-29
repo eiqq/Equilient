@@ -531,9 +531,28 @@ int wmain(int argc, wchar_t** argv) try {
         h.panorama = [&](GuiGraphics& g, float yaw) { if (lobby && lobby->scene) lobby->scene->pictures.panorama(g, yaw); };
         return h;
     };
+    auto reconnect = [&](Play& session) {
+        auto plan = session.finish();
+        if (!plan.delay()) return plan;
+        const auto& old = session.target;
+        Play::Target to{old.server, old.host, old.port, false, false, {}, old.properties};
+        const int attempt = session.attempt + 1;
+        plan.connect = [&, attempt, to = std::move(to), id = shell.account.id, name = shell.account.name] {
+            if (!lobby || play || next || *blocked || renewing || shell.account.id != id || shell.account.name != name) return;
+            if (accounts && (!accounts->active() || accounts->active()->id != id || !accounts->active()->fresh())) return;
+            enter(to);
+            next->attempt = attempt;
+            lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] {
+                if (next) next->leave();
+                lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
+            }, lobbyHooks()));
+        };
+        return plan;
+    };
     auto openLobby = [&] {
         play.reset();
         lobby = std::make_unique<WorldView>(shell);
+        lobby->ui.host.saveControls = shell.save;
         lobby->ui.fallback = [&] { return titleScreen(lobby->ui.host, lobbyHooks()); };
         lobby->ui.host.panorama = [&, spin = 0.f, last = seconds()](GuiGraphics& g) mutable {
             const double t = seconds();
@@ -721,11 +740,12 @@ int wmain(int argc, wchar_t** argv) try {
             }
         }
         if (next && next->ending) {  // 들어가지 못했다
+            auto plan = reconnect(*next);
             const Play::Ending end = *next->ending;
             const Play::Target target = next->target;
             next.reset();
             if (end.transfer) follow(target, *end.transfer);
-            else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }));
+            else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
             if (!end.asked && !end.transfer && scripted && !atLobby) throw std::runtime_error("들어가지 못함");
         }
         if (next && next->joined()) {
@@ -738,6 +758,7 @@ int wmain(int argc, wchar_t** argv) try {
             touched = seconds();
         }
         if (play && play->ending) {
+            auto plan = reconnect(*play);
             const Play::Ending end = *play->ending;
             const Play::Target target = play->target;
             openLobby();
@@ -747,7 +768,7 @@ int wmain(int argc, wchar_t** argv) try {
             } else if (end.asked) {
                 lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
             } else {
-                lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }));
+                lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
                 if (scripted && !atLobby) throw std::runtime_error("서버에서 끊김");
             }
         }

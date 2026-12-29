@@ -14,6 +14,10 @@ namespace mc {
 
 void Play::packetError(const std::exception& e) {
     ending = Ending{Component::translatable("disconnect.lost"), Component::translatable("disconnect.packetError"), false, {}};
+    report(e);
+}
+
+void Play::report(const std::exception& e) {
     if (!dialogs->bugReport.empty() && validHttpUrl(dialogs->bugReport)) ending->bugReport = dialogs->bugReport;
     const auto folder = view.shell.home / "debug";
     std::error_code error;
@@ -27,8 +31,8 @@ void Play::packetError(const std::exception& e) {
     std::ofstream out(path, std::ios::binary);
     // 패킷 본문과 계정 정보는 보고서에 넣지 않는다.
     out << "---- Minecraft Network Protocol Error Report ----\n\nPacket handling error\n" << e.what()
-        << "\n\nProtocol: " << (session->state == State::Play ? "play" : "configuration")
-        << "\nPacket: " << Session::packetName(session->state, session->handling) << " (" << session->handling << ")\n";
+        << "\n\nProtocol: " << (session->state == State::Play ? "play" : "configuration") << '\n';
+    if (session->handling >= 0) out << "Packet: " << Session::packetName(session->state, session->handling) << " (" << session->handling << ")\n";
     if (!ending->bugReport.empty()) out << "Server bug reporting link: " << ending->bugReport << '\n';
     if (!session->reportDetails.empty()) {
         out << "\n-- Server details --\n";
@@ -38,12 +42,12 @@ void Play::packetError(const std::exception& e) {
     if (out) ending->report = path;
 }
 
-std::unique_ptr<Screen> Play::Ending::screen(ScreenHost& host, std::function<void()> back) const {
+std::unique_ptr<Screen> Play::Ending::screen(ScreenHost& host, std::function<void()> back, addons::Reconnect retry) const {
     std::function<void()> open;
     if (!report.empty()) open = [folder = report.parent_path()] {
         ShellExecuteW(nullptr, L"open", std::filesystem::absolute(folder).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     };
-    return menus::disconnected(host, title, reason, std::move(back), bugReport, std::move(open));
+    return menus::disconnected(host, title, reason, std::move(back), bugReport, std::move(open), Component::translatable("gui.toMenu"), std::move(retry));
 }
 
 }  // namespace mc

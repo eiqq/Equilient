@@ -123,7 +123,7 @@ class LauncherScreen final : public WidgetScreen {
         layout(width, height);
     }
     void scan() {  // addon.json 만 읽는다
-        packs = addons::packages(one().home / "addons", version);
+        packs = addons::packages(one().home / "addons", version, off);
         std::stable_sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return _stricmp(a->addon.name.now(), b->addon.name.now()) < 0; });
     }
     const addons::Package* pack(int row) const { return std::size_t(row) < addons::all().size() ? nullptr : packs[std::size_t(row) - addons::all().size()].get(); }
@@ -133,6 +133,7 @@ class LauncherScreen final : public WidgetScreen {
         if ((p && !p->problem.empty()) || a.without.count(version)) return;  // 쓸 수 없는 것은 켜지 못한다
         std::set<std::string>& chosen = p ? off : equipped;
         if (!chosen.erase(a.id)) chosen.insert(a.id);
+        if (p) scan();
     }
     void refresh() {
         running.clear();

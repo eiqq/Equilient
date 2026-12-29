@@ -130,6 +130,10 @@ Play::Play(Shell& shell, Target to)
 }
 
 Play::~Play() {
+    if (!finished && joined() && addons::Controls::leaving) {
+        leave();
+        finish();
+    }
     extensions.reset();
     view.game.playerPhysics = nullptr;
     cancelled->store(true);
@@ -142,6 +146,7 @@ Play::~Play() {
 
 void Play::wire() {
     ScreenHost& h = view.ui.host;
+    h.saveControls = view.shell.save;
     h.serverName = target.server.name;
     h.address = target.port == 25565 ? target.host : target.host + ":" + std::to_string(target.port);
     h.send = [this](int id, const Writer& body) { if (session && session->state == State::Play && joined()) net->send(id, body); };
@@ -166,7 +171,7 @@ void Play::wire() {
     dialogs->commands = &chat.commands;
     dialogs->configuring = [this] { return session && session->state == State::Configuration; };
     dialogs->suggestCommand = [this](const std::string& text) { openChat(text); };
-    dialogs->disconnectWithReason = [this](const Component& reason) { ending = Ending{tr("disconnect.lost"), reason, false, {}}; };
+    dialogs->disconnectWithReason = [this](const Component& reason) { ending = Ending{tr("disconnect.lost"), reason, false, {}}; ending->denied = true; };
     dialogs->insertText = [](Screen& screen, const std::string& text) {
         if (auto* input = dynamic_cast<ChatScreen*>(&screen)) input->insertText(text, true);
     };
@@ -226,6 +231,23 @@ Component Play::status() const {  // ClientHandshakePacketListenerImpl.State
     return tr(session->state == State::Login ? session->loginStatus : "connect.joining");
 }
 
+addons::Reconnect Play::finish() {
+    using D = addons::Departure;
+    if (std::exchange(finished, true) || !ending || !addons::Controls::leaving || (!joined() && !attempt)) return {};
+    const auto& end = *ending;
+    D info;
+    info.address = view.ui.host.address;
+    if (end.transfer) {
+        info.kind = D::Transfer;
+        info.target = end.transfer->host;
+        if (end.transfer->port != 25565) info.target += ":" + std::to_string(end.transfer->port);
+    } else if (end.asked) info.kind = D::Left;
+    else if (attempt && !joined()) info.kind = D::Failed, info.attempt = attempt;
+    else info.kind = end.kicked ? D::Kicked : D::Lost;
+    const auto* language = stage ? stage->host.language : view.ui.host.language;
+    return addons::depart(std::move(info), end.reason, language, end.denied);
+}
+
 void Play::fail(const std::exception& e) {
     if (ending) return;
     const auto* told = dynamic_cast<const Disconnected*>(&e);
@@ -233,7 +255,7 @@ void Play::fail(const std::exception& e) {
     if (told && told->reason) ending = Ending{tr(title), Component::fromNbt(told->reason), false, {}};
     else if (told && told->format == Disconnected::LoginJson) {
         try { ending = Ending{tr(title), Component::fromJson(Json::parse(told->what(), true)), false, {}}; }
-        catch (const std::exception&) { ending = Ending{tr(title), tr("disconnect.packetError"), false, {}}; }
+        catch (const std::exception&) { ending = Ending{tr(title), tr("disconnect.packetError"), false, {}}; ending->denied = true; }
     } else if (told && told->format == Disconnected::Auth) {
         auto cause = Component::translatable(std::string("disconnect.loginFailedInfo.") + told->what());
         ending = Ending{tr(title), Component::translatable("disconnect.loginFailedInfo", {cause}), false, {}};
@@ -241,8 +263,14 @@ void Play::fail(const std::exception& e) {
     else if (told && std::string(told->what()) == "disconnect.timeout") ending = Ending{tr(title), tr("disconnect.timeout"), false, {}};
     else if (told) ending = Ending{tr(title), Component::literal(told->what()), false, {}};
     else if (std::string(e.what()) == "unknownHost") ending = Ending{tr(title), tr("disconnect.unknownHost"), false, {}};
-    else if (dynamic_cast<const ConnectionClosed*>(&e)) ending = Ending{tr(title), tr("disconnect.endOfStream"), false, {}};
-    else ending = Ending{tr(title), Component::translatable("disconnect.genericReason", {Component::literal(e.what())}), false, {}};
+    else if (const auto* closed = dynamic_cast<const ConnectionClosed*>(&e); closed && !closed->reset)
+        ending = Ending{tr(title), tr("multiplayer.disconnect.generic"), false, {}};  // 바닐라의 "End of stream" 은 이미 닫힌 연결에는 적히지 않는다 (Connection.disconnect)
+    else {
+        ending = Ending{tr(title), Component::translatable("disconnect.genericReason", {Component::literal(e.what())}), false, {}};
+        if (closed && session && session->state != State::Login) report(e);  // createDisconnectionInfo
+    }
+    ending->kicked = told && (told->reason || told->format == Disconnected::LoginJson);
+    if (told && told->format == Disconnected::Auth) ending->denied = true;
 }
 
 void Play::receive(double seconds) try {
@@ -286,7 +314,7 @@ void Play::receive(double seconds) try {
             else hud.addChat(std::move(m.text), std::move(m.tag), m.id, m.player ? Hud::ChatSource::Player : Hud::ChatSource::Server);
         };
         secure->blocked = [this](const Uuid& id) { return menus::hidden(menus, id); };
-        if (!who.token.empty() && who.id) profileKeys = std::make_shared<signing::ProfileKeys>(*who.id);
+        if (!who.token.empty() && who.id && !addons::Controls::unsignedChat) profileKeys = std::make_shared<signing::ProfileKeys>(*who.id);
         session->information = [this] { return optionClientInformation(view.shell.options, view.game.textFiltering); };
         session->onPacket = [this](State state, const Packet& p) { packet(state, p); };
         session->ready = [this] { return settled(); };
@@ -328,6 +356,7 @@ void Play::receive(double seconds) try {
                     }
                 } else {
                     ending = Ending{tr("disconnect.lost"), tr("multiplayer.requiredTexturePrompt.disconnect"), false, {}};
+                    ending->denied = true;
                 }
                 if (reply == Session::Accepted) packs->push(pack);
                 else session->replyPack(pack.id, reply);
@@ -342,7 +371,10 @@ void Play::receive(double seconds) try {
                 else target.server.acceptedCodeOfConduct = 0;
                 target.server.saveSingle(view.shell.home / "servers.dat");
                 if (ok) session->acceptConduct();
-                else ending = Ending{tr("disconnect.lost"), tr("multiplayer.disconnect.code_of_conduct"), false, {}};
+                else {
+                    ending = Ending{tr("disconnect.lost"), tr("multiplayer.disconnect.code_of_conduct"), false, {}};
+                    ending->denied = true;
+                }
             }));
         };
         dialogs->sendConfiguration = [this](int id, const Writer& body) {
@@ -450,6 +482,7 @@ void Play::packet(State state, const Packet& p) {
             view.ui.playable = true;
             view.hud.online = login.onlineMode, view.hud.hardcore = hardcore;
             waitForWorld(menus::LoadReason::Other);
+            attempt = 0;
             extensions->event(addons::Join);
             break;
         }
@@ -689,11 +722,15 @@ void Play::keybinds(InteractionInput& in) {
         else if (game.gameMode != 1 || ui.now() || (!save && !load)) view.play.inventory.select(i);
         else creativeHotbar(ui.host, i, load);
     }
-    while (keys.consumeClick(k.inventory)) {
+    for (int real = k.inventory < 0 ? 0 : keys[k.inventory].clicks; keys.consumeClick(k.inventory); --real) {
         const Entity* me = game.entities.find(game.playerId);
         const Entity* mount = me && me->vehicle >= 0 ? game.entities.find(me->vehicle) : nullptr;
         if (mount && ownInventory(entityType(mount->type).name)) net->send(out_::PLAYER_COMMAND, Writer().varint(game.playerId).varint(5).varint(0));
-        else tutorial.openInventory(), ui.open(containerScreen(ui.host));
+        else if (real > 0) tutorial.openInventory(), ui.open(containerScreen(ui.host));
+        else {
+            addons::Controls::Action action;
+            tutorial.openInventory(), ui.open(containerScreen(ui.host));
+        }
     }
     while (keys.consumeClick(k.quick)) {  // Minecraft.getQuickActionsDialog
         const auto it = dialogs->tags.find("minecraft:quick_actions");

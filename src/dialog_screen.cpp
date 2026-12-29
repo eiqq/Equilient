@@ -230,6 +230,7 @@ void updateLinks(Reader in, DialogOptions& options) {
 }
 
 class Waiting final : public WidgetScreen {
+    addons::Panel panel() const override { return {"dialog", true}; }
     Button* back;
     int ticks = 0;
     bool inWorld;
@@ -323,6 +324,7 @@ public:
 enum class After { Close, Stay, Wait };
 
 class Dialog final : public WidgetScreen {
+    addons::Panel panel() const override { return {"dialog", !escapeCloses}; }
     struct Cell { int x, y, rowWidth; };
     Tag data;
     DialogOptions options;

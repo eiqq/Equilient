@@ -156,7 +156,7 @@ class Container final : public Screen {
     const Layout* slots;
     Layout mount;
     Component title, label=Component::translatable("container.inventory");
-    std::unique_ptr<RecipePanel> panel;
+    std::unique_ptr<RecipePanel> recipes;
     int id,hover=-1,last=-1,drag=-1,dragButton=0,bundle=-1,oldX=0,oldY=0;
     double wheelX=0,wheelY=0;
     bool player,skip=true,twice=false,closedByUser=false,shift=false;
@@ -185,7 +185,7 @@ class Container final : public Screen {
     containers::ByKeys byKeys;
     std::int64_t now() const { return host.millis ? host.millis() : 0; }
     void place() {  // updateSlotWidgets, updateScreenPositions
-        if (panel) menu.left=panel->left();
+        if (recipes) menu.left=recipes->left();
         for (int i=0;i<int(cells.size());++i) {
             cells[i].box={menu.left+menu.slots[i].x-1,menu.top+menu.slots[i].y-1,18,18};
             cells[i].active=menu.active(i);
@@ -196,12 +196,12 @@ class Container final : public Screen {
         if (w==old) return;
         if (old) old->setFocused(false);
         focus=w;
-        if (panel && old && panel->inOptions(old) && !panel->inOptions(w)) panel->closeOptions();
+        if (recipes && old && recipes->inOptions(old) && !recipes->inOptions(w)) recipes->closeOptions();
         if (!w) return;
         w->keyboardFocus=host.byKeys();
         w->tabFocus=!arrow;
         w->setFocused(true);
-        if (panel) panel->focused(w);
+        if (recipes) recipes->focused(w);
         if (host.byKeys()) menu.focused(w);
     }
     FocusNode tree() {
@@ -220,7 +220,7 @@ class Container final : public Screen {
             }
             root.children.push_back(std::move(group));
         }
-        if (panel) panel->focusNodes(root.children);
+        if (recipes) recipes->focusNodes(root.children);
         menu.focusNodes(root.children);
         return root;
     }
@@ -241,12 +241,6 @@ class Container final : public Screen {
         skip=true;
     }
     void startDrag(int kind,int b) { drag=kind; dragButton=b; targets.clear(); }  // setupQuickCrafting
-    void spread() {  // quickCraftToSlots
-        click(-999,4*drag,Inventory::QuickCraft);
-        for (int j:targets) click(j,4*drag+1,Inventory::QuickCraft);
-        click(-999,4*drag+2,Inventory::QuickCraft);
-        targets.clear();
-    }
     bool doublePress(int i,bool isTwice,int b) {  // handleDoublePress
         if (i<0 || !isTwice || b || !(*slots)[i].collect) return false;
         if (!shift) click(i,b,Inventory::PickupAll);
@@ -262,7 +256,7 @@ class Container final : public Screen {
     }
     bool keyed(const KeyPress& e) {  // Screen.keyPressed
         if (e.key==41 || e.code==27) { close(); return true; }
-        if (focus && ((panel && panel->keyOn(focus,e)) || focus->key(e))) return true;
+        if (focus && ((recipes && recipes->keyOn(focus,e)) || focus->key(e))) return true;
         if (e.code!=9 && (e.code<1073741903 || e.code>1073741906)) return false;
         const bool back=e.mods.shift();
         Widget* next=mc::nextFocus(tree(),focus,e.code,back);
@@ -271,9 +265,21 @@ class Container final : public Screen {
         return false;
     }
 #endif
+    void spread() {  // quickCraftToSlots
+        if (addons::Controls::slot && !addons::Controls::acting) {
+            bool allow = true;
+            for (int j:targets)
+                if (addons::Controls::slot) allow &= addons::Controls::slot(j, drag, Inventory::QuickCraft);
+            if (!allow) return targets.clear();
+        }
+        click(-999,4*drag,Inventory::QuickCraft);
+        for (int j:targets) click(j,4*drag+1,Inventory::QuickCraft);
+        click(-999,4*drag+2,Inventory::QuickCraft);
+        targets.clear();
+    }
     bool valid() const { return id==inv.containerId() && int(menu.slots.size())==inv.size() && !closedByUser; }
     bool creative() const { return containers::hooks(host).infinite.value_or(host.game.gameMode==1); }
-    bool covered() const { return panel && panel->covered(); }
+    bool covered() const { return recipes && recipes->covered(); }
     int hit(double x,double y) const {
         if (covered()) return -1;
         x-=menu.left; y-=menu.top;
@@ -284,7 +290,7 @@ class Container final : public Screen {
         return -1;
     }
     bool outside(double x,double y) const {
-        return (x<menu.left || y<menu.top || x>=menu.left+menu.w || y>=menu.top+menu.h) && (!panel || panel->outside(x,y));
+        return (x<menu.left || y<menu.top || x>=menu.left+menu.w || y>=menu.top+menu.h) && (!recipes || recipes->outside(x,y));
     }
     void unselect(int index) {
         if (index>=0 && itemInfo(inv.slot(index).item).components.count("minecraft:bundle_contents")) inv.selectBundle(host.send,index,-1);
@@ -310,14 +316,24 @@ class Container final : public Screen {
 #endif
         if (host.open) host.open(nullptr);
     }
-    void click(int i,int b,int action) {
+    void click(int i,int b,int action,[[maybe_unused]] bool remember=false) {
+        if (addons::Controls::slot && action!=Inventory::QuickCraft && !addons::Controls::acting && !addons::Controls::slot(i,b,action)) {
+            twice=false; last=-1;
+#if MC >= 260400
+            byKeys.twice=false;
+#endif
+            return;
+        }
+#if MC < 260400
+        if (remember && action==Inventory::QuickMove) lastQuick=i>=0?inv.slot(i):ItemStack{};
+#endif
         if (menu.beforeClick(i,b,action)) return;
 #if MC >= 260400
         if (action==Inventory::QuickMove && i>=0) lastQuick=inv.slot(i);  // updateLastQuickMoved
 #endif
         if (action==Inventory::QuickMove || action==Inventory::Swap) unselect(i);
         inv.click(host.send,i,b,action,creative()?1:host.game.gameMode==1?0:host.game.gameMode);
-        if (panel) panel->slotClicked(i);
+        if (recipes) recipes->slotClicked(i);
     }
     bool fits(int i,const ItemStack& cursor) const {
         auto& stack=inv.slot(i);
@@ -352,11 +368,11 @@ class Container final : public Screen {
         if (name=="minecraft:brewing_stand" && i==4) return s.component("minecraft:brewing_fuel");
         if (name=="minecraft:beacon" && i==0 && reg.tag("minecraft:item","beacon_payment_items"))
             return reg.tagged("minecraft:item","beacon_payment_items",key);
-        if (panel && !player && name!="minecraft:crafting" && i==1) return s.component("minecraft:cooking_fuel") || s.item=="minecraft:bucket";
+        if (recipes && !player && name!="minecraft:crafting" && i==1) return s.component("minecraft:cooking_fuel") || s.item=="minecraft:bucket";
         return p.any || std::binary_search(p.allowed.begin(),p.allowed.end(),key);
     }
     int capacity(int i,const ItemStack& s) const {
-        if (i==1 && panel && !player && inv.type()!="minecraft:crafting" && s.item=="minecraft:bucket") return 1;
+        if (i==1 && recipes && !player && inv.type()!="minecraft:crafting" && s.item=="minecraft:bucket") return 1;
         return std::min((*slots)[i].limit,limit(s));
     }
     void background(GuiGraphics& g,int x,int y,float partial) {
@@ -437,7 +453,7 @@ class Container final : public Screen {
 #else
         for (int i=0;i<inv.size();++i) if (menu.active(i)) drawSlot(g,i,partial,dragging,remaining);
 #endif
-        if (panel) panel->drawGhost(g,menu.slots,partial);
+        if (recipes) recipes->drawGhost(g,menu.slots,partial);
         return remaining;
     }
     void drawSlot(GuiGraphics& g,int i,float partial,bool dragging,int& remaining) {
@@ -470,7 +486,7 @@ class Container final : public Screen {
         const bool advanced=containers::advanced(host);
         const auto extra=menu.hint(i);
         if (stack.empty()) {
-            if (const auto* ghost=panel ? panel->ghost(i) : nullptr) return drawItemTip(g,*ghost,itemTip(g,*ghost,itemTooltip(*ghost,advanced,&reg)),x,y,around);
+            if (const auto* ghost=recipes ? recipes->ghost(i) : nullptr) return drawItemTip(g,*ghost,itemTip(g,*ghost,itemTooltip(*ghost,advanced,&reg)),x,y,around);
             cell.tooltip=extra;
             if (extra) widgets::tooltip(g,cell,x,y);
             return;
@@ -545,7 +561,7 @@ public:
         }
         auto& type=inv.type();
         if (player || type=="minecraft:crafting" || type=="minecraft:furnace" || type=="minecraft:smoker" || type=="minecraft:blast_furnace")
-            panel=std::make_unique<RecipePanel>(host);
+            recipes=std::make_unique<RecipePanel>(host);
         targets.reserve(menu.slots.size());
 #if MC >= 260400
         for (int i=0;i<inv.size();++i) {
@@ -553,7 +569,7 @@ public:
             sections[mount.empty() ? sectionOf(player ? "player" : inv.type(),i,inv.size()) : i<2 ? 0 : i<inv.size()-36 ? 1 : i<inv.size()-9 ? 6 : 7].push_back(i);
         }
         menu.wantFocus=[this](Widget* w) { setFocus(w); };
-        if (panel) panel->wantFocus=menu.wantFocus;
+        if (recipes) recipes->wantFocus=menu.wantFocus;
 #endif
     }
     void layout(int w,int h) override {
@@ -562,8 +578,8 @@ public:
         setFocus(nullptr);
 #endif
         Screen::layout(w,h);
-        if (panel) panel->layout(w,h);
-        menu.left=panel?panel->left():(w-menu.w)/2;
+        if (recipes) recipes->layout(w,h);
+        menu.left=recipes?recipes->left():(w-menu.w)/2;
         menu.top=(h-menu.h)/2;
         if (menu.controls) menu.controls->layout(w,h);
 #if MC >= 260400
@@ -581,19 +597,19 @@ public:
         if (!valid()) return;
         if (host.game.health<=0) { close(); return; }
         if (player && creative() && host.open) { host.open(creativeScreen(host)); return; }
-        if (panel) { panel->tick(); menu.left=panel->left(); }
+        if (recipes) { recipes->tick(); menu.left=recipes->left(); }
         if (menu.controls) menu.controls->tick();
     }
     bool inGameUi() const override { return true; }
     Portal inPortal() const override { return Portal::Container; }
-    bool showsActiveEffects() const override { return player && width-(panel?panel->left():menu.left)-menu.w-2>=32; }
+    bool showsActiveEffects() const override { return player && width-(recipes?recipes->left():menu.left)-menu.w-2>=32; }
     void draw(GuiGraphics& g,int x,int y,float partial) override {
         if (!valid()) return;
 #if MC >= 260400
         at(x,y);
         place();
 #else
-        if (panel) menu.left=panel->left();
+        if (recipes) menu.left=recipes->left();
 #endif
         background(g,x,y,partial);
         g.nextStratum();
@@ -603,7 +619,7 @@ public:
         if (covered()) background(g,x,y,partial);
         else {
             if (menu.controls) menu.controls->draw(g,x,y,partial);
-            if (panel) panel->drawButton(g,x,y);
+            if (recipes) recipes->drawButton(g,x,y);
             int tx=menu.left+menu.titleX;
             if (menu.showTitle) {
                 if (menu.titleX<0) tx=menu.left+(menu.w-g.font.width(visualOrder(flatten(title,g.language))))/2;
@@ -630,9 +646,9 @@ public:
             g.pop();
             menu.foreground(g,x,y,partial);
         }
-        if (panel) {
+        if (recipes) {
             g.nextStratum();
-            panel->draw(g,x,y,partial);
+            recipes->draw(g,x,y,partial);
             g.nextStratum();
         }
         int cx=x-8,cy=y-8;
@@ -653,12 +669,21 @@ public:
         if (hover>=0 && !covered()) tooltip(g,x,y);
 #endif
         menu.tooltip(g,x,y);
-        if (panel) panel->tooltip(g,x,y,hover);
+        if (recipes) recipes->tooltip(g,x,y,hover);
 #if MC >= 260400
         if (focus) focus->drawPreedit(g);
 #else
         oldX=x; oldY=y;
 #endif
+    }
+    addons::Panel panel() const override { return {player ? "inventory" : "container", false, inv.type(), menu.left, menu.top, menu.w, menu.h}; }
+    void refused() override { if (!player) close(); }
+    int hoveredSlot() const override { return hover; }
+    int playerSlot(int i) const override { return inv.playerIndex(i); }
+    std::optional<GuiRect> slotBox(int i) const override {
+        if (!slotItem(i) || covered() || !menu.active(i)) return {};
+        const auto& b=menu.slots[i];
+        return GuiRect{menu.left+b.x,menu.top+b.y,16,16};
     }
     const Component* screenTitle() const override { return &title; }
     const ItemStack* slotItem(int i) const override { return valid() && i>=0 && i<inv.size() ? &inv.slot(i) : nullptr; }
@@ -675,8 +700,8 @@ public:
         shift=e.mods.shift();
         at(e.x,e.y);
         const containers::Bindings keys{host.options.keys,-e.button};
-        if (keys.repeat() && (panel ? panel->repeat(shift) : menu.repeatTrade())) { place(); return true; }
-        if (panel && (panel->pressed(e) || covered())) {
+        if (keys.repeat() && (recipes ? recipes->repeat(shift) : menu.repeatTrade())) { place(); return true; }
+        if (recipes && (recipes->pressed(e) || covered())) {
             place();
             skip=true;
             return true;
@@ -701,7 +726,7 @@ public:
     bool dragged(const MousePress& e,double dx,double dy) override {
         if (!valid()) return false;
         at(e.x,e.y);
-        if (panel && panel->dragged(e,dx,dy)) return true;
+        if (recipes && recipes->dragged(e,dx,dy)) return true;
         const size_t before=targets.size();
         add(hit(e.x,e.y),twice);
         if (targets.size()!=before) return true;
@@ -737,8 +762,8 @@ public:
     bool pressed(const MousePress& e) override {
         if (!valid()) return false;
         shift=e.mods.shift();
-        if (panel && (panel->pressed(e) || covered())) {
-            menu.left=panel->left();
+        if (recipes && (recipes->pressed(e) || covered())) {
+            menu.left=recipes->left();
             skip=true;
             return true;
         }
@@ -755,8 +780,7 @@ public:
         if (target!=-1 && drag<0) {
             if (inv.carried().empty()) {
                 auto action=clone ? Inventory::Clone : target==-999 ? Inventory::Throw : shift ? Inventory::QuickMove : Inventory::Pickup;
-                if (action==Inventory::QuickMove) lastQuick=inv.slot(i);
-                click(target,button(e.button),action);
+                click(target,button(e.button),action,true);
                 skip=true;
             } else {
                 dragButton=e.button;
@@ -768,7 +792,7 @@ public:
     }
     bool dragged(const MousePress& e,double dx,double dy) override {
         if (!valid()) return false;
-        if (panel && panel->dragged(e,dx,dy)) return true;
+        if (recipes && recipes->dragged(e,dx,dy)) return true;
         if (menu.controls && menu.controls->dragged(e,dx,dy)) return true;
         int i=hit(e.x,e.y);
         auto& cursor=inv.carried();
@@ -796,14 +820,11 @@ public:
             if (menu.controls) menu.controls->released(e);
             return true;
         } else if (drag>=0 && !targets.empty()) {
-            click(-999,4*drag,Inventory::QuickCraft);
-            for (int j:targets) click(j,4*drag+1,Inventory::QuickCraft);
-            click(-999,4*drag+2,Inventory::QuickCraft);
+            spread();
         } else if (!inv.carried().empty()) {
             int target=outside(e.x,e.y) ? -999 : i;
             auto action=containers::Bindings{host.options.keys,-e.button}.pick() ? Inventory::Clone : shift && target!=-999 ? Inventory::QuickMove : Inventory::Pickup;
-            if (action==Inventory::QuickMove) lastQuick=i>=0?inv.slot(i):ItemStack{};
-            click(target,b,action);
+            click(target,b,action,true);
         }
         drag=-1; targets.clear();
         return menu.controls && menu.controls->released(e);
@@ -833,10 +854,10 @@ public:
     bool key(const KeyPress& e) override {
         if (!valid()) return false;
         shift=e.mods.shift();
-        if (panel && panel->key(e)) { place(); return true; }
+        if (recipes && recipes->key(e)) { place(); return true; }
         const containers::Bindings keys{host.options.keys,e.key};
         const bool captured=inputCaptured();
-        if (keys.repeat() && !captured && (panel ? panel->repeat(shift) : menu.repeatTrade())) { place(); return true; }
+        if (keys.repeat() && !captured && (recipes ? recipes->repeat(shift) : menu.repeatTrade())) { place(); return true; }
         const bool used=keyed(e);
         if (captured || !valid()) return used;
         place();
@@ -864,7 +885,7 @@ public:
     bool keyUp(const KeyPress& e) override {
         if (!valid()) return false;
         shift=e.mods.shift();
-        if (panel) panel->keyUp(e);
+        if (recipes) recipes->keyUp(e);
         if (e.key==40 || e.key==44 || e.key==88) {
             const int i=focusedCell(),b=e.mods.control();
             if (doublePress(i,byKeys.twice,b)) byKeys.twice=false;
@@ -875,14 +896,14 @@ public:
         }
         return focus && focus->keyUp(e);
     }
-    bool typed(std::uint32_t cp) override { return focus && !(panel && panel->ignoring()) && focus->typed(cp); }
-    void preedit(const std::optional<Preedit>& ime) override { if (focus && !(panel && panel->ignoring())) focus->preedit(ime); }
+    bool typed(std::uint32_t cp) override { return focus && !(recipes && recipes->ignoring()) && focus->typed(cp); }
+    void preedit(const std::optional<Preedit>& ime) override { if (focus && !(recipes && recipes->ignoring())) focus->preedit(ime); }
     std::optional<GuiRect> textArea() const override { return focus ? focus->textArea() : std::nullopt; }
 #else
     bool key(const KeyPress& e) override {
         if (!valid()) return false;
         shift=e.mods.shift();
-        if (panel && panel->key(e)) { menu.left=panel->left(); return true; }
+        if (recipes && recipes->key(e)) { menu.left=recipes->left(); return true; }
         if (menu.controls && menu.controls->key(e)) return true;
         const containers::Bindings keys{host.options.keys,e.key};
         if (e.key==41 || e.code==27 || keys.inventory()) { close(); return true; }
@@ -896,21 +917,21 @@ public:
     }
     bool keyUp(const KeyPress& e) override {
         shift=e.mods.shift();
-        return (panel && panel->keyUp(e)) || (menu.controls && menu.controls->keyUp(e));
+        return (recipes && recipes->keyUp(e)) || (menu.controls && menu.controls->keyUp(e));
     }
-    bool typed(std::uint32_t cp) override { return (panel && panel->typed(cp)) || (menu.controls && menu.controls->typed(cp)); }
+    bool typed(std::uint32_t cp) override { return (recipes && recipes->typed(cp)) || (menu.controls && menu.controls->typed(cp)); }
     void preedit(const std::optional<Preedit>& ime) override {
-        if (panel) panel->preedit(ime);
+        if (recipes) recipes->preedit(ime);
         if (menu.controls) menu.controls->preedit(ime);
     }
     std::optional<GuiRect> textArea() const override {
-        if (panel) return panel->textArea();
+        if (recipes) return recipes->textArea();
         return menu.controls ? menu.controls->textArea() : std::nullopt;
     }
 #endif
     void closed() override {
         if (menu.controls) menu.controls->closed();
-        if (panel) panel->closed();
+        if (recipes) recipes->closed();
     }
 };
 } // namespace

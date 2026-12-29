@@ -437,6 +437,7 @@ struct TreeTab {
 };
 
 class Advancements final : public Submenu {
+    addons::Panel panel() const override { return {"advancements", false, {}, left, top, 252, 140}; }
     std::vector<TreeTab> tabs;
     int left = 0, top = 0, current = -1, mx = -1, my = -1;
     bool scrolling = false;
@@ -684,6 +685,7 @@ struct MobRow {
 };
 
 class Statistics final : public Submenu {
+    addons::Panel panel() const override { return {"statistics"}; }
     const Component* screenTitle() const override { static const auto title = tr("gui.stats"); return &title; }
     std::vector<GeneralRow> general;
     std::vector<ItemRow> items;
@@ -1003,6 +1005,7 @@ Component presence(bool online, bool muted) {  // PresenceStatusWidget
 
 // 플레이어 하나를 고른 화면 (PlayerOptionsScreen). 친구와 신고는 없으므로 그 단추는 늘 꺼져 있다
 class PlayerOptions final : public Submenu {
+    addons::Panel panel() const override { return {"social"}; }
     Uuid id;
     std::string name;
     SocialOptions options;
@@ -1064,6 +1067,7 @@ public:
 
 // 다른 플레이어 (SocialInteractionsScreen, SocialInteractionsPlayerList, PlayerInteractionsTab, PlayerEntry)
 class OtherPlayers final : public Submenu {
+    addons::Panel panel() const override { return {"social"}; }
 public:
     struct Kept {  // 플레이어 설정에 다녀와도 남는 것
         int page = 0, sort = 0;
@@ -1376,6 +1380,7 @@ public:
 };
 #else
 class Social final : public Submenu {
+    addons::Panel panel() const override { return {"social"}; }
     struct Player {
         Uuid id;
         std::string name, key, face;

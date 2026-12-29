@@ -1,0 +1,9 @@
+{
+  "api": 3,
+  "id": "locks",
+  "name": {"en": "Slot locks", "ko": "칸 잠금"},
+  "description": {"en": "Press K over a slot to protect it.", "ko": "칸을 가리키고 K를 눌러 잠급니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "keys": [{"id": "locks", "name": {"en": "Lock or unlock a slot", "ko": "칸 잠그기 또는 풀기"}, "default": "k"}]
+}

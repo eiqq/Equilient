@@ -61,6 +61,7 @@ public:
 };
 
 class SignEditor final : public WidgetScreen {
+    addons::Panel panel() const override { return {"sign"}; }
     bool inGameUi() const override { return true; }
     bool inputCaptured() const override { return true; }
     Sign data;
@@ -175,6 +176,7 @@ public:
 };
 
 class SignEditor final : public WidgetScreen {
+    addons::Panel panel() const override { return {"sign"}; }
     bool inGameUi() const override { return true; }
     Sign data;
     SignLine input;

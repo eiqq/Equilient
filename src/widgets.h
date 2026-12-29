@@ -119,6 +119,7 @@ public:
     std::optional<bool> highlight;
     std::function<void()> onPress;
     std::function<void(InputMods)> onPressWithMods;
+    void showKey(int index, bool selecting);
     virtual void activate(InputMods);
     bool pressed(const MousePress&) override;
     bool key(const KeyPress&) override;
@@ -192,6 +193,7 @@ public:
     bool key(const KeyPress&) override;
     bool typed(std::uint32_t) override;
     void preedit(const std::optional<Preedit>&) override;
+    void commit() { if (composition) insertText(std::exchange(composition, std::nullopt)->text); }  // 조합 중인 글자를 칸에 넣는다. 바닐라 화면은 버린다
     void drawPreedit(GuiGraphics&) override;
     std::optional<GuiRect> textArea() const override;
     void render(GuiGraphics&, int, int, float) override;

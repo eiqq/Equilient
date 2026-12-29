@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "addons/addon_api.h"
 
 #include "json.h"
 
@@ -800,6 +801,7 @@ struct SoundEngine::Impl {
         if ((MC < 260400 && deaf) || !s.locate()) return false;
         auto& r = s.request;
         auto& p = s.p;
+        if (addons::Controls::sound && !p.handle && !addons::Controls::acting && !addons::Controls::sound(r)) return false;
         p = {};
         p.handle = handle;
         p.sound = bank.data->choose(r.id, s.random);

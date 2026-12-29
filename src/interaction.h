@@ -1,6 +1,7 @@
 #pragma once
 #include "inventory.h"
 #include "raycast.h"
+#include <algorithm>
 
 namespace mc {
 
@@ -64,6 +65,10 @@ public:
     int destroyStage() const { return progress > 0 ? int(progress * 10) : -1; }
     int sequence() const { return seq; }
     int rightClickDelay() const { return delay; }
+    std::pair<float, float> attackGauge(const Entity& player) const {
+        const float ticks = float(20.0 / player.attribute("minecraft:attack_speed", 4));
+        return {std::clamp(float(attackTicks()) / ticks, 0.0f, 1.0f), ticks};
+    }
     int attackTicks() const { return charge; }  // 마지막으로 때리거나 무기를 바꾼 뒤의 틱
     int swapTicks() const { return swapTime; }
     int missTime() const { return miss; }

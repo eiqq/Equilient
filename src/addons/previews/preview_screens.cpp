@@ -56,6 +56,7 @@ struct BlockedUsersScreen : ListScreen {
         name->setMaxLength(32);
         name->hint = previewText("field.nickname_placeholder");
         add<Button>({w / 2 + 75, 32, 40, 20}, previewText("button.add"), [this] {
+            name->commit();  // 한글은 마지막 글자가 아직 조합 중일 수 있다
             auto value = name->value();
             const auto a = value.find_first_not_of(" \r\n\t");
             if (a == value.npos) return;

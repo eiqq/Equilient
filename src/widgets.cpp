@@ -320,6 +320,32 @@ std::optional<GuiRect> WidgetScreen::textArea() const { return focus ? focus->te
 
 Button::Button(ScreenHost& h, GuiRect b, Component text, std::function<void()> press)
     : Widget(h, b, std::move(text)), onPress(std::move(press)) {}
+void Button::showKey(int i, bool choosing) {
+    const auto& bindings = host.options.keys;
+    auto text = bindings.display(i, *host.language);
+    auto surround = [&](bool selecting) {
+        text.style.color = 0xffffff;
+        if (selecting) text.style.underlined = true;
+        auto result = Component::literal(selecting ? "> " : "[ ");
+        result.style.color = 0xffff55;
+        result.extra.push_back(std::move(text));
+        result.extra.push_back(Component::literal(selecting ? " <" : " ]"));
+        text = std::move(result);
+    };
+    tooltip.reset();
+    auto conflicts = bindings.conflicts(i);
+    if (!conflicts.empty()) {
+        Component list;
+        for (int other : conflicts) {
+            if (!list.extra.empty()) list.extra.push_back(Component::literal(", "));
+            list.extra.push_back(Component::translatable(bindings[other].name));
+        }
+        tooltip = Component::translatable("controls.keybinds.duplicateKeybinds", {std::move(list)});
+        surround(false);
+    }
+    if (choosing) surround(true);
+    message = std::move(text);
+}
 void Button::activate(InputMods mods) {
     if (onPressWithMods) onPressWithMods(mods);
     else if (onPress) onPress();

@@ -3,6 +3,8 @@
 #include "gpu.h"
 #include "image.h"
 
+#include <set>
+
 struct SDL_Window;
 
 namespace mc {
@@ -35,6 +37,7 @@ public:
     void moved(const WindowEvent& e) { mouseX = e.x, mouseY = e.y; }  // Move 를 처리할 때마다. 그때의 mouse() 가 된다
     void pretend(WindowEvent e);           // 온 셈 친다 (대본). 창이 앞에 있는 셈도 된다
     bool focused() const { return focus; }
+    bool pressed(int key) const;
     std::pair<int, int> size() const;      // 픽셀
     std::pair<int, int> points() const;    // 마우스 자리와 같은 단위
 
@@ -69,6 +72,7 @@ public:
 private:
     SDL_Window* window = nullptr;
     std::vector<WindowEvent> pretended;
+    std::set<int> acting;                  // 대본이 누르고 있는 키
     std::array<int, 4> area{};
     bool grabbed = false, focus = true, hidden = false, typing = false, skip = true;  // skip: 다음에 온 자리는 기준으로만 삼는다 (ignoreFirstMove)
     float mouseX = 0, mouseY = 0;

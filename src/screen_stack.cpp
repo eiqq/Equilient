@@ -5,6 +5,7 @@ namespace mc {
 ScreenStack::ScreenStack(Window& w, Game& game, Interaction& play, Options& options) : host{game, play, options}, window(w) {
     host.open = [this](std::unique_ptr<Screen> next) { open(std::move(next)); };
     host.now = [this] { return screen.get(); };
+    host.playerDown = [this](int key) { return playable && !overlay && !screen && window.pressed(key); };
     host.clipboard = [] { return Window::clipboard(); };
     host.copy = [](const std::string& text) { Window::copy(text); };
     host.browse = [](const std::string& url) { Window::browse(url); };
@@ -32,7 +33,20 @@ void ScreenStack::setInput(InputType type) {  // Minecraft.setLastInputType, Mou
 }
 #endif
 
+void ScreenStack::arrange(bool first) {
+    auto* now = screen.get();
+    now->layout(width, height);
+    if (now != screen.get() || !addons::Controls::screen) return;
+    const auto info = now->panel();
+    if (info.name && !addons::Controls::screen(host, *now, info, extra) && first && !info.protectedMenu && now == screen.get()) {
+        extra.reset();
+        now->refused();
+        if (now == screen.get()) open(nullptr);
+    }
+}
+
 void ScreenStack::open(std::unique_ptr<Screen> next) {
+    if (auto old = std::exchange(extra, {})) old->closed();
     if (host.spare) host.spare(0, false);
 #if MC >= 260400
     if (!screen && !lifted) {  // Gui.setScreen
@@ -57,12 +71,14 @@ void ScreenStack::open(std::unique_ptr<Screen> next) {
         window.grabMouse(false);
         if (held) anchor = window.mouse();
         host.options.keys.releaseAll();
-        screen->layout(width, height);
+        arrange(true);
+        if (!screen) return;
         if (host.byKeys()) screen->initialFocus();
 #else
         window.grabMouse(false);
         host.options.keys.releaseAll();
-        screen->layout(width, height);
+        arrange(true);
+        if (!screen) return;
         // ponytail: 되돌아온 화면은 새로 만든 것이라도 초점이 없다. Esc 만 안다. "완료"를 Enter 로 누른 것까지 가리려면 부르는 쪽이 알려야 한다
         if (host.input != InputType::Mouse && !escaping) screen->initialFocus();
 #endif
@@ -85,7 +101,7 @@ void ScreenStack::adopt(std::unique_ptr<Screen> next) {
 
 void ScreenStack::settle() {
     leaving.clear();
-    const auto area = screen ? screen->textArea() : std::nullopt;
+    const auto area = extra && extra->inputCaptured() ? extra->textArea() : screen ? screen->textArea() : std::nullopt;
     window.textInput(area.has_value());
     if (area) {
         const auto [w, h] = window.points();
@@ -97,7 +113,7 @@ void ScreenStack::settle() {
 void ScreenStack::layout(int w, int h) {
     if (w == width && h == height) return;
     width = w, height = h;
-    if (screen) screen->layout(w, h);
+    if (screen) arrange(false);
 #if MC >= 260400
     if (screen && host.byKeys()) screen->initialFocus();
 #endif
@@ -106,7 +122,9 @@ void ScreenStack::layout(int w, int h) {
 void ScreenStack::draw(GuiGraphics& g, float partial, bool pointer) {
     if (!screen) return;
     const auto [x, y] = pointer ? mouse() : std::pair{-1.0, -1.0};
+    auto* before = screen.get();
     screen->draw(g, int(x), int(y), partial);
+    if (extra && screen.get() == before) extra->draw(g, int(x), int(y), partial);
     g.extractDeferredElements();
 }
 
@@ -125,15 +143,18 @@ void ScreenStack::button(const WindowEvent& e, bool down) {
     if (screen) host.input = InputType::Mouse;
 #endif
     active = down ? e.key : 0;
+    auto& keys = host.options.keys;
+    if ((addons::Controls::press || keys.filtering()) && keys.intercept(-e.key, down, false, playable && !screen && !overlay)) return;
     if (overlay) return;
     InputMods mods{e.mods};
-    if (down && global && global(-e.key, mods.control())) return;
+    if (down && global && !(extra && extra->choosingKey()) && !(host.spare && screen && screen->guestScreen() && screen->choosingKey()) && global(-e.key, mods.control())) return;
     if (!screen) {
         if (playable && down) grab();
     } else {
         const auto [x, y] = mouse();
         const MousePress press{x, y, e.key, mods, false};
         Screen* s = screen.get();
+        if (auto layer = extra; layer && !s->choosingKey() && (down ? layer->pressed(press) : layer->released(press))) return;
         if (down) {
             const std::int64_t now = host.millis();
             MousePress first = press;
@@ -154,6 +175,15 @@ void ScreenStack::button(const WindowEvent& e, bool down) {
 
 void ScreenStack::key(const WindowEvent& e, bool down) {
     KeyBinds& keys = host.options.keys;
+    if ((addons::Controls::press || keys.filtering()) && keys.intercept(e.key, down, e.repeat, playable && !screen && !overlay)) return;
+    if (auto layer = extra; layer && screen && !screen->choosingKey() && (e.key != 41 || layer->choosingKey()) && layer->inputCaptured()) {
+        const KeyPress press{e.key, e.code, {e.mods}, e.repeat};
+        if (down) layer->key(press);
+        else layer->keyUp(press);
+        return;
+    }
+    if (screen && e.key == 41 && down && !screen->choosingKey() && (screen->guestScreen() || screen->slotItem(0) || !host.clientCommands.empty())) host.escaped = true;
+    if (host.escaped && !screen && down && !e.repeat && e.key != 41) host.escaped = false;
     static const int kModifier = keys.find("key.debug.modifier");
     const InputMods mods{e.mods};
     keys.shiftDown = mods.shift();
@@ -170,7 +200,7 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
         const KeyPress press{e.key, e.code, mods, e.repeat};
         Screen* before = screen.get();
         const std::uint64_t serial = before->serial;
-        const bool notify = host.spare && !e.repeat && e.key && before->slotItem(0) && !before->textArea();
+        const bool notify = host.spare && !e.repeat && e.key && e.key != 41 && before->slotItem(0) && !before->textArea();
         const bool handled = down ? screen->key(press) : screen->keyUp(press);
         if (notify && screen && screen->serial == serial && !screen->textArea()) host.spare(e.key, down);
         if (handled) {
@@ -219,7 +249,7 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
                 auto amount = [&](float v) { return double(o.discreteMouseScroll ? float((v > 0) - (v < 0)) : v) * o.mouseWheelSensitivity; };
                 if (screen) {
                     const auto [x, y] = mouse();
-                    screen->scrolled(x, y, amount(e.x), amount(e.y));
+                    if (auto layer = extra; !layer || !layer->scrolled(x, y, amount(e.x), amount(e.y))) screen->scrolled(x, y, amount(e.x), amount(e.y));
                 } else if (wheel) {
                     wheel(float(amount(e.x)), float(amount(e.y)));
                 }
@@ -228,6 +258,11 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
             case WindowEvent::Text:
                 host.lastPreedit.reset();
                 if (overlay) break;
+                if (auto layer = extra; layer && layer->inputCaptured()) {
+                    layer->preedit(std::nullopt);
+                    for (const char32_t c : utf32(e.text)) if (layer == extra) layer->typed(std::uint32_t(c));
+                    break;
+                }
                 if (screen) screen->preedit(std::nullopt);
                 for (const char32_t c : utf32(e.text))
                     if (screen) screen->typed(std::uint32_t(c));
@@ -238,7 +273,8 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
                     const int total = int(utf32(e.text).size()), caret = e.caret < 0 ? total : std::min(e.caret, total);
                     host.lastPreedit = Preedit{e.text, caret, std::clamp(e.selected, 0, total - caret)};
                 }
-                if (screen && !overlay) screen->preedit(host.lastPreedit);
+                if (extra && !overlay && extra->inputCaptured()) extra->preedit(host.lastPreedit);
+                else if (screen && !overlay) screen->preedit(host.lastPreedit);
                 break;
             }
             case WindowEvent::Drop: dropped.push_back(e.text); break;
@@ -253,7 +289,8 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
             screen->moved(x, y);
             if (active && screen) {
                 const auto [dx, dy] = scaled(movedX, movedY);
-                screen->dragged(MousePress{x, y, active, {}, false}, dx, dy);
+                const MousePress press{x, y, active, {}, false};
+                if (auto layer = extra; !layer || !layer->dragged(press, dx, dy)) screen->dragged(press, dx, dy);
             }
         } else if (window.mouseGrabbed()) {
             turnX = movedX, turnY = movedY;

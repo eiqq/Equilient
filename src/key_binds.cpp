@@ -99,11 +99,15 @@ int KeyBinds::find(const std::string& id) const {
 
 void KeyBinds::bind(int i, int key) {
     if (i < 0 || i >= size() || mappings[i].key == key) return;
-    mappings[i].key = key;
+    ++revision;
+    auto& m = mappings[i];
+    m.key = key;
+    if (!m.name.compare(0, 10, "key.addon.")) m.clicks = 0, m.down = false;
     index();
 }
 
 void KeyBinds::reset() {
+    ++revision;
     for (auto& m : mappings) m.key = m.defaultKey;
     index();
 }
@@ -161,6 +165,24 @@ void KeyBinds::setToggle(int i, bool toggle) {
     if (i >= 0 && i < size() && mappings[i].canToggle) mappings[i].toggle = toggle;
 }
 
+bool KeyBinds::intercept(int key, bool down, bool repeat, bool playing) {
+    if (!key || key == 41) return false;
+    const auto it = std::find(blocked.begin(), blocked.end(), key);
+    if (it != blocked.end()) {
+        if (!down) blocked.erase(it);
+        return true;
+    }
+    if (!playing || repeat || !addons::Controls::press) return false;
+    bool cancel = false;
+    auto first = std::lower_bound(byKey.begin(), byKey.end(), key, [this](int i, int k) { return mappings[i].key < k; });
+    for (; first != byKey.end() && mappings[*first].key == key; ++first) {
+        const auto& name = mappings[*first].name;
+        if (name.compare(0, 10, "key.addon.") && name.compare(0, 10, "key.debug.") && addons::Controls::press) cancel |= !addons::Controls::press(name, down);
+    }
+    if (down && cancel) blocked.push_back(key);
+    return down && cancel;
+}
+
 void KeyBinds::set(int key, bool down) {
 #if MC >= 260400
     if (!key) return;  // forAllKeyMappings: 모르는 키는 비워 둔 조작을 부르지 않는다
@@ -211,6 +233,7 @@ void KeyBinds::releaseAll() {
 }
 
 void KeyBinds::releaseHeld() {
+    blocked.clear();
     for (auto& m : mappings) if (!m.toggle) m.down = false;
 }
 void KeyBinds::restoreToggleStatesOnScreenClosed() {
@@ -226,6 +249,7 @@ void KeyBinds::resetToggleKeys() {
 
 void KeyBinds::setAll(const bool* keyboard, int count) {
     for (auto& m : mappings) if (m.key > 0 && m.key < count && !m.toggle) m.down = keyboard[m.key];
+    for (int key : blocked) set(key, false);
 }
 
 }  // namespace mc

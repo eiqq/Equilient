@@ -9,6 +9,18 @@ namespace {
 constexpr unsigned usageBackground = 0xd0000000;
 constexpr int limit = 10;
 StyledText literal(const std::string& text) { return {{{},utf32(text)}}; }
+bool commandCursorMoved(const ScreenHost& host, const EditBox& input, int from) {
+    if (host.extraCommands.empty() || input.cursor() == from) return false;
+    const std::string_view text = input.value();
+    return !text.empty() && text.front() == '/' && host.extraCommands.count(text.substr(1, text.find(' ') - 1));
+}
+bool commandHint(const ScreenHost& host, EditBox& input) {
+    if (host.extraCommands.empty() || input.cursor() != input.length() || input.value().empty() || input.value()[0] != '/') return false;
+    const auto it = host.extraCommands.find(std::string_view(input.value()).substr(1));
+    if (it == host.extraCommands.end() || it->second.usage.empty()) return false;
+    input.suggestion = " " + it->second.usage;
+    return true;
+}
 int lineHeight(const HudInput::ChatOptions& c) { return std::max(1,int(9*(1+c.spacing))); }
 }
 ChatScreen::ChatScreen(ScreenHost& h, ChatSession& s, Hud& log, std::string text, bool inBed)
@@ -150,6 +162,7 @@ void ChatScreen::sync() {
     if (result.message && !messagesAllowed) denied("chat_screen.messages_not_allowed");
     if (!usage.empty() && result.command) usageX = std::min(input->screenX(result.usageStart),MC >= 260400 ? std::max(width-usageWidth,0) : width-usageWidth);
     if (result.command && autoSuggestions && allowSuggestions) show();
+    if (commandHint(host, *input)) usage.clear();
 }
 void ChatScreen::show() {
     const auto& r = session.commands.result;
@@ -188,6 +201,7 @@ void ChatScreen::complete() {
     input->setValue(applied());
     input->moveCursorTo(start+int(utf16(choices[current].text).size()));
     select(current);
+    commandHint(host, *input);
     keepSuggestions = false;
     cycling = true;
 }
@@ -201,13 +215,18 @@ bool ChatScreen::key(const KeyPress& e) {
     }
     if (focused() == input && e.key == 43) { show(); return true; }
     if (draft && e.code == 8) { input->setValue(""); return true; }
-    if (WidgetScreen::key(e)) return true;
+    const int from = input->cursor();
+    if (WidgetScreen::key(e)) {
+        if (commandCursorMoved(host, *input, from)) refresh();
+        return true;
+    }
     if (e.key == 40 || e.key == 88) {
         const auto& r = session.commands.result;
         if ((r.command && !commandsAllowed) || (r.message && !messagesAllowed)) return true;
-        if (!host.clientCommands.empty() && !sleeping) exitReason = Exit::Done;
+        const bool local = !host.clientCommands.empty() || !host.extraCommands.empty();
+        if (local && !sleeping) exitReason = Exit::Done;
         session.submit(input->value());
-        if (!host.clientCommands.empty() && host.now && host.now() != this) return true;
+        if (local && host.now && host.now() != this) return true;
         if (sleeping) { input->setValue(""); hud.resetChatScroll(); }
         else { exitReason = Exit::Done; WidgetScreen::close(); }
         return true;
@@ -288,11 +307,17 @@ bool ChatScreen::pressed(const MousePress& e) {
             return true;
         }
     }
-    return WidgetScreen::pressed(e);
+    const int from = input->cursor();
+    const bool handled = WidgetScreen::pressed(e);
+    if (commandCursorMoved(host, *input, from)) refresh();
+    return handled;
 }
 bool ChatScreen::dragged(const MousePress& e, double dx, double dy) {
     for (const auto& guest : hud.guests) if (guest->dragged(e.x,e.y)) return true;
-    return WidgetScreen::dragged(e,dx,dy);
+    const int from = input->cursor();
+    const bool handled = WidgetScreen::dragged(e,dx,dy);
+    if (commandCursorMoved(host, *input, from)) refresh();
+    return handled;
 }
 bool ChatScreen::released(const MousePress& e) {
     for (const auto& guest : hud.guests) guest->released();

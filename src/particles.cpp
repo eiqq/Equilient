@@ -1,4 +1,5 @@
 #include "particles.h"
+#include "addons/addon_api.h"
 #include "block_models.h"
 #include "entity_packets.h"
 #include "item_models.h"
@@ -281,6 +282,11 @@ struct ParticleEngine::Impl {
         Particle o=particleOption("block");
         o.blockState=state;
         nature(p,o,v);
+        if (addons::Controls::particle && !addons::Controls::acting) {
+            const auto factor=addons::Controls::particle(p.type);
+            if (!factor) p.group=Hidden;
+            else p.size*=factor;
+        }
         return p;
     }
 };
@@ -558,7 +564,12 @@ bool ParticleEngine::create(const Particle& o,Double3 pos,Double3 v) {
     if (name.first!="minecraft") return false;
     Impl::P p(*impl,name.second,pos);
     if (!p.def || p.provider=="-") return false;
-    impl->construct(p,o,v);
+    if (addons::Controls::particle && !addons::Controls::acting) {
+        const auto factor=addons::Controls::particle(p.type);
+        if (!factor) return false;
+        impl->construct(p,o,v);
+        p.size*=factor, p.minSize*=factor, p.maxSize*=factor;
+    } else impl->construct(p,o,v);
     if (p.dead) return false;
     if (p.type=="spore_blossom_air") {
         if (impl->spores>=1000) return false;

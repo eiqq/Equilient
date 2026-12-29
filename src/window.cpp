@@ -65,6 +65,9 @@ VkSurfaceKHR Window::createSurface(VkInstance instance) {
 }
 
 void Window::pretend(WindowEvent e) {
+    const bool button = e.kind == WindowEvent::ButtonDown || e.kind == WindowEvent::ButtonUp;
+    if (e.kind == WindowEvent::KeyDown || e.kind == WindowEvent::ButtonDown) acting.insert(button ? -e.key : e.key);
+    else if (e.kind == WindowEvent::KeyUp || button) acting.erase(button ? -e.key : e.key);
     pretended.push_back(std::move(e));
 }
 
@@ -150,6 +153,14 @@ void Window::grabMouse(bool on) {
 std::pair<float, float> Window::mouse() const { return {mouseX, mouseY}; }
 
 const bool* Window::keyboard(int& count) const { return SDL_GetKeyboardState(&count); }
+bool Window::pressed(int key) const {
+    if (acting.count(key)) return true;
+    if (!focus || !key) return false;
+    if (key < 0) return key >= -32 && (SDL_GetMouseState(nullptr, nullptr) & (1u << (-key - 1)));
+    int count = 0;
+    const bool* keys = keyboard(count);
+    return key < count && keys[key];
+}
 
 void Window::textInput(bool on) {
     if (typing == on) return;
