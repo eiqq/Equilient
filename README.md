@@ -65,7 +65,7 @@ New Minecraft releases are added as they come out.
 | Resource packs | 100% compatible with vanilla, including core shaders, post effects, fonts and server packs |
 | Singleplayer | No. To play on your own, run a server such as [Paper](https://papermc.io) or [Spigot](https://www.spigotmc.org) on your PC and join `localhost`. |
 | Realms | No |
-| Fabric, Forge and NeoForge mods | No. Some basic mods come built in as add-ons that you turn on for each instance, and updates may add more. If you want a particular HUD or tool, give an AI the [add-on guide](docs/ADDONS.md) and ask for it. |
+| Fabric, Forge and NeoForge mods | No. Equilient has its own [add-on loader](docs/ADDONS.md) instead of a mod loader. Some basic add-ons come built in, and updates may add more. You turn them on for each instance. |
 
 ## Performance
 
