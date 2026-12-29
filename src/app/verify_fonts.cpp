@@ -300,7 +300,7 @@ struct Checker {
             check("줄의 테두리", w.bounds == g.bounds, id);
             for (const Line::Press& p : w.presses) {
                 font.seed(seed);
-                const Style* s = font.under(marked[i], p.x, p.y, {p.px, p.py, p.scale, p.shift}, [](const Style&) { return true; });
+                const Style* s = font.under(marked[i], p.x, p.y, {float(p.px), float(p.py), p.scale, p.shift}, [](const Style&) { return true; });
                 const int found = s ? std::stoi(*s->insertion) : -1;
                 check(p.found < 0 ? "빈 데를 누름" : "글자를 누름", found == p.found, id + " 줄 " + std::to_string(i) + " 크기 " + std::to_string(p.scale) + " (" + std::to_string(p.px - p.x) + ", " + std::to_string(p.py - p.y) + ") 바닐라 " + std::to_string(p.found) + ", C++ " + std::to_string(found));
             }

@@ -15,10 +15,11 @@ std::optional<Component> maybe(const Nbt& n) { return n ? std::optional<Componen
 
 }  // namespace
 
-Component HudFeed::decorate(Reader& r, Component content) const {
+Component HudFeed::decorate(Reader& r, Component content, Component* from) const {
     const int id = r.varint();
     if (id == 0) throw ProtocolError("채팅 종류가 레지스트리에 없음");  // ponytail: 내용째 오는 채팅 종류. 바닐라 서버는 보내지 않는다
     Component sender = Component::fromNbt(readTag(r));
+    if (from) *from = sender;
     std::optional<Component> target;
     if (r.boolean()) target = Component::fromNbt(readTag(r));
     const Nbt* type = game.registries.value("minecraft:chat_type", id - 1);
@@ -39,7 +40,7 @@ Component HudFeed::decorate(Reader& r, Component content) const {
 
 void HudFeed::playerChat(Reader& r) {
     r.varint();  // 전체 번호
-    r.uuid();    // 보낸 사람
+    const auto uuid = r.uuid();
     r.varint();
     const bool signedMessage = r.boolean();
     if (signedMessage) r.take(256);
@@ -52,13 +53,15 @@ void HudFeed::playerChat(Reader& r) {
     const int filter = r.varint();
     if (filter == 2)
         for (int n = r.varint(); n-- > 0;) r.i64();
-    Component text = decorate(r, unsignedContent ? *unsignedContent : Component::literal(content));
+    std::optional<Component> sender;
+    Component text = decorate(r, unsignedContent ? *unsignedContent : Component::literal(content), addons::Controls::filters ? &sender.emplace() : nullptr);
     if (filter == 1) return;  // 통째로 걸러진 말
     // ponytail: 서명은 붙어 있는지만 본다. 확인과 읽음 알림(chat_ack)은 채팅 보내기를 붙일 때
-    if (signedMessage) return chat(std::move(text), std::nullopt);
-    HudInput::Tag tag;
-    tag.tooltip = Component::translatable("chat.tag.not_secure");
-    chat(std::move(text), tag);
+    std::optional<HudInput::Tag> tag;
+    if (!signedMessage) tag.emplace().tooltip = Component::translatable("chat.tag.not_secure");
+    if (!sender) return chat(std::move(text), std::move(tag));
+    ChatInfo info{"player", &*sender, &uuid, "not_secure"};
+    hud.addChat(std::move(text), std::move(tag), 0, Hud::ChatSource::Player, &info);
 }
 
 void HudFeed::boss(Reader& r, std::int64_t millis) {
@@ -100,8 +103,7 @@ bool HudFeed::handle(int id, Reader r, std::int64_t millis) {
         case in_::SYSTEM_CHAT: {
             Component text = Component::fromNbt(readTag(r));
             if (r.boolean()) {
-                for (const auto& guest : hud.guests) guest->overlay(text, hud);
-                hud.setOverlayMessage(std::move(text));
+                hud.overlayChat(std::move(text));
             }
             else {
                 HudInput::Tag tag;
@@ -114,7 +116,11 @@ bool HudFeed::handle(int id, Reader r, std::int64_t millis) {
             Component content = Component::fromNbt(readTag(r));
             HudInput::Tag tag;
             tag.tooltip = Component::translatable("chat.tag.system");
-            chat(decorate(r, std::move(content)), tag);
+            if (addons::Controls::filters) {
+                Component sender;
+                ChatInfo info{"disguised", &sender};
+                hud.addChat(decorate(r, std::move(content), &sender), tag, 0, Hud::ChatSource::Player, &info);
+            } else chat(decorate(r, std::move(content)), tag);
             return true;
         }
         case in_::PLAYER_CHAT: playerChat(r); return true;
@@ -341,7 +347,7 @@ const HudInput& HudFeed::input(float partial, std::int64_t millis, float deltaTi
         }
     }
     hud.chatVisibility(options.chatVisibility);
-    hud.chatLimit = options.moreChatHistory ? 16384 : 100;
+    hud.chatLimit = options.moreChatHistory ? 16384 : addons::Controls::chatLimit;
     bool relay = false;
     for (const auto& guest : hud.guests) relay |= guest->settings([&](const char* id) { return options.extra(id); });
     if (relay) hud.relayChat();

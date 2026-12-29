@@ -39,6 +39,8 @@ struct Account {  // 정품 런처가 준 것. token 이 비어 있으면 오프
 class Session {
 public:
     static inline std::string brand = "vanilla";  // 서버와 F3 에 알리는 이름. 나눠 주는 판만 APP_BRAND 로 바꾼다. 개발 판은 바닐라와 견줘야 해서 그대로 둔다
+    std::string clientBrand = brand;
+    static Writer brandPayload(const std::string& name) { return Writer().utf("minecraft:brand").utf(name); }
     struct PackPush { Uuid id{}; std::string url, hash; bool required = false; };
     using Cookies = std::map<std::string, Bytes>;
     enum PackReply { Loaded, Declined, FailedDownload, Accepted, Downloaded, InvalidUrl, FailedReload, Discarded };  // ServerboundResourcePackPacket.Action

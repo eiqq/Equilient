@@ -74,24 +74,61 @@ bool has(const HudInput& in, const char* id) {
     for (const auto& e : in.effects) if (fullId(e.id) == id) return true;
     return false;
 }
-void crosshair(GuiGraphics& g, const HudInput& in) {
+}  // namespace
+
+void HudParts::begin(unsigned parts) {
+    static constexpr unsigned group[] = {
+        Hud::Hotbar, Hud::Hotbar, Hud::Health, Hud::Health, Hud::Health, Hud::Health, Hud::Health,
+        Hud::Bars, Hud::Bars, Hud::Bars, Hud::Bars, Hud::Hotbar, Hud::Crosshair, Hud::Effects, Hud::Boss,
+        Hud::Sidebar, Hud::Chat, Hud::Titles, Hud::Action, Hud::Tab, Hud::Subtitles, Hud::Camera, Hud::Camera,
+        Hud::Camera, Hud::Camera, Hud::Camera, Hud::Camera, Hud::Sleep, Hud::Hotbar | Hud::Crosshair, Hud::Hotbar, Hud::Hotbar};
+    static_assert(std::size(group) == Count);
+    for (int i = 0; i < Count; ++i) if (parts & group[i]) entries[i].drawn = false;
+}
+
+Hud::Layer Hud::layer(GuiGraphics& g, const HudInput& in, HudParts::Id id, GuiRect box, bool resume) {
+    auto& p = custom->entries[id];
+    if (p.hidden || box.w < 0) return {nullptr, false};
+    p.drawn = true;
+    p.box = {box.x + p.dx, box.y + p.dy, int(std::lround(float(box.w) * p.scale)), int(std::lround(float(box.h) * p.scale))};
+    if (p.replacement) {
+        const auto place = p.box;
+        if (!resume) p.replacement->replace(id, g, in, place);
+        return {nullptr, false};
+    }
+    if (!p.dx && !p.dy && p.scale == 1) return {};
+    g.push();
+    g.translate(float(p.box.x), float(p.box.y));
+    g.scale(p.scale, p.scale);
+    g.translate(float(-box.x), float(-box.y));
+    return {&g};
+}
+
+void Hud::crosshair(GuiGraphics& g, const HudInput& in) {
     if (!in.firstPerson || in.debugCrosshair || (in.spectator && !in.spectatorInteractable)) return;
     g.nextStratum();
-    g.sprite("hud/crosshair", (g.width() - 15) / 2, (g.height() - 15) / 2, 15, 15, white, "crosshair");
+    if (auto part = custom ? layer(g, in, HudParts::Crosshair, {(g.width() - 15) / 2, (g.height() - 15) / 2, 15, 15}) : Layer{})
+        g.sprite("hud/crosshair", (g.width() - 15) / 2, (g.height() - 15) / 2, 15, 15, white, "crosshair");
     if (in.attack != HudInput::Attack::Crosshair) return;
     const int x = g.width() / 2 - 8, y = g.height() / 2 + 9;
     if (in.strength < 1) {
+        auto part = custom ? layer(g, in, HudParts::Attack, {x, y, 16, 4}) : Layer{};
+        if (!part) return;
         g.sprite("hud/crosshair_attack_indicator_background", x, y, 16, 4, white, "crosshair");
         g.spritePart("hud/crosshair_attack_indicator_progress", 16, 4, 0, 0, x, y, int(in.strength * 17), 4, white, "crosshair");
     } else if (in.livingTargetInRange && in.attackDelay > 5) {
-        g.sprite("hud/crosshair_attack_indicator_full", x, y, 16, 16, white, "crosshair");
+        if (auto part = custom ? layer(g, in, HudParts::Attack, {x, y, 16, 16}) : Layer{})
+            g.sprite("hud/crosshair_attack_indicator_full", x, y, 16, 16, white, "crosshair");
     }
 }
-void hotbar(GuiGraphics& g, const HudInput& in) {
+void Hud::hotbar(GuiGraphics& g, const HudInput& in) {
     const int x = g.width() / 2, y = g.height();
-    g.sprite("hud/hotbar", x - 91, y - 22, 182, 22);
-    g.sprite("hud/hotbar_selection", x - 92 + in.selected * 20, y - 23, 24, 23);
-    if (!in.offhand.stack.empty()) {
+    const GuiRect bar{x - 91, y - 22, 182, 22}, hand{x + (in.leftHanded ? 91 : -120), y - 23, 29, 24};
+    if (auto part = custom ? layer(g, in, HudParts::Hotbar, bar) : Layer{}) {
+        g.sprite("hud/hotbar", x - 91, y - 22, 182, 22);
+        g.sprite("hud/hotbar_selection", x - 92 + in.selected * 20, y - 23, 24, 23);
+    }
+    if (!in.offhand.stack.empty()) if (auto part = custom ? layer(g, in, HudParts::Offhand, hand) : Layer{}) {
         if (in.leftHanded) g.sprite("hud/hotbar_offhand_right", x + 91, y - 23, 29, 24);
         else g.sprite("hud/hotbar_offhand_left", x - 120, y - 23, 29, 24);
     }
@@ -118,15 +155,19 @@ void hotbar(GuiGraphics& g, const HudInput& in) {
         if (pop > 0) g.pop();
         g.itemDecorations(s.stack, left, y - 19, s.cooldown);
     };
-    for (int i = 0; i < 9; ++i) slot(in.hotbar[i], x - 88 + i * 20, i + 1);
-    slot(in.offhand, x + (in.leftHanded ? 101 : -117), 10);
+    if (auto part = custom ? layer(g, in, HudParts::Hotbar, bar, true) : Layer{})
+        for (int i = 0; i < 9; ++i) slot(in.hotbar[i], x - 88 + i * 20, i + 1);
+    if (!in.offhand.stack.empty()) if (auto part = custom ? layer(g, in, HudParts::Offhand, hand, true) : Layer{})
+        slot(in.offhand, x + (in.leftHanded ? 101 : -117), 10);
     if (in.attack == HudInput::Attack::Hotbar && in.strength < 1) {
         const int left = x + (in.leftHanded ? -113 : 97), h = int(in.strength * 19);
+        auto part = custom ? layer(g, in, HudParts::Attack, {left, y - 20, 18, 18}) : Layer{};
+        if (!part) return;
         g.sprite("hud/hotbar_attack_indicator_background", left, y - 20, 18, 18);
         g.spritePart("hud/hotbar_attack_indicator_progress", 18, 18, 0, 18 - h, left, y - 2 - h, 18, h);
     }
 }
-void effects(GuiGraphics& g, const HudInput& in) {
+void Hud::effects(GuiGraphics& g, const HudInput& in) {
     if (in.effectsOnScreen || in.effects.empty()) return;
     auto list = in.effects;
     std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
@@ -136,6 +177,13 @@ void effects(GuiGraphics& g, const HudInput& in) {
         return a.color > b.color;
     });
     int good = 0, bad = 0;
+    auto part = custom ? layer(g, in, HudParts::Effects, [&] {
+        int a = 0, b = 0;
+        for (const auto& e : list) if (e.showIcon) ++(e.beneficial ? a : b);
+        int w = 25 * std::max(a, b);
+        return GuiRect{g.width() - w, a ? 1 : 27, w - 1, a && b ? 50 : 24};
+    }()) : Layer{};
+    if (!part) return;
     for (const auto& e : list) {
         if (!e.showIcon) continue;
         const int x = g.width() - 25 * (e.beneficial ? ++good : ++bad), y = e.beneficial ? 1 : 27;
@@ -151,11 +199,13 @@ void effects(GuiGraphics& g, const HudInput& in) {
         g.sprite(id.first + ":mob_effect/" + id.second, x + 3, y + 3, 18, 18, fade(opacity));
     }
 }
-void bosses(GuiGraphics& g, const HudInput& in) {
+void Hud::bosses(GuiGraphics& g, const HudInput& in) {
     if (in.bosses.empty()) return;
     g.nextStratum();
     int y = 12;
     const int x = g.width() / 2 - 91;
+    auto part = custom ? layer(g, in, HudParts::Bosses, {x, 3, 182, 19 * std::min(int(in.bosses.size()), std::max(1, (g.height() / 3 + 6) / 19)) - 5}) : Layer{};
+    if (!part) return;
     for (const auto& boss : in.bosses) {
         auto bar = [&](const char* suffix, int width) {
             if (width <= 0) return;
@@ -170,8 +220,6 @@ void bosses(GuiGraphics& g, const HudInput& in) {
         if (y >= g.height() / 3) break;
     }
 }
-}  // namespace
-
 float HudInput::Boss::value(std::int64_t now) const {
     return previous ? mth::lerp(std::clamp(float(now - changedAt) / 100, 0.0f, 1.0f), *previous, progress) : progress;
 }
@@ -245,11 +293,13 @@ void Hud::titles(GuiGraphics& g, const HudInput& in, unsigned parts) {
         if (actionTime <= 21 || animateAction) in.moving();
         if (opacity > 0) {
             g.nextStratum();
-            g.push();
-            g.translate(float(g.width() / 2), float(g.height() - 68));
             const int w = widthOf(g, *action);
-            backdrop(g, in, *action, -w / 2, -4, w, alpha(opacity) | ((animateAction ? rainbow(t) : white) & 0xffffff));
-            g.pop();
+            if (auto part = custom ? layer(g, in, HudParts::Actionbar, {g.width() / 2 - w / 2, g.height() - 72, w, 9}) : Layer{}) {
+                g.push();
+                g.translate(float(g.width() / 2), float(g.height() - 68));
+                backdrop(g, in, *action, -w / 2, -4, w, alpha(opacity) | ((animateAction ? rainbow(t) : white) & 0xffffff));
+                g.pop();
+            }
         }
     }
     if (!(parts & Titles) || !title || titleTime <= 0) return;
@@ -260,6 +310,12 @@ void Hud::titles(GuiGraphics& g, const HudInput& in, unsigned parts) {
     if (titleTime <= fadeOut) opacity = int(t * 255 / float(fadeOut));
     if (opacity <= 0) return;
     g.nextStratum();
+    auto part = custom ? layer(g, in, HudParts::Title, [&] {
+        int w = widthOf(g, *title) * 4;
+        if (subtitle) w = std::max(w, widthOf(g, *subtitle) * 2);
+        return GuiRect{g.width() / 2 - w / 2, g.height() / 2 - 40, w, subtitle ? 68 : 36};
+    }()) : Layer{};
+    if (!part) return;
     g.push();
     g.translate(float(g.width() / 2), float(g.height() / 2));
     auto line = [&](const Component& c, float scale, int y) {
@@ -275,7 +331,8 @@ void Hud::titles(GuiGraphics& g, const HudInput& in, unsigned parts) {
 }
 void Hud::camera(GuiGraphics& g, const HudInput& in) {
     const int w = g.width(), h = g.height();
-    if (in.vignette) {
+    const GuiRect full{0, 0, w, h};
+    if (in.vignette) if (auto part = custom ? layer(g, in, HudParts::Vignette, full) : Layer{}) {
         const float k = std::clamp(in.borderWarning, 0.0f, 1.0f), b = std::clamp(vignette, 0.0f, 1.0f);
         const float gb = b + (1 - b) * k;
         g.blit("minecraft:textures/misc/vignette.png", 0, 0, w, h, 0, 1, 0, 1, rgb(b * (1 - k), gb, gb), "vignette");
@@ -287,21 +344,25 @@ void Hud::camera(GuiGraphics& g, const HudInput& in) {
         in.moving();
         const int size = mth::floor(float(std::min(w, h)) * scope);
         const int x = (w - size) / 2, y = (h - size) / 2;
-        g.blit("minecraft:textures/misc/spyglass_scope.png", x, y, x + size, y + size, 0, 1, 0, 1);
-        g.fill(0, y + size, w, h, 0xff000000);
-        g.fill(0, 0, w, y, 0xff000000);
-        g.fill(0, y, x, y + size, 0xff000000);
-        g.fill(x + size, y, w, y + size, 0xff000000);
+        if (auto part = custom ? layer(g, in, HudParts::Scope, full) : Layer{}) {
+            g.blit("minecraft:textures/misc/spyglass_scope.png", x, y, x + size, y + size, 0, 1, 0, 1);
+            g.fill(0, y + size, w, h, 0xff000000);
+            g.fill(0, 0, w, y, 0xff000000);
+            g.fill(0, y, x, y + size, 0xff000000);
+            g.fill(x + size, y, w, y + size, 0xff000000);
+        }
     } else if (in.firstPerson) {
         scope = 0.5f;
         for (const auto& slot : in.equipment) {
             const auto* eq = slot.second.component("minecraft:equippable");
             if (!eq || eq->string("slot") != slot.first || !eq->find("camera_overlay")) continue;
             const auto id = splitId(eq->string("camera_overlay"));
-            g.blit(id.first + ":textures/" + id.second + ".png", 0, 0, w, h, 0, 1, 0, 1);
+            if (auto part = custom ? layer(g, in, HudParts::Equipment, full, custom->entries[HudParts::Equipment].drawn) : Layer{})
+                g.blit(id.first + ":textures/" + id.second + ".png", 0, 0, w, h, 0, 1, 0, 1);
         }
     }
-    if (in.frozen > 0) g.blit("minecraft:textures/misc/powder_snow_outline.png", 0, 0, w, h, 0, 1, 0, 1, fade(in.frozen));
+    if (in.frozen > 0) if (auto part = custom ? layer(g, in, HudParts::Frozen, full) : Layer{})
+        g.blit("minecraft:textures/misc/powder_snow_outline.png", 0, 0, w, h, 0, 1, 0, 1, fade(in.frozen));
     if (in.portalOld != in.portal) in.moving();
     float portal = mth::lerp(in.partial, in.portalOld, in.portal);
     if (portal > 0) {
@@ -310,8 +371,11 @@ void Hud::camera(GuiGraphics& g, const HudInput& in) {
             portal *= portal;
             portal = portal * 0.8f + 0.2f;
         }
-        if (in.portalSprite) g.atlasSprite(*in.portalSprite, 0, 0, w, h, fade(portal), "gui_textured");
+        if (in.portalSprite) if (auto part = custom ? layer(g, in, HudParts::Portal, full) : Layer{})
+            g.atlasSprite(*in.portalSprite, 0, 0, w, h, fade(portal), "gui_textured");
     } else if (in.nausea > 0 && in.screenEffectScale < 1) {
+        auto part = custom ? layer(g, in, HudParts::Nausea, full) : Layer{};
+        if (!part) return;
         const float k = in.nausea * (1 - in.screenEffectScale), scale = 2 - k;
         g.push();
         g.translate(float(w) / 2, float(h) / 2);
@@ -345,7 +409,7 @@ void Hud::health(GuiGraphics& g, const HudInput& in) {
         const float maximum = std::max(in.maxHealth, float(std::max(displayHealth, hp)));
         const int rows = int(std::ceil((maximum + float(absorb)) / 2 / 10)), spacing = std::max(3, 12 - rows);
         const int raised = has(in, "minecraft:regeneration") ? ticks % int(std::ceil(maximum + 5)) : -1;
-        if (in.armor > 0) {
+        if (in.armor > 0) if (auto part = custom ? layer(g, in, HudParts::Armor, {left, base - (rows - 1) * spacing - 10, 81, 9}) : Layer{}) {
             for (int i = 0; i < 10; ++i) {
                 const int n = in.armor - 2 * i;
                 g.sprite(n > 1 ? "hud/armor_full" : n == 1 ? "hud/armor_half" : "hud/armor_empty",
@@ -354,21 +418,22 @@ void Hud::health(GuiGraphics& g, const HudInput& in) {
         }
         const std::string type = has(in, "minecraft:poison") ? "poisoned_" : has(in, "minecraft:wither") ? "withered_" : in.frozen >= 1 ? "frozen_" : "";
         const int hearts = int(std::ceil(maximum / 2));
-        for (int i = hearts + (absorb + 1) / 2 - 1; i >= 0; --i) {
-            const int x = left + i % 10 * 8;
-            int y = base - i / 10 * spacing;
-            if (hp + absorb <= 4) y += random.nextInt(2);
-            if (i < hearts && i == raised) y -= 2;
-            auto heart = [&](const std::string& prefix, int n, bool blinking) {
-                if (n > 0) g.sprite("hud/heart/" + prefix + (in.hardcore ? "hardcore_" : "") +
-                    (n == 1 ? "half" : "full") + (blinking ? "_blinking" : ""), x, y, 9, 9);
-            };
-            g.sprite(std::string("hud/heart/container") + (in.hardcore ? "_hardcore" : "") + (blink ? "_blinking" : ""), x, y, 9, 9);
-            if (i >= hearts) heart(type == "withered_" ? type : "absorbing_", absorb - (i - hearts) * 2, false);
-            if (blink) heart(type, displayHealth - i * 2, true);
-            heart(type, hp - i * 2, false);
-        }
-        if (!mount) {
+        if (auto part = custom ? layer(g, in, HudParts::Health, {left, base - (rows - 1) * spacing, std::min(10, hearts + (absorb + 1) / 2) * 8 + 1, 9 + (rows - 1) * spacing}) : Layer{})
+            for (int i = hearts + (absorb + 1) / 2 - 1; i >= 0; --i) {
+                const int x = left + i % 10 * 8;
+                int y = base - i / 10 * spacing;
+                if (hp + absorb <= 4) y += random.nextInt(2);
+                if (i < hearts && i == raised) y -= 2;
+                auto heart = [&](const std::string& prefix, int n, bool blinking) {
+                    if (n > 0) g.sprite("hud/heart/" + prefix + (in.hardcore ? "hardcore_" : "") +
+                        (n == 1 ? "half" : "full") + (blinking ? "_blinking" : ""), x, y, 9, 9);
+                };
+                g.sprite(std::string("hud/heart/container") + (in.hardcore ? "_hardcore" : "") + (blink ? "_blinking" : ""), x, y, 9, 9);
+                if (i >= hearts) heart(type == "withered_" ? type : "absorbing_", absorb - (i - hearts) * 2, false);
+                if (blink) heart(type, displayHealth - i * 2, true);
+                heart(type, hp - i * 2, false);
+            }
+        if (!mount || shown(HudParts::Food)) if (auto part = custom ? layer(g, in, HudParts::Food, {right - 81, base, 81, 9}) : Layer{}) {
             const bool hunger = has(in, "minecraft:hunger");
             for (int i = 0; i < 10; ++i) {
                 const int x = right - i * 8 - 9, n = in.food - 2 * i;
@@ -387,19 +452,22 @@ void Hud::health(GuiGraphics& g, const HudInput& in) {
                 if (popBubble) popBubble(10 - remaining);
                 lastBubble = pop;
             }
-            for (int i = 1; i <= 10; ++i) {
-                const int x = right - (i - 1) * 8 - 9;
-                if (i <= full) g.sprite("hud/air", x, y, 9, 9);
-                else if (full != pop && i == pop && in.underwater) g.sprite("hud/air_bursting", x, y, 9, 9);
-                else if (i > remaining) g.sprite("hud/air_empty", x, y + (remaining == 0 && ticks % 2 == 0 ? random.nextInt(2) : 0), 9, 9);
-            }
+            if (auto part = custom ? layer(g, in, HudParts::Air, {right - 81, y, 81, 9}) : Layer{})
+                for (int i = 1; i <= 10; ++i) {
+                    const int x = right - (i - 1) * 8 - 9;
+                    if (i <= full) g.sprite("hud/air", x, y, 9, 9);
+                    else if (full != pop && i == pop && in.underwater) g.sprite("hud/air_bursting", x, y, 9, 9);
+                    else if (i > remaining) g.sprite("hud/air_empty", x, y + (remaining == 0 && ticks % 2 == 0 ? random.nextInt(2) : 0), 9, 9);
+                }
         }
     }
-    for (int i = 0; i < mount; ++i) {
-        const int x = right - i % 10 * 8 - 9, y = base - i / 10 * 10, n = int(std::ceil(in.mountHealth)) - 2 * i;
-        g.sprite("hud/heart/vehicle_container", x, y, 9, 9);
-        if (n > 0) g.sprite(n == 1 ? "hud/heart/vehicle_half" : "hud/heart/vehicle_full", x, y, 9, 9);
-    }
+    if (mount) if (auto part = custom ? layer(g, in, HudParts::Mount, {right - std::min(10, mount) * 8 - 1, base - (mount - 1) / 10 * 10,
+                                                            std::min(10, mount) * 8 + 1, (mount - 1) / 10 * 10 + 9}) : Layer{})
+        for (int i = 0; i < mount; ++i) {
+            const int x = right - i % 10 * 8 - 9, y = base - i / 10 * 10, n = int(std::ceil(in.mountHealth)) - 2 * i;
+            g.sprite("hud/heart/vehicle_container", x, y, 9, 9);
+            if (n > 0) g.sprite(n == 1 ? "hud/heart/vehicle_half" : "hud/heart/vehicle_full", x, y, 9, 9);
+        }
 }
 
 void Hud::loadWaypoints(const Resources& resources) {
@@ -451,26 +519,35 @@ void Hud::bars(GuiGraphics& g, const HudInput& in) {
     const bool jumping = in.jumpable && (in.waypoints.empty() || in.jump > 0 || in.jumpCooldown > 0);
     const bool locator = !jumping && !in.waypoints.empty() && !(canXp && in.ticksSinceExperience < 100);
     const int x = (g.width() - 182) / 2, y = g.height() - 29;
-    if (jumping) {
+    const GuiRect bar{x, y, 182, 5};
+    if (jumping) if (auto part = custom ? layer(g, in, HudParts::Jump, bar) : Layer{}) {
         g.sprite("hud/jump_bar_background", x, y, 182, 5);
         if (in.jumpCooldown > 0) g.sprite("hud/jump_bar_cooldown", x, y, 182, 5);
         else if (int w = progress(in.jump); w > 0) g.spritePart("hud/jump_bar_progress", 182, 5, 0, 0, x, y, w, 5);
-    } else if (locator) {
+    }
+    if (locator) if (auto part = custom ? layer(g, in, HudParts::Locator, bar) : Layer{}) {
         g.sprite("hud/locator_bar_background", x, y, 182, 5);
-    } else if (canXp && in.needsExperience) {
-        g.sprite("hud/experience_bar_background", x, y, 182, 5);
-        if (int w = int(in.experience * 183); w > 0) g.spritePart("hud/experience_bar_progress", 182, 5, 0, 0, x, y, w, 5);
+    }
+    if (canXp && in.needsExperience && ((!jumping && !locator) || ((in.jumpable || in.mountMaxHealth > 0) && shown(HudParts::Experience)))) {
+        if (auto part = custom ? layer(g, in, HudParts::Experience, bar) : Layer{}) {
+            g.sprite("hud/experience_bar_background", x, y, 182, 5);
+            if (int w = int(in.experience * 183); w > 0) g.spritePart("hud/experience_bar_progress", 182, 5, 0, 0, x, y, w, 5);
+        }
     }
     if (canXp && in.level > 0) {
         const auto c = Component::translatable("gui.experience.level", {Component::literal(std::to_string(in.level))});
-        const int l = (g.width() - widthOf(g, c)) / 2, t = y - 6;
-        g.text(c, l + 1, t, 0xff000000, false);
-        g.text(c, l - 1, t, 0xff000000, false);
-        g.text(c, l, t + 1, 0xff000000, false);
-        g.text(c, l, t - 1, 0xff000000, false);
-        g.text(c, l, t, 0xff80ff20, false);
+        const int w = widthOf(g, c), l = (g.width() - w) / 2, t = y - 6;
+        if (auto part = custom ? layer(g, in, HudParts::Level, {l - 1, t - 1, w + 2, 11}) : Layer{}) {
+            g.text(c, l + 1, t, 0xff000000, false);
+            g.text(c, l - 1, t, 0xff000000, false);
+            g.text(c, l, t + 1, 0xff000000, false);
+            g.text(c, l, t - 1, 0xff000000, false);
+            g.text(c, l, t, 0xff80ff20, false);
+        }
     }
     if (!locator) return;
+    auto part = custom ? layer(g, in, HudParts::Locator, bar, true) : Layer{};
+    if (!part) return;
     auto points = in.waypoints;
     std::stable_sort(points.begin(), points.end(), [](const auto& a, const auto& b) { return a.distanceSq > b.distanceSq; });
     for (const auto& p : points) {
@@ -490,6 +567,7 @@ void Hud::bars(GuiGraphics& g, const HudInput& in) {
 }
 
 void Hud::draw(GuiGraphics& g, const HudInput& in, unsigned parts) {
+    if (custom) custom->begin(parts);
 #if MC >= 260400
     scope = in.firstPerson && in.scoping ? mth::lerp(0.5f * in.deltaTicks, scope, 1.125f) : 0.5f;  // Hud.update
 #endif
@@ -510,8 +588,9 @@ void Hud::draw(GuiGraphics& g, const HudInput& in, unsigned parts) {
             if (in.spectator) spectatorMenu(g, in, true);
             else if (highlight > 0) {
                 const int w = widthOf(g, heldDisplay);
-                backdrop(g, in, heldDisplay, (g.width() - w) / 2, g.height() - (in.survival ? 59 : 45), w,
-                         alpha(std::min(highlight * 256 / 10, 255)) | 0xffffff);
+                const int x = (g.width() - w) / 2, y = g.height() - (in.survival ? 59 : 45);
+                if (auto part = custom ? layer(g, in, HudParts::HeldItem, {x, y, w, 9}) : Layer{})
+                    backdrop(g, in, heldDisplay, x, y, w, alpha(std::min(highlight * 256 / 10, 255)) | 0xffffff);
             }
         }
         if (parts & Effects) effects(g, in);
@@ -520,7 +599,8 @@ void Hud::draw(GuiGraphics& g, const HudInput& in, unsigned parts) {
     if ((parts & Sleep) && in.sleepTimer > 0) {
         g.nextStratum();
         const float amount = in.sleepTimer > 100 ? 1 - float(in.sleepTimer - 100) / 10 : float(in.sleepTimer) / 100;
-        g.fill(0, 0, g.width(), g.height(), alpha(int(220 * amount)) | 1052704);
+        if (auto part = custom ? layer(g, in, HudParts::Sleep, {0, 0, g.width(), g.height()}) : Layer{})
+            g.fill(0, 0, g.width(), g.height(), alpha(int(220 * amount)) | 1052704);
     }
     if (!in.hidden) {
         if ((parts & Sidebar) && in.sidebar) sidebar(g, in);

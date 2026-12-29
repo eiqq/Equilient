@@ -16,7 +16,9 @@
 #include "../pack.h"
 #include "../player.h"
 #include "../screen.h"
+#include "../session.h"
 #include "../version.h"
+#include "../option_screens.h"
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -32,6 +34,7 @@ using namespace mc;
 namespace fs = std::filesystem;
 namespace lua = mc::addons::lua;
 static int bad = 0, count = 0;
+static const fs::path project = fs::current_path();
 static void check(bool ok, const std::string& what) {
     count++, bad += !ok;
     if (!ok) std::printf("틀림: %s\n", what.c_str());
@@ -123,7 +126,7 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     };
     folder("a_notjson", "{nope");
     folder("b_noapi", R"({"id": "noapi", "name": "x"})");
-    folder("c_newapi", R"({"api": 2, "id": "newapi", "name": "x"})");
+    folder("c_newapi", R"({"api": 3, "id": "newapi", "name": "x"})");
     folder("d_badid", R"({"api": 1, "id": "Bad Id", "name": "x"})");
     folder("e_device", R"({"api": 1, "id": "con", "name": "x"})");
     folder("f_noname", R"({"api": 1, "id": "noname"})");
@@ -152,7 +155,7 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     put(at / "notes.txt", "x");
     put(at / "plain/readme.txt", "x");
     const std::pair<const char*, const char*> kWant[] = {
-        {"a_notjson", "addon.json: not valid JSON"}, {"b_noapi", "addon.json: \"api\" is missing"}, {"c_newapi", "addon.json: needs a newer Equilient (api 2)"},
+        {"a_notjson", "addon.json: not valid JSON"}, {"b_noapi", "addon.json: \"api\" is missing"}, {"c_newapi", "addon.json: needs a newer Equilient (api 3)"},
         {"d_badid", "addon.json: \"id\" must be 1 to 32"}, {"e_device", "addon.json: \"id\" must be"}, {"f_noname", "addon.json: \"name\" is missing"},
         {"g_wrongmc", "addon.json: made for Minecraft 1.8, this is " MC_NAME}, {"h_badkey", "there is no key key.keyboard.nosuchkey"},
         {"i_badset", "\"type\" must be toggle, slider or choice"}, {"j_nomain", "main.lua: the file is missing"}, {"k_biglua", "main.lua: larger than 1 MB"},
@@ -325,11 +328,37 @@ client.on("hud", function(g)
 end)
 )lua";
 
+// 팩이 없는 검사 환경에서도 같은 글자·그림·블록 모델 경로를 거친다
+static Resources testResources() {
+    if (fs::exists(project/"dev/packs.txt")) return loadPackList(project/"dev/packs.txt").at(0).resources;
+    const auto path = kRoot / "resources", root = path / "assets/minecraft";
+    if (!fs::exists(root)) {
+        std::puts("offline resource fixture");
+        put(root / "lang/en_us.json", R"({"entity.minecraft.cat":"Cat","entity.minecraft.horse":"Horse","item.minecraft.diamond_sword":"Diamond Sword",
+            "chat_screen.title":"Chat Screen","key.keyboard.space":"Space","options.generic_value":"%s: %s","options.on":"On","options.off":"Off",
+            "gui.experience.level":"%s","chat.type.text":"<%s> %s","gui.done":"Done","key.keyboard.unknown":"Not bound"})");
+        put(root / "font/default.json", R"({"providers":[{"type":"space","advances":{" ":4}}]})");
+        put(root / "atlases/blocks.json", R"({"sources":[{"type":"directory","source":"block","prefix":"block/"}]})");
+        put(root / "atlases/gui.json", R"({"sources":[{"type":"directory","source":"gui/sprites","prefix":""}]})");
+        for (const char* name : {"grass","foliage","dry_foliage"}) put(root / "textures/colormap" / (std::string(name)+".png"), dot());
+        for (const auto* name : {"hotbar","hotbar_selection","crosshair","armor_full","food_full","heart/full","heart/container","jump_bar_background","experience_bar_background"})
+            put(root / "textures/gui/sprites/hud" / (std::string(name)+".png"), dot());
+        fs::create_directories(root / "textures/block");
+        for (const std::string name : {"stone","oak_log","grass_block"}) {
+            put(root / "blockstates" / (name+".json"), "{\"variants\":{\"\":{\"model\":\"block/"+name+"\"}}}");
+            put(root / "models/block" / (name+".json"), "{\"textures\":{\"particle\":\"block/"+name+"\"},\"elements\":[{\"from\":[0,0,0],\"to\":[16,16,16],\"faces\":{\"up\":{\"texture\":\"#particle\",\"tintindex\":0}}}]}");
+            Image image{1,1,{180,180,180,255}};
+            if (name=="oak_log") image.rgba={130,90,40,255};
+            image.save(root / "textures/block" / (name+".png"));
+        }
+    }
+    return Resources({Pack::open(path)});
+}
+
 struct Bench {  // 작은 가짜 세계와 화면
-    std::vector<NamedResources> packs = loadPackList("dev/packs.txt");
-    Resources resources = packs.at(0).resources;
+    Resources resources = testResources();
     Atlas atlas{resources, "minecraft:gui"};
-    FontManager fonts{resources, "dev/natives/freetype.dll"};
+    FontManager fonts{resources, project/"dev/natives/freetype.dll"};
     Font font{fonts};
     Language language = Language::load(resources, "en_us");
     GuiGraphics g{1280, 720, 2, atlas, fonts, font, language};
@@ -348,7 +377,7 @@ struct Bench {  // 작은 가짜 세계와 화면
     Bench() {
         in.chat.focused = true;
         g.resolveItem = [](const ItemStack&, const ItemContext&, ItemRender&) {};  // 아이템의 모델 없이
-        host.language = &language, host.address = "example.org";
+        host.language = &language, host.address = "example.org", host.font = &font, host.resources = &resources;
         host.sound = [this](const std::string& id, float, float) { sounds.push_back(id); };
         host.copy = [this](const std::string& text) { copied.push_back(text); };
         game.playerId = 1, game.gameMode = 1, game.myUuid[0] = 7;
@@ -517,7 +546,7 @@ static void traps() {
         start.cb = sizeof start;
         PROCESS_INFORMATION made{};
         std::fflush(stdout);
-        if (!CreateProcessW(self, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &start, &made)) return check(false, "딸린 프로세스를 띄우지 못함");
+        if (!CreateProcessW(self, line.data(), nullptr, nullptr, TRUE, 0, nullptr, project.c_str(), &start, &made)) return check(false, "딸린 프로세스를 띄우지 못함");
         const bool done = WaitForSingleObject(made.hProcess, 30000) == WAIT_OBJECT_0;
         DWORD code = 1;
         if (!done) TerminateProcess(made.hProcess, 1);
@@ -628,7 +657,7 @@ static void game() {
                               {"../up.lua", "return 1"}, {"sub\\back.lua", "return 1"}, {"C:/abs.lua", "return 1"}, {"lie.lua", "return 1"}}, 1000));  // 이상한 이름들, 그리고 크기를 속인 파일
     put(at / "kit/addon.json", manifest("kit", R"(,"keys":[{"id":"hot","name":"Hot","default":"h"}])"));
     put(at / "kit/main.lua", "return");
-    for (const char* example : {"coords", "armor", "minimap"}) fs::copy(fs::path("examples/addons") / example, at / example, fs::copy_options::recursive);
+    for (const char* example : {"coords", "armor", "minimap"}) fs::copy(project / "examples/addons" / example, at / example, fs::copy_options::recursive);
     put(at / "finder/addon.json", R"json({
   "api": 1,
   "id": "finder",
@@ -1162,6 +1191,14 @@ static void storage(Bench& w) {
         end
         return not pcall(file.write,"","x")
     )lua")=="true" && slurp(dir/"a")=="x", "file: 상위, 절대, 장치, 스트림, 빈 이름과 너무 깊은 폴더 거절");
+    put(dir/"shared.lnk","kept");
+    check(ask(s,R"lua(
+        for _,p in ipairs{"a.lnk","b.url","desktop.ini","c.exe","d.txt.bat","e.library-ms","f.html","g.js","shared.lnk"} do
+          if pcall(file.write,p,"x") or pcall(file.append,p,"x") then return p end
+        end
+        return file.read("shared.lnk")=="kept" and file.remove("shared.lnk") and file.write("k.json","{}") and file.remove("k.json")
+    )lua")=="true" && !fs::exists(dir/"a.lnk"), "file: 실행되거나 탐색기가 읽기만 해도 밖에 닿는 종류는 쓰지 못한다");
+    second();
     put(outside/"hidden","outside");
     fs::create_hard_link(outside/"hidden",dir/"alias");
     check(ask(s,R"lua(
@@ -1244,9 +1281,518 @@ static void expanded() {
     w.feed.hud.guests.clear();
 }
 
+struct Desktop {
+    Bench& w;
+    std::unique_ptr<Screen> now;
+    std::vector<std::unique_ptr<Screen>> leaving;
+    std::vector<fs::path> folders;
+    int reads = 0;
+    std::vector<Bytes> info;
+    explicit Desktop(Bench& b) : w(b) {
+        w.host.now = [&] { return now.get(); };
+        w.host.open = [&](std::unique_ptr<Screen> next) {
+            if (now) leaving.push_back(std::move(now)), leaving.back()->closed();
+            now = std::move(next);
+            if (now) w.options.keys.releaseAll(), now->layout(640,360);
+        };
+        w.host.clipboard = [&] { ++reads; return "private"; };
+        w.place.folder = [&](const fs::path& dir) { folders.push_back(dir); return true; };
+        w.host.send = [&](int packet, const Writer& body) {
+            if (packet == packets::play_out::CLIENT_INFORMATION) info.push_back(body.data);
+        };
+        fs::create_directories(w.place.home);
+    }
+    ~Desktop() { w.host.open(nullptr), w.feed.hud.guests.clear(); }
+    void draw() {
+        GuiGraphics g(1280,720,2,w.atlas,w.fonts,w.font,w.language);
+        g.resolveItem = w.g.resolveItem;
+        if (now) now->draw(g,55,86,.5f);
+        leaving.clear();
+    }
+    void click(int x, int y, int button = 1) {
+        if (now) now->pressed({double(x),double(y),button});
+        if (now) now->released({double(x),double(y),button});
+    }
+};
+static void mount(Bench& w) {
+    auto& entities = w.game.entities;
+    entities.playerId = 1;
+    auto& horse = entities.add(3,w.game.registries.id("minecraft:entity_type","horse"));
+    horse.passengers.push_back(1), horse.equipment["saddle"] = newItemStack("minecraft:saddle");
+    entities.find(1)->vehicle = 3;
+    horse.jumpScale = .5f, horse.attributes["minecraft:max_health"] = 32;
+    horse.data[entityField("LivingEntity.DATA_HEALTH_ID")] = 19.f;
+    w.feed.tick();
+}
+static void spyglass(Bench& w) {
+    w.play.inventory.item(0) = newItemStack("minecraft:spyglass");
+    InteractionInput input;
+    input.hit = HitResult{}, input.use = 1, input.useHeld = true;
+    w.play.tick([](int,const Writer&){},input);
+    input.use = 0;
+    w.play.tick([](int,const Writer&){},input);
+}
+static void badArguments(lua::Script& s) {
+    for (const std::string call : {
+        "client.open(0)", "client.open{title=false}", "client.open{draw=4}", "client.open{background=1}",
+        "hud.move('food',1/0,1)", "hud.move('mount',0,1e30)", "hud.move('chat',0/0,1)", "hud.show('health',0)",
+        "hud.scale('attack',0/0)", "hud.scale('jump',17)", "hud.box('other')", "hud.replace('food',{})",
+        "player.vehicle(1)", "player.using(1)", "world.entity(0/0)", "key.name('key.nope')", "key.name('key.addon.other.test')",
+        "client.text('',false)", "client.text('x',{})", "client.text('x',1/0)", "chat.limit(99)", "chat.limit(16385)",
+        "chat.sent_limit(1001)", "chat.sent_limit(0/0)", "client.on('stop',0)", "client.on('wheel',nil)", "file.open()", "file.open('x')",
+        "camera.zoom(0/0)", "camera.zoom(101)", "camera.zoom(2,{ease='no'})", "camera.zoom(2,{time=1e40})",
+        "camera.zoom(2,{sensitivity=0/0})", "camera.fov(0)", "camera.fov(2.1)", "camera.fov(1,{sensitivity=true})",
+        "server.language('en us')", "server.language('')", "server.language(('a'):rep(17))", "server.brand('')",
+        "server.brand(('한'):rep(65))", "server.brand('a'..string.char(0)..'b')", "server.brand(string.char(255))",
+        "server.brand('a\\nb')", "server.brand(false)"
+    }) check(ask(s,"return pcall(function() "+call+" end)")=="false", "거절 "+call);
+}
+
+static void messageHooks(Desktop& d, lua::Script& s, lua::Script& other) {
+    auto& w = d.w;
+    auto& hud = w.feed.hud;
+    ask(s,"chat.limit(125) chat.sent_limit(108)");
+    ask(other,"chat.limit(110) chat.sent_limit(120)");
+    ChatSession history(w.host);
+    history.sender = [](std::string_view,bool){};
+    for (int i=0;i<145;i++) hud.addChat(Component::literal(std::to_string(i))), history.submit(std::to_string(i));
+    check(hud.chatLimit==125 && w.line(124)==U"20" && w.line(125).empty() && history.history.size()==120 && history.history.front()=="25", "두 애드온의 채팅과 보낸 말 한도");
+    w.options.moreChatHistory = true;
+    ask(s,"chat.limit(nil) chat.sent_limit(nil)");
+    check(hud.chatLimit==16384 && addons::Controls::sentLimit==120, "플레이어가 더 크게 정한 한도");
+    w.options.moreChatHistory = false;
+    ask(other,"chat.limit(nil) chat.sent_limit(nil)");
+    history.submit("next");
+    check(hud.chatLimit==100 && history.history.size()==100, "채팅 한도 해제");
+    hud.clearChat();
+    ask(s,R"lua(client.on("chat",function(line,m)
+        original,meta=line,m
+        if line=="skip" then return false end
+        return {before="[",after="]"}
+    end))lua");
+    ask(other,"client.on('chat',function(text) original=text end)");
+    auto word = Component::literal("word");
+    word.style.clickEvent=std::make_shared<Nbt>(), word.style.hoverEvent=std::make_shared<Nbt>();
+    ChatInfo info{"player",nullptr,&w.game.myUuid,"secure"};
+    hud.addChat(word,{},0,Hud::ChatSource::Player,&info);
+    check(w.line(0)==U"[word]" && ask(s,R"(return original=="word" and meta.kind=="player" and meta.sender=="Tester" and not meta.overlay
+        and meta.uuid=="07000000-0000-0000-0000-000000000000" and meta.trust=="secure")")=="true", "발신자와 신뢰도, 앞뒤 글");
+    bool linked=false;
+    if (auto* line=hud.visibleChatLine(0)) for (auto& run:*line) linked |= run.style.clickEvent==word.style.clickEvent && run.style.hoverEvent==word.style.hoverEvent;
+    check(linked, "원문에 붙은 클릭과 가리킬 때의 정보");
+    for (const char* trust:{"modified","not_secure"}) {
+        info.trust=trust;
+        hud.addChat(word,{},0,Hud::ChatSource::Player,&info);
+        check(ask(s,"return meta.trust")==trust,"메시지 신뢰도 "+std::string(trust));
+    }
+    hud.addChat(Component::literal("skip"),{},0,Hud::ChatSource::Server);
+    check(w.line(0)==U"[word]" && ask(other,"return original")=="skip" && ask(s,"return meta.kind=='system' and not meta.uuid and not meta.trust")=="true","숨겨도 다른 쪽은 원문을 받음");
+    hud.overlayChat(Component::literal("top"));
+    check(ask(s,"return meta.overlay and original=='top'")=="true","액션바 채팅");
+    ChatInfo disguise{"disguised",&word};
+    hud.addChat(Component::literal("guest"),{},0,Hud::ChatSource::Player,&disguise);
+    check(ask(s,"return meta.kind=='disguised' and meta.sender=='word' and not meta.uuid")=="true","꾸민 채팅");
+    hud.addChat(Component::literal("local"));
+    check(ask(s,"return original")=="guest","자체 메시지는 되풀이하지 않음");
+    ask(s,"hud.move('chat',21,-6) hud.scale('chat',2)");
+    hud.draw(w.g,w.in,Hud::Chat);
+    auto box = hud.custom->entries[HudParts::Chat].box;
+    float x=float(box.x+14), y=float(box.y+8);
+    check(box.w>0 && hud.chatPoint(x,y) && x==float(box.x-21+7) && y==float(box.y+6+4), "채팅을 옮기고 늘린 뒤 클릭 좌표");
+    ask(s,"hud.show('chat',false)");
+    check(!hud.chatPoint(x,y),"숨긴 채팅은 누를 수 없음");
+    ask(s,"hud.show('chat',true)");
+}
+
+static void partHooks(Bench& w, lua::Script& s, lua::Script& other) {
+    auto& h = w.feed.hud;
+    w.in.attack = HudInput::Attack::Off;
+    auto draw = [&] {
+        GuiGraphics g(1280,720,2,w.atlas,w.fonts,w.font,w.language);
+        h.draw(g,w.in,Hud::Crosshair);
+        return g.elements();
+    };
+    check(ask(s,"return hud.box('crosshair')")=="nil", "아직 안 그린 부분");
+    auto normal=draw();
+    check(normal.size()==1 && ask(s,"return table.concat({hud.box('crosshair')},',')")=="312,172,15,15","원래 조준점");
+    ask(s,"hud.move('crosshair',1,2) hud.move('crosshair',5,6) hud.scale('crosshair',2)");
+    ask(other,"hud.move('crosshair',-3,2)");
+    auto moved=draw();
+    check(moved.size()==1 && moved.front().bounds==GuiRect{314,180,30,30} &&
+          ask(s,"return table.concat({hud.box('crosshair')},',')")=="314,180,30,30","두 이동과 배율을 실제 명령에 적용");
+    ask(other,"hud.show('crosshair',false)");
+    ask(s,"hud.show('crosshair',true)");
+    check(draw().empty() && ask(s,"return hud.box('crosshair')")=="nil","한 쪽이 숨기면 그리지 않음");
+    ask(other,"hud.show('crosshair',true)");
+
+    ask(s,"hits=0 hud.replace('crosshair',function(g,x,y,w,h) hits=hits+1 g:fill(x,y,w,h,0xff00ff) end)");
+    ask(other,"hits=0 hud.replace('crosshair',function(g,x,y,w,h) hits=hits+1 g:fill(x,y,3,4,1) end)");
+    auto replaced = draw();
+    draw();
+    check(replaced.size()==1 && replaced.front().bounds==GuiRect{314,180,3,4} && ask(s,"return hits")=="0" && ask(other,"return hits")=="1","마지막 대체 함수만 틱에 한 번");
+    ask(other,"hud.replace('crosshair',nil)");
+    draw();
+    check(ask(s,"return hits")=="1","대체 해제 뒤 앞 함수로");
+    ask(s,"hud.replace('crosshair',function(g) g:smooth() hits=hits+1 end)");
+    draw(),draw();
+    check(ask(s,"return hits")=="3","smooth 대체는 프레임마다");
+    ask(other,"hud.move('crosshair',0,0)");
+    ask(s,"hud.replace('crosshair',nil) hud.scale('crosshair',1) hud.move('crosshair',0,0)");
+    auto reset=draw();
+    check(normal.size()==1 && reset.size()==1 && normal.front().bounds==reset.front().bounds && normal.front().kind==reset.front().kind,"원래 그리기로 복귀");
+    check(ask(s,R"lua(for id in ("hotbar offhand health armor food air mount experience level jump locator held_item crosshair effects bosses scoreboard chat title actionbar tab_list subtitles vignette scope equipment frozen portal nausea sleep attack spectator spectator_label"):gmatch("%S+") do
+        hud.box(id) hud.move(id,0,0) hud.scale(id,1) hud.replace(id,nil)
+    end return true)lua")=="true","모든 부분 이름");
+}
+
+static void cameraAndPackets(Desktop& d, lua::Script& s, lua::Script& other) {
+    using C = addons::Controls;
+    auto& w = d.w;
+    ask(s,"camera.zoom(9,{time=1,ease='smooth',sensitivity=true})");
+    const auto start = s.owner.changes.zoom.start;
+    for (int fps : {30,60,144,240}) {
+        bool good = C::lens!=nullptr;
+        for (int frame=0;good && frame<=fps;++frame) {
+            double t=double(frame)/fps, z=1+8*t*t*(3-2*t);
+            const auto l=C::lens(start+t);
+            good = std::abs(l.magnification-z)<1e-5 && std::abs(l.mouse-1/z)<1e-5;
+        }
+        check(good,"프레임 속도와 무관한 줌과 감도 "+std::to_string(fps));
+    }
+    ask(s,"camera.zoom(4,{time=0,sensitivity=.3}) camera.fov(.5)");
+    ask(other,"camera.zoom(2,{time=0,sensitivity=false})");
+    check(C::lens && C::lens(lua::seconds()).magnification==16 && C::lens(lua::seconds()).mouse==.3 &&
+          ask(s,"return camera.zoom()==4 and camera.fov()==.5")=="true","두 줌과 시야각을 곱함, 감도는 따로");
+    ask(s,"camera.fov(1.5,{time=2,ease='linear'})");
+    check(C::lens && std::abs(C::lens(s.owner.changes.fov.start+.5).magnification-8/.75)<1e-5, "시야각 선형 보간");
+    ask(other,"camera.zoom(1,{time=0})");
+    ask(s,"camera.zoom(1,{time=0}) camera.fov(1) client.on('wheel',function(n) amount=n return n>0 end)");
+    ask(other,"client.on('wheel',function(n) amount=n return false end)");
+    check(!C::lens && C::wheel && !C::wheel(-.75) && C::wheel(2) && ask(other,"return amount==2")=="true" &&
+          !C::wheel(NAN) && ask(s,"return amount==2")=="true","휠 사용, 통과, 두 곳에 전달");
+    d.info.clear();
+    const auto old=w.options.lang;
+    ask(s,"server.language('ko_kr') server.brand('테스트')");
+    const auto snapshot=C::brand ? *C::brand : Session::brand;
+    ask(other,"server.language('de_de') server.brand('temporary')");
+    check(d.info.size()==2 && Reader(d.info[0]).utf()=="ko_kr" && Reader(d.info[1]).utf()=="de_de" && w.options.lang==old &&
+          Reader(optionClientInformation(w.options,false).data).utf()=="de_de","설정과 무관한 서버 언어 패킷과 즉시 변경");
+    const auto packet=Session::brandPayload(snapshot);
+    Reader input(packet.data);
+    check(input.utf()=="minecraft:brand" && input.utf()=="테스트" && C::brand && *C::brand=="temporary","접속 때 고정되는 브랜드 패킷");
+    ask(other,"server.language(nil) server.brand(nil)");
+    check(d.info.size()==3 && Reader(d.info.back()).utf()=="ko_kr" && C::brand && *C::brand=="테스트","앞의 언어와 브랜드로 복귀");
+    ask(s,"server.language(nil) server.brand(('a'):rep(64)) server.brand(nil)");
+    check(d.info.size()==4 && Reader(d.info.back()).utf()==old && !C::brand && !C::language,"본체 언어와 브랜드로 복귀");
+}
+
+static void more(Bench& w, lua::Script& s) {
+    const auto& keys=w.options.keys;
+    check(ask(s,"return key.name('key.jump')")==lua::plain(keys.display(keys.find("key.jump"),w.language),&w.language) &&
+          ask(s,"return #key.name('hot')>0")=="true", "게임 키와 애드온 키의 표시 이름");
+    check(ask(s,"return client.text('chat.type.text','Steve',42)")=="<Steve> 42","번역의 자리 채우기");
+    check(ask(s,"return player.vehicle()==nil and player.using()==nil")=="true","걷고 있고 손이 비었음");
+    mount(w);
+    check(ask(s,R"(local a=player.vehicle() return a.number==3 and a.id=="minecraft:horse" and a.name=="Horse" and a.health==19 and a.maxHealth==32
+        and a.canJump and a.jump==.5 and world.entity(3).maxHealth==32)")=="true", "타고 있는 말, 체력과 점프");
+    w.game.entities.find(1)->vehicle=-1;
+    spyglass(w);
+    check(ask(s,"local a,n=player.using() return a and a.id=='minecraft:spyglass' and n>=1")=="true", "쓰는 망원경과 시간");
+    w.play.tick([](int,const Writer&){},InteractionInput{});
+    check(ask(s,"return player.using()")== "nil","사용 종료");
+}
+
+static void screens(Desktop& d, lua::Script& s, lua::Script& other) {
+    auto& w=d.w;
+    int faces=0;
+    w.feed.head=[&](GuiGraphics&, const HudInput::Player& p,int,int,int size,std::uint32_t) {
+        if (p.uuid==w.game.myUuid && p.hat && size==16) ++faces;
+    };
+    ask(s,"client.on('key',function(id,down) if id=='hot' and down then opened=file.open() and not file.open() end end)");
+    w.options.keys.click(KeyBinds::parse("key.keyboard.h"));
+    w.view("kit").keys(w.options,w.feed.hud);
+    check(ask(s,"return opened")=="true" && d.folders==std::vector<fs::path>{fs::absolute(w.place.home/"addons-data/kit")},"키에서만 자기 폴더, 1초에 한 번");
+    s.owner.opened={};
+    const int forward=w.options.keys.find("key.forward");
+    const auto opened=ask(s,R"lua(
+        rows,layouts,last,draws,closes=0,0,0,0,0
+        input.hold("forward",true)
+        page=client.open{
+          title="Test",
+          layout=function(p,w,h)
+            layouts=layouts+1 width=w
+            b=p:button{x=5,y=5,text="Go",tooltip="ok",on=function() clicked=file.open() end}
+            f=p:field{x=110,y=5,max=8,hint="Search",on=function(t) typed=t end}
+            t=p:toggle{x=215,y=5,on=function(value) toggle=value end}
+            c=p:choice{x=320,y=5,options={"A","B"},on=function(i) choice=i end}
+            z=p:slider{x=425,y=5,min=0,max=10,step=2,unit="px",on=function(v) slider=v end}
+            list=p:list{x=0,y=70,w=w,h=240,row=24,count=100000,draw=function(g,i,x,y,w,h,hot)
+              rows,last=rows+1,i
+              g:fill(x,y,w,h,hot and 0x808080 or 0x202020)
+              g:text(tostring(i),x+2,y+4,0xffffff)
+            end,on=function(i,n) selected,button=i,n end}
+          end,
+          draw=function(g,x,y)
+            draws=draws+1
+            g:face("Tester",0,0,16) g:face("07000000-0000-0000-0000-000000000000",2,2,16)
+            g:face("Unknown",20,0,16)
+            invalid=not pcall(g.face,g,"Test",0,0,0/0) and not pcall(g.face,g,"",0,0,1) and not pcall(g.face,g,"a",1e40,0,1)
+            pen=g
+          end,
+          over=function(g,x,y) over=draws end,
+          click=function(x,y,n) free=n end, release=function(x,y,n) released=n end,
+          drag=function(x,y,n,a,b) drag=a+b end, scroll=function(x,y,n) scrolled=n end,
+          key=function(k,down) if down then pressed=k else up=k end end,
+          close=function() closes=closes+1 refused=client.open{}==nil end
+        }
+        return page~=nil
+    )lua");
+    check(opened=="true" && d.now && !w.options.keys.isDown(forward) && ask(s,"return layouts==1 and width==640")=="true","화면을 열어 이동을 멈추고 배치");
+    if (!d.now) return;
+    check(ask(other,"return client.open{}")== "nil" && !addons::Controls::wheel(1),"다른 화면을 빼앗지 않음, 게임 휠 중지");
+    d.draw();
+    check(faces==2 && ask(s,"return invalid and over==1 and rows>=10 and rows<=12 and not pcall(pen.face,pen,'a',0,0,1)")=="true","얼굴, 그리기 순서, 보이는 줄만");
+    if (!d.now) return;
+    d.now->key({4,'a'}), d.now->keyUp({4,'a'});
+    d.now->pressed({600,45,3}), d.now->dragged({600,45,3},2,3), d.now->released({600,45,3}), d.now->scrolled(600,45,0,-2);
+    check(ask(s,"return pressed=='a' and up=='a' and free==3 and drag==5 and released==3 and scrolled==-2")=="true","위젯 밖의 키와 마우스");
+    d.click(15,12);
+    check(d.folders.size()==2 && ask(s,"return clicked")=="true","누른 버튼에서도 폴더 열기");
+    if (!d.now) return;
+    d.now->key({43,9});
+    check(d.now->inputCaptured() && d.now->textArea().has_value(),"Tab 으로 글자 칸에 초점");
+    d.now->typed(U'한'), d.now->key({25,'v',{64}}), d.now->keyUp({25,'v',{64}});
+    check(d.reads==1 && ask(s,"return typed=='한private' and pressed=='a' and up=='a'")=="true","한글 입력, 사람이 한 붙여넣기, 쓴 키는 알리지 않음");
+    d.click(230,12),d.click(330,12),d.click(520,12),d.click(55,86,3);
+    check(ask(s,"return toggle and choice==2 and slider==10 and selected==1 and button==3")=="true","토글, 선택, 슬라이더, 목록 오른쪽 단추");
+    check(ask(s,R"lua(
+        b:set{text="Updated",visible=false,active=false} f:set{text="set"} t:set{value=false}
+        c:set{value=1} z:set{value=4} list:set{count=100000,scroll=2400000,selected=99999}
+        return typed=="한private" and not pcall(page.button,page,{}) and not pcall(c.set,c,{value=3})
+          and not pcall(t.set,t,{value=1}) and not pcall(z.set,z,{value=0/0})
+          and not pcall(list.set,list,{count=1e30}) and not pcall(list.set,list,{scroll=0/0})
+          and not pcall(list.set,list,{selected=-1}) and not pcall(f.set,f,{text=true})
+    )lua")=="true","위젯 값 변경과 잘못된 값");
+    ask(s,"rows=0");
+    const auto start=lua::Clock::now();
+    constexpr int frames=240;
+    for (int i=0;i<frames;++i) d.draw();
+    const auto ms=std::chrono::duration<double,std::milli>(lua::Clock::now()-start).count();
+    std::printf("100000 rows, %d frames, %s row callbacks, %.4f ms/frame\n", frames,ask(s,"return rows").c_str(),ms/frames);
+    check(ask(s,"return last==100000 and rows>=2400 and rows<=2880 and over==241")=="true","10만 줄의 끝까지 그리기");
+    ask(s,"old=b page:layout()");
+    if (d.now) d.now->layout(600,340);
+    check(ask(s,"return layouts==3 and width==600 and not pcall(old.set,old,{})")=="true","다시 배치와 크기 변경, 예전 위젯 무효");
+    if (d.now) d.now->key({41,27});
+    check(!d.now && ask(s,"return refused and closes==1 and not pcall(page.close,page)")=="true","Esc, 닫는 도중 다시 못 엶");
+    ask(s,"p=client.open{background=false,click=function() next=client.open{} end,close=function() closes=closes+1 end}");
+    d.click(20,20);
+    check(d.now && ask(s,"return closes==2 and not pcall(p.layout,p)")=="true","자기 화면 교체");
+    ask(s,"next:close()");
+    check(!d.now,"직접 닫기");
+    ask(s,R"lua(p=client.open{layout=function(p)
+        invalid=not pcall(p.button,p,{x=0/0}) and not pcall(p.field,p,{max=1e30}) and not pcall(p.list,p,{row=0})
+          and not pcall(p.choice,p,{options={}}) and not pcall(p.slider,p,{min=5,max=1}) and not pcall(p.toggle,p,{value=3})
+          and not pcall(p.layout,p)
+        total=0
+        for i=1,3000 do if not pcall(p.button,p,{x=1,y=1,w=50,h=12}) then break end total=i end
+    end})lua");
+    check(d.now && ask(s,"return invalid and total==2048")=="true","위젯 3000개 시도와 한도");
+    d.draw();
+    check(d.now && !s.off,"한도 안의 위젯을 한 프레임에 그리기");
+    ChatSession chat(w.host);
+    w.host.open(std::make_unique<ChatScreen>(w.host,chat,w.feed.hud));
+    check(!s.page && ask(s,"return client.open{}")== "nil","게임 화면으로 넘어가면 닫힘");
+    w.host.open(nullptr);
+    ask(s,"p=client.open{}");
+    w.game.health=0;
+    if (d.now) d.now->tick();
+    check(!d.now && ask(s,"return client.open{}")== "nil","죽으면 닫힘");
+    w.game.health=20;
+    w.feed.head={};
+}
+
+static void failures(Desktop& d) {
+    auto& w=d.w;
+    auto& r=w.view("kit").on;
+    const auto fresh=[&]() -> lua::Script& { r.start(); return *r.script; };
+    auto* s=&fresh();
+    for (const std::string name:{"layout","draw","over","click","release","drag","scroll","key","close",
+                                "button","field","toggle","choice","slider","list","row"}) {
+        if (s->errors>=6) s=&fresh();
+        const auto errors=s->errors;
+        const bool child=name=="button" || name=="field" || name=="choice" || name=="toggle" || name=="slider" || name=="list" || name=="row";
+        const auto body=child ? "layout=function(p) p:"+(name=="row"?"list":name)+"{w=150,h=40,count=10,options={'a','b'},"+(name=="row"?"draw":"on")+"=fail} end" : name+"=fail";
+        ask(*s,"function fail() error('"+name+"') end page=client.open{"+body+"}");
+        if (d.now) {
+            if (name=="draw" || name=="over" || name=="row") d.draw();
+            else if (name=="key") d.now->key({5,'b'});
+            else if (name=="drag") d.now->dragged({20,15,1},5,4);
+            else if (name=="release") d.now->released({20,15,1});
+            else if (name=="scroll") d.now->scrolled(2,2,0,1);
+            else if (name=="close") w.host.open(nullptr);
+            else d.click(35,12);
+            if (d.now && name=="field") d.now->typed('a');
+        }
+        check(!d.now && !s->page && s->errors==errors+1 && !s->off, name+" 안에서 오류가 나면 닫힘");
+        w.host.open(nullptr), d.leaving.clear();
+    }
+    s=&fresh();
+    w.frame();
+    ask(*s,R"lua(
+        local function fail() error("hook") end
+        client.on("wheel",fail) client.on("chat",fail) client.on("stop",fail)
+        hud.replace("crosshair",fail)
+    )lua");
+    addons::Controls::wheel(-1);
+    w.feed.hud.addChat(Component::literal("ok"),{},0,Hud::ChatSource::Server);
+    w.feed.hud.draw(w.g,w.in,Hud::Crosshair);
+    s->stop(true);
+    check(s->errors==4 && !s->off && !r.changes.hud,"휠, 채팅, 대체, 종료 오류 격리");
+    s=&fresh();
+    ask(*s,"client.on('chat',function() return {before={},after='x'} end)");
+    w.feed.hud.addChat(Component::literal("intact"),{},0,Hud::ChatSource::Server);
+    check(s->errors==1 && w.line(0)==U"intact","잘못된 채팅 반환값은 원문을 손대지 않음");
+    s=&fresh();
+    ask(*s,R"lua(
+        client.on("stop",function() file.write("stopped","ok") end)
+        server.brand("Kit") camera.zoom(5) chat.limit(200) hud.scale("chat",2)
+        p=client.open{close=function() error("close") end}
+    )lua");
+    s->errors=lua::kErrors-1;
+    w.host.open(nullptr);
+    check(s->off && !s->page && slurp(w.place.home/"addons-data/kit/stopped")=="ok" && !addons::Controls::brand &&
+          !addons::Controls::lens && w.feed.hud.chatLimit==100, "닫는 중 오류로 꺼져도 stop과 설정 정리");
+    s=&fresh();
+    ask(*s,R"lua(
+        client.on("stop",function() file.write("disabled","ok") end)
+        camera.zoom(8) server.language("ko_kr") hud.move("crosshair",16,1)
+        p=client.open{click=function() error("last") end}
+    )lua");
+    s->errors=lua::kErrors-1;
+    d.click(2,2);
+    check(s->off && !d.now && !addons::Controls::language && !addons::Controls::lens &&
+          slurp(w.place.home/"addons-data/kit/disabled")=="ok","위젯 처리 중 꺼질 때도 화면과 설정, 종료 저장");
+}
+static void lifecycle(Desktop& d, addons::Link& link) {
+    auto& w=d.w;
+    auto& r=w.view("kit").on;
+    r.start();
+    ask(*r.script,R"lua(
+        stops=0
+        client.on("stop",function() stops=stops+1 file.write("leave",tostring(stops)) end)
+        camera.zoom(4) p=client.open{}
+    )lua");
+    link.event(addons::Leave);
+    check(!d.now && !addons::Controls::lens && ask(*r.script,"return stops==1 and camera.zoom()==1")=="true","월드를 나갈 때 종료하고 줌을 놓음");
+    link.event(addons::Join);
+    ask(*r.script,R"lua(
+        server.brand("Mod") chat.limit(16000) server.language("fr_fr") hud.move("chat",2,3)
+        client.on("wheel",function() return true end)
+        p=client.open{close=function() assert(client.open{}==nil) end}
+    )lua");
+    addons::reload();
+    check(!d.now && slurp(w.place.home/"addons-data/kit/leave")=="2" && !addons::Controls::wheel &&
+          !addons::Controls::language && !addons::Controls::brand && !w.feed.hud.custom && w.feed.hud.chatLimit==100,
+          "다시 들어온 뒤 다시 읽을 때 종료와 원상 복구");
+    w.feed.hud.guests=addons::chat(w.place);
+    check(ask(w.script("kit"),"return stops==nil and client.open{}~=nil")=="true" && d.now,"다시 읽은 뒤 새 상태");
+    link.event(addons::Leave);
+    addons::reload();
+}
+
+static void roundTwo() {
+    Bench w;
+    terrain(w);
+    w.place.home=kRoot/"second";
+    Desktop d(w);
+    w.feed.hud.guests=addons::chat(w.place);
+    addons::Link link(w.bridge());
+    auto& s=w.script("kit");
+    auto& other=w.script("zipped");
+    check(ask(s,"return client.open{}==nil and not player.using() and not player.vehicle()")=="true" && !d.now,"월드 밖 화면과 플레이어 정보");
+    link.event(addons::Join);
+    badArguments(s);
+    more(w,s);
+    partHooks(w,s,other);
+    messageHooks(d,s,other);
+    cameraAndPackets(d,s,other);
+    screens(d,s,other);
+    failures(d);
+    lifecycle(d,link);
+}
+
+static void newExamples() {
+    addons::load(project/"examples/addons", {"armor","coords","minimap"});
+    Bench w;
+    terrain(w);
+    w.place.home=kRoot/"examples";
+    Desktop d(w);
+    std::set<std::string> expected{"chat_log","mount_hud","zoom"};
+    for (const auto* a:addons::active()) if (expected.erase(a->id))
+        for (auto& o:a->settings) if (o.id) w.options.extras[o.id]=o.initial;
+    check(expected.empty(),"API 2 예제 세 개 읽기");
+    if (!expected.empty()) return;
+    w.feed.hud.guests=addons::chat(w.place);
+    addons::Link link(w.bridge());
+    link.event(addons::Join);
+    auto& log=w.script("chat_log");
+    auto& zoom=w.script("zoom");
+    auto& rider=w.script("mount_hud");
+    auto& hud=w.feed.hud;
+    const auto key=[](lua::Script& s,const char* id,bool down) {
+        s.fire(lua::Script::Key,[&](lua_State* l){return lua_pushstring(l,id),lua_pushboolean(l,down),2;});
+    };
+    mount(w);
+    link.tick();
+    w.in.mountHealth=19, w.in.mountMaxHealth=32, w.in.jumpable=true, w.in.jump=.5f;
+    hud.draw(w.g,w.in,Hud::Health|Hud::Bars);
+    const auto shown=[&](int id) { return hud.custom && hud.custom->entries[id].drawn; };
+    check(!rider.errors && shown(HudParts::Mount) && shown(HudParts::Food) && shown(HudParts::Jump) && shown(HudParts::Experience),
+          "mount_hud 체력, 음식, 점프와 경험치");
+    w.options.extras["mount_hud.style"]=2;
+    w.game.entities.find(3)->jumpScale=0, w.in.jump=0;
+    link.tick();
+    hud.draw(w.g,w.in,Hud::Health|Hud::Bars);
+    check(!rider.errors && shown(HudParts::Mount) && !shown(HudParts::Jump) && shown(HudParts::Experience),"mount_hud 하트와 점프 숨김");
+    w.game.entities.find(1)->vehicle=-1;
+    key(zoom,"zoom",true);
+    check(zoom.owner.changes.zoom.to==4 && addons::Controls::wheel && addons::Controls::wheel(1) && zoom.owner.changes.zoom.to==5,"zoom 누르기와 휠");
+    key(zoom,"zoom",false);
+    check(zoom.owner.changes.zoom.to==1 && !addons::Controls::wheel(1),"zoom 놓기");
+    spyglass(w);
+    key(zoom,"zoom",true);
+    check(!zoom.errors && zoom.owner.changes.zoom.to==1 && !addons::Controls::wheel(1),"zoom 망원경 양보");
+    const auto dir=w.place.home/"addons-data/chat_log";
+    auto day=dir/(ask(log,"return client.date('%Y-%m-%d')")+".tsv");
+    std::string lines;
+    for (int i=0;i<6000;i++) lines+="11:23:45\tplayer\tTester\tline "+std::to_string(i)+"\n";
+    put(day,lines);
+    int countFaces=0;
+    w.feed.head=[&](GuiGraphics&,const HudInput::Player&,int,int,int,std::uint32_t) { ++countFaces; };
+    key(log,"log",true);
+    for (int i=0;i<18;i++) link.tick();
+    d.draw();
+    check(!log.errors && d.now && countFaces>6 && countFaces<16,"chat_log 6천 줄 읽기와 보이는 얼굴만 그리기");
+    d.click(180,38);
+    if (d.now) for (auto c:std::string("line 5123")) d.now->typed(c);
+    countFaces=0;
+    d.draw();
+    check(d.now && countFaces==1 && !log.errors,"chat_log 검색 결과");
+    d.click(570,38);
+    check(d.folders==std::vector<fs::path>{fs::absolute(dir)},"chat_log 폴더 버튼");
+    hud.addChat(Component::literal("saved on exit"),{},0,Hud::ChatSource::Server);
+    link.event(addons::Leave);
+    check(!d.now && !log.errors && slurp(day).find("\tsystem\t\tsaved on exit\n")!=std::string::npos,"chat_log 떠날 때 남은 기록 저장");
+    w.feed.head={};
+    addons::reload();
+}
+
 int main(int argc, char** argv) try {
     SetConsoleOutputCP(CP_UTF8);
-    SetDllDirectoryW(L"dev\\natives");
+    SetDllDirectoryW((project/"dev/natives").c_str());
+    kRoot = project / kRoot;
+    if constexpr (MC >= 260400) if (fs::exists(project/"versions/26.4/data")) fs::current_path(project/"versions/26.4");
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     kRoot += L"_" + fs::path(self).parent_path().filename().wstring();
@@ -1256,7 +1802,7 @@ int main(int argc, char** argv) try {
         return bad ? 1 : 0;
     }
     fs::remove_all(kRoot);
-    empty(), packages(), launcher(), game(), expanded(), traps();
+    empty(), packages(), launcher(), game(), expanded(), roundTwo(), newExamples(), traps();
     std::printf("%d/%d\n", count - bad, count);
     return bad ? 1 : 0;
 } catch (const std::exception& e) {

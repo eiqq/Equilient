@@ -953,8 +953,8 @@ const Style* Font::under(const StyledText& text, int x, int y, const Cursor& at,
     // ScreenRectangle.transformMaxBounds. 경계의 반올림까지 같도록 바닐라가 행렬로 셈하는 차례를 따른다
     const float moved = at.scale * at.shift, x0 = at.scale * float(whole.left) + moved, y0 = at.scale * float(whole.top);
     const int left = floorInt(x0), top = floorInt(y0), right = left + ceilInt(at.scale * float(whole.left + whole.width) + moved - x0), bottom = top + ceilInt(at.scale * float(whole.top + whole.height) - y0);
-    if (at.x < left || at.x >= right || at.y < top || at.y >= bottom) return nullptr;
-    const float s = 1.0f / (at.scale * at.scale), back = at.scale * s, px = back * float(at.x) - moved * at.scale * s, py = back * float(at.y);  // Matrix3x2f.invert
+    if (int(at.x) < left || int(at.x) >= right || int(at.y) < top || int(at.y) >= bottom) return nullptr;
+    const float s = 1.0f / (at.scale * at.scale), back = at.scale * s, px = back * at.x - moved * at.scale * s, py = back * at.y;  // Matrix3x2f.invert
     const Style* out = nullptr;
     for (const auto* list : {&found, &blanks})
         for (const auto& a : *list) if (px >= a.left && px < a.right && py >= a.top && py < a.bottom && wanted(*a.style)) out = a.style;

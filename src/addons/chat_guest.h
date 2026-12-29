@@ -2,6 +2,7 @@
 // 채팅과 게임 화면에 무언가를 붙이는 애드온의 창구 (링크 미리보기). 본체는 이것만 알고, 그런 애드온이 꺼져 있거나 폴더째 없으면 아무 일도 하지 않는다
 // 여럿이 함께 붙는다 (Hud::guests). ponytail: 말 아래에 비워 두는 줄은 먼저 달라고 한 하나만 갖는다. 둘이 줄을 달라고 하게 되면 Hud::Message 에 애드온마다의 줄 수를
 #include "addon_api.h"
+#include "../bytes.h"
 #include "../component.h"
 
 #include <filesystem>
@@ -32,7 +33,17 @@ struct ChatPlace {
     const BlockModels* models = nullptr;  // 이 장면의 블록 모델: 어느 그림으로 그리는가. 없을 수 있다
     const std::vector<BiomeTint>* tints = nullptr;
     std::function<void(bool world)> watch;  // 세계를 그릴 때(true)나 화면에서 키를 누를 때(false) 불러 달라
+    std::function<bool(const std::filesystem::path&)> folder;
 };
+
+struct ChatInfo {
+    const char* kind = "system";
+    const Component* sender = nullptr;
+    const Uuid* uuid = nullptr;
+    const char* trust = nullptr;
+    bool overlay = false;
+};
+struct ChatEdit { std::string before, after; bool hide = false; };
 
 class ChatGuest {
 public:
@@ -53,6 +64,8 @@ public:
     virtual Tail said(const Said& m, bool fresh, int width, std::int64_t now) = 0;  // 말을 늘어놓을 때. fresh: 처음이다. width: 채팅의 너비
     virtual void row(GuiGraphics& g, const HudInput& in, Note& note, const GuiRect& area, int from, int to, float opacity) = 0;  // 비워 둔 줄들. from, to: 보이는 높이
     virtual void draw(GuiGraphics& g, const HudInput& in) = 0;                   // 채팅 다음에
+    virtual void replace(int, GuiGraphics&, const HudInput&, const GuiRect&) {}
+    virtual void filter(const Component&, const ChatInfo&, ChatEdit&) {}
     virtual void beforeChat(GuiGraphics&, const HudInput&) {}
     virtual void chatOverlay(GuiGraphics&, int, int, int) {}  // 채팅 입력란 위. 마우스 x, y, 한 쪽 줄 수
     virtual bool scrolled(double, double, double) { return false; }

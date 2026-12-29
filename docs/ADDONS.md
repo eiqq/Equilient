@@ -76,7 +76,7 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `api` | yes | `1`. An add-on asking for a higher number than the client knows is refused. |
+| `api` | yes | `1` or `2`. Use `2` for anything added in the second version, so that an older client says it is too old instead of failing in the middle: `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
 | `id` | yes | 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. Must differ from every other add-on of the instance and from the built-in ones. It names the saved settings and the saved data, so do not change it later. |
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
@@ -144,7 +144,9 @@ General rules of the functions below:
 | `"tick"` | | 20 times per second while in a world. |
 | `"hud"` | `g` | The HUD is drawn. See "Drawing". |
 | `"world"` | `w` | The world is drawn. See "Drawing in the world". |
-| `"chat"` | `text` | A chat or system message arrived (plain text without formatting). Lines written by add-ons are not reported. |
+| `"chat"` | `text`, `info` | A chat or system message arrived. Every handler gets the original plain text. Lines written by add-ons are skipped. See "Chat" below for the return value. |
+| `"wheel"` | `amount` | The wheel turned while playing with no screen open. The amount can be fractional. Return `true` to use it and keep the hotbar still. |
+| `"stop"` | | Save any remaining data here. Called on leaving a world, switching off, reloading or quitting. The usual time, memory and file limits apply. Joining again starts another session with the same script variables. |
 | `"key"` | `id`, `pressed` | One of the add-on's keys was pressed (`true`) or released (`false`). Works in play, over the HUD and in containers. Chat, other screens and text fields keep their keys private. |
 
 ### client
@@ -152,6 +154,8 @@ General rules of the functions below:
 | Function | Result | What it does |
 | --- | --- | --- |
 | `client.on(event, fn)` | | See above. |
+| `client.open{...}` | screen or nil | Opens a screen of this add-on. See "Screens". |
+| `client.text(key, ...)` | string | Looks up game or resource pack text in the player's language. For example, `client.text("chat.type.text", "Steve", "Hi")` gives `"<Steve> Hi"` in English. Up to 32 strings, numbers or booleans. |
 | `client.message(text)` | | Adds a line to the chat that only this player sees. It is not sent to the server. |
 | `client.chat(text)` | boolean | Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending. |
 | `client.picture(w, h)` | picture | Makes a transparent picture to draw on the HUD. See "Pictures". |
@@ -178,6 +182,8 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `player.rotation()` | yaw, pitch | `yaw` from -180 to 180: 0 south, 90 west, 180 north, -90 east. `pitch` from -90 (up) to 90 (down). |
 | `player.velocity()` | x, y, z | Movement in the last tick, in blocks per tick. |
 | `player.health()` | health, max, absorption | 20 is ten hearts. |
+| `player.vehicle()` | table or nil | What the player rides, with `number`, `id`, `name`, `health`, `maxHealth`, `jump` and `canJump`. The jump charge goes from 0 to 1. A vehicle without hearts has zero health. On foot this gives `nil`. |
+| `player.using()` | item, ticks | The item in use, in the same form as `player.item`, and how many ticks it has been in use. Gives `nil` with nothing in use. |
 | `player.food()` | food, saturation | `food` from 0 to 20. |
 | `player.xp()` | level, progress | `progress` from 0 to 1 towards the next level. |
 | `player.armor()` | integer | Armor points, 0 to 20. |
@@ -206,12 +212,36 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `world.light(x, y, z)` | block, sky | Block light and sky light, each 0 to 15. |
 | `world.scan(x1, y1, z1, x2, y2, z2, ids, limit)` | list | Matching blocks such as `{x = 1, y = 64, z = -3, id = "minecraft:chest"}`. Both corners are included, in either order. Up to 128 blocks along each axis, 1 to 64 full ids and 1 to 4096 results (default 4096). Unloaded sections and unknown ids are skipped. |
 | `world.entities()` | list | All entities the client knows except this player. Each entry has `number`, `id`, `name`, `x`, `y`, `z`, `yaw`, `pitch`, `invisible`, `sneaking` and, for living entities, `health`. |
-| `world.entity(number)` | table or nil | One of those entities, with `mainhand`, `offhand`, `head`, `chest`, `legs`, `feet` and other equipment slots when occupied. Each item has the same fields as `player.item`. The number is only good while that entity is present. |
+| `world.entity(number)` | table or nil | One of those entities, with `maxHealth` when known and `mainhand`, `offhand`, `head`, `chest`, `legs`, `feet` and other equipment slots when occupied. Each item has the same fields as `player.item`. The number is only good while that entity is present. |
 | `server.address()` | string | The address the player connected to, as typed. |
+| `server.language(code)` | | Changes the language reported to the server, for example `"ko_kr"`. Use up to 16 ASCII letters, digits, underscores or hyphens. Start with a letter and end with a letter or digit. A change in a world is sent at once, with up to 16 calls per second. The screen language stays the same. Pass `nil` to give it back. |
+| `server.brand(text)` | | Sets the brand sent on the next connection. Use 1 to 64 printable characters or `nil` to give it back. F3 shows what was sent on the current connection. |
 | `server.ping()` | integer | The player's own latency in milliseconds, as the server reports it. |
 | `server.players()` | list | The players in the tab list: `{{name = "Steve", ping = 42}, ...}`. |
 
 Block coordinates round down. For example, -0.2 is in block -1. Single-block queries give `nil` in an unloaded chunk or outside the dimension's height. Numbers must be finite, with coordinates between -32000000 and 32000000. A scan visits only loaded sections and skips whole palettes with no matching block. The result order does not indicate distance.
+
+The last add-on to set a language or brand wins. Giving it back restores the previous choice or the client's own value. An add-on can set these in `main.lua` before the first connection.
+
+### Chat
+
+The second argument of a `"chat"` handler is a table. Only the fields the client knows are present.
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `"player"`, `"system"` or `"disguised"`. |
+| `sender`, `uuid` | The sender's name and UUID when available. |
+| `trust` | `"secure"`, `"modified"` or `"not_secure"` for player chat. |
+| `overlay` | `true` for a message shown above the hotbar. |
+
+Return `false` to hide a message or `{before = "[", after = "]"}` to add text around it. Both fields are optional, each up to 1024 bytes. Returning nothing leaves it alone. The original keeps its hover and click actions. Hiding wins over adding text. These changes affect only what is shown. Logging and messages to the server are unchanged.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `chat.limit(n)` | | Keeps 100 to 16384 chat lines. |
+| `chat.sent_limit(n)` | | Remembers 100 to 1000 sent messages for the up and down keys. |
+
+The largest request wins, including the player's setting. Pass `nil` to withdraw a request. Raising the limit cannot bring back discarded lines.
 
 ### Input and screens
 
@@ -224,6 +254,56 @@ Block coordinates round down. For example, -0.2 is in block -1. Single-block que
 | `screen.click(slot, button, shift)` | boolean | Presses and releases the mouse at the centre of a slot. Slot numbers start at 1, as in `screen.slots()`. Use `"left"` (default) or `"right"`, also accepted as 1 or 3. Set `shift` to `true` for a shift-click. A missing or covered slot gives `false`. |
 
 Movement, hotbar keys and turning work while playing with no screen open. Up to 16 key presses, new holds and slot clicks together per tick. A return value of `false` means the action could not be taken. Use `key.down` for the add-on's own controls.
+
+### Screens
+
+Use `client.open{...}` in a world. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. The game keeps running behind it. Changes of screen and requests to lay out again take effect after the callback returns.
+
+Here is a complete `main.lua` for an add-on with a key called `"notes"` in `addon.json`.
+
+```lua
+local note = ""
+client.on("key", function(id, pressed)
+  if id ~= "notes" or not pressed then return end
+  client.open{
+    title = "Notes",
+    layout = function(s, w, h)
+      s:field{x = w//2 - 100, y = 40, w = 200, text = note,
+              hint = "Write here", on = function(text) note = text end}
+      s:button{x = w//2 - 50, y = h - 30, text = client.text("gui.done"),
+               on = function() s:close() end}
+    end
+  }
+end)
+```
+
+| Field of `client.open` | What it does |
+| --- | --- |
+| `title`, `background` | Optional heading and the game's menu background. Use `background = false` to leave the world visible without the menu background. |
+| `layout = function(s, w, h)` | Make widgets here. Called when opening and when window size or GUI scale changes. `w` and `h` are in GUI pixels. Old widgets are gone. Keep the values you need in variables. |
+| `draw = function(g, mouseX, mouseY)` | Draws each frame over the background and under the widgets. See "Drawing". |
+| `over = function(g, mouseX, mouseY)` | Draws on top of the widgets. |
+| `click`, `release` | Functions taking `x, y, button`. Left is 1, middle 2 and right 3. |
+| `drag`, `scroll` | Functions taking `x, y, button, dx, dy` and `x, y, amount` respectively. |
+| `key = function(name, pressed)` | Handles keys left over by the widgets. The name is a key such as `"a"`. Focused text fields keep their keys. |
+| `close = function()` | Runs once when closed, including by Escape, another screen, leaving the world or a script error. Opening from inside `close` returns `nil`. |
+
+Call `s:close()` to close or `s:layout()` to rebuild the widgets. The mouse callbacks above receive events left over by the widgets. Use Tab to move between widgets. Text fields accept the game's usual text input, including Korean, and pasting.
+
+Each call below gives you a widget. Use `x`, `y`, `w`, `h` for its rectangle (default 0, 0, 100, 20), `text` for a label or field contents and `tooltip` for a hint on hover. `active` and `visible` default to `true`. The callbacks are optional.
+
+| Widget | Other fields |
+| --- | --- |
+| `s:button{...}` | `on = function()` |
+| `s:field{...}` | `hint`, `max` (1 to 4096, default 256), `on = function(text)` |
+| `s:toggle{...}` | `value` (boolean), `on = function(value)` |
+| `s:choice{...}` | `options = {"A", "B"}` (2 to 128 strings), `value` (index starting at 1), `on = function(index)` |
+| `s:slider{...}` | `min`, `max`, `step`, `value`, `unit`, `on = function(value)`. The default range is 0 to 100 in steps of 1. |
+| `s:list{...}` | `row` (height in pixels, 4 to 1024), `count` (up to 1000000), `draw = function(g, i, x, y, w, h, hovered)`, `on = function(i, button)`. Only visible rows are drawn. Row numbers start at 1. |
+
+Change a widget with `widget:set{text = "Saved", active = false}`. You can change `text`, `value`, `active` and `visible` as applicable. For lists you can also set `count`, `scroll` in pixels and `selected` (0 clears the selection). Updating values this way does not call `on`. A widget is valid until the next layout or close.
+
+Each layout allows 2048 widgets, 64 KB of labels and hints, 32 million square pixels of widget area and 4096 visible list rows in total. Drawing the screen and its visible rows shares one time and drawing allowance per frame. Use a list for a large collection, so that scrolling can skip rows outside the window.
 
 ### net
 
@@ -241,14 +321,21 @@ A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The 
 | Function | Result | Meaning |
 | --- | --- | --- |
 | `key.down(id)` | boolean | Whether a key of this add-on is held. Follows the same screen rules as the `key` event. |
+| `key.name(id)` | string | The button name from Controls for a key of this add-on or a game key such as `"key.jump"`. |
 | `camera.view()` | 1, 2 or 3 | 1 first person, 2 from behind, 3 from the front. |
 | `camera.view(n)` | | Switches the view, like F5. |
+| `camera.zoom(factor, options)` | | Zooms from the present value to `factor` (1 to 100). Defaults to `{time = 0.25, ease = "smooth", sensitivity = true}`. Use `1` to return. |
+| `camera.zoom()` | number | This add-on's present zoom, including any transition in progress. |
+| `camera.fov(factor, options)` | | Multiplies the field of view by 0.1 to 2 in projection space. Values above 1 widen the view. Takes `time` and `ease`, defaults to immediate and leaves the mouse alone. |
+| `camera.fov()` | number | This add-on's present field of view factor. |
 | `particle(name, x, y, z, vx, vy, vz)` | | Shows one particle at a position with a velocity (default 0). Only simple particles work, for example `"minecraft:flame"`, `"minecraft:heart"`, `"minecraft:happy_villager"`; ones that need extra data (dust colours, block particles) do nothing. At most 256 per tick. |
 | `setting(id)` | boolean or number | The value of one of the add-on's settings: boolean for a toggle, number for a slider, number of the option (from 1) for a choice. |
 | `save.get()` | table | What was stored with `save.set`; an empty table at first. |
 | `save.set(table)` | | Stores a table for the next sessions, in `addons-data/<id>.json` of the instance. At most 1 MB. The table must be something `json.encode` accepts. The file is written at most once per second; a later call within that second is remembered and written a moment later or when the script stops. |
 | `json.encode(value)` | string | Turns a value into JSON text. A table whose keys are exactly 1..n becomes a list, any other table must have only string keys. Functions, tables that contain themselves, `nan` and `inf` raise an error. |
 | `json.decode(text)` | value | The reverse. `null` becomes `nil`. Raises an error if the text is not JSON. |
+
+Camera changes combine with other add-ons, the built-in zoom and a spyglass. They end on leaving the world or stopping the add-on. The client handles each frame. Set `time` in seconds from 0 to 60 and `ease` to `"smooth"` or `"linear"`. With `sensitivity = true`, zooming in divides mouse movement by the zoom. Use `false` for no change or a number from 0.001 to 10 as a multiplier.
 
 ### Files
 
@@ -261,12 +348,34 @@ Each add-on has its own folder `addons-data/<id>/` inside the instance. Paths ar
 | `file.append(path, text)` | true | Adds to the end, creating the file if needed. |
 | `file.list(path)` | list or nil | Lists the names immediately inside a folder in sorted order. Folder names end in `/`. Use `file.list("")` for the top folder. A missing subfolder gives `nil`. |
 | `file.remove(path)` | boolean | Removes one file or empty folder. Returns `false` if it was missing. |
+| `file.open()` | boolean | Opens this add-on's storage folder in Explorer. Only from a `"key"` handler or a mouse click in this add-on's own screen. A second request within a second returns `false`. Takes no path. |
+
+Names given to `file.write` and `file.append` end in `.txt`, `.log`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.md`, `.yml`, `.yaml`, `.toml`, `.cfg`, `.conf`, `.properties`, `.dat`, `.bin` or `.nbt`, or have no ending. Programs, shortcuts and the like cannot be written. Files the player puts into the folder can be read whatever they are called.
 
 The folder holds up to 64 MB and 1024 entries, including subfolders. Together, writes and appends can add or replace up to 1 MB per second. At most 16 changes per second including removals. Invalid paths, access errors and exceeding a limit raise errors. Use `pcall` to handle them. The `save` table is separate.
 
+### Parts of the HUD
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `hud.move(name, dx, dy)` | | Sets this add-on's offset from the usual position, in whole GUI pixels from -100000 to 100000. Right and down are positive. |
+| `hud.scale(name, factor)` | | Scales from the top left of the part. Use 0.05 to 16, or 1 to restore the size. |
+| `hud.show(name, on)` | | `false` hides a part. `true` lets it appear and can keep food or experience visible while riding. The game still needs something to draw. |
+| `hud.box(name)` | x, y, w, h or nil | The last drawn rectangle after moving and scaling. Gives `nil` while hidden or before the client has measured it. Ask once to start tracking. |
+| `hud.replace(name, fn)` | | Uses `fn(g, x, y, w, h)` at that place in the drawing order. The rectangle includes moves and scaling. Draw in screen coordinates. Pass `nil` to give the part back. |
+
+| Area | Names |
+| --- | --- |
+| Items and aiming | `hotbar`, `offhand`, `held_item`, `crosshair`, `attack` |
+| Health and bars | `health`, `armor`, `food`, `air`, `mount`, `experience`, `level`, `jump`, `locator` |
+| Information | `effects`, `bosses`, `scoreboard`, `chat`, `title`, `actionbar`, `tab_list`, `subtitles` |
+| Camera and spectator | `vignette`, `scope`, `equipment`, `frozen`, `portal`, `nausea`, `sleep`, `spectator`, `spectator_label` |
+
+Each change lasts until you change it again or the script ends or reloads. Offsets from different add-ons add up and scales multiply. A hide by any add-on wins. The latest replacement wins until withdrawn. Chat clicks follow the moved and scaled chat. Hiding or replacing it also turns off its original click areas. Replacements use the same tick and `g:smooth()` rules as `"hud"`.
+
 ### Drawing
 
-A `hud` handler receives `g` and draws with it. It runs together with the chat layer, so what it draws is on top of the hotbar and below open screens. It does not run while the HUD is hidden with F1. `g` works only inside the handler; keeping it and calling it later raises an error.
+A `hud` handler receives `g` and draws with it. It runs together with the chat layer, so what it draws is on top of the hotbar and below open screens. It does not run while the HUD is hidden with F1. HUD replacements, screens and list rows also get `g`. Use it only during the drawing callback.
 
 The handler runs once per tick (20 times per second), not once per frame; between ticks the client repeats what was drawn. Call `g:smooth()` inside the handler if the drawing must change every frame (an animation); the next frames then call the handler each time, which costs more.
 
@@ -275,6 +384,7 @@ The handler runs once per tick (20 times per second), not once per frame; betwee
 | `g:size()` | w, h | The size of the screen in GUI pixels. |
 | `g:text(text, x, y, color, shadow)` | width | Text with its top left corner at `x`, `y`. `color` defaults to white, `shadow` to `true`. A line is 9 pixels high. |
 | `g:width(text)` | integer | The width the text would have. |
+| `g:face(who, x, y, size)` | | Draws a square face with the hat layer. Use a player name or UUID. Shows a default skin while the skin is unavailable. |
 | `g:fill(x, y, w, h, color)` | | A filled rectangle. |
 | `g:gradient(x, y, w, h, top, bottom)` | | A rectangle fading from the colour `top` to `bottom`. |
 | `g:outline(x, y, w, h, color)` | | A one pixel frame. |
@@ -317,9 +427,9 @@ Use `w` only during the handler. Up to 1024 shapes and labels together and 8192 
 
 ## What is not possible
 
-- A script can read its package and use its own `save` table and storage folder. It cannot open arbitrary files, start programs, read the environment, load native code, open connections or read the clipboard.
+- A script can read its package and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.open()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, open connections or read the clipboard.
 - It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
-- `tostring` of a table or function does not show its memory address. Add-ons cannot create their own interactive screens.
+- `tostring` of a table or function does not show its memory address. A script cannot take over another screen or see what is typed there. It gets the clipboard only when the player pastes it into one of the add-on's own fields.
 
 Servers have their own rules about what a client may show or do. Keeping to them is up to the author of an add-on and the player who installs it.
 
@@ -329,4 +439,4 @@ Install only add-ons you trust. An add-on can read incoming chat, the address of
 
 Zip the contents of the add-on's folder, so that `addon.json` is at the top of the zip and not inside another folder, and rename the file to `name.eqa`. Others choose it with `Add add-on...` on the launcher's `Edit` screen, drag it onto that screen, or put it into their instance's `addons` folder. A `.eqa` file and a folder work the same way; a folder is easier to edit.
 
-Three complete add-ons are in `examples/addons`. `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates a few columns per tick and shows entities as dots (M).
+Six complete add-ons are in `examples/addons`. `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates a few columns per tick and shows entities as dots (M). `mount_hud` moves the mount's health and keeps food and experience visible. `zoom` uses C and the wheel. `chat_log` saves daily files and opens a searchable list with H.

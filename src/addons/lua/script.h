@@ -4,6 +4,7 @@
 //   본체의 포인터는 Lua 에 주지 않는다. 내준 함수는 이 상태의 주인(Script)을 통해서만 본체에 닿는다
 #include "loader.h"
 #include "../../gui.h"
+#include "../../hud.h"
 #include "../../../third_party/lua/lua.h"
 #include "../../../third_party/lua/lauxlib.h"
 
@@ -16,6 +17,7 @@
 
 namespace mc {
 class KeyBinds;
+class Screen;
 struct ItemStack;
 struct Options;
 }
@@ -34,8 +36,40 @@ constexpr int kWrites = 16, kStoredFiles = 1024, kSaid = 20;          // 1초에
 
 class Script;
 class View;
+extern Running* runningHead;
+class Page;
 struct Colors;
 using Clock = std::chrono::steady_clock;
+inline double seconds() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
+struct Transition {
+    double from = 1, to = 1, start = 0, duration = 0;
+    bool smooth = true;
+    double at(double now) const {
+        if (!duration || now >= start + duration) return to;
+        const double t = std::clamp((now - start) / duration, 0., 1.);
+        return from + (to - from) * (smooth ? t * t * (3 - 2 * t) : t);
+    }
+};
+struct Adjustments {
+    struct Part {
+        int dx = 0, dy = 0, visibility = 0, fn = LUA_NOREF;
+        float scale = 1;
+        std::uint64_t order = 0;
+    };
+    std::array<Part, HudParts::Count> parts{};
+    bool hud = false, wheel = false, filter = false;
+    int history = 100, sent = 100;
+    std::string language, brand;
+    std::uint64_t languageOrder = 0, brandOrder = 0;
+    Transition zoom, fov, mouse;
+    bool automatic = true;
+};
+using Drawing = std::vector<std::function<void(GuiGraphics&)>>;
+struct DrawingBudget {
+    std::uint64_t letters = 0, tiled = 0;
+    std::size_t calls = 0;
+    Clock::time_point start = Clock::now();
+};
 struct Picture {  // client.picture 가 만든 그림. Lua 의 userdata 안에 점들과 함께 있어 메모리 한도에 든다. Lua 는 그 속을 보지 못한다
     int width, height, number;  // number: 이 애드온의 몇 번째 그림인가. 올릴 때의 이름에 든다
     int shown;                  // 마지막으로 올린 화면(View::serial). 장면이 바뀌면 다시 올린다
@@ -88,6 +122,12 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     int said = 0, writes = 0;                // 이 1초에 보낸 채팅 · file 로 쓴 횟수와 양
     std::size_t wrote = 0;
     Clock::time_point saidAt, wroteAt;
+    Adjustments changes;
+    Clock::time_point opened, informed;
+    unsigned changesSent = 0;
+    void refresh(bool send = true);
+    void updateHud(Hud& hud);
+    void leave();
 
     View* view() const { return views.empty() ? nullptr : views.back(); }
     void release();                                        // input 이 누르고 있던 것을 모두 뗀다
@@ -101,7 +141,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
 
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -112,6 +152,13 @@ public:
     std::map<std::string, std::vector<int>> listeners;  // net.on
     bool off = false;                // 꺼졌다. 다시 읽을 때까지 부르지 않는다
     bool inKey = false;              // key 를 다루는 중 (client.copy 는 이때만)
+    bool inClick = false, stopping = false, stopped = false, processing = false, closing = false;
+    Page* page = nullptr;
+    std::unique_ptr<Screen> pending;
+    void stop(bool end);
+    void settle();
+    void closeScreen();
+    void forget(int ref) { if (ref >= 0) luaL_unref(L, LUA_REGISTRYINDEX, ref); }
     struct Canvas* canvas = nullptr; // hud 를 다루는 중이면 그리는 곳
     int pen = LUA_NOREF;             // hud 에 넘기는 g
     std::vector<Mark>* sketch = nullptr;  // world 를 다루는 중이면 그린 것이 쌓이는 곳
@@ -187,6 +234,11 @@ public:
     Tail said(const Said& m, bool fresh, int width, std::int64_t now) override;
     void row(GuiGraphics&, const HudInput&, Note&, const GuiRect&, int, int, float) override {}
     void draw(GuiGraphics& g, const HudInput& in) override;
+    void filter(const Component&, const ChatInfo&, ChatEdit&) override;
+    void replace(int id, GuiGraphics&, const HudInput&, const GuiRect&) override;
+    bool paint(GuiGraphics&, int fn, const std::function<int(lua_State*)>& push, DrawingBudget&, Drawing&, bool& smooth);
+    void replay(GuiGraphics&, Drawing&);
+    bool invalidated = false;
     void world(Gizmos& shapes, ModelDrawer& drawer, float partial) override;
     void spare(int key, bool down) override;
     void hover(GuiGraphics&, const Said&, int, int) override {}
@@ -211,7 +263,19 @@ private:
     unsigned marked = ~0u;
     std::shared_ptr<Colors> colors;        // world.color 가 알아낸 것 (script_world.cpp). 처음 물을 때 생긴다
     void upload(Picture& p);
-    std::vector<std::function<void(GuiGraphics&)>> drawn;  // 지난번에 hud 가 그린 것. 다음 틱까지는 Lua 를 부르지 않고 이것을 다시 그린다
+    Drawing drawn;
+    struct Replacement {
+        Drawing drawn;
+        unsigned tick = ~0u;
+        std::uint64_t order = 0;
+        int generation = 0;
+        int width = 0, height = 0;
+        std::uint64_t letters = 0, tiled = 0;
+        std::size_t calls = 0;
+        bool smooth = false;
+    };
+    std::map<int, Replacement> replacements;
+    std::optional<DrawingBudget> partsBudget;
     bool smooth = false, redo = true;  // 프레임마다 다시 그린다 (g:smooth) · 틱이 지나 다시 그릴 차례다
     int width = 0, height = 0, frames = 0;
     Clock::time_point counted = Clock::now();
@@ -250,6 +314,26 @@ void openHud(lua_State* l);     // hud 에 넘기는 g
 void openShapes(lua_State* l);  // world 에 넘기는 w, client.picture
 void openAct(lua_State* l);     // input, screen, file, 그리고 player 와 client 에서 플레이어 대신 하는 것
 void openFiles(lua_State* l);
+void openControls(lua_State* l);
+void openScreens(lua_State* l);
+std::string uuidText(const Uuid& id);
+inline bool option(lua_State* l, int index, const char* name) {
+    index = lua_absindex(l, index);
+    lua_pushstring(l, name);
+    if (lua_rawget(l, index) != LUA_TNIL) return true;
+    lua_pop(l, 1);
+    return false;
+}
+inline double range(lua_State* l, int i, double lo, double hi) {
+    luaL_checktype(l, i, LUA_TNUMBER);
+    const double v = lua_tonumber(l, i);
+    if (!(v >= lo && v <= hi)) luaL_argerror(l, i, "number out of range");
+    return v;
+}
+inline int integer(lua_State* l, int i, int lo, int hi) {
+    range(l, i, lo, hi);
+    return int(luaL_checkinteger(l, i));
+}
 bool readSaved(Script& s, std::string& out);
 bool writeSaved(Script& s);
 

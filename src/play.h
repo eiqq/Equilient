@@ -81,7 +81,7 @@ private:
     std::int64_t unfocused = 0;
     std::shared_ptr<std::atomic<bool>> cancelled = std::make_shared<std::atomic<bool>>(false);
     const Screen* sleeping = nullptr;
-    double wheelX = 0, wheelY = 0, zoomTo = 4;
+    double wheelX = 0, wheelY = 0, zoomTo = 4, baseZoom = 1;
     struct SmoothTurn {
         double target = 0, remaining = 0, last = 0;
         double step(double delta, double time);

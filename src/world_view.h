@@ -50,6 +50,7 @@ public:
     DebugScreen debug;                                // F3
     DebugKeys debugKeys;
     std::string brand = "vanilla";                    // 서버의 이름
+    std::string clientBrand = Session::brand;
     int received = 0, sent = 0;                       // 오간 패킷의 수
     bool debugKey(const KeyPress& key, bool down);
     void apply(const DebugKeyResult& result);

@@ -12,6 +12,22 @@ namespace mc {
 
 struct Options;
 
+struct HudParts {
+    enum Id { Hotbar, Offhand, Health, Armor, Food, Air, Mount, Experience, Level, Jump, Locator, HeldItem,
+              Crosshair, Effects, Bosses, Scoreboard, Chat, Title, Actionbar, TabList, Subtitles, Vignette, Scope,
+              Equipment, Frozen, Portal, Nausea, Sleep, Attack, Spectator, SpectatorLabel, Count };
+    struct Entry {
+        int dx = 0, dy = 0;
+        float scale = 1;
+        bool hidden = false, show = false;
+        ChatGuest* replacement = nullptr;
+        GuiRect box{};
+        bool drawn = false;
+    };
+    std::array<Entry, Count> entries{};
+    void begin(unsigned parts);
+};
+
 struct HudInput {
     enum class Attack { Off, Crosshair, Hotbar };
     struct Slot {
@@ -150,7 +166,10 @@ public:
     void clearTitles();
     void setOverlayMessage(Component text, bool animate = false);
     enum class ChatSource { Client, Server, Player };
-    void addChat(Component text, std::optional<HudInput::Tag> tag = {}, std::uint64_t id = 0, ChatSource source = ChatSource::Client);
+    void addChat(Component text, std::optional<HudInput::Tag> tag = {}, std::uint64_t id = 0, ChatSource source = ChatSource::Client, const ChatInfo* info = nullptr);
+    void overlayChat(Component text);
+    bool chatPoint(float& x, float& y) const;
+    std::unique_ptr<HudParts> custom;
     void chatVisibility(int visibility);
     int chatLimit = 100;  // 두는 말의 수이자 보이는 줄의 수
     std::vector<std::unique_ptr<ChatGuest>> guests;             // 채팅에 붙는 애드온들. 없으면 빈 것
@@ -170,6 +189,22 @@ public:
     void scrollSpectator(const HudInput& in, int wheel);
 
 private:
+    struct Layer {
+        GuiGraphics* pushed;
+        bool draw;
+        Layer(GuiGraphics* g = nullptr, bool visible = true) : pushed(g), draw(visible) {}
+        Layer(Layer&& other) noexcept : pushed(other.pushed), draw(other.draw) { other.pushed = nullptr; }
+        Layer(const Layer&) = delete;
+        explicit operator bool() const { return draw; }
+        ~Layer() { if (pushed) pushed->pop(); }
+    };
+    Layer layer(GuiGraphics& g, const HudInput& in, HudParts::Id id, GuiRect box, bool resume = false);
+    bool shown(HudParts::Id id) const { return custom && custom->entries[id].show && !custom->entries[id].hidden; }
+    bool filter(Component& text, const ChatInfo& info);
+    void crosshair(GuiGraphics& g, const HudInput& in);
+    void hotbar(GuiGraphics& g, const HudInput& in);
+    void effects(GuiGraphics& g, const HudInput& in);
+    void bosses(GuiGraphics& g, const HudInput& in);
     int ticks = 0, titleTime = 0, fadeIn = 10, stay = 70, fadeOut = 20, actionTime = 0;
     std::optional<Component> title, subtitle, action;
     bool animateAction = false;

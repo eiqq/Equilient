@@ -133,7 +133,7 @@ class ReaderScreen final : public Book {
     }
     const Style* at(int x, int y, bool (*wanted)(const Style&)) const {
         const Style* out = nullptr;
-        for (int i = 0; i < int(lines.size()); i++) if (const auto* s = host.font->under(lines[i], left + 36, 32 + 9 * i, {x, y}, wanted)) out = s;
+        for (int i = 0; i < int(lines.size()); i++) if (const auto* s = host.font->under(lines[i], left + 36, 32 + 9 * i, {float(x), float(y)}, wanted)) out = s;
         return out;
     }
     void button(int id) {

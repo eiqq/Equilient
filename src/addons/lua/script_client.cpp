@@ -24,14 +24,19 @@ View& view(lua_State* l) {  // 붙어 있는 화면. Lua 는 화면이 있는 �
 
 // ---- client ----
 int listen(lua_State* l) {
-    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", nullptr};
+    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", nullptr};
     const auto event = std::size_t(luaL_checkoption(l, 1, nullptr, kEvents));
     auto& list = script(l).handlers[event];
     luaL_checktype(l, 2, LUA_TFUNCTION);
     if (list.size() >= kHandlers) return luaL_error(l, "too many handlers for one event");
     lua_settop(l, 2);
     if (event == Script::World && list.empty() && view(l).at.watch) view(l).at.watch(true);
-    return list.push_back(luaL_ref(l, LUA_REGISTRYINDEX)), 0;
+    list.push_back(luaL_ref(l, LUA_REGISTRYINDEX));
+    if (event == Script::Wheel || event == Script::Chat) {
+        (event == Script::Wheel ? self(l).changes.wheel : self(l).changes.filter) = true;
+        self(l).refresh(false);
+    }
+    return 0;
 }
 int message(lua_State* l) { return self(l).tell(Component::literal(str(l, 1, 4096))), 0; }
 void show(lua_State* l, std::function<void(Hud&)> what) {

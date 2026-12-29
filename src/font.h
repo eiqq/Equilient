@@ -101,7 +101,7 @@ public:
     TextQuad background(float x0, float y0, float x1, float y1, std::uint32_t color);      // 텍스트 디스플레이의 판 (prepareBackground)
 
     // 화면의 그 자리에 그려진 글자의 모양. 글꼴 그림이 줄 밖에 있어도 그림이 있는 곳이다 (ActiveTextCollector.findElementUnderCursor). 여럿이면 마지막 것
-    struct Cursor { int x, y; float scale = 1, shift = 0; };  // 글을 shift 만큼 옮기고 scale 배로 그렸다 (채팅)
+    struct Cursor { float x, y, scale = 1, shift = 0; };  // 글을 shift 만큼 옮기고 scale 배로 그렸다 (채팅)
     const Style* under(const StyledText& text, int x, int y, const Cursor& at, bool (*wanted)(const Style&));
 
 private:

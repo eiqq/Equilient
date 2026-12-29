@@ -265,7 +265,7 @@ void WorldView::inspect(float partial) {
     debug.setReduced(game.reducedDebug || o.reducedDebugInfo);
     in.options = &o, in.language = ui.host.language;
     in.level = in.connected = in.chunk = game.environment.has_value(), in.player = game.entities.find(game.playerId) != nullptr, in.camera = game.cameraEntity() != nullptr;
-    in.serverBrand = brand, in.clientBrand = Session::brand;
+    in.serverBrand = brand, in.clientBrand = clientBrand;
     in.fps = fps, in.fpsLimit = shell.frameLimit, in.presentMode = shell.presentMode, in.refreshRate = shell.window.refreshRate();
     shell.device.watching = debug.enabled(Id::GpuUtilization);
     in.gpuUtilization = shell.device.watching && shell.frameSeconds > 0 ? shell.device.gpuSeconds() * 100 / shell.frameSeconds : 0;

@@ -7,6 +7,7 @@
 #include "../../screen.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 
 namespace mc::addons::lua {
@@ -14,9 +15,9 @@ namespace mc::addons::lua {
 struct Canvas {  // hud 를 다루는 동안에만 있다
     View& view;
     GuiGraphics& g;
-    std::vector<std::function<void(GuiGraphics&)>>& out;
+    Drawing& out;
+    DrawingBudget& budget;
     int pushes = 0, clips = 0;  // 닫지 않은 것
-    std::uint64_t letters = 0, tiled = 0;  // 이 장면에 적은 글자와 sprite 의 넓이. 그리는 일은 Lua 의 시간 한도 밖에서 프레임마다 되풀이된다
     bool smooth = false;
     void close() {  // 짝이 맞지 않는 push 와 clip 을 되돌린다. 맨 처음에 넣어 둔 push 까지
         for (; clips; clips--) out.push_back([](GuiGraphics& to) { to.disableScissor(); });
@@ -30,11 +31,12 @@ constexpr const char* kPen = "equilient.g";
 
 Canvas& canvas(lua_State* l) {
     luaL_checkudata(l, 1, kPen);
-    if (!script(l).canvas) luaL_error(l, "g works only inside a hud handler");
+    if (!script(l).canvas) luaL_error(l, "g works only inside a drawing callback");
     return *script(l).canvas;
 }
 int add(lua_State* l, Canvas& c, std::function<void(GuiGraphics&)> draw) {
-    if (c.out.size() >= kDraws) return luaL_error(l, "too many drawing calls in one frame");
+    if (c.budget.calls >= kDraws || c.out.size() >= kDraws) return luaL_error(l, "too many drawing calls in one frame");
+    ++c.budget.calls;
     return c.out.push_back(std::move(draw)), 0;
 }
 GuiGraphics::Color color(lua_State* l, int index, GuiGraphics::Color otherwise = 0xffffffff) { return tint(l, index, otherwise); }
@@ -58,8 +60,8 @@ int size(lua_State* l) {
 int text(lua_State* l) {
     Canvas& c = canvas(l);
     const std::string words = str(l, 2, 1024);
-    if (c.letters + words.size() > 65536) return luaL_error(l, "too much text in one frame");
-    c.letters += words.size();
+    if (c.budget.letters + words.size() > 65536) return luaL_error(l, "too much text in one frame");
+    c.budget.letters += words.size();
     const Component line = Component::literal(words);
     const int x = whole(l, 3), y = whole(l, 4);
     const GuiGraphics::Color tint = color(l, 5);
@@ -97,8 +99,8 @@ int sprite(lua_State* l) {
     const int x = whole(l, 3), y = whole(l, 4), w = whole(l, 5), h = whole(l, 6);
     // 이어 붙이는 sprite 는 조각마다 네모를 만든다 (gui.cpp). 백만 x 백만이면 끝나지 않는다
     const std::uint64_t area = std::uint64_t(std::abs(w)) * std::uint64_t(std::abs(h));
-    if (c.tiled + area > (32u << 20)) return luaL_error(l, "too much sprite area in one frame");
-    c.tiled += area;
+    if (c.budget.tiled + area > (32u << 20)) return luaL_error(l, "too much sprite area in one frame");
+    c.budget.tiled += area;
     return add(l, c, [=](GuiGraphics& g) { g.sprite(id, x, y, w, h); });
 }
 int item(lua_State* l) {  // player.item 이 준 표나 아이템의 이름. 개수와 닳은 정도만 옮긴다
@@ -121,15 +123,43 @@ int item(lua_State* l) {  // player.item 이 준 표나 아이템의 이름. 개
         if (more) g.itemDecorations(stack, x, y);
     });
 }
+int face(lua_State* l) {
+    Canvas& c = canvas(l);
+    luaL_checktype(l, 2, LUA_TSTRING);
+    const auto who = str(l, 2, 64);
+    if (who.empty()) return luaL_argerror(l, 2, "expected a name or uuid");
+    const int x = integer(l, 3, -1000000, 1000000), y = integer(l, 4, -1000000, 1000000), side = integer(l, 5, 1, 4096);
+    auto* feed = c.view.at.feed;
+    if (!feed || !c.view.on.joined) return 0;
+    HudInput::Player p;
+    bool known = false;
+    const auto& players = c.view.at.ui.game.players;
+    if (who.size() == 36) {
+        const char* hex = who.data();
+        for (int i = 0; i < 16; ++i) {
+            if ((i == 4 || i == 6 || i == 8 || i == 10) && *hex++ != '-') break;
+            if (std::from_chars(hex, hex + 2, p.uuid[i], 16).ptr != hex + 2) break;
+            hex += 2;
+            if (i == 15) known = players.count(p.uuid) != 0;
+        }
+    } else for (const auto& [id, player] : players) if (who == player.profile.string("name")) {
+        p.uuid = id, known = true;
+        break;
+    }
+    return add(l, c, [=](GuiGraphics& g) {
+        if (known && feed->head) feed->head(g, p, x, y, side, 0xffffffff);
+        else for (float u : {.125f, .625f}) g.blit("minecraft:textures/entity/player/wide/steve.png", x, y, x+side, y+side, u, u+.125f, .125f, .25f);
+    });
+}
 int push(lua_State* l) {
     Canvas& c = canvas(l);
     if (c.pushes >= 8) return luaL_error(l, "g:push too deep");  // GuiGraphics 는 15 겹까지다. HUD 가 이미 쓴 것과 우리가 넣은 하나를 빼고
-    return c.pushes++, add(l, c, [](GuiGraphics& g) { g.push(); });
+    return add(l, c, [](GuiGraphics& g) { g.push(); }), ++c.pushes, 0;
 }
 int pop(lua_State* l) {
     Canvas& c = canvas(l);
     if (!c.pushes) return luaL_error(l, "g:pop without g:push");
-    return c.pushes--, add(l, c, [](GuiGraphics& g) { g.pop(); });
+    return add(l, c, [](GuiGraphics& g) { g.pop(); }), --c.pushes, 0;
 }
 int move(lua_State* l) {
     Canvas& c = canvas(l);
@@ -148,12 +178,12 @@ int clip(lua_State* l) {
     Canvas& c = canvas(l);
     const int x = whole(l, 2), y = whole(l, 3), w = whole(l, 4, 0), h = whole(l, 5, 0);
     if (c.clips >= 32) return luaL_error(l, "g:clip too deep");
-    return c.clips++, add(l, c, [=](GuiGraphics& g) { g.enableScissor(x, y, x + w, y + h); });
+    return add(l, c, [=](GuiGraphics& g) { g.enableScissor(x, y, x + w, y + h); }), ++c.clips, 0;
 }
 int unclip(lua_State* l) {
     Canvas& c = canvas(l);
     if (!c.clips) return luaL_error(l, "g:unclip without g:clip");
-    return c.clips--, add(l, c, [](GuiGraphics& g) { g.disableScissor(); });
+    return add(l, c, [](GuiGraphics& g) { g.disableScissor(); }), --c.clips, 0;
 }
 int smooth(lua_State* l) { return canvas(l).smooth = true, 0; }
 
@@ -168,7 +198,7 @@ std::uint32_t tint(lua_State* l, int index, std::uint32_t otherwise) {
 void openHud(lua_State* l) {
     static const Entry kMethods[] = {{"size", safe<size>}, {"text", safe<text>}, {"width", safe<width>}, {"fill", safe<fill>}, {"gradient", safe<gradient>}, {"outline", safe<outline>},
                                      {"image", safe<image>}, {"sprite", safe<sprite>}, {"item", safe<item>}, {"push", safe<push>}, {"pop", safe<pop>}, {"move", safe<move>},
-                                     {"scale", safe<scale>}, {"rotate", safe<rotate>}, {"clip", safe<clip>}, {"unclip", safe<unclip>}, {"smooth", safe<smooth>}};
+                                     {"scale", safe<scale>}, {"rotate", safe<rotate>}, {"clip", safe<clip>}, {"unclip", safe<unclip>}, {"smooth", safe<smooth>}, {"face", safe<face>}};
     lua_newuserdatauv(l, 0, 0);  // 속이 빈 표식. 본체의 것은 Script::canvas 로만 닿는다
     luaL_newmetatable(l, kPen);
     lua_createtable(l, 0, int(std::size(kMethods)));
@@ -187,9 +217,12 @@ View::View(Running& r, const ChatPlace& place) : on(r), at(place), serial(++view
     else if (at.watch && on.script->wants(Script::World)) at.watch(true);
     for (const auto& [id, name] : on.package.keys) bound.push_back(at.ui.options.keys.find(name)), held.push_back(false);
     if (at.watch && (!bound.empty() || !on.holds.empty() || !on.taps.empty())) at.watch(false);
+    on.refresh(false);
 }
 View::~View() {
+    if (on.views.size() == 1 && on.script && !on.joined) on.script->stop(false);
     on.views.erase(std::remove(on.views.begin(), on.views.end(), this), on.views.end());
+    if (at.feed && at.feed->hud.custom) on.updateHud(at.feed->hud);
     KeyBinds* next = on.view() ? &on.view()->at.ui.options.keys : nullptr;
     if (on.keys != next) on.release(), on.keys = next;
 }
@@ -273,7 +306,15 @@ bool View::down(const std::string& id, bool& known) const {
 }
 
 bool View::frame(int, bool) {
-    bool changed = false;
+    bool changed = std::exchange(invalidated, false);
+    if (partsBudget) partsBudget.reset();
+    if (changed && !replacements.empty()) {
+        auto* parts = at.feed ? at.feed->hud.custom.get() : nullptr;
+        for (auto i = replacements.begin(); i != replacements.end();) {
+            if (!parts || parts->entries[i->first].replacement != this) i = replacements.erase(i);
+            else ++i;
+        }
+    }
     if (const auto now = Clock::now(); ++frames && now - counted >= std::chrono::seconds(1)) fps = int(frames / std::chrono::duration<double>(now - counted).count() + 0.5), frames = 0, counted = now;
     if (!on.shows.empty() && at.feed) {  // Lua 가 시킨 채팅, 제목, 액션바
         for (const auto& show : std::exchange(on.shows, {})) show(at.feed->hud);
@@ -281,47 +322,127 @@ bool View::frame(int, bool) {
     }
     Script* s = on.script.get();
     if (s && s->unsaved) flush(*s, false);  // 미뤄 둔 save
-    if (s && s->wants(Script::Draw) && std::exchange(on.due, false)) redo = changed = true;  // 틱이 지났다. HUD 를 다시 그리게 한다
+    if (s && (s->wants(Script::Draw) || !replacements.empty()) && std::exchange(on.due, false)) redo = changed = true;
     return changed;
 }
 
-ChatGuest::Tail View::said(const Said& m, bool fresh, int, std::int64_t) {
+std::string uuidText(const Uuid& id) {
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(36);
+    for (int i = 0; i < 16; i++) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) out += '-';
+        out += hex[id[i] >> 4], out += hex[id[i] & 15];
+    }
+    return out;
+}
+ChatGuest::Tail View::said(const Said&, bool, int, std::int64_t) { return {}; }
+
+void View::filter(const Component& line, const ChatInfo& info, ChatEdit& edit) {
     Script* s = on.script.get();
-    if (!fresh || m.local || !s || !s->wants(Script::Chat)) return {};  // 애드온이 적은 말은 알리지 않는다. 스스로를 부르며 돌지 않게
-    const std::string text = plain(m.text, &m.language);
-    s->fire(Script::Chat, [&](lua_State* l) { return lua_pushlstring(l, text.data(), text.size()), 1; });
-    return {};
+    if (!s || !s->wants(Script::Chat)) return;
+    const auto since = Clock::now();
+    const auto& list = s->handlers[Script::Chat];
+    const auto text = plain(line, at.ui.language);
+    std::string sender;
+    if (info.uuid) {
+        const auto it = at.ui.game.players.find(*info.uuid);
+        if (it != at.ui.game.players.end()) sender = it->second.profile.string("name");
+    }
+    if (sender.empty() && info.sender) sender = plain(*info.sender, at.ui.language);
+    for (std::size_t i = 0; i < list.size() && !s->off; ++i) s->call([&](lua_State* l) {
+        lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
+        lua_pushlstring(l, text.data(), text.size()), lua_createtable(l, 0, 5);
+        lua_pushstring(l, info.kind), lua_setfield(l, -2, "kind");
+        if (!sender.empty()) lua_pushlstring(l, sender.data(), sender.size()), lua_setfield(l, -2, "sender");
+        if (info.uuid) lua_pushstring(l, uuidText(*info.uuid).c_str()), lua_setfield(l, -2, "uuid");
+        if (info.trust) lua_pushstring(l, info.trust), lua_setfield(l, -2, "trust");
+        lua_pushboolean(l, info.overlay), lua_setfield(l, -2, "overlay");
+        lua_call(l, 2, 1);
+        if (lua_isboolean(l, -1) && !lua_toboolean(l, -1)) edit.hide = true;
+        if (!lua_istable(l, -1)) return;
+        auto field = [&](const char* name) {
+            if (!option(l, -1, name)) return std::string();
+            luaL_checktype(l, -1, LUA_TSTRING);
+            auto value = str(l, -1, 1024);
+            lua_pop(l, 1);
+            return value;
+        };
+        const auto prefix = field("before"), suffix = field("after");
+        if (edit.before.size() + edit.after.size() + prefix.size() + suffix.size() > 4096) luaL_error(l, "chat decoration too long");
+        edit.before.insert(0, prefix), edit.after += suffix;
+    }, Script::left(since));
+}
+
+bool View::paint(GuiGraphics& g, int fn, const std::function<int(lua_State*)>& push, DrawingBudget& budget, Drawing& out, bool& animate) {
+    auto& s = *on.script;
+    const auto from = out.size();
+    Canvas page{*this, g, out, budget};
+    out.push_back([](GuiGraphics& to) { to.push(); });
+    const bool ok = s.call([&](lua_State* l) {
+        struct Reset { Script& s; ~Reset() { s.canvas = nullptr; } } reset{s};
+        s.canvas = &page;
+        lua_rawgeti(l, LUA_REGISTRYINDEX, fn), lua_rawgeti(l, LUA_REGISTRYINDEX, s.pen);
+        lua_call(l, 1 + (push ? push(l) : 0), 0);
+    }, Script::left(budget.start));
+    if (ok) page.close(), animate |= page.smooth;
+    else out.resize(from);
+    return ok;
 }
 
 void View::record(Script& s, GuiGraphics& g) {
     drawn.clear(), width = g.width(), height = g.height();
-    Canvas page{*this, g, drawn};
-    s.canvas = &page;
+    DrawingBudget budget;
+    smooth = false;
     const auto& handlers = s.handlers[Script::Draw];
-    const auto since = Clock::now();
-    for (std::size_t i = 0; i < handlers.size() && !s.off; i++) {
-        const std::size_t from = drawn.size();
-        page.pushes = page.clips = 0;
-        drawn.push_back([](GuiGraphics& to) { to.push(); });  // 옮기고 돌린 것이 다음 것에 남지 않게
-        if (s.call([&](lua_State* l) { lua_rawgeti(l, LUA_REGISTRYINDEX, handlers[i]), lua_rawgeti(l, LUA_REGISTRYINDEX, s.pen), lua_call(l, 1, 0); }, Script::left(since))) page.close();
-        else drawn.erase(drawn.begin() + std::ptrdiff_t(from), drawn.end());  // 그리다 만 것은 버린다
-    }
-    s.canvas = nullptr, smooth = page.smooth;
+    for (std::size_t i = 0; i < handlers.size() && !s.off; i++) paint(g, handlers[i], {}, budget, drawn, smooth);
 }
 
 void View::draw(GuiGraphics& g, const HudInput& in) {
     Script* s = on.script.get();
     if (!s || !s->wants(Script::Draw)) return drawn.clear();
     if (std::exchange(redo, false) || smooth || g.width() != width || g.height() != height) record(*s, g);
+    replay(g, drawn);
+    if (smooth) in.moving();
+}
+
+void View::replace(int id, GuiGraphics& g, const HudInput& in, const GuiRect& box) {
+    const auto& a = on.changes.parts[id];
+    if (!on.script || on.script->off || a.fn < 0) return;
+    auto& cache = replacements[id];
+    if (!partsBudget) partsBudget.emplace();
+    auto& budget = *partsBudget;
+    if (cache.tick != on.ticks || cache.smooth || cache.order != a.order || cache.generation != on.generation ||
+        cache.width != g.width() || cache.height != g.height()) {
+        cache.tick = on.ticks, cache.order = a.order, cache.generation = on.generation;
+        cache.width = g.width(), cache.height = g.height();
+        cache.smooth = false, cache.drawn.clear();
+        const auto before = budget;
+        paint(g, a.fn, [&](lua_State* l) {
+            for (int n : {box.x, box.y, box.w, box.h}) lua_pushinteger(l, n);
+            return 4;
+        }, budget, cache.drawn, cache.smooth);
+        cache.calls = budget.calls - before.calls;
+        cache.letters = budget.letters - before.letters, cache.tiled = budget.tiled - before.tiled;
+    } else {
+        if (budget.calls + cache.calls > kDraws || budget.letters + cache.letters > 65536 || budget.tiled + cache.tiled > (32u << 20)) return;
+        budget.calls += cache.calls, budget.letters += cache.letters, budget.tiled += cache.tiled;
+    }
+    replay(g, cache.drawn);
+    if (cache.smooth) in.moving();
+}
+
+void View::replay(GuiGraphics& g, Drawing& commands) {
+    auto* s = on.script.get();
+    if (!s || s->off) return;
     for (Picture* p : s->pictures) if (p->shown == -serial || (p->shown == serial && p->dirty && p->tick != on.ticks)) upload(*p);
-    for (auto& one : drawn) {
+    for (auto& one : commands) {
         try {
             one(g);
         } catch (const std::exception& e) {  // 없는 그림이나 아이템. 이번 틱에는 그것만 빼고 그린다
             on.log(e.what()), one = [](GuiGraphics&) {};
         }
     }
-    if (smooth) in.moving();
 }
 
 }  // namespace mc::addons::lua

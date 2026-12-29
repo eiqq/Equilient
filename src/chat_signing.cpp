@@ -505,6 +505,7 @@ struct Chat::Impl {
             if (!p.hidden && mask.type == 2) m.text = bound.decorate(mask.apply(content));
         }
         m.tag = messageTag(m.trust, text);
+        if (addons::Controls::filters) m.author = std::make_shared<Message::Author>(Message::Author{std::move(bound.sender), p.sender});
         queue(std::move(p), time);
     }
 
@@ -620,7 +621,9 @@ bool Chat::receive(int packetId, Reader r, const Language& language, Time time) 
         case in::DISGUISED_CHAT: {
             Impl::Pending p;
             auto content = Component::fromNbt(Nbt::read(r));
-            p.message.text = Decoration(r, s.registries).decorate(content);
+            Decoration bound(r, s.registries);
+            p.message.text = bound.decorate(content);
+            if (addons::Controls::filters) p.message.author = std::make_shared<Message::Author>(Message::Author{std::move(bound.sender), {}});
             p.message.tag = messageTag(Trust::System);
             s.queue(std::move(p), time);
             return true;

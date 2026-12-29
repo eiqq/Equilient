@@ -17,7 +17,7 @@ namespace mc {
 
 Writer optionClientInformation(const Options& o, bool textFiltering) {
     Writer w;
-    w.utf(o.lang).u8(o.renderDistance).varint(o.chatVisibility).boolean(o.chatColors).u8(o.modelParts);
+    w.utf(addons::Controls::language ? *addons::Controls::language : o.lang).u8(o.renderDistance).varint(o.chatVisibility).boolean(o.chatColors).u8(o.modelParts);
     w.varint(o.get("mainHand") == "\"left\"" ? 0 : 1).boolean(textFiltering).boolean(o.allowServerListing).varint(o.particles);
     return w;
 }

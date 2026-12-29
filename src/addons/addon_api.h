@@ -23,6 +23,15 @@ struct ScreenHost;
 
 namespace mc::addons {
 
+// 플레이어의 설정은 그대로 두고, 켜 둔 동안에만 덧씌운다
+struct Controls {
+    struct Lens { double magnification = 1, mouse = 1; };
+    static inline Lens (*lens)(double seconds) = nullptr;
+    static inline bool (*wheel)(double amount) = nullptr;
+    static inline const std::string *language = nullptr, *brand = nullptr;
+    static inline int chatLimit = 100, sentLimit = 100, filters = 0;
+};
+
 struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안에만 부른다
     void (*log)(const char* text);
     void (*send)(const char* channel, const void* data, std::size_t size);       // 서버에 추가 신호(custom payload)를 보낸다. 월드에 있을 때만

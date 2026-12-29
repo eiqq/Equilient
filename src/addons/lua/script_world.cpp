@@ -137,6 +137,30 @@ void describe(lua_State* l, const Here& at, const Entity& e, bool custom) {
     }
     field(l, "name", id);
 }
+int vehicle(lua_State* l) {
+    if (lua_gettop(l)) return luaL_error(l, "vehicle takes no arguments");
+    const Here at(l);
+    const Entity* e = at.me && at.me->vehicle >= 0 ? at.game.entities.find(at.me->vehicle) : nullptr;
+    if (!e || e->removed) return 0;
+    lua_createtable(l, 0, 7);
+    field(l, "number", e->id), describe(l, at, *e, true);
+    static const int hp = entityField("LivingEntity.DATA_HEALTH_ID");
+    const auto& fields = entityType(e->type).fields;
+    const float* h = unsigned(hp) < fields.size() && fields[hp].name == "LivingEntity.DATA_HEALTH_ID" ? e->get<float>(hp) : nullptr;
+    lua_pushnumber(l, h ? *h : 0), lua_setfield(l, -2, "health");
+    lua_pushnumber(l, e->attribute("minecraft:max_health", h ? 20 : 0)), lua_setfield(l, -2, "maxHealth");
+    const bool jump = at.view.at.feed && at.view.at.feed->canJump();
+    lua_pushboolean(l, jump), lua_setfield(l, -2, "canJump");
+    lua_pushnumber(l, jump ? std::clamp(e->jumpScale, 0.f, 1.f) : 0.f), lua_setfield(l, -2, "jump");
+    return 1;
+}
+int usingItem(lua_State* l) {
+    if (lua_gettop(l)) return luaL_error(l, "using takes no arguments");
+    const Here at(l);
+    const auto& play = at.view.at.ui.play;
+    if (!at.me || !play.usingItem() || !pushItem(l, play.activeItem(), at.view.at.ui.language)) return 0;
+    return lua_pushinteger(l, std::max(0, play.useDuration() - play.useRemaining())), 2;
+}
 int target(lua_State* l) {  // 조준점이 가리키는 것, 손이 닿는 거리 안에서. 본체가 이미 고른 그것만 알려 준다
     const Here at(l);
     const HitResult* hit = at.me && at.view.at.feed ? at.view.at.feed->hit : nullptr;
@@ -316,8 +340,10 @@ void pushEntity(lua_State* l, const Here& at, const Entity& e, bool equipment) {
         lua_pushboolean(l, *bits & 2), lua_setfield(l, -2, "sneaking");
     }
     const auto& fields = entityType(e.type).fields;
-    if (healthId < int(fields.size()) && fields[healthId].name == "LivingEntity.DATA_HEALTH_ID")
+    if (unsigned(healthId) < fields.size() && fields[healthId].name == "LivingEntity.DATA_HEALTH_ID") {
         if (const float* hp = e.get<float>(healthId)) number("health", *hp);
+        if (const auto it = e.attributes.find("minecraft:max_health"); it != e.attributes.end()) number("maxHealth", it->second);
+    }
     if (equipment) for (const auto& [key, stack] : e.equipment)
         if (pushItem(l, stack, at.view.at.ui.language)) lua_setfield(l, -2, key.c_str());
 }
@@ -404,6 +430,7 @@ void openWorld(lua_State* l) {
     const View* v = script(l).owner.view();
     lua_createtable(l, v ? int(v->at.ui.game.blocks.types.size()) : 0, 0);
     script(l).names = luaL_ref(l, LUA_REGISTRYINDEX);
+    library(l, "player", {{"vehicle", ask<vehicle>}, {"using", ask<usingItem>}});
     library(l, "player", {{"name", ask<name>}, {"pos", ask<pos>}, {"rotation", ask<rotation>}, {"velocity", ask<velocity>}, {"health", ask<health>}, {"food", ask<food>},
                           {"xp", ask<xp>}, {"armor", ask<armor>}, {"air", ask<air>}, {"gamemode", ask<gamemode>}, {"sneaking", ask<sneaking>}, {"sprinting", ask<sprinting>},
                           {"grounded", ask<grounded>}, {"selected", ask<selected>}, {"item", ask<item>}, {"effects", ask<effects>}, {"target", ask<target>}});

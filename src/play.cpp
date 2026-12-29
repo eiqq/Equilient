@@ -130,6 +130,7 @@ Play::Play(Shell& shell, Target to)
 }
 
 Play::~Play() {
+    extensions.reset();
     view.game.playerPhysics = nullptr;
     cancelled->store(true);
     if (!ending || !stage || stage == &view.ui) return;
@@ -255,6 +256,7 @@ void Play::receive(double seconds) try {
         auto [line, me] = dialing.get();
         net = std::move(line);
         session = std::make_unique<Session>(*net, me.host, me.port, view.shell.account, target.transferred, target.cookies);
+        if (addons::Controls::brand) view.clientBrand = session->clientBrand = *addons::Controls::brand;
         packs = std::make_unique<Packs>(*session, view);
         packs->connecting = stage ? stage->now() : nullptr;
         extensions = std::make_unique<addons::Link>(addons::Bridge{view.game, view.shell.options.keys,
@@ -272,11 +274,15 @@ void Play::receive(double seconds) try {
         secure->display = [this](signing::Message&& m) {
             Hud& hud = view.hud.hud;
             view.stale = true;
-            if (m.overlay) {
-                for (const auto& guest : hud.guests) guest->overlay(m.text, hud);
-                hud.setOverlayMessage(std::move(m.text));
-            }
+            if (m.overlay) hud.overlayChat(std::move(m.text));
             else if (m.replace) hud.replaceChat(m.id, std::move(m.text), std::move(m.tag));
+            else if (m.player && addons::Controls::filters) {
+                using signing::Trust;
+                const bool disguised = m.trust == Trust::System;
+                const char* trust = disguised ? nullptr : m.trust == Trust::Secure ? "secure" : m.trust == Trust::Modified ? "modified" : "not_secure";
+                ChatInfo info{disguised ? "disguised" : "player", m.author ? &m.author->name : nullptr, !disguised && m.author ? &m.author->uuid : nullptr, trust};
+                hud.addChat(std::move(m.text), std::move(m.tag), m.id, Hud::ChatSource::Player, &info);
+            }
             else hud.addChat(std::move(m.text), std::move(m.tag), m.id, m.player ? Hud::ChatSource::Player : Hud::ChatSource::Server);
         };
         secure->blocked = [this](const Uuid& id) { return menus::hidden(menus, id); };
@@ -620,6 +626,7 @@ void Play::openChat(const std::string& text, bool inBed) {
 }
 
 void Play::wheel(float x, float y) {  // MouseHandler.onScroll, ScrollWheelHandler
+    if (addons::Controls::wheel && joined() && !view.ui.now() && addons::Controls::wheel(y ? y : -x)) return;
     auto add = [](double& sum, double v) {
         if (sum != 0 && (v > 0) - (v < 0) != (sum > 0) - (sum < 0)) sum = 0;
         sum += v;
@@ -896,9 +903,16 @@ void Play::frame() try {
     // 줌 (바닐라에는 없다): 누르는 동안 부드럽게 당기고, 휠로 배율을 바꾸고, 그만큼 마우스를 늦춘다
     const bool zooming = o.keys.isDown(keysOf(o.keys).zoom);
     if (!zooming) zoomTo = o.zoomStrength;
-    if (const double goal = zooming ? zoomTo : 1; game.zoom != goal) {
-        game.zoom *= std::pow(goal / game.zoom, 1 - std::exp(-18 * dt));
-        if (std::abs(game.zoom / goal - 1) < .001) game.zoom = goal;
+    if (const double goal = zooming ? zoomTo : 1; baseZoom != goal) {
+        baseZoom *= std::pow(goal / baseZoom, 1 - std::exp(-18 * dt));
+        if (std::abs(baseZoom / goal - 1) < .001) baseZoom = goal;
+    }
+    game.zoom = baseZoom;
+    double sensitivity = baseZoom;
+    if (addons::Controls::lens) {
+        const auto lens = addons::Controls::lens(std::chrono::duration<double>(frameTime.time_since_epoch()).count());
+        game.zoom *= lens.magnification;
+        sensitivity /= lens.mouse;
     }
     if ((o.smoothCamera || view.ui.turnX != 0 || view.ui.turnY != 0) && view.shell.window.mouseGrabbed() && view.shell.window.focused()) {
         const double k = PlayerControl::mouseScale(o.mouseSensitivity);
@@ -906,7 +920,7 @@ void Play::frame() try {
         if (o.smoothCamera) {
             dx = turnX.step(dx, dt * k), dy = turnY.step(dy, dt * k);
         } else if (view.eyes.type == CameraType::FirstPerson && game.scoping) dx /= 8, dy /= 8;
-        dx /= game.zoom, dy /= game.zoom;
+        dx /= sensitivity, dy /= sensitivity;
         tutorial.mouse(dx, dy);
         if (dx != 0 || dy != 0) control.turn(o.invertXMouse ? -dx : dx, o.invertYMouse ? -dy : dy);
     }

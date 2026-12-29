@@ -1,0 +1,14 @@
+{
+  "api": 2,
+  "id": "mount_hud",
+  "name": {"en": "Mount HUD", "ko": "탈것 체력"},
+  "description": {"en": "Shows the mount's health without covering hunger or experience.", "ko": "허기와 경험치를 가리지 않고 탈것의 체력을 보여 줍니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "settings": [
+    {"type": "choice", "id": "style", "name": {"en": "Health", "ko": "체력"}, "options": [{"en": "Number", "ko": "숫자"}, {"en": "Hearts", "ko": "하트"}], "default": 1},
+    {"type": "choice", "id": "side", "name": {"en": "Side", "ko": "자리"}, "options": [{"en": "Left", "ko": "왼쪽"}, {"en": "Right", "ko": "오른쪽"}], "default": 2},
+    {"type": "slider", "id": "margin", "name": {"en": "From the edge", "ko": "가장자리에서"}, "min": 0, "max": 80, "default": 6, "unit": "px"},
+    {"type": "slider", "id": "height", "name": {"en": "From the top", "ko": "위에서"}, "min": 0, "max": 160, "default": 55, "unit": "px"}
+  ]
+}

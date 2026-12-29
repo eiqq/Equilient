@@ -203,7 +203,7 @@ void Session::handleLogin(int id, Reader r) {
             net.send(login_out::LOGIN_ACKNOWLEDGED);
 #endif
             state = State::Configuration;
-            net.send(config_out::CUSTOM_PAYLOAD, Writer().utf("minecraft:brand").utf(brand));
+            net.send(config_out::CUSTOM_PAYLOAD, brandPayload(clientBrand));
 #if MC >= 260400
             net.send(config_out::CUSTOM_PAYLOAD, Writer().utf("minecraft:mod_list").varint(0));
 #endif

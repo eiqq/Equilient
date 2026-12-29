@@ -188,9 +188,10 @@ public:
     }
     const Style* style(int x, int y, bool (*wanted)(const Style&)) {
         const Style* out = nullptr;
-        if (const auto* s = host.font->under(heading, titleX, 30, {x, y, 2}, wanted)) out = s;
-        if (const auto* s = cause ? host.font->under(reason, left, 85, {x, y}, wanted) : nullptr) out = s;
-        if (const auto* s = host.font->under(scoreLine, scoreX, 100, {x, y}, wanted)) out = s;
+        const float mx = float(x), my = float(y);
+        if (const auto* s = host.font->under(heading, titleX, 30, {mx, my, 2}, wanted)) out = s;
+        if (const auto* s = cause ? host.font->under(reason, left, 85, {mx, my}, wanted) : nullptr) out = s;
+        if (const auto* s = host.font->under(scoreLine, scoreX, 100, {mx, my}, wanted)) out = s;
         return out;
     }
     bool pressed(const MousePress& e) override {

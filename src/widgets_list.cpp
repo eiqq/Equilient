@@ -108,7 +108,7 @@ const Style* TextLabel::styleAt(Font& font, int x, int y, bool (*wanted)(const S
     const Style* out = nullptr;
     int top = box.y + (wrapped ? padding : (box.h - 9) / 2);
     for (int i = 0; i < int(lines.size()); ++i, top += lineHeight)
-        if (const auto* s = font.under(lines[i], lineX(i), top, {x, y}, wanted)) out = s;
+        if (const auto* s = font.under(lines[i], lineX(i), top, {float(x), float(y)}, wanted)) out = s;
     return out;
 }
 

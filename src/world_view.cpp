@@ -12,6 +12,11 @@
 #include "profile.h"
 #include "random.h"
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+
 namespace mc {
 namespace {
 
@@ -131,6 +136,7 @@ std::string WorldView::skinOf(const Uuid& id) {
 }
 
 WorldView::~WorldView() {
+    hud.hud.guests.clear();
     if (scene) shell.device.waitIdle();
 }
 
@@ -180,7 +186,10 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
             shell.device.upload(*had->second.texture, image.rgba.data(), image.width, image.height);
         else textures.add(id, image, {true, true, false, false});
     };
-    hud.hud.guests = addons::chat({ui.host, shell.window.handle(), shell.home, texture, &hud, [](const std::string& id, std::string ogg) { SoundEngine::offer(id, std::move(ogg)); }, &a.blockModels, &a.tints, watch});
+    auto folder = [](const std::filesystem::path& path) {
+        return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+    };
+    hud.hud.guests = addons::chat({ui.host, shell.window.handle(), shell.home, texture, &hud, [](const std::string& id, std::string ogg) { SoundEngine::offer(id, std::move(ogg)); }, &a.blockModels, &a.tints, watch, folder});
     for (const BlockType& b : game.blocks.types) if (b.name == "minecraft:nether_portal") hud.portalSprite = a.blockModels.particle(b.defaultState);
     itemTooltipContext(game.registries).mapInfo = [this](int id) { return maps.info(id); };
     if (playing) playing = 0, toasts.nowPlaying({});

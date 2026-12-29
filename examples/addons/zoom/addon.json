@@ -1,0 +1,15 @@
+{
+  "api": 2,
+  "id": "zoom",
+  "name": {"en": "Zoom", "ko": "확대"},
+  "description": {"en": "Hold a key and turn the wheel to zoom. A spyglass keeps its own view.", "ko": "키를 누르고 휠을 돌려 확대합니다. 망원경은 그대로 둡니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "keys": [{"id": "zoom", "name": {"en": "Zoom (hold)", "ko": "확대 (누르고 있기)"}, "default": "c"}],
+  "settings": [
+    {"type": "slider", "id": "start", "name": {"en": "Starting zoom", "ko": "처음 배율"}, "min": 2, "max": 30, "default": 4, "unit": "x"},
+    {"type": "slider", "id": "speed", "name": {"en": "Wheel step", "ko": "휠 한 칸"}, "min": 5, "max": 100, "step": 5, "default": 25, "unit": "%"},
+    {"type": "slider", "id": "time", "name": {"en": "Transition", "ko": "전환 시간"}, "min": 0, "max": 500, "step": 10, "default": 180, "unit": "ms"},
+    {"type": "toggle", "id": "mouse", "name": {"en": "Slow the mouse", "ko": "마우스 감도 낮추기"}, "default": true}
+  ]
+}

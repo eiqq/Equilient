@@ -1,4 +1,5 @@
 #include "chat_link.h"
+#include "addons/addon_api.h"
 
 #include "gen/packet_ids.h"
 #include "item_codec.h"
@@ -274,7 +275,7 @@ bool ChatSession::submit(std::string_view input, bool remember) {
     const bool command = text[0] == '/';
     if (remember) {
         if (history.empty() || history.back() != text) {
-            if (history.size() >= 100) history.pop_front();
+            while (history.size() >= std::size_t(addons::Controls::sentLimit)) history.pop_front();
             history.push_back(text);
         }
         if (command && (savedCommands.empty() || savedCommands.back() != text)) {

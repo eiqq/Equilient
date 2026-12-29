@@ -13,10 +13,10 @@
 #include <random>
 
 namespace mc::addons::lua {
+Running* runningHead = nullptr;
 namespace {
 
 Script* current = nullptr;  // 지금 도는 것. Lua 는 게임 스레드에서만 돈다
-Running* runningHead = nullptr;  // 종료할 때 패키지보다 목록이 먼저 사라지지 않게 한다
 Running& running(Loaded& p) {
     if (!p.running) p.running = std::make_shared<Running>(p);
     return *p.running;
@@ -85,7 +85,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
     Running& on;
     const Host& host;
     Link(Running& r, const Host& h) : on(r), host(h) {}
-    ~Link() override { on.joined = false, on.release(), on.says.clear(); }
+    ~Link() override { on.leave(); }
     void sync() {
         on.screen = host.screen() != 0, on.camera = host.camera();
         if (on.screen) on.release();
@@ -103,7 +103,11 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
     }
     void event(Event what) override {
         sync();
-        if (what == addons::Join) on.joined = true, on.greet = false, on.announce();
+        if (what == addons::Join) {
+            on.joined = true, on.greet = false, on.announce();
+            if (on.script) on.script->stopped = false;
+            on.refresh(false);
+        }
         if (Script* s = on.script.get()) {
             if (what == addons::Dimension) {
                 const std::string name = on.view() ? on.view()->at.ui.game.world.dimension().name : std::string();
@@ -111,7 +115,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
             } else s->fire(what == addons::Join ? Script::Join : Script::Leave);
         }
         flush();
-        if (what == addons::Leave) on.joined = false, on.release();
+        if (what == addons::Leave) on.leave();
     }
     void payload(const std::string& channel, const std::uint8_t* data, std::size_t size) override {
         Script* s = on.script.get();
@@ -139,7 +143,17 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
 bool late(bool look) { return current && current->overdue(look); }  // lua_library.cpp 의 긴 일(패턴, 표, 글)이 하는 동안 묻는다
 void enter(lua_State* l) { if (current) current->thread = l, current->overdue(); }  // 코루틴으로 들어가고 나올 때. 훅이 세는 수는 스레드마다 따로라서
 void hooked(lua_State* l);  // lua_library.cpp
-void again() { for (Running* r = runningHead; r; r = r->next) r->stale = true, r->release(); }
+void again() {
+    for (Running* r = runningHead; r; r = r->next) {
+        r->stale = true;
+        if (auto* s = r->script.get()) {
+            s->stop(true);
+            for (auto& list : s->handlers) list.clear();
+            s->listeners.clear();
+        }
+        r->release();
+    }
+}
 std::unique_ptr<Session> connect(Loaded& package, const Host& host) { return std::make_unique<Link>(running(package), host); }
 std::unique_ptr<ChatGuest> attach(Loaded& package, const ChatPlace& at) { return std::make_unique<View>(running(package), at); }
 
@@ -168,6 +182,7 @@ Running::~Running() {
     Running** link = &runningHead;
     while (*link != this) link = &(*link)->next;
     *link = next;
+    refresh(false);
 }
 
 void Running::lift(int key) {
@@ -182,8 +197,17 @@ void Running::release() {
     while (!taps.empty()) lift(*taps.begin());
 }
 
+void Running::leave() {
+    const bool was = std::exchange(joined, false);
+    if (was && script) script->stop(false);
+    changes.zoom = changes.fov = changes.mouse = {};
+    release(), says.clear(), sends.clear(), puffs.clear(), look.reset(), refresh(false);
+}
+
 void Running::start() {
+    if (script) script->stop(true);
     release(), says.clear(), actions = 0;
+    changes = {}, sends.clear(), puffs.clear(), look.reset();
     script.reset();  // 옛 상태를 먼저 닫는다
     for (const std::string& file : std::exchange(sounds, {})) if (view() && view()->at.offer) view()->at.offer(file, {});
     stale = false, due = true, generation++, lines = 0, channels.clear();
@@ -194,6 +218,8 @@ void Running::start() {
         say(phrase("Could not be read: ", "읽지 못했습니다: ") + std::string(e.what()));
     }
     greet = joined;
+    refresh(false);
+    if (script && script->pending) script->settle();
 }
 void Running::tell(Component line) {
     if (shows.size() < 256) shows.push_back([line = std::move(line)](Hud& hud) { hud.addChat(line); });  // 볼 화면이 없는 동안 끝없이 쌓이지 않게
@@ -254,6 +280,25 @@ Script::~Script() {
     lua_close(L);        // __gc 가 없으니(lua_library.cpp) 닫는 동안 도는 Lua 코드는 없다
 }
 
+void Script::stop(bool end) {
+    if (stopping) return;
+    stopping = true;
+    const bool disabled = std::exchange(off, false), language = !owner.changes.language.empty();
+    inKey = inClick = false;
+    closeScreen();
+    if (!std::exchange(stopped, true)) fire(Stop);
+    flush(*this, true);
+    off |= disabled;
+    owner.release();
+    if (end || off) {
+        const bool restore = language || !owner.changes.language.empty();
+        owner.changes = {};
+        owner.says.clear(), owner.sends.clear(), owner.puffs.clear(), owner.look.reset();
+        owner.refresh(restore);
+    }
+    stopping = false;
+}
+
 void Script::open(lua_State* l) {
     static const luaL_Reg kLibraries[] = {{LUA_GNAME, luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string}, {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8}, {LUA_COLIBNAME, luaopen_coroutine}};
     for (const luaL_Reg& lib : kLibraries) luaL_requiref(l, lib.name, lib.func, 1), lua_pop(l, 1);
@@ -263,7 +308,7 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
     lua_newtable(l), lua_pushcclosure(l, safe<require>, 1), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
-    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l);
+    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l);
 }
 
 std::string Script::file(const std::string& path, std::uint64_t most) const {
@@ -273,7 +318,7 @@ std::string Script::file(const std::string& path, std::uint64_t most) const {
 }
 
 bool Script::guarded(lua_CFunction body, void* arg, int ms) {
-    if (off) return false;
+    if (off || current == this) return false;
     Script* const before = std::exchange(current, this);
     limit = ms, deadline = Clock::now() + std::chrono::milliseconds(ms), spent = false, thread = L;
     lua_settop(L, 0);
@@ -283,6 +328,11 @@ bool Script::guarded(lua_CFunction body, void* arg, int ms) {
     current = before;
     if (status != LUA_OK || spent) failed(status);
     lua_settop(L, 0);
+    if (!stopping && !closing) {
+        if (off && !processing) stop(true);
+        else if (status != LUA_OK && (page || pending)) closeScreen();
+        else if ((page || pending) && owner.script.get() == this) settle();
+    }
     return status == LUA_OK && !off;
 }
 

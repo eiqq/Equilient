@@ -63,6 +63,8 @@ struct Message {
     int tick = 0;
     bool replace = false, overlay = false;  // replace면 같은 id의 줄을 원래 시각에 교체
     bool player = false;  // 위장 채팅도 플레이어 메시지 표시 설정을 따른다
+    struct Author { Component name; Uuid uuid; };
+    std::shared_ptr<Author> author;
 };
 
 struct Time {

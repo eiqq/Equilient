@@ -17,6 +17,7 @@ public:
     bool handle(int packet, Reader r);
     void tick(const Entities& entities);  // 내 플레이어의 틱마다
     bool empty() const { return points.empty(); }
+    bool canJump() const { return jumpable; }
     Bar bar(const HudInput& in) const;
 
     // HudFeed::input 마지막에. 시점 엔티티와 실제 카메라 위치는 다를 수 있다.

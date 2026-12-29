@@ -237,7 +237,11 @@ bool ChatScreen::scrolled(double x, double y, double, double dy) {
 }
 ChatScreen::Hit ChatScreen::hit(int x, int y) const {
     if (!host.font || !host.language || chat.scale <= 0) return {};
-    float scale = float(chat.scale), mx = float(x)/scale-4, my = float(y)/scale;
+    float mx = float(x), my = float(y);
+    if (hud.custom && !hud.chatPoint(mx, my)) return {};
+    float scale = float(chat.scale);
+    const Font::Cursor at{mx,my,scale,4};
+    mx = mx/scale-4, my /= scale;
     int bottom = int(std::floor(float(height-40)/scale)), step = lineHeight(chat);
     int baseline = int(std::round(8*(1+chat.spacing)-4*chat.spacing));
     Hit out;
@@ -254,7 +258,6 @@ ChatScreen::Hit ChatScreen::hit(int x, int y) const {
         const int top = bottom-count*step-baseline;
         if (over(top) && mx < float(host.font->width(*row))) out.row = count;
         // 바닐라는 위에서부터 보고 마지막 것을 고른다. 여기는 아래부터라 먼저 나온 것
-        const Font::Cursor at{x,y,scale,4};
         if (!out.click) out.click = host.font->under(*row,0,top,at,shift ? insertable : clickable);
         if (!out.hover) out.hover = host.font->under(*row,0,top,at,hoverable);
     }

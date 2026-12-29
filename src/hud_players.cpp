@@ -51,6 +51,8 @@ void Hud::sidebar(GuiGraphics& g, const HudInput& in) {
     for (const auto& l : lines) width = std::max(width, measure(g, l.name) + (l.width > 0 ? gap + l.width : 0));
     const int height = int(lines.size()) * 9, bottom = g.height() / 2 + height / 3, left = g.width() - width - 3, right = g.width() - 1;
     int y = bottom - height;
+    auto part = custom ? layer(g, in, HudParts::Scoreboard, {left - 2, y - 10, right - left + 2, height + 10}) : Layer{};
+    if (!part) return;
     g.fill(left - 2, y - 10, right, y - 1, in.background(0.4f));
     g.fill(left - 2, y - 1, right, bottom, in.background(0.3f));
     g.text(board.title, left + width / 2 - titleWidth / 2, y - 9, white, false);
@@ -114,6 +116,9 @@ void Hud::tabList(GuiGraphics& g, const HudInput& in) {
         return lines;
     };
     const auto header = split(in.header), footer = split(in.footer);
+    auto part = custom ? layer(g, in, HudParts::TabList, {center - width / 2 - 1, y - 1, width / 2 * 2 + 2,
+        (int(header.size() + footer.size()) + rows) * 9 + 1 + int(bool(in.header)) + int(bool(in.footer))}) : Layer{};
+    if (!part) return;
     auto background = [&](int count) { g.fill(center - width / 2 - 1, y - 1, center + width / 2 + 1, y + count * 9, 0x80000000); };
     auto block = [&](const std::vector<StyledText>& lines) {
         background(int(lines.size()));
@@ -274,10 +279,13 @@ void Hud::spectatorMenu(GuiGraphics& g, const HudInput& in, bool label) {
                              menu == Teams ? "spectatorMenu.team_teleport.prompt" : "spectatorMenu.teleport.prompt";
         const auto message = menuSlot < 0 || items[menuSlot].kind == MenuItem::Empty ? Component::translatable(prompt) : items[menuSlot].name;
         const int w = measure(g, message);
-        backdrop(g, in, message, (g.width() - w) / 2, g.height() - 35, w, color);
+        if (auto part = custom ? layer(g, in, HudParts::SpectatorLabel, {(g.width() - w) / 2, g.height() - 35, w, 9}) : Layer{})
+            backdrop(g, in, message, (g.width() - w) / 2, g.height() - 35, w, color);
         return;
     }
     const int center = g.width() / 2, y = mth::floor(float(g.height()) - 22 * a);
+    auto part = custom ? layer(g, in, HudParts::Spectator, {center - 91, y, 182, 22}) : Layer{};
+    if (!part) return;
     g.sprite("hud/hotbar", center - 91, y, 182, 22, color);
     if (menuSlot >= 0) g.sprite("hud/hotbar_selection", center - 92 + menuSlot * 20, y - 1, 24, 23, color);
     for (int i = 0; i < 9; ++i) {

@@ -45,7 +45,26 @@ StyledText restrictedPrompt(GuiGraphics& g, int limit) {
 }
 }  // namespace
 
-void Hud::addChat(Component text, std::optional<HudInput::Tag> tag, std::uint64_t id, ChatSource source) {
+bool Hud::filter(Component& text, const ChatInfo& info) {
+    ChatEdit edit;
+    for (const auto& guest : guests) guest->filter(text, info, edit);
+    if (edit.hide) return false;
+    if (!edit.before.empty() || !edit.after.empty()) {
+        Component line;
+        if (!edit.before.empty()) line.extra.push_back(Component::literal(std::move(edit.before)));
+        line.extra.push_back(std::move(text));
+        if (!edit.after.empty()) line.extra.push_back(Component::literal(std::move(edit.after)));
+        text = std::move(line);
+    }
+    return true;
+}
+void Hud::overlayChat(Component text) {
+    for (const auto& guest : guests) guest->overlay(text, *this);
+    if (!addons::Controls::filters || filter(text, {"system", nullptr, nullptr, nullptr, true})) setOverlayMessage(std::move(text));
+}
+void Hud::addChat(Component text, std::optional<HudInput::Tag> tag, std::uint64_t id, ChatSource source, const ChatInfo* info) {
+    if (addons::Controls::filters && source != ChatSource::Client &&
+        !filter(text, info ? *info : ChatInfo{source == ChatSource::Player ? "player" : "system"})) return;
     messages.push_back({std::move(text), std::move(tag), ticks, {}, id, source});
     while (messages.size() > std::size_t(chatLimit)) {
         if (chatReady) --chatReady, chatLines -= int(messages.front().lines.size());
@@ -152,6 +171,15 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
     if (!chatScroll) chatChanged = false;
 }
 
+bool Hud::chatPoint(float& x, float& y) const {
+    if (!custom) return true;
+    const auto& p = custom->entries[HudParts::Chat];
+    if (p.hidden || p.replacement || !p.drawn) return false;
+    x = (x - float(p.box.x)) / p.scale + float(p.box.x - p.dx);
+    y = (y - float(p.box.y)) / p.scale + float(p.box.y - p.dy);
+    return true;
+}
+
 void Hud::chat(GuiGraphics& g, const HudInput& in) {
     g.nextStratum();
     const auto& opts = in.chat;
@@ -182,6 +210,13 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
         }
     }
     std::reverse(lines.begin(), lines.end());
+    if (custom && lines.empty() && !opts.restricted && !opts.queued) return;
+    auto part = custom ? layer(g, in, HudParts::Chat, [&] {
+        const int top = bottom - (int(lines.size()) + int(opts.restricted)) * height;
+        return GuiRect{0, mth::floor(float(top) * scale), int(std::ceil(float(maxWidth + 12) * scale)),
+                       int(std::ceil(float(bottom - top + (opts.queued ? 9 : 0)) * scale))};
+    }()) : Layer{};
+    if (!part) return;
     g.push();
     g.scale(scale, scale);
     g.translate(4, 0);
@@ -281,26 +316,28 @@ void Hud::subtitles(GuiGraphics& g, const HudInput& in) {
         const int right = measure(g, Component::literal(">")), half = (w + left + right + space * 2) / 2;
         g.nextStratum();
         int y = g.height() - 35;
-        for (const auto& row : rows) {
-            auto v = delta(row.source->position, in.listener);
-            const auto length = std::sqrt(dot(v, v));
-            for (auto& a : v) a = length < 1.0e-4 ? 0 : a / length;
-            const int delay = row.sound->looping ? 500 : 0;
-            const float age = float(std::max<std::int64_t>(0, in.millis - row.source->time - delay));
-            const float t = age / float((3000 - delay) * in.notificationTime);
-            const auto color = 0xff000000u | std::uint32_t(mth::floor(mth::clampedLerp(t, 255, 75))) * 0x10101;
-            g.push();
-            g.translate(float(g.width() - half - 2), float(y));
-            g.fill(-half - 1, -5, half + 1, 5, in.background(0.8f));
-            if (dot(in.forward, v) <= 0.5) {
-                const double side = dot(in.right, v);
-                if (side > 0) g.text(">", half - right, -4, color);
-                else if (side < 0) g.text("<", -half, -4, color);
+        const int h = 10 * int(rows.size());
+        if (auto part = custom ? layer(g, in, HudParts::Subtitles, {g.width() - 2 * half - 3, y + 5 - h, 2 * half + 2, h}) : Layer{})
+            for (const auto& row : rows) {
+                auto v = delta(row.source->position, in.listener);
+                const auto length = std::sqrt(dot(v, v));
+                for (auto& a : v) a = length < 1.0e-4 ? 0 : a / length;
+                const int delay = row.sound->looping ? 500 : 0;
+                const float age = float(std::max<std::int64_t>(0, in.millis - row.source->time - delay));
+                const float t = age / float((3000 - delay) * in.notificationTime);
+                const auto color = 0xff000000u | std::uint32_t(mth::floor(mth::clampedLerp(t, 255, 75))) * 0x10101;
+                g.push();
+                g.translate(float(g.width() - half - 2), float(y));
+                g.fill(-half - 1, -5, half + 1, 5, in.background(0.8f));
+                if (dot(in.forward, v) <= 0.5) {
+                    const double side = dot(in.right, v);
+                    if (side > 0) g.text(">", half - right, -4, color);
+                    else if (side < 0) g.text("<", -half, -4, color);
+                }
+                g.text(row.sound->text, -row.width / 2, -4, color);
+                g.pop();
+                y -= 10;
             }
-            g.text(row.sound->text, -row.width / 2, -4, color);
-            g.pop();
-            y -= 10;
-        }
     }
     sounds.erase(std::remove_if(sounds.begin(), sounds.end(), [](const auto& s) { return s.positions.empty(); }), sounds.end());
 }

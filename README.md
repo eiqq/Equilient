@@ -40,7 +40,7 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 - **Several accounts.** Sign in once with each of them and pick one when you play.
 - **Several instances.** Each one has its own Minecraft version, icon, settings, server list and resource packs. The game opens in its own window, so you can play with two accounts at once.
 - **Add-ons, all off at first.** Basic shaders with sun and moon shadows, previews of Imgur, YouTube and X links in chat (a full port of [Imgur Preview](https://modrinth.com/mod/imgur-preview) by toya), and support for servers made for [GCB-mod](https://github.com/eiqq/GCB-mod). You turn them on for each instance. Zoom and a longer chat history are in the options.
-- **Your own add-ons.** Choose an `.eqa` file in the launcher, or [write one in Lua](docs/ADDONS.md). It needs no building. An add-on can read the world, draw in it, use the controls and make a minimap, but it cannot touch your files or your account.
+- **Your own add-ons.** Choose an `.eqa` file in the launcher, or [write one in Lua](docs/ADDONS.md). It needs no building. An add-on can read the world, draw in it, open its own screens, rearrange the HUD, zoom the camera and use the controls, but it cannot touch your files or your account.
 
 ## Download
 

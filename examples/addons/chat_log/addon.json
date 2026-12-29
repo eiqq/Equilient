@@ -1,0 +1,9 @@
+{
+  "api": 2,
+  "id": "chat_log",
+  "name": {"en": "Chat log", "ko": "채팅 기록"},
+  "description": {"en": "Saves incoming chat by day. Press H to browse and search it.", "ko": "받은 채팅을 날짜별로 저장합니다. H로 열고 검색합니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "keys": [{"id": "log", "name": {"en": "Open chat log", "ko": "채팅 기록 열기"}, "default": "h"}]
+}

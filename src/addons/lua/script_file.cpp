@@ -32,6 +32,13 @@ std::vector<std::string> path(lua_State* l, bool list) {
     }
 }
 
+// file.open 이 이 폴더를 보여 주므로, 탐색기가 보기만 해도 밖에 닿는 것(바로 가기, desktop.ini)과 누르면 실행되는 것은 쓰지 못한다
+bool plainData(const std::string& name) {
+    static constexpr std::string_view kKinds[] = {"txt", "log", "csv", "tsv", "json", "jsonl", "md", "yml", "yaml", "toml", "cfg", "conf", "properties", "dat", "bin", "nbt"};
+    const auto dot = name.rfind('.');
+    return dot == name.npos || std::find(std::begin(kKinds), std::end(kKinds), std::string_view(name).substr(dot + 1)) != std::end(kKinds);
+}
+
 // 조상 폴더는 일을 마칠 때까지 이름을 바꾸거나 연결점으로 바꾸지 못하게 잡는다.
 struct Handle {
     HANDLE h = INVALID_HANDLE_VALUE;
@@ -121,12 +128,32 @@ struct Folders {
     }
 };
 
+int folder(lua_State* l) {
+    auto& s = script(l);
+    auto& r = s.owner;
+    if (lua_gettop(l)) return luaL_error(l, "file.open takes no arguments");
+    if (!s.inKey && !s.inClick) return luaL_error(l, "file.open requires a key or click");
+    const auto now = Clock::now();
+    if (now - r.opened < std::chrono::seconds(1)) return lua_pushboolean(l, 0), 1;
+    r.opened = now;
+    if (!r.view() || r.view()->at.home.empty()) failed();
+    const auto& at = r.view()->at;
+    Folders dirs;
+    std::error_code error;
+    const auto root = fs::absolute(at.home / "addons-data", error);
+    if (error || !dirs.enter(root, true)) failed();
+    const auto dir = root / r.package.addon.id;
+    if (!dirs.enter(dir, true)) failed();
+    return lua_pushboolean(l, at.folder && at.folder(dir)), 1;
+}
+
 enum Mode { Read, Write, Append, List, Remove };
 template <Mode mode> int access(lua_State* l) {
     constexpr bool writing = mode == Write || mode == Append;
     Script& s = script(l);
     Running& on = s.owner;
     const auto parts = path(l, mode == List);
+    if constexpr (writing) if (!plainData(parts.back())) return luaL_argerror(l, 1, "only data files can be written, such as .txt, .json or .csv");
     std::size_t size = 0;
     const char* data = writing ? luaL_checklstring(l, 2, &size) : nullptr;
     if constexpr (writing || mode == Remove) {
@@ -224,7 +251,7 @@ bool writeSaved(Script& s) try {
 
 void openFiles(lua_State* l) {
     library(l, "file", {{"read", safe<access<Read>>}, {"write", safe<access<Write>>}, {"append", safe<access<Append>>},
-                        {"list", safe<access<List>>}, {"remove", safe<access<Remove>>}});
+                        {"list", safe<access<List>>}, {"remove", safe<access<Remove>>}, {"open", safe<folder>}});
 }
 
 }  // namespace mc::addons::lua

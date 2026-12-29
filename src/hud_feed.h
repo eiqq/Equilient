@@ -22,6 +22,7 @@ public:
     const HudInput& seen() const { return in; }               // 지난 틱에 채운 그대로. 붙은 애드온이 본다 (ChatPlace::feed)
 
     Hud hud;
+    bool canJump() const { return waypoints.canJump(); }
     const Interaction* play = nullptr;  // 직접 조작할 때. 핫바와 조준점이 본다
     const HitResult* hit = nullptr;
     const BlockOutline* outliner = nullptr;
@@ -54,7 +55,7 @@ private:
 
     void chat(Component text, std::optional<HudInput::Tag> tag) { hud.addChat(std::move(text), std::move(tag), 0, Hud::ChatSource::Player); }
     void playerChat(Reader& r);
-    Component decorate(Reader& r, Component content) const;  // ChatType.Bound.decorate
+    Component decorate(Reader& r, Component content, Component* from = nullptr) const;  // ChatType.Bound.decorate
     void boss(Reader& r, std::int64_t millis);
 };
 
