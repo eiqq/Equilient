@@ -37,7 +37,7 @@ struct Options {
     // 바닐라에 없는 것
     bool moreChatHistory = false;  // 채팅을 100줄 대신 16384줄까지 둔다
     int zoomStrength = 4;          // 줌 키를 누르면 처음에 당기는 배율
-    std::map<std::string, int, std::less<>> extras;  // 켠 애드온들의 설정 (addon_api.h 의 Setting)
+    std::map<std::string, int, std::less<>> extras;  // 켠 애드온들의 설정 (addons/addon_api.h 의 Setting)
     int extra(std::string_view id) const { const auto it = extras.find(id); return it == extras.end() ? 0 : it->second; }
     bool backgroundForChatOnly = false, advancedItemTooltips = false, pauseOnLostFocus = false, allowServerListing = false;
     double mouseSensitivity = 0, mouseWheelSensitivity = 0, chatOpacity = 0, chatLineSpacing = 0, textBackgroundOpacity = 0;

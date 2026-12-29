@@ -8,7 +8,7 @@
 //   --do - 이면 표준 입력에서 한 줄씩 "할 일 ..." 을 바로 한다 (dev/tools/twin.py)
 //   down·up 키, tap 키, mouse x y(GUI 좌표), click x y, type 글자, turn 가로 세로, shot 파일, stats, sample 파일, heap 파일, quit
 #include "../account.h"
-#include "../addons.h"
+#include "../addons/addons.h"
 #include "../launcher_screen.h"
 #include "../version.h"
 #include "../picture_file.h"

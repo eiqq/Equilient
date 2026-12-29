@@ -334,6 +334,7 @@ void Effects::Binding::callbacks() {
         auto v=std::make_shared<EntityView>();
         mc::tick(*v,*e);
         v->light=pe.cb.light(cell(e->pos));
+        v->shadowFrom={e->pos,camera?squared(e->pos,camera->position):0};  // ItemPickupParticle: 그림자는 줍는 순간의 것이 따라간다
         return [this,v](Double3 p){ pickup(*v,p); };
     };
     cb.pickupModel=[this](int id,Double3 p){
@@ -755,6 +756,7 @@ const Effects::BlockSound& Effects::blockSound(int state) const {
 }
 
 void Effects::blend(int radius) { if (binding) binding->blend=std::clamp(radius,0,7); }
+void Effects::shadows(const EntityCallbacks& of) { binding->draw.shadowBlock=of.shadowBlock,binding->draw.ambientLight=of.ambientLight; }
 void Effects::models(const Resources& resources,const EntityModels& modelsIn,const EntityCallbacks& callbacks,int biomeBlend) {
     binding->tints=loadBiomeTints(game.registries,resources);
     binding->models=&modelsIn;

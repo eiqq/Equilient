@@ -1,8 +1,8 @@
 #pragma once
-// 애드온과 본체 사이의 창구. 애드온은 파일 하나(addon_<id>.cpp)이고 본체의 속을 모른 채 이것만 쓴다. 그래서 하나만 고쳐도 나머지에 영향이 없다
-// 본체와 함께 빌드해 함께 나간다 (제작자: "런처 버전따라가는게 맞음"). 새 애드온은 파일을 만들고 addons.cpp 의 목록에 한 줄 더한다
+// 애드온과 본체 사이의 창구. 애드온마다 이 폴더 안에 자기 폴더(gcb, previews ...)가 있다 (제작자: "그냥 에드온 프로젝트 폴더를 유지하고 엑세스하기 편하게 분리해두는느낌"). 되도록 본체의 속을 모른 채 이것만 쓴다
+// 본체와 함께 빌드해 함께 나간다 (제작자: "런처 버전따라가는게 맞음"). 새 애드온은 폴더를 만들면 되고, 폴더를 지우면 없어진다. 본체의 다른 파일은 고치지 않는다 (README.md)
 // 세계의 자료는 바닐라의 패킷에 적히는 모양 그대로다. 글은 모두 UTF-8
-#include "words.h"
+#include "../words.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +10,11 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace mc {
+class ChatGuest;
+struct ChatPlace;
+}
 
 namespace mc::addons {
 
@@ -59,9 +64,11 @@ struct Addon {
     std::vector<Key> keys;
     std::vector<Text> texts;
     std::unique_ptr<Session> (*open)(const Host& host);  // 서버와 이어졌다. 없으면 켜고 끄는 것만 있고 속은 본체에 있다
+    std::unique_ptr<ChatGuest> (*chat)(const ChatPlace& at) = nullptr;  // 채팅과 게임 화면에 붙는 것 (chat_guest.h)
     std::vector<Setting> settings = {};
     const char* before = nullptr;                              // 애드온이 되기 전부터 쓰던 사람의 options.txt 에 있는 줄의 머리. 그 뒤가 0 이 아니면 켜 둔다
 };
+struct Listed { explicit Listed(const Addon& a); };  // 애드온의 .cpp 에 static const Listed 하나를 두면 런처의 목록에 오른다
 struct Session {  // 서버 하나와 이어진 동안
     virtual ~Session() = default;
     virtual void event(Event) {}

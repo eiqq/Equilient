@@ -1,4 +1,4 @@
-#include "addon_previews.h"
+#include "previews.h"
 
 namespace mc::addons {
 namespace {
@@ -39,6 +39,7 @@ const Addon& previews() {
             {"options.equilient.videoVolume", "Volume", "음량"},
         },
         nullptr,
+        [](const ChatPlace& at) -> std::unique_ptr<ChatGuest> { return std::make_unique<Previews>(at); },
         {
             {S::Header, "previews"},
             {S::Choice, "linkPreviews", 3, 0, 3},
@@ -57,5 +58,6 @@ const Addon& previews() {
         "equilient.linkPreviews:"};
     return addon;
 }
+static const Listed listed(previews());
 
 }  // namespace mc::addons

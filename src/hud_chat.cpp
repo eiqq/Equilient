@@ -56,12 +56,14 @@ void Hud::chatVisibility(int value) {
     if (visibility == value) return;
     visibility = value;
     resetChatScroll();
-    chatCount = 0;
     relayChat();
-    for (auto& m : messages) m.lines.clear();
+}
+void Hud::relayChat() {
+    chatReady = 0, chatLines = 0, chatCount = 0;
+    for (Message& m : messages) m.lines.clear();
 }
 void Hud::replaceChat(std::uint64_t id, Component text, std::optional<HudInput::Tag> tag) {
-    for (Message& m : messages) if (id && m.id == id) m.text = std::move(text), m.tag = std::move(tag), m.lines.clear(), m.link.reset(), relayChat(), id = 0;
+    for (Message& m : messages) if (id && m.id == id) m.text = std::move(text), m.tag = std::move(tag), m.lines.clear(), m.note.reset(), chatReady = 0, chatLines = 0, id = 0;
 }
 void Hud::scrollChat(int lines) {
     chatScroll = std::clamp(chatScroll + std::clamp(lines, -chatLimit, chatLimit), 0, chatLimit);
@@ -79,26 +81,37 @@ const StyledText* Hud::visibleChatLine(int row) const {
     }
     return nullptr;
 }
+Hud::Message* Hud::messageAt(int row, bool* tail) {
+    int left = chatScroll + row;
+    for (auto m = messages.rbegin(); row >= 0 && m != messages.rend(); left -= int(m->lines.size()), ++m)
+        if (left < int(m->lines.size())) return tail ? void(*tail = left < m->tail) : void(), &*m;
+    return nullptr;
+}
+void Hud::hoverChat(GuiGraphics& g, int row, int x, int y) {
+    if (Message* m = guest ? messageAt(row) : nullptr) guest->hover(g, {m->text, *chatLanguage, m->note}, x, y);
+}
+bool Hud::pressChat(const MousePress& e, int row) {
+    bool tail = false;
+    const Message* m = guest ? messageAt(row, &tail) : nullptr;
+    return guest && guest->pressed(e, tail ? m->note.get() : nullptr);
+}
 void Hud::clearChat() {
-    messages.clear(), popups.clear();
+    messages.clear();
+    if (guest) guest->cleared();
     relayChat();
-    chatCount = 0;
     resetChatScroll();
 }
 void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
     const auto& opts = in.chat;
-    clock = in.millis;
     if (opts.scale <= 0) return;
     const int limit = mth::floor(width(opts) / opts.scale);
     if (limit != chatWidth || chatFont != &g.font || chatLanguage != &g.language || opts.colors != chatColors) {
         if (chatCount) resetChatScroll();
-        chatCount = 0;
         chatWidth = limit;
         chatFont = &g.font;
         chatLanguage = &g.language;
         chatColors = opts.colors;
         relayChat();
-        for (auto& m : messages) m.lines.clear();
     }
     for (; chatReady < messages.size(); ++chatReady) {
         Message& m = messages[chatReady];
@@ -112,7 +125,11 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
                 m.lines.push_back(std::move(text));
             }
             if (m.lines.empty()) m.lines.emplace_back();
-            m.picture = 0, announce(m);
+            m.tail = 0;
+            if (const bool fresh = !std::exchange(m.laid, true); guest) {
+                const ChatGuest::Tail t = guest->said({m.text, *chatLanguage, m.note}, fresh, chatWidth, in.millis);
+                m.tail = t.rows, m.lines.insert(m.lines.end(), std::size_t(t.rows), StyledText{StyledRun{t.style, std::u32string(std::size_t(t.width) / 4, U' ')}});
+            }
             if (chatCount && opts.focused && chatScroll > 0) {
                 chatChanged = true;
                 scrollChat(int(m.lines.size()));
@@ -137,7 +154,7 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
         bool last;
         int bottom;
         float opacity;
-        int slice;  // 그림의 몇째 줄인가. 글이면 음수
+        int slice;  // 비워 둔 줄 가운데 몇째인가. 글이면 음수
     };
     const float scale = float(opts.scale), textAlpha = opts.opacity * 0.9f + 0.1f;
     const int maxWidth = int(std::ceil(float(width(opts)) / scale)), bottom = mth::floor(float(g.height() - 40) / scale);
@@ -151,7 +168,7 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
         for (auto l = m->lines.rbegin(); l != m->lines.rend() && index < end; ++l, ++index) {
             if (index < chatScroll || float(a * a) <= 1e-5f) continue;
             const int below = int(l - m->lines.rbegin());
-            lines.push_back({&*m, &*l, below == m->picture, bottom - (index - chatScroll) * height, float(a * a), m->picture - 1 - below});
+            lines.push_back({&*m, &*l, below == m->tail, bottom - (index - chatScroll) * height, float(a * a), m->tail - 1 - below});
         }
     }
     std::reverse(lines.begin(), lines.end());
@@ -172,11 +189,12 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
     for (const auto& l : lines) {
         const int top = l.bottom - offset;
         const auto opacity = alpha(l.opacity * textAlpha);
-        if (l.slice >= 0) {  // 채팅에 끼워 넣은 그림. 이 말의 보이는 줄들 가운데 맨 위에서 한 번에 그린다
+        if (l.slice >= 0) {  // 비워 둔 줄. 이 말의 보이는 줄들 가운데 맨 위에서 한 번에 그린다
             if (l.parent->tag) g.fill(-4, l.bottom - height, -2, l.bottom, opacity | (l.parent->tag->color & 0xffffff));
             if (&l != lines.data() && (&l)[-1].parent == l.parent && (&l)[-1].slice >= 0) continue;
             const int from = l.bottom - height, top0 = from - l.slice * height;
-            embed(g, in, *l.parent, height, top0, from, std::min(bottom, top0 + l.parent->picture * height), l.opacity * textAlpha);
+            const int tall = l.parent->tail * height;
+            if (guest && l.parent->note) guest->row(g, in, *l.parent->note, {0, top0, std::min(chatWidth, 300), tall}, from, std::min(bottom, top0 + tall), l.opacity * textAlpha);
             continue;
         }
         if (opacity) g.text(*l.text, 0, top, opacity | 0xffffff);

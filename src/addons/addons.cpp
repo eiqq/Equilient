@@ -1,12 +1,11 @@
 #include "addons.h"
 
-#include "addon_gcb.h"
-#include "addon_previews.h"
-#include "entity_motion.h"
-#include "game.h"
-#include "gen/packet_ids.h"
-#include "key_binds.h"
-#include "particles.h"
+#include "chat_guest.h"
+#include "../entity_motion.h"
+#include "../game.h"
+#include "../gen/packet_ids.h"
+#include "../key_binds.h"
+#include "../particles.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -16,11 +15,22 @@
 namespace mc::addons {
 namespace {
 std::set<std::string> chosen;
+std::vector<const Addon*>& known() {  // 프로그램이 시작할 때 Listed 들이 채운다
+    static std::vector<const Addon*> list;
+    return list;
+}
 }  // namespace
 
-const std::vector<const Addon*>& all() {
-    static const std::vector<const Addon*> list{&gcb(), &previews()};
-    return list;
+Listed::Listed(const Addon& a) {  // 이름 순. 채우는 차례는 정해져 있지 않다
+    auto& list = known();
+    list.insert(std::find_if(list.begin(), list.end(), [&](const Addon* b) { return std::strcmp(b->id, a.id) > 0; }), &a);
+}
+
+const std::vector<const Addon*>& all() { return known(); }
+
+std::unique_ptr<ChatGuest> chat(const ChatPlace& at) {
+    for (const Addon* a : active()) if (a->chat) return a->chat(at);
+    return {};
 }
 
 std::set<std::string> usual(const std::filesystem::path& home) {

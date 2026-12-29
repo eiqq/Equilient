@@ -1,5 +1,5 @@
 #include "option_screens.h"
-#include "addons.h"
+#include "addons/addons.h"
 #include "app_name.h"
 #include "widgets.h"
 #include "gen/packet_ids.h"

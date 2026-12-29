@@ -1,5 +1,6 @@
 // 인스턴스 여러 개: 만들기, 베끼기, 이름 바꾸기, 켜 둔 표시. 임시 폴더에서 해 본다 (지우기는 휴지통에 들어가므로 여기서는 막히는 경우만)
 //   verify_instances 임시폴더
+#include "../addons/addons.h"
 #include "../instances.h"
 
 #include <cstdio>
@@ -29,9 +30,9 @@ int main(int argc, char** argv) try {
     check(all.list[i].name == "a/b:\"c\\?" && all.list[i].home.parent_path().filename() == "a_b__c__", "폴더에 못 쓰는 글자");
     i = all.create("con.x");
     check(all.list[i].name == "con.x" && all.list[i].home.parent_path().filename() == "_con.x" && fs::exists(all.list[i].home), "윈도우가 못 쓰게 하는 이름");
-    const std::string korean = u8"스카이블럭 서버";
-    i = all.create(korean);
-    check(all.list[i].name == korean && all.list[i].home.parent_path().filename() == fs::u8path(korean), "한글 이름");
+    const std::string hangul = u8"스카이블럭 서버";
+    i = all.create(hangul);
+    check(all.list[i].name == hangul && all.list[i].home.parent_path().filename() == fs::u8path(hangul), "한글 이름");
 
     all.dress(all.indexOf(base), "file", std::make_unique<Image>(Image{2, 2, std::vector<std::uint8_t>(16, 255)}).get());
     i = all.copy(all.indexOf(base), "Copy");
@@ -66,8 +67,10 @@ int main(int argc, char** argv) try {
     check(sorted, "이름 순");
 
     check(all.list[all.indexOf(copied)].addons.empty(), "애드온은 처음에 모두 꺼져 있다");
-    all.equip(all.indexOf(copied), {"gcb", "previews"});
-    check(Instances::at(copied).addons == std::set<std::string>{"gcb", "previews"}, "인스턴스마다 켠다");
+    std::set<std::string> every;
+    for (const addons::Addon* a : addons::all()) every.insert(a->id);
+    all.equip(all.indexOf(copied), every);
+    check(every.size() >= 1 && Instances::at(copied).addons == every, "인스턴스마다 켠다");
     all.equip(all.indexOf(copied), {}), all.load();
     check(all.list[all.indexOf(copied)].addons.empty() && Instances::at(copied).name == "Renamed", "다시 끈다");
     const auto refused = [&](std::size_t at) {

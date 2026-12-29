@@ -1,5 +1,5 @@
 #include "instances.h"
-#include "addons.h"
+#include "addons/addons.h"
 #include "app_name.h"
 #include "json.h"
 

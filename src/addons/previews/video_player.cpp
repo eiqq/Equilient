@@ -5,8 +5,8 @@
 #include <windows.h>
 #include <objbase.h>
 #include <wrl.h>
-#include "../third_party/webview2/WebView2.h"
-#include "../third_party/webview2/WebView2EnvironmentOptions.h"
+#include "../../../third_party/webview2/WebView2.h"
+#include "../../../third_party/webview2/WebView2EnvironmentOptions.h"
 
 #include <atomic>
 #include <cstdio>

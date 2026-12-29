@@ -661,7 +661,7 @@ void Play::keybinds(InteractionInput& in) {
         which.text = it->second.size() == 1 ? game.registries.name("minecraft:dialog", it->second.front()) : "minecraft:quick_actions";
         ui.host.dialog(which);
     }
-    if (view.hud.hud.previewKeys(view.shell.options)) view.shell.save();
+    if (ChatGuest* guest = view.hud.hud.guest.get(); guest && guest->keys(view.shell.options, view.hud.hud)) view.shell.save();
     while (keys.consumeClick(k.swap)) if (!game.spectator()) in.swap++;
     while (keys.consumeClick(k.drop)) if (!game.spectator()) in.drop++;
     while (keys.consumeClick(k.attack)) in.attack++;

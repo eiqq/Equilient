@@ -1,5 +1,5 @@
 #include "options.h"
-#include "addons.h"
+#include "addons/addons.h"
 #include "json.h"
 #include <algorithm>
 #include <charconv>

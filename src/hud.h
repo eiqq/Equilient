@@ -1,7 +1,7 @@
 #pragma once
 // 네트워크·창과 독립된 HUD 입력. 시간은 일시정지하지 않는 단조 시계(ms), partial 은 게임 틱의 소수부.
 #include "gui.h"
-#include "link_previews.h"
+#include "addons/chat_guest.h"
 
 #include <array>
 #include <deque>
@@ -150,22 +150,10 @@ public:
     void addChat(Component text, std::optional<HudInput::Tag> tag = {}, std::uint64_t id = 0, ChatSource source = ChatSource::Client);
     void chatVisibility(int visibility);
     int chatLimit = 100;  // 두는 말의 수이자 보이는 줄의 수
-    LinkPreviews previews;
-    struct PreviewOptions { int mode = 0, lines = 8, size = 250, x = 75, y = 50, seconds = 30; bool sound = true, autoplay = false; };
-    void previewOptions(const PreviewOptions& o);
-    void previewOptions(const Options& options);                // 애드온의 설정에서 (addon_previews.cpp)
-    bool previewKeys(Options& options);                         // 켜고 끄는 키와 닫는 키. 설정이 바뀌었으면 참
-    std::function<void()> chime;                                // 링크가 올라왔을 때의 소리
-    void hoverPreview(GuiGraphics& g, int row, int x, int y);   // 채팅창에서 맨 아래에서 row 번째 줄을 가리킬 때
-    const LinkPreviews::Link* pictureOn(int row);               // 그 줄이 채팅에 끼워 넣은 그림이면 그 링크
-    bool clickPopup(double x, double y, LinkPreviews::Link& open);  // 팝업을 눌렀으면 참. 그림을 눌렀으면 open 을 채운다
-    bool dragPopup(double x, double y);                         // 머리줄을 잡은 채 움직인다
-    void dropPopup() { grabbed.reset(); }
-    bool playVideo(const LinkPreviews::Link& link);             // 유튜브면 팝업에서 재생한다. 한 번에 하나. 재생할 수 없는 것이면 거짓
-    struct Video { std::string id; int start, volume; GuiRect box; };  // start: 초
-    std::optional<Video> video();                               // 지금 재생할 유튜브 영상과 자리
-    void videoOver(bool failed);                                // 끝났거나 못 띄웠다. 썸네일로 돌아간다
-    void closePopup();
+    std::unique_ptr<ChatGuest> guest;                          // 채팅에 붙는 애드온. 없으면 빈 것
+    void hoverChat(GuiGraphics& g, int row, int x, int y);      // 채팅창에서 맨 아래에서 row 번째 줄을 가리킬 때
+    bool pressChat(const MousePress& e, int row);               // 채팅창에서 눌렀다. 붙은 것이 가져갔으면 참
+    void relayChat();                                           // 모든 말을 처음부터 다시 줄로 나눈다
     void replaceChat(std::uint64_t id, Component text, std::optional<HudInput::Tag> tag);  // 지워진 말을 그 자리에서 바꾼다
     void prepareChat(GuiGraphics& g, const HudInput& in);
     void scrollChat(int lines);
@@ -203,41 +191,14 @@ private:
         std::vector<StyledText> lines;
         std::uint64_t id = 0;
         ChatSource source;
-        std::optional<LinkPreviews::Link> link;  // 미리 볼 링크. 한 번만 찾는다
-        int picture = 0;                         // 그림이 차지하는, 줄의 끝에 덧붙인 빈 줄의 수
-        bool popped = false;                     // 알렸거나 알릴 때가 지났다
-        std::int64_t arrived = 0, pictured = 0;  // 자리를 둔 때와 그림이 나온 때 (밀리초)
+        std::shared_ptr<ChatGuest::Note> note;   // 붙은 애드온이 이 말에 딸려 둔 것
+        int tail = 0;                            // 그것이 줄의 끝에 비워 둔 줄의 수
+        bool laid = false;                       // 줄로 나눈 적이 있다
     };
-    struct Popup {
-        LinkPreviews::Link link;
-        int slot = 0;                            // 온 차례. 그만큼 비스듬히 어긋나게 쌓인다
-        std::int64_t born = 0, appeared = 0, until = 0;
-        bool video = false;                      // 재생 중
-        int x = 0, y = 0;                        // 가운데
-        std::optional<std::pair<int, int>> moved;  // 끌어 옮긴 가운데
-        GuiRect frame, picture, close;           // 마지막으로 그린 자리
-        std::u32string title;
-        int room = -1;                           // title 을 줄인 너비
-    };
-    std::vector<Popup> popups;                   // 온 차례대로. 뒤의 것이 위에 그려진다
-    int slots = 0;
-    std::optional<int> grabbed;                  // 잡고 있는 팝업의 slot
-    std::pair<int, int> grip;                    // 잡은 자리에서 가운데까지
-    std::set<std::string> unplayable;            // 퍼가기를 막아 둔 영상
-    PreviewOptions shown;
-    int previewed = 3, videoVolume = 50;         // 키로 끈 것을 다시 켤 때의 방식. 처음에는 팝업
-    std::int64_t clock = 0;                      // 마지막으로 그린 때
-    const LinkPreviews::Preview* preview(Message& m);
-    void announce(Message& m);
-    void embed(GuiGraphics& g, const HudInput& in, Message& m, int row, int top, int from, int to, float opacity);
-    void add(const LinkPreviews::Link& link);
-    Popup* playing();
-    void dismiss(Popup& p);
-    void drawPopups(GuiGraphics& g, const HudInput& in);
+    Message* messageAt(int row, bool* tail = nullptr);
     std::deque<Message> messages;
     std::size_t chatReady = 0;  // 앞에서부터 이만큼은 줄로 나누어 세었다. 새로 온 말만 나눈다
     int chatLines = 0;
-    void relayChat() { chatReady = 0, chatLines = 0; }
     int chatScroll = 0, chatWidth = 0, chatCount = 0, visibility = 0;
     bool chatChanged = false, chatColors = true;
     const Font* chatFont = nullptr;

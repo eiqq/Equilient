@@ -1,6 +1,6 @@
 // 유튜브 플레이어가 정말 켜지고, 재생되고, 닫히는지. 인터넷이 있어야 해서 check.py 에는 넣지 않는다. 창은 화면 밖에 둔다
 //   verify_video [영상 번호]
-#include "../video_player.h"
+#include "../addons/previews/video_player.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN

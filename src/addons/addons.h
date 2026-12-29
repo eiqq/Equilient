@@ -2,7 +2,7 @@
 // 애드온: 바닐라에 없는 큰 기능. 인스턴스마다 켜고 끈다 (런처의 Edit. 제작자: "인스턴스 edit에서 에드온 활성 비활성처럼 조작하게"). 처음에는 모두 꺼져 있다
 // 건의가 오면 제작자가 하나둘씩 더한다. 줌과 긴 채팅 기록은 작아서 애드온이 아니라 게임의 Equilient 설정에 있다 (제작자)
 #include "addon_api.h"
-#include "bytes.h"
+#include "../bytes.h"
 
 #include <array>
 #include <filesystem>
@@ -21,6 +21,7 @@ const std::vector<const Addon*>& all();
 std::set<std::string> usual(const std::filesystem::path& home);  // 아직 정한 적이 없는 인스턴스에서 켜 둘 것: 애드온이 되기 전부터 쓰던 것만
 void enable(const std::set<std::string>& ids);                   // 게임을 켤 때 설정을 읽기 전에 한 번. 부르지 않으면 (개발 판, 시험) 모두 꺼져 있다
 bool on(std::string_view id);
+std::unique_ptr<ChatGuest> chat(const ChatPlace& at);            // 켠 것 가운데 채팅에 붙는 것. 없으면 빈 것
 std::vector<const Addon*> active();                              // 켠 것들
 
 // 서버 하나와 이어진 동안. 애드온들과 이 접속을 잇는다

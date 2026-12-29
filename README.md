@@ -165,7 +165,7 @@ You need your own copy of Minecraft: Java Edition 26.3, Visual C++, JDK 25 and P
 It is a launcher and the game in one file. It signs you in, keeps your accounts and fetches the game files, then runs its own client instead of starting Java. It is not a mod.
 
 **Can I use my mods?**
-No. Mods are written against the Java client, and there is no Java here. But **resource packs work 100%**, including the ones servers send you. If you miss a feature, [suggest it](https://github.com/eiqq/Equilient/issues) as an add-on, or fork Equilient and add your own.
+No. Mods are written against the Java client, and there is no Java here. But **resource packs work 100%**, including the ones servers send you. If you miss a feature, [suggest it](https://github.com/eiqq/Equilient/issues) as an add-on, or fork Equilient and add your own: each add-on is one folder in [`src/addons`](src/addons), easy to change, add or remove.
 
 **Will servers let me in?**
 Equilient has no cheats, and it joins the way any other player does. Some servers have rules about third-party clients, so check those first.

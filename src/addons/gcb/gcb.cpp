@@ -2,8 +2,8 @@
 //   보내는 것: 판 번호, 할 수 있는 것(FEATURE), 이 클라이언트의 이름(MODS), 키를 누르고 뗌(KEYINPUT), 시점(PERSPECTIVE)
 //   받는 것: 입자 도형(PARTICLE), 바꿀 시점(PERSPECTIVE), 모델 뼈대의 묶음(gcb:bulk_data). SKIN 은 할 일이 없다: 본체가 스킨을 언제나 접속자 목록에서 읽는다
 // 서버가 그 채널을 듣는다고 알렸거나 먼저 말을 건 곳에서만 대답한다. 다른 서버에는 아무것도 보내지 않는다 (바닐라와 같다)
-#include "addon_gcb.h"
-#include "bytes.h"
+#include "gcb.h"
+#include "../../bytes.h"
 
 #include <algorithm>
 #include <array>
@@ -337,5 +337,6 @@ const Addon& gcb() {
         [](const Host& host) -> std::unique_ptr<Session> { return std::make_unique<Gcb>(host); }};
     return addon;
 }
+static const Listed listed(gcb());
 
 }  // namespace mc::addons

@@ -1,6 +1,6 @@
 #include "picture_screen.h"
-#include "picture_file.h"
-#include "widgets.h"
+#include "../../picture_file.h"
+#include "../../widgets.h"
 
 #include <algorithm>
 #include <chrono>

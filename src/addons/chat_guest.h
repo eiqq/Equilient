@@ -1,0 +1,50 @@
+#pragma once
+// 채팅과 게임 화면에 무언가를 붙이는 애드온의 창구 (링크 미리보기). 본체는 이것만 알고, 그런 애드온이 꺼져 있거나 폴더째 없으면 아무 일도 하지 않는다
+// ponytail: 한 번에 하나. 그런 애드온이 둘이 되면 Hud::guest 를 목록으로
+#include "addon_api.h"
+#include "../component.h"
+
+#include <filesystem>
+
+namespace mc {
+
+class GuiGraphics;
+class Hud;
+struct GuiRect;
+struct HudInput;
+struct Image;
+struct MousePress;
+struct Options;
+struct ScreenHost;
+
+struct ChatPlace {
+    ScreenHost& ui;              // 소리, 화면 열기, 링크 열기
+    void* window = nullptr;      // 게임 창 (HWND)
+    std::filesystem::path home;  // 이 인스턴스의 .minecraft
+    std::function<void(const std::string& id, const Image& image)> texture;  // 이 이름으로 그릴 수 있게 올린다
+};
+
+class ChatGuest {
+public:
+    struct Note { virtual ~Note() = default; };  // 말 하나에 딸린 것
+    struct Said {
+        const Component& text;
+        const Language& language;
+        std::shared_ptr<Note>& note;             // 처음에는 비어 있다. 애드온이 만들어 둔다
+    };
+    struct Tail { int rows = 0, width = 0; Style style; };  // 말 아래에 비워 둘 줄. style 은 누를 수 있게
+    virtual ~ChatGuest() = default;
+    virtual bool settings(const addons::Values& at) = 0;                         // 프레임마다. 지난 말들을 다시 늘어놓아야 하면 참
+    virtual bool keys(Options& options, Hud& hud) = 0;                           // 틱마다. 설정을 바꿨으면 참
+    virtual bool frame(int scale, bool seen) = 0;                                // 프레임마다. 화면이 달라졌으면 참. scale: GUI 배율, seen: 다른 화면에 가려지지 않았다
+    virtual Tail said(const Said& m, bool fresh, int width, std::int64_t now) = 0;  // 말을 늘어놓을 때. fresh: 처음이다. width: 채팅의 너비
+    virtual void row(GuiGraphics& g, const HudInput& in, Note& note, const GuiRect& area, int from, int to, float opacity) = 0;  // 비워 둔 줄들. from, to: 보이는 높이
+    virtual void draw(GuiGraphics& g, const HudInput& in) = 0;                   // 채팅 다음에
+    virtual void hover(GuiGraphics& g, const Said& m, int x, int y) = 0;         // 채팅창에서 이 말을 가리키고 있다
+    virtual bool pressed(const MousePress& e, Note* on) = 0;                     // 채팅창에서. on: 비워 둔 줄을 눌렀으면 그 말의 것. 참이면 본체는 더 보지 않는다
+    virtual bool dragged(double x, double y) = 0;
+    virtual void released() = 0;
+    virtual void cleared() = 0;                                                  // 채팅을 모두 지웠다
+};
+
+}  // namespace mc

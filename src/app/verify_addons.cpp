@@ -1,7 +1,7 @@
 // 애드온: 다른 서버에는 조용한가, GCB 애드온이 원래 모드(자바)와 같은 말을 하고 같은 도형을 그리는가
 //   verify_addons dev/gcb_shapes.txt     원래 모드의 코드를 돌려 얻은 정답 (줄마다 "# 받은 글", 그다음에 생긴 입자들)
-#include "../addon_gcb.h"
-#include "../addons.h"
+#include "../addons/gcb/gcb.h"
+#include "../addons/addons.h"
 #include "../blocks.h"
 #include "../component.h"
 #include "../entity_data.h"

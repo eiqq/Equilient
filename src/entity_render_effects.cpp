@@ -244,6 +244,6 @@ void effects(const Render& r) {
     const float radius = v.f("shadowRadius", defaultShadow(v));
     const float strength = v.f("shadowStrength", v.type == "item" || v.type == "experience_orb" ? 0.75f : 1.0f);
     const auto pos = [&](int j) { return mth::lerp(double(v.partialTick), v.prevPos[j], v.pos[j]); };
-    shadow(r.features, r.cb, p, {pos(0),pos(1),pos(2)}, distSq, radius, strength, v.f("ambientLight", r.cb.ambientLight));
+    shadow(r.features, r.cb, p, v.shadowFrom ? v.shadowFrom->first : std::array<double,3>{pos(0),pos(1),pos(2)}, v.shadowFrom ? v.shadowFrom->second : distSq, radius, strength, v.f("ambientLight", r.cb.ambientLight));
 }
 }  // namespace mc::entity

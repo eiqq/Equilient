@@ -2,9 +2,9 @@
 // 채팅에 올라온 유튜브, X, Imgur 링크의 썸네일 (바닐라에는 없다).
 // 정해 둔 사이트만 본다: 링크의 주소를 그대로 열면, 올린 사람이 자기 서버로 보는 사람들의 IP 를 모을 수 있다.
 // 그래서 링크에서는 번호만 꺼내고, 여는 주소는 모두 여기서 짓는다
-#include "bytes.h"
-#include "component.h"
-#include "image.h"
+#include "../../bytes.h"
+#include "../../component.h"
+#include "../../image.h"
 
 #include <cstdint>
 #include <functional>

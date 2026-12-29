@@ -11,7 +11,7 @@ FLAGS = ('/nologo /std:c++17 /O2 /DNDEBUG /EHsc /MT /W4 /permissive- /utf-8 /DVK
          '/external:W0 /experimental:external').split()
 # MCV=26.4.1: 그 버전의 본체로 빌드한다 (src/version.h). 정하지 않으면 26.3. 결과와 중간 파일은 버전마다 따로 둔다
 MCV = os.environ.get('MCV', ''); FLAGS += [f'/DMC={sum(int(x) * k for x, k in zip(MCV.split("."), (10000, 100, 1)))}'] if MCV else []
-out = pathlib.Path(os.environ.get('OUT', 'build')); obj = out / f'obj{"-" * bool(MCV)}{MCV}'; out = out / MCV if MCV else out; (obj / 'app').mkdir(parents=True, exist_ok=True)
+out = pathlib.Path(os.environ.get('OUT', 'build')); obj = out / f'obj{"-" * bool(MCV)}{MCV}'; out = out / MCV if MCV else out; (obj / 'app').mkdir(parents=True, exist_ok=True); out.mkdir(parents=True, exist_ok=True)
 S, VOLK, VMA = pathlib.Path('src'), pathlib.Path('third_party/volk/volk.c'), pathlib.Path('src/vma_impl.cpp')
 norm = lambda p: pathlib.Path(os.path.normpath(p))
 
@@ -36,15 +36,16 @@ def units(main):  # 이름이 _verify 로 끝나는 것은 검사 프로그램�
         c = todo.pop()
         if c in seen: continue
         seen.append(c)
+        if c == S / 'addons/addons.cpp': todo += sorted(S.glob('addons/*/*.cpp'))  # 애드온은 폴더에 있는 것이 모두 들어간다
         for h in headers(c):
             if h.name == 'volk.h': todo.append(VOLK)
             elif h.name == 'vk_mem_alloc.h': todo.append(VMA)
-            elif h.parent == S: todo += [p for p in [h.with_suffix('.cpp'), *S.glob(h.stem + '_*.cpp')] if p.exists() and (checking or not p.stem.endswith('_verify'))]
+            elif h.parts[0] == 'src': todo += [p for p in [h.with_suffix('.cpp'), *h.parent.glob(h.stem + '_*.cpp')] if p.exists() and (checking or not p.stem.endswith('_verify'))]
     return seen
 
-objOf = lambda c: (obj / 'app' if c.parent.name == 'app' else obj) / (c.stem + '.obj')
+objOf = lambda c: (obj / 'app' if c.parent.name == 'app' else obj) / (('_'.join(c.parts[1:-1]) + '_' if 'addons' in c.parts else '') + c.stem + '.obj')
 CL = str(VC / 'bin/Hostx64/x64/cl.exe'); RC = str(KIT / 'bin' / V / 'x64/rc.exe')
-SLOTS = pathlib.Path('build/.slots'); SLOTS.mkdir(parents=True, exist_ok=True)
+SLOTS = pathlib.Path(os.environ.get('SLOTS', 'build/.slots')); SLOTS.mkdir(parents=True, exist_ok=True)
 @contextlib.contextmanager
 def slot(n=4):  # 제작자가 PC 를 쓰는 동안 버벅이지 않을 만큼 (2026-12-28 "cpu 지나치게 많이쓰진마")
      # 여러 작업자가 동시에 빌드해도 PC 전체에서 컴파일러는 n 개까지만. 프로세스가 죽으면 잠금은 저절로 풀린다
@@ -90,8 +91,9 @@ for n, u in plan.items():
             r = subprocess.run([RC, '/nologo', '/fo', str(res), str(rc)], env=env, capture_output=True, encoding='utf-8', errors='replace')
             if r.returncode: bad = True; print('== 실패:', rc.as_posix(), r.stdout, r.stderr); continue
         objs.append(res)
-    if exe.exists() and exe.stat().st_mtime > max(o.stat().st_mtime for o in objs): print('그대로:', exe.as_posix()); continue
+    used = obj / 'app' / f'{n}.list'; parts = '\n'.join(map(str, objs))  # 파일을 지웠을 때도 다시 잇게
+    if exe.exists() and exe.stat().st_mtime > max(o.stat().st_mtime for o in objs) and used.exists() and used.read_text(encoding='utf-8') == parts: print('그대로:', exe.as_posix()); continue
     r = run(['/nologo', '/MT', *map(str, objs), f'/Fe{exe}', '/link', *(['/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup'] if n == 'client' else []), *(['/MANIFEST:NO'] if rc.exists() else []), 'dev/natives/SDL3.lib', 'delayimp.lib', '/DELAYLOAD:SDL3.dll', '/IGNORE:4199', f'/MAP:{exe}.map'])
     if r.returncode: bad = True; print(f'== 링크 실패: {n}', *[l for l in r.stdout.splitlines() if 'error' in l][:8], sep='\n')
-    else: print('빌드됨:', exe.as_posix())
+    else: used.write_text(parts, encoding='utf-8'); print('빌드됨:', exe.as_posix())
 sys.exit(bad)

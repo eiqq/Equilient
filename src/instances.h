@@ -17,7 +17,7 @@ struct Instance {
     std::filesystem::path home;  // 이 인스턴스의 .minecraft
     std::string name;
     std::int64_t played = 0;     // 마지막으로 켠 때 (1970년부터 초). 0 이면 아직
-    std::set<std::string> addons;  // 켠 애드온 (addons.h)
+    std::set<std::string> addons;  // 켠 애드온 (addons/addons.h)
     std::string icon;            // 비었으면 기본, "file" 이면 icon.png, 아니면 준비된 것의 이름
     bool running() const;        // 다른 창에서 켜 둔 것인가
 };

@@ -37,6 +37,7 @@ public:
     const BlockSound& blockSound(int state) const;
     Ambience& ambience();
     void models(const Resources&, const EntityModels&, const EntityCallbacks&, int biomeBlend = 2);
+    void shadows(const EntityCallbacks& of);  // 주워지는 아이템의 그림자. 프레임마다 submit 전에 부른다
     void blend(int radius);  // 놀면서 바이옴 혼합 반경을 바꿨다. 파편의 색에 쓴다
 
     std::array<const gpu::Texture*, 3> textures{};  // particles, blocks, items

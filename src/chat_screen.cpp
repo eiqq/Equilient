@@ -1,5 +1,4 @@
 #include "chat_screen.h"
-#include "picture_screen.h"
 #include "gen/packet_ids.h"
 
 #include <algorithm>
@@ -273,13 +272,7 @@ bool ChatScreen::pressed(const MousePress& e) {
     }
     if (e.button == 1) {
         auto target = hit(int(e.x),int(e.y));
-        LinkPreviews::Link open;
-        bool taken = hud.clickPopup(e.x,e.y,open);
-        if (const auto* link = !taken && target.row >= 0 ? hud.pictureOn(target.row) : nullptr) open = *link, taken = true;
-        if (taken) {
-            if (!open.key.empty() && !hud.playVideo(open)) host.open(pictureScreen(host,hud.previews,open));
-            return true;
-        }
+        if (hud.pressChat(e,target.row)) return true;
         if (!shift && target.queue) { if (acceptQueued) acceptQueued(); return true; }
         if (!shift && target.restriction) { if (openRestrictions) openRestrictions(); return true; }
         if (target.style && chatClick(host,*target.style,shift,[this](const std::string& text,bool replace){
@@ -291,9 +284,9 @@ bool ChatScreen::pressed(const MousePress& e) {
     }
     return WidgetScreen::pressed(e);
 }
-bool ChatScreen::dragged(const MousePress& e, double dx, double dy) { return hud.dragPopup(e.x,e.y) || WidgetScreen::dragged(e,dx,dy); }
+bool ChatScreen::dragged(const MousePress& e, double dx, double dy) { return (hud.guest && hud.guest->dragged(e.x,e.y)) || WidgetScreen::dragged(e,dx,dy); }
 bool ChatScreen::released(const MousePress& e) {
-    hud.dropPopup();
+    if (hud.guest) hud.guest->released();
     return WidgetScreen::released(e);
 }
 void ChatScreen::drawSuggestions(GuiGraphics& g, int x, int y) {
@@ -345,7 +338,7 @@ void ChatScreen::draw(GuiGraphics& g, int x, int y, float partial) {
     hud.draw(g,view,Hud::Chat);
     auto target = hit(x,y);
     if (target.style) chatHover(g,*target.style,x,y,itemTooltip,advancedTooltips);
-    if (target.row >= 0) hud.hoverPreview(g,target.row,x,y);
+    hud.hoverChat(g,target.row,x,y);
     if (target.queue || target.restriction || (target.style && target.style->clickEvent)) g.cursor = 11;
     if (target.queue || (target.restriction && target.clipped)) {
         auto text = Component::translatable(target.queue ? "chat.queue.tooltip" : "chat_screen.restricted");

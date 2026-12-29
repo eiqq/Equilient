@@ -1,10 +1,10 @@
 #include "link_previews.h"
-#include "connection.h"
-#include "app_name.h"
-#include "http.h"
-#include "json.h"
-#include "nbt.h"
-#include "picture_file.h"
+#include "../../connection.h"
+#include "../../app_name.h"
+#include "../../http.h"
+#include "../../json.h"
+#include "../../nbt.h"
+#include "../../picture_file.h"
 
 #include <algorithm>
 #include <cstdio>

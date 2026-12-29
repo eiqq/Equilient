@@ -98,6 +98,7 @@ struct EntityView {
     std::map<std::string, ItemStack, std::less<>> equipment; // mainhand, offhand, head, chest, legs, feet, body, saddle, item
     float walkPos = 0, walkSpeed = 0, prevWalkSpeed = 0, swim = 0, prevSwim = 0, attack = 0, prevAttack = 0;
     std::map<std::string, int> animations; // 시작 틱
+    std::optional<std::pair<std::array<double, 3>, double>> shadowFrom;  // 있으면 그림자를 이 자리와 카메라까지의 거리(제곱)로 구한다 (주워지는 아이템)
     std::optional<EntityPose> parent;      // 있으면 자리와 카메라 대신 이 자세에서 시작한다 (소환기 속 몹)
     int i(std::string_view key, int fallback = 0) const;
     float f(std::string_view key, float fallback = 0) const;

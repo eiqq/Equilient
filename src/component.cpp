@@ -1,5 +1,5 @@
 #include "component.h"
-#include "addons.h"
+#include "addons/addons.h"
 
 #include <algorithm>
 #include <charconv>

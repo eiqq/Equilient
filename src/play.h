@@ -1,6 +1,6 @@
 #pragma once
 // 서버 접속 하나: 연결하고, 받은 패킷을 부품들에 나눠 주고, 키로 논다 (ClientPacketListener, Minecraft.tick, Minecraft.handleKeybinds)
-#include "addons.h"
+#include "addons/addons.h"
 #include "chat_screen.h"
 #include "chat_signing.h"
 #include "dialog_screen.h"

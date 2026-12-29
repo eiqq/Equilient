@@ -34,6 +34,7 @@ public:
     int pickId = -1;          // 블록 테두리와 같은 광선을 쓴다
     bool hideHud = false;  // F1. 이름표도 사라진다
     int drawn = 0;         // 지난번에 그린 엔티티 수
+    const EntityCallbacks& looks() const { return callbacks; }  // submit 다음에: 이번 프레임의 그림자 설정이 들어 있다
     const EntityView* viewOf(int id) const { const auto it = views.find(id); return it == views.end() ? nullptr : &it->second.view; }
     // 렌더패스 밖에서. level 은 월드만 채운 것(시계와 나침반 모델이 본다), skyDarken 은 그림자가 본다
     void submit(Features& out, const Camera& camera, const Sight::Timing::Result& time, const Terrain& terrain, const ItemContext& level, int skyDarken);

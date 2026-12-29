@@ -1,5 +1,5 @@
 #include "key_binds.h"
-#include "addons.h"
+#include "addons/addons.h"
 #include "component.h"
 #include <algorithm>
 #include <charconv>
