@@ -1,5 +1,6 @@
 #include "entity_render.h"
 #include "dressing.h"
+#include "entity_look.h"
 #include "json.h"
 #include "pack.h"
 #include <algorithm>
@@ -99,7 +100,12 @@ std::string EntityView::str(std::string_view key, std::string fallback) const {
 const ItemStack& EntityView::item(std::string_view slot) const {
     static const ItemStack empty;
     auto it = equipment.find(slot);
-    return it == equipment.end() ? empty : it->second;
+    if (it == equipment.end()) return empty;
+    if (look) {  // 애드온이 떼어 낸 것은 들거나 입지 않은 것과 같다. 가슴은 겉날개일 수도 있어 humanoidLayers 가 고른다
+        const bool hand = slot == "mainhand" || slot == "offhand", clothes = slot == "head" || slot == "legs" || slot == "feet" || (slot == "body" && type != "sulfur_cube");
+        if ((hand && look->has(EntityLook::NoItems)) || (clothes && look->has(EntityLook::NoArmor))) return empty;
+    }
+    return it->second;
 }
 
 bool EntityView::startSwing(bool offhand, std::string typeName, int duration) {
@@ -233,7 +239,7 @@ struct PipelineTraits {
         sort = p.find("translucent") != p.npos || p == "eyes" || p == "energy_swirl" || p == "breeze_wind";
         dissolve = p == "entity_cutout_dissolve";
         only = p == "outline";
-        outlined = only || p.compare(0, 7, "entity_") == 0 || p.compare(0, 6, "armor_") == 0;
+        outlined = only || p.compare(0, 7, "entity_") == 0 || p.compare(0, 6, "armor_") == 0 || p.compare(0, 5, "item_") == 0;
         culled = p == "entity_cutout_cull" || p == "entity_solid" || p == "entity_solid_glint" || p == "entity_translucent_cull";
         glint = p.find("_glint") == p.npos ? nullptr : p == "entity_solid_glint" ? "textures/misc/enchanted_glint_item.png" : "textures/misc/enchanted_glint_armor.png";
         vertexSize = p == "glint" ? 20 : 36;
@@ -264,6 +270,11 @@ const ModelPlacement& Render::placed(const EntityModel& body) const {
 
 void Render::draw(const EntityModel& model, const EntityPose& p, const std::string& texture, PipelineName pipeline, int light,
                   int overlayCoords, std::uint32_t color, const gpu::Texture* handle, const Mat4& textureMatrix, int order, bool affectsOutline, const Float4* uv) const {
+    if (const EntityLook* l = v.look; l && (l->color != 0xffffffff || l->opacity < 1)) {  // 비치게 할 때는 바닐라가 투명한 동료를 그리는 파이프라인으로
+        static const PipelineName kThin = "entity_translucent", kThinCulled = "entity_translucent_cull", kThinGlint = "item_translucent_glint";  // 비치면서 반짝이는 것은 아이템의 파이프라인뿐이다
+        if (const PipelineTraits& was = traitsOf(pipeline); l->opacity < 1 && was.outlined && !was.sort && !was.only && !was.dissolve) pipeline = was.glint ? kThinGlint : was.culled ? kThinCulled : kThin;
+        color = multiply(color, (l->color & 0xffffff) | (traitsOf(pipeline).sort ? std::uint32_t(l->opacity * 255) : 255u) << 24);
+    }
     const PipelineTraits& is = traitsOf(pipeline);
     RenderType type;
     type.pipeline = pipeline;

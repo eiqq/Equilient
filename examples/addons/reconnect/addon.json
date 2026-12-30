@@ -1,5 +1,5 @@
 {
-  "api": 3,
+  "api": 1,
   "id": "reconnect",
   "name": {"en": "Reconnect", "ko": "다시 연결"},
   "description": {"en": "Wait before trying the same server again. Edit words that stop retries with /reconnect.", "ko": "잠시 기다렸다가 같은 서버에 다시 연결합니다. /reconnect 로 다시 연결하지 않을 문구를 정합니다."},

@@ -12,6 +12,9 @@ namespace mc {
 
 class SceneLook;
 
+// 이름표에 뜰 이름 (EntityRenderer.getNameTag). 없으면 이름표도 없다. player: 플레이어면 그 이름. always: 애드온이 늘 보이게 했다
+std::optional<Component> nameOf(const Entity& e, const Blocks& blocks, const std::string* player, bool always = false);
+
 class EntityScene {
 public:
     struct Assets {
@@ -54,8 +57,9 @@ private:
     struct Shown {
         EntityView view;
         bool hideHud = false, picked = false, highlighted = false;
-        // 스킨, 이름표, 팀: 아래 넷 가운데 하나라도 바뀌었을 때만 다시 만든다
+        // 스킨, 이름표, 팀: 아래 다섯 가운데 하나라도 바뀌었을 때만 다시 만든다
         int data = -1, board = -1, players = -1, skins = -1;
+        std::uint64_t look = 0;  // 그리고 애드온이 정한 모습 (EntityLook::stamp)
         Tag name, below;
         std::optional<int> teamColor;
         bool friend_ = false;  // 우리 팀이고 투명한 동료가 보인다
@@ -73,10 +77,10 @@ private:
     std::uint32_t faintText = 0;
     const Maps* maps = nullptr;
 
-    bool visible(const Entity& e, const Double3& at, const Camera& camera, const Terrain& terrain, float partial, double scale) const;
+    bool visible(const Entity& e, const Double3& at, const Camera& camera, const Terrain& terrain, float partial, double scale, double grow) const;  // grow: 애드온이 키운 만큼
     int lightAt(const Entity& e, const Double3& at) const;
     bool frozen(const Entity& e) const;  // 서버가 멈춘 시간에 묶였다 (TickRateManager.isEntityFrozen)
-    void dress(Shown& s, const Entity& e);
+    void dress(Shown& s, const Entity& e, const EntityLook* style);
     void drawItem(const ItemStack& stack, ItemDisplayContext where, const EntityPose& pose, int light, int overlay);
     void drawTag(const Tag& tag, const EntityPose& pose, int light, bool through, int offset);
     EntityShadowBlock shadowUnder(int x, int y, int z) const;

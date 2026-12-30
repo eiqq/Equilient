@@ -206,7 +206,7 @@ void store(const std::filesystem::path& to, const void* data, std::size_t n) {
         fs::remove(part, ignored);
         std::ifstream there(to, std::ios::binary);  // 다른 창이 먼저 놓아 쥐고 있으면 괜찮다. 내용이 다르면(깨진 옛것) 안 된다
         const std::string old{std::istreambuf_iterator<char>(there), {}};
-        if (old.size() != n || std::memcmp(old.data(), data, n) != 0) throw std::runtime_error(phrase("Could not write the file: ", "파일을 저장하지 못했습니다: ") + to.u8string());
+        if (!there.is_open() || old.size() != n || std::memcmp(old.data(), data, n) != 0) throw std::runtime_error(phrase("Could not write the file: ", "파일을 저장하지 못했습니다: ") + to.u8string());
     }
 }
 

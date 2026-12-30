@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "death_mark",
+  "name": {"en": "Death mark", "ko": "죽은 자리"},
+  "description": {"en": "Marks the place where you died with a ring of light and a hum until you are back there.", "ko": "죽은 자리에 다시 갈 때까지 빛나는 고리와 울리는 소리로 알려 줍니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "keys": [{"id": "remove", "name": {"en": "Remove the mark", "ko": "표시 지우기"}, "default": "n"}],
+  "settings": [
+    {"type": "slider", "id": "volume", "name": {"en": "Volume of the hum", "ko": "소리 크기"}, "min": 0, "max": 100, "step": 5, "default": 70, "unit": "%"},
+    {"type": "choice", "id": "color", "name": {"en": "Color", "ko": "색"}, "options": [{"en": "Blue", "ko": "파랑"}, {"en": "Gold", "ko": "금색"}, {"en": "Red", "ko": "빨강"}], "default": 1}
+  ]
+}

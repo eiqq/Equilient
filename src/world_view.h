@@ -32,6 +32,7 @@ struct Shell {  // 서버가 바뀌어도 그대로인 것
     int frameLimit = 260;                       // 지금 걸린 상한 (FramerateLimitTracker)
     const char* presentMode = "";
     double frameSeconds = 0;
+    gpu::TexturePtr shown;                      // 지난번에 그린 화면. 세션이 뒤로 갈 때 한 장 남긴다
     std::function<void(GuiGraphics&, const WorldView&)> over;  // 화면 맨 위에 더 그릴 것 (탭 줄). 없으면 비어 있다
 };
 
@@ -74,6 +75,30 @@ public:
         explicit Scene(WorldView& v);  // shell.baked 로
     };
     std::unique_ptr<Scene> scene;
+    // 뒤에 있는 동안의 소리와 그림. 둘 다 시킬 때만 있고, 앞으로 나오면 Scene 이 대신한다
+    struct Quiet {  // 서버가 보낸 소리만 낸다
+        std::string device;  // 지금 소리를 내는 장치 (chosenDevice)
+        SoundEngine sound;
+        SoundFeed sounds;
+        Quiet(const Resources& packs, std::string chosen, const SoundDevice& to, const Game& game) : device(std::move(chosen)), sound(SoundBank(packs), to), sounds(game, sound) {}
+    };
+    std::unique_ptr<Quiet> quiet;
+    double loudness = 0;      // 뒤에 있을 때의 크기. 0 이면 엔진도 없다
+    void hum(double volume);
+    struct Peek {  // 세계만 작게 그린다: 입자, HUD, 쉐이더팩, 후처리가 없다
+        Options options;      // 내 설정에서 시야만 줄인 것
+        Renderer renderer;
+        const int registries;
+        gpu::TexturePtr color, depth, picture;  // picture: 다 그린 것을 화면에 쓸 수 있게 옮긴 것
+        bool ready = false;   // 처음 보이는 땅이 다 만들어졌다
+        int ticks = 0;        // 지난번에 그린 뒤로 지난 틱
+        explicit Peek(WorldView& v);
+    };
+    std::unique_ptr<Peek> peeking;
+    void peek(int width, int height, int distance, double seconds);  // 한 장 그린다. 렌더패스 밖에서
+    void unpeek();
+    const std::shared_ptr<Baked>& pack() const { return kept ? kept : shell.baked; }  // 이 세계가 쓰는 팩
+    std::shared_ptr<const Language> words() const { return {pack(), &pack()->language}; }
     void load(const std::vector<std::shared_ptr<Pack>>& extra = {}, bool mine = false);  // extra: 서버가 준 팩. mine: 못 읽으면 내 팩부터 끈다. 아니면 서버 팩의 탓으로 보고 던진다
     void build(const std::vector<std::shared_ptr<Pack>>& extra);  // load 의 몸통. 팩이 잘못되면 던진다
     void reload(std::vector<std::shared_ptr<Pack>> extra);  // 노는 중에: 바닐라처럼 로고로 덮고 나서 읽는다

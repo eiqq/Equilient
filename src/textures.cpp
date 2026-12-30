@@ -81,6 +81,12 @@ const LoadedTexture& Textures::add(const std::string& id, const Image& image, co
     return all[id] = {std::move(t), sampler, dynamic};
 }
 
+void Textures::lend(const std::string& id, gpu::TexturePtr texture) {
+    if (!texture) return void(all.erase(id));
+    LoadedTexture& t = all[id];
+    if (t.texture != texture) t = {std::move(texture), {true, true, false, false}, true};
+}
+
 AtlasTexture::AtlasTexture(RenderContext& context, Atlas made) : atlas(std::move(made)), gfx(context) {
     gpu::Device& device = gfx.device;
     const int levels = atlas.mipLevel + 1;

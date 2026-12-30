@@ -31,6 +31,7 @@ public:
         int biome = 0;
         bool translucent = false;
         int options = -1;
+        std::uint32_t dye = 0;  // 이 색으로 만들었다 (world.tint)
         const BlockModels* models = nullptr;
         std::array<int,27> light{};
         Float3 shift{};
@@ -52,6 +53,8 @@ class MovingBlocks {
 public:
     struct Setting { const World* world = nullptr; const Blocks* blocks = nullptr; const BlockModels* models = nullptr; const std::vector<BiomeTint>* tints = nullptr; const gpu::Texture* atlas = nullptr; bool ao = true, cutoutLeaves = true; };
     void begin(const Setting& s) { now = s, taken = 0; }  // 프레임마다
+    const Setting& setting() const { return now; }
+    int hue(int state, int index, BlockPos at) const;     // 세계의 그 자리에 놓였을 때 이 색 칸에 곱할 색. -1 이면 그대로
     void submit(Features& out, ModelDrawer& drawer, int state, BlockPos at, BlockPos seed, const Mat4& pose);  // at: 빛과 색을 읽을 자리
 
 private:

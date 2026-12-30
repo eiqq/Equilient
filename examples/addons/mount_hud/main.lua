@@ -9,7 +9,7 @@ client.on("tick", function()
     riding = mount ~= nil
     hud.move("locator", 0, riding and -46 or 0)
   end
-  local jumping = mount ~= nil and mount.canJump and mount.jump > 0
+  local jumping = mount ~= nil and mount.can_jump and mount.jump > 0
   if jumping ~= charging then
     hud.show("jump", jumping)
     charging = jumping
@@ -18,11 +18,11 @@ end)
 
 hud.replace("mount", function(g)
   local mount = player.vehicle()
-  if not mount or mount.maxHealth <= 0 then return end
+  if not mount or mount.max_health <= 0 then return end
 
   local width = g:size()
   local right, margin, y = setting("side") == 2, setting("margin"), setting("height")
-  local health, max = math.ceil(mount.health), math.ceil(mount.maxHealth)
+  local health, max = math.ceil(mount.health), math.ceil(mount.max_health)
   if setting("style") == 1 then
     local label = mount.name .. " " .. health .. " / " .. max
     local w = g:width(label)

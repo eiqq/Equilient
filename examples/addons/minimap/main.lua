@@ -62,7 +62,7 @@ client.on("tick", function()
   end
 end)
 
-client.on("hud", function(g)
+client.on("draw_hud", function(g)
   local x, _, z = player.pos()
   if not shown or not x or not oldX then return end
   local w, h = g:size()

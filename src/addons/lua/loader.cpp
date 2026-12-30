@@ -146,7 +146,7 @@ void manifest(Loaded& p, const Pack& files, const std::string& version) {
         bad(std::string("not valid JSON (") + e.what() + ")", std::string("JSON이 아닙니다 (") + e.what() + ")");
     }
     if (!j.is(Type::Object)) bad("must be an object {...}", "{...} 여야 합니다");
-    if (const int api = whole(need(j, "api"), "\"api\"", 1, 1000000); api > kApi) bad("needs a newer Equilient (api " + std::to_string(api) + ")", "더 새로운 Equilient가 있어야 합니다 (api " + std::to_string(api) + ")");
+    if (const int api = whole(need(j, "api"), "\"api\"", 1, 1000000); api > kApi) bad("needs api " + std::to_string(api) + ", but this Equilient has api " + std::to_string(kApi) + ". Look for a newer version of the add-on", "api " + std::to_string(api) + "용인데 이 Equilient는 api " + std::to_string(kApi) + "입니다. 애드온의 새 판을 찾아 보세요");
     if (const Json* order = j.find("resources")) {
         if (!order->is(Type::String) || order->string() != "top") bad("resources", "expected top", "top 만 쓸 수 있습니다");
         p.top = true;

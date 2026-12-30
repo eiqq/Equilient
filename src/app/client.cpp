@@ -458,17 +458,19 @@ int wmain(int argc, wchar_t** argv) try {
     auto enter = [&](Play::Target to) {
         if (tabs) tabs->entering(to);
         next = std::make_unique<Play>(shell, std::move(to));
-        next->stage = &now().ui;  // 로비가 없는 것은 뒤에 있는 탭이 다른 서버로 넘어갈 때뿐이다
+        next->stage = &lobby->ui;
     };
     auto join = [&](ServerData server) {
         if (accounts && !(accounts->active() && accounts->active()->fresh())) return;  // 모장이 확인해 준 계정이 아니면 어디에도 들어가지 않는다
         if (const auto at = parseServerAddress(server.ip)) enter({server, at->host, at->port, false, false, {}, at->properties});
     };
-    auto follow = [&](Play::Target target, const ServerTarget& to) {  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
-        target.host = asciiHost(to.host), target.port = to.port, target.properties = to.properties, target.transferred = true;
-        enter(std::move(target));
-    };
     std::function<LobbyHooks()> lobbyHooks;
+    const auto connecting = [&] {  // next 가 들어가는 동안의 화면
+        lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] {
+            if (next) next->leave();
+            lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
+        }, lobbyHooks()));
+    };
     const auto judge = [&] {  // 이 계정이 멀티플레이를 해도 되나 (TitleScreen.getMultiplayerDisabledReason)
         restriction = std::async(std::launch::async, [token = shell.account.token]() -> std::optional<Component> {
             try {
@@ -530,11 +532,7 @@ int wmain(int argc, wchar_t** argv) try {
                 }, lobbyHooks()));
             }
             join(std::move(s));
-            if (!next) return;
-            lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] {
-                if (next) next->leave();
-                lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
-            }, lobbyHooks()));
+            if (next) connecting();
         };
         h.quit = [&] { quit = true; };
         h.icon = [&](const std::string& id, const Image* image) {
@@ -556,14 +554,11 @@ int wmain(int argc, wchar_t** argv) try {
             if (accounts && (!accounts->active() || accounts->active()->id != id || !accounts->active()->fresh())) return;
             enter(to);
             next->attempt = attempt;
-            lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] {
-                if (next) next->leave();
-                lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
-            }, lobbyHooks()));
+            connecting();
         };
         return plan;
     };
-    auto openLobby = [&] {
+    auto openLobby = [&](std::shared_ptr<Baked> words = nullptr) {  // words: 뒤에 있는 세션의 로비다. 그림 없이 이 팩의 글꼴과 말로만 만든다
         play.reset();
         lobby = std::make_unique<WorldView>(shell);
         lobby->ui.host.saveControls = shell.save;
@@ -573,7 +568,8 @@ int wmain(int argc, wchar_t** argv) try {
             spin = mth::wrapDegrees(spin + float((t - std::exchange(last, t)) * 20 * options.panoramaScrollSpeed) * .1f);
             if (lobby && lobby->scene) lobby->scene->pictures.panorama(g, -spin);
         };
-        lobby->load();
+        if (words) lobby->rest(std::move(words));
+        else lobby->load();
         if (!plain) lobby->ui.global = [&](int key, bool) {
             static const int kFull = options.keys.find("key.fullscreen"), kShot = options.keys.find("key.screenshot");
             if (key == options.keys[kFull].key) return display.toggle(), true;
@@ -594,8 +590,12 @@ int wmain(int argc, wchar_t** argv) try {
         return s ? *s : ServerData(to, to);
     };
     tabs = std::make_unique<Tabs>(shell, Tabs::Front{lobby, play, next}, Tabs::Hooks{
-        openLobby, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, [&](const std::string& to) { lobbyHooks().join(known(to)); }, arrived,
-        [&] { follow(play->target, *play->ending->transfer); },
+        [&] { openLobby(); }, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, [&](const std::string& to) { lobbyHooks().join(known(to)); }, arrived,
+        [&](Play::Target to, std::shared_ptr<Baked> words) {
+            if (accounts && shell.account.id) for (const auto& p : accounts->list) if (p.id == *shell.account.id) shell.account = {p.name, p.id, p.token};  // 그사이에 토큰을 새로 받았을 수 있다
+            next.reset(), openLobby(std::move(words));
+            enter(std::move(to)), connecting();
+        },
         [&](int& current) {
             std::vector<std::string> names;
             if (!accounts || accounts->list.size() < 2) return names;
@@ -792,7 +792,7 @@ int wmain(int argc, wchar_t** argv) try {
             const Play::Ending end = *next->ending;
             const Play::Target target = next->target;
             next.reset();
-            if (end.transfer) follow(target, *end.transfer);
+            if (end.transfer) enter(target.moved(*end.transfer));
             else if (tabs->any() && tabs->ended(end, now().ui.host.language)) {}
             else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
             if (!end.asked && !end.transfer && scripted && !atLobby && !tabs->any()) throw std::runtime_error("들어가지 못함");
@@ -806,7 +806,7 @@ int wmain(int argc, wchar_t** argv) try {
             if (!elsewhere) openLobby();
             if (elsewhere) {
             } else if (end.transfer) {
-                follow(target, *end.transfer);
+                enter(target.moved(*end.transfer));
                 lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] { if (next) next->leave(); lobby->ui.open(nullptr); }, lobbyHooks()));
             } else if (end.asked) {
                 lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
@@ -846,6 +846,7 @@ int wmain(int argc, wchar_t** argv) try {
         const double shown = seconds();
         shell.frameSeconds = shown - std::exchange(last, shown);
         now().render(color, depth, now().game.sight.timing.frame(shell.millis()), shown);
+        if (shell.shown != color) shell.shown = color;
         if (shot) {
             shot = false;
             const bool mine = shotName.empty();  // F2 로 찍었다 (Screenshot.grab)

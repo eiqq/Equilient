@@ -18,6 +18,8 @@ struct Canvas {  // hud 를 다루는 동안에만 있다
     Drawing& out;
     DrawingBudget& budget;
     int pushes = 0, clips = 0;  // 닫지 않은 것
+    unsigned inverts = 0;       // g:invert. 맨 아래 비트가 지금 것이고 g:push 가 한 칸씩 민다
+    bool inverted() const { return inverts & 1; }
     bool smooth = false;
     void close() {  // 짝이 맞지 않는 push 와 clip 을 되돌린다. 맨 처음에 넣어 둔 push 까지
         for (; clips; clips--) out.push_back([](GuiGraphics& to) { to.disableScissor(); });
@@ -40,6 +42,15 @@ int add(lua_State* l, Canvas& c, std::function<void(GuiGraphics&)> draw) {
     return c.out.push_back(std::move(draw)), 0;
 }
 GuiGraphics::Color color(lua_State* l, int index, GuiGraphics::Color otherwise = 0xffffffff) { return tint(l, index, otherwise); }
+GuiGraphics::Color ink(lua_State* l, int index, bool inverted) {  // 뒤집는 파이프라인은 투명도를 보지 않고 색만 섞는다. 그래서 비치는 만큼 색을 줄인다
+    const auto v = color(l, index);
+    if (!inverted) return v;
+    GuiGraphics::Color out = 0xff000000;
+    for (int i : {0, 8, 16}) out |= (v >> i & 255) * (v >> 24) / 255 << i;
+    return out;
+}
+const char* flat(bool inverted) { return inverted ? "gui_invert" : "gui"; }
+const char* textured(bool inverted) { return inverted ? "crosshair" : "gui_textured"; }
 int views = 0;  // 지금까지 만든 화면의 수
 float real(lua_State* l, int index, double otherwise, double most = 1e6) {
     const double v = luaL_optnumber(l, index, otherwise);
@@ -84,17 +95,17 @@ int width(lua_State* l) { return lua_pushinteger(l, measure(canvas(l).g, styled(
 int fill(lua_State* l) {
     Canvas& c = canvas(l);
     const int x = whole(l, 2), y = whole(l, 3), w = whole(l, 4), h = whole(l, 5);
-    return add(l, c, [=, tint = color(l, 6)](GuiGraphics& g) { g.fill(x, y, x + w, y + h, tint); });
+    return add(l, c, [=, on = c.inverted(), tint = ink(l, 6, c.inverted())](GuiGraphics& g) { g.fill(x, y, x + w, y + h, tint, flat(on)); });
 }
 int gradient(lua_State* l) {
     Canvas& c = canvas(l);
     const int x = whole(l, 2), y = whole(l, 3), w = whole(l, 4), h = whole(l, 5);
-    return add(l, c, [=, top = color(l, 6), bottom = color(l, 7)](GuiGraphics& g) { g.fillGradient(x, y, x + w, y + h, top, bottom); });
+    return add(l, c, [=, on = c.inverted(), top = ink(l, 6, c.inverted()), bottom = ink(l, 7, c.inverted())](GuiGraphics& g) { g.fillGradient(x, y, x + w, y + h, top, bottom, flat(on)); });
 }
 int outline(lua_State* l) {
     Canvas& c = canvas(l);
     const int x = whole(l, 2), y = whole(l, 3), w = whole(l, 4), h = whole(l, 5);
-    return add(l, c, [=, tint = color(l, 6)](GuiGraphics& g) { g.outline(x, y, w, h, tint); });
+    return add(l, c, [=, on = c.inverted(), tint = ink(l, 6, c.inverted())](GuiGraphics& g) { g.outline(x, y, w, h, tint, flat(on)); });
 }
 int image(lua_State* l) {
     Canvas& c = canvas(l);
@@ -102,7 +113,7 @@ int image(lua_State* l) {
     if (id.empty()) return 0;
     const int x = whole(l, 3), y = whole(l, 4), w = whole(l, 5), h = whole(l, 6);
     const float u0 = real(l, 7, 0, 64), v0 = real(l, 8, 0, 64), u1 = real(l, 9, 1, 64), v1 = real(l, 10, 1, 64);
-    return add(l, c, [=](GuiGraphics& g) { g.blit(id, x, y, x + w, y + h, u0, u1, v0, v1); });
+    return add(l, c, [=, on = c.inverted()](GuiGraphics& g) { g.blit(id, x, y, x + w, y + h, u0, u1, v0, v1, 0xffffffff, textured(on)); });
 }
 int sprite(lua_State* l) {
     Canvas& c = canvas(l);
@@ -112,7 +123,7 @@ int sprite(lua_State* l) {
     const std::uint64_t area = std::uint64_t(std::abs(w)) * std::uint64_t(std::abs(h));
     if (c.budget.tiled + area > (32u << 20)) return luaL_error(l, "too much sprite area in one frame");
     c.budget.tiled += area;
-    return add(l, c, [=](GuiGraphics& g) { g.sprite(id, x, y, w, h); });
+    return add(l, c, [=, on = c.inverted()](GuiGraphics& g) { g.sprite(id, x, y, w, h, 0xffffffff, textured(on)); });
 }
 int item(lua_State* l) {
     Canvas& c = canvas(l);
@@ -144,11 +155,13 @@ int face(lua_State* l) {
 int push(lua_State* l) {
     Canvas& c = canvas(l);
     if (c.pushes >= 8) return luaL_error(l, "g:push too deep");  // GuiGraphics 는 15 겹까지다. HUD 가 이미 쓴 것과 우리가 넣은 하나를 빼고
+    c.inverts = c.inverts << 1 | (c.inverts & 1);
     return add(l, c, [](GuiGraphics& g) { g.push(); }), ++c.pushes, 0;
 }
 int pop(lua_State* l) {
     Canvas& c = canvas(l);
     if (!c.pushes) return luaL_error(l, "g:pop without g:push");
+    c.inverts >>= 1;
     return add(l, c, [](GuiGraphics& g) { g.pop(); }), --c.pushes, 0;
 }
 int move(lua_State* l) {
@@ -175,6 +188,15 @@ int unclip(lua_State* l) {
     if (!c.clips) return luaL_error(l, "g:unclip without g:clip");
     return add(l, c, [](GuiGraphics& g) { g.disableScissor(); }), --c.clips, 0;
 }
+int opacity(lua_State* l) {
+    Canvas& c = canvas(l);
+    return add(l, c, [amount = float(range(l, 2, 0, 1))](GuiGraphics& g) { g.opacity(amount); });
+}
+int invert(lua_State* l) {
+    Canvas& c = canvas(l);
+    luaL_checktype(l, 2, LUA_TBOOLEAN);
+    return c.inverts = (c.inverts & ~1u) | unsigned(lua_toboolean(l, 2)), 0;
+}
 int smooth(lua_State* l) { return canvas(l).smooth = true, 0; }
 
 }  // namespace
@@ -188,7 +210,7 @@ std::uint32_t tint(lua_State* l, int index, std::uint32_t otherwise) {
 void openHud(lua_State* l) {
     static const Entry kMethods[] = {{"size", safe<size>}, {"text", safe<text>}, {"width", safe<width>}, {"fill", safe<fill>}, {"gradient", safe<gradient>}, {"outline", safe<outline>},
                                      {"image", safe<image>}, {"sprite", safe<sprite>}, {"item", safe<item>}, {"push", safe<push>}, {"pop", safe<pop>}, {"move", safe<move>},
-                                     {"scale", safe<scale>}, {"rotate", safe<rotate>}, {"clip", safe<clip>}, {"unclip", safe<unclip>}, {"smooth", safe<smooth>}, {"face", safe<face>}};
+                                     {"scale", safe<scale>}, {"rotate", safe<rotate>}, {"opacity", safe<opacity>}, {"invert", safe<invert>}, {"clip", safe<clip>}, {"unclip", safe<unclip>}, {"smooth", safe<smooth>}, {"face", safe<face>}};
     lua_newuserdatauv(l, 0, 0);  // 속이 빈 표식. 본체의 것은 Script::canvas 로만 닿는다
     luaL_newmetatable(l, kPen);
     lua_createtable(l, 0, int(std::size(kMethods)));
@@ -227,7 +249,7 @@ std::string drawable(lua_State* l, int index) {
     View& v = *script(l).owner.view();
     if (std::string name; scene(l, index, name)) return name;
     Picture* const made = picture(l, index);
-    return made ? v.texture(*made) : v.texture(resource(l, index));
+    return made ? v.texture(*made) : v.texture(script(l), resource(l, index));
 }
 void View::uploads(Script& s) {
     for (Picture* p : s.pictures) if (p->shown == -serial || (p->shown == serial && p->dirty && p->tick != on.ticks)) upload(*p);
@@ -239,10 +261,10 @@ void View::upload(Picture& p) {
     p.shown = serial, p.tick = on.ticks, p.dirty = false;
 }
 
-std::string View::texture(const std::string& file) {
+std::string View::texture(const Script& s, const std::string& file) {
     if (file.rfind("textures/", 0) != 0 && file.rfind("pictures/", 0) != 0) return file;  // 게임과 자원 팩의 것은 이름 그대로 ("minecraft:textures/...")
     if (const auto had = uploaded.find(file); had != uploaded.end()) return had->second;
-    const std::string png = on.script->file(file, kAssetBytes);
+    const std::string png = s.file(file, kAssetBytes);
     const auto big = [&](std::size_t i) { return std::uint64_t(std::uint8_t(png[i])) << 24 | std::uint64_t(std::uint8_t(png[i + 1])) << 16 | std::uint64_t(std::uint8_t(png[i + 2])) << 8 | std::uint8_t(png[i + 3]); };
     const bool head = png.size() >= 24 && png.compare(12, 4, "IHDR") == 0;  // 아이폰의 PNG 는 IHDR 앞에 다른 조각(CgBI)을 둔다. 그러면 아래에서 읽는 크기는 진짜가 아니다
     const std::uint64_t w = head ? big(16) : 0, h = head ? big(20) : 0;  // 풀기 전에 머리(IHDR)에서 크기를 본다
@@ -319,13 +341,15 @@ bool View::down(const std::string& id, bool& known) const {
 }
 
 bool View::frame(int scale, bool seen) {
+    if (at.feed && std::exchange(at.feed->hud.outdated, false)) on.updateHud(at.feed->hud);
     const bool played = on.film && film(scale, seen);
     bool changed = std::exchange(invalidated, false) || played;
     if (partsBudget) partsBudget.reset();
     if (changed && !replacements.empty()) {
         auto* parts = at.feed ? at.feed->hud.custom.get() : nullptr;
         for (auto i = replacements.begin(); i != replacements.end();) {
-            if (!parts || parts->entries[i->first].replacement != this) i = replacements.erase(i);
+            const auto* e = parts && i->first < HudParts::Rows ? &parts->entries[std::size_t(i->first % HudParts::Count)] : nullptr;
+            if (!parts || !on.changes.drawer(i->first) || (e && e->hidden) || (i->first < HudParts::Count && e->replacement != this)) i = replacements.erase(i);
             else ++i;
         }
     }
@@ -426,6 +450,7 @@ bool View::paint(GuiGraphics& g, int fn, const std::function<int(lua_State*)>& p
     ScreenLock lock;
     auto& s = *on.script;
     const auto from = out.size();
+    const auto since = Clock::now();
     Canvas page{*this, g, out, budget};
     out.push_back([](GuiGraphics& to) { to.push(); });
     const bool ok = s.call([&](lua_State* l) {
@@ -433,7 +458,8 @@ bool View::paint(GuiGraphics& g, int fn, const std::function<int(lua_State*)>& p
         s.canvas = &page;
         lua_rawgeti(l, LUA_REGISTRYINDEX, fn), lua_rawgeti(l, LUA_REGISTRYINDEX, s.pen);
         lua_call(l, 1 + (push ? push(l) : 0), 0);
-    }, Script::left(budget.start));
+    }, Script::left(since - budget.spent));
+    budget.spent += Clock::now() - since;
     if (ok) page.close(), animate |= page.smooth;
     else out.resize(from);
     return ok;
@@ -455,27 +481,29 @@ void View::draw(GuiGraphics& g, const HudInput& in) {
     if (smooth) in.moving();
 }
 
-void View::replace(int id, GuiGraphics& g, const HudInput& in, const GuiRect& box) {
-    const auto& a = on.changes.parts[id];
-    if (!on.script || on.script->off || a.fn < 0) return;
+void View::part(int id, GuiGraphics& g, const HudInput& in, const GuiRect& box) {
+    if (!on.script || on.script->off) return;
     auto& cache = replacements[id];
+    const auto* wanted = on.changes.drawer(id);
+    if (!wanted) return replay(g, cache.drawn);  // 이번 프레임을 그리는 동안 물렸다. 다음 프레임부터 없다
+    const auto [fn, order] = *wanted;
     if (!partsBudget) partsBudget.emplace();
     auto& budget = *partsBudget;
-    if (cache.tick != on.ticks || cache.smooth || cache.order != a.order || cache.generation != on.generation ||
-        cache.width != g.width() || cache.height != g.height()) {
-        cache.tick = on.ticks, cache.order = a.order, cache.generation = on.generation;
-        cache.width = g.width(), cache.height = g.height();
+    if (cache.tick != on.ticks || cache.smooth || cache.order != order || cache.generation != on.generation ||
+        cache.width != g.width() || cache.height != g.height() || !(cache.box == box)) {
+        cache.tick = on.ticks, cache.order = order, cache.generation = on.generation;
+        cache.width = g.width(), cache.height = g.height(), cache.box = box;
         cache.smooth = false, cache.drawn.clear();
         const auto before = budget;
-        paint(g, a.fn, [&](lua_State* l) {
+        paint(g, fn, [&](lua_State* l) {
             for (int n : {box.x, box.y, box.w, box.h}) lua_pushinteger(l, n);
             return 4;
         }, budget, cache.drawn, cache.smooth);
         cache.calls = budget.calls - before.calls;
-        cache.letters = budget.letters - before.letters, cache.tiled = budget.tiled - before.tiled;
+        cache.letters = budget.letters - before.letters, cache.tiled = budget.tiled - before.tiled, cache.retained = budget.retained - before.retained;
     } else {
-        if (budget.calls + cache.calls > kDraws || budget.letters + cache.letters > 65536 || budget.tiled + cache.tiled > (32u << 20)) return;
-        budget.calls += cache.calls, budget.letters += cache.letters, budget.tiled += cache.tiled;
+        if (budget.calls + cache.calls > kDraws || budget.letters + cache.letters > 65536 || budget.tiled + cache.tiled > (32u << 20) || budget.retained + cache.retained > (16u << 20)) return;
+        budget.calls += cache.calls, budget.letters += cache.letters, budget.tiled += cache.tiled, budget.retained += cache.retained;
     }
     replay(g, cache.drawn);
     if (cache.smooth) in.moving();

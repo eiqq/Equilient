@@ -6,6 +6,7 @@ namespace mc {
 std::unique_ptr<Screen> worldOptions(ScreenHost&, std::function<void()> back);
 // Play 단계에서 Game::handle 다음에 호출한다. 닫혀 있을 때도 로그인과 난이도를 기억한다.
 bool worldOptionsPacket(ScreenHost&, Screen* open, const Packet&);
+int worldDifficulty(ScreenHost&);  // 그때 기억한 것. 0 평화로움, 1 쉬움, 2 보통, 3 어려움
 
 namespace world_options_detail {
 struct Rule {

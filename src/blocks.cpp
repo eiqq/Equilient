@@ -148,12 +148,19 @@ Blocks::Blocks(const std::filesystem::path& tsv) {
     }
     for (std::size_t b = 0; b < types.size(); b++)
         for (int s = 0; s < types[b].states; s++) states.at(std::size_t(types[b].firstState + s)).block = std::uint16_t(b);
+    water = defaultState("minecraft:water"), lava = defaultState("minecraft:lava");
 }
 
 int Blocks::defaultState(std::string_view block) const {
     for (const BlockType& b : types)
         if (b.name == block) return b.defaultState;
     throw std::runtime_error("없는 블록: " + std::string(block));
+}
+
+int Blocks::fluidBlock(int state) const {
+    const BlockFacts& f = (*this)[state];
+    const int still = f.fluid == Fluid::Water ? water : lava;
+    return f.block == (*this)[still].block ? state : still;
 }
 
 bool Blocks::shouldRenderFace(const BlockFacts& self, const BlockFacts& neighbor, int direction, bool cutoutLeaves) const {

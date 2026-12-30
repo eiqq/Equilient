@@ -118,6 +118,10 @@ public:
         apply->box = {x, h - 26, 150, 20};
         cancel->box = {x + 158, h - 26, 150, 20};
     }
+    std::optional<GuiRect> clip(const Widget& w) const override {
+        for (int i = 1; i <= 5; ++i) if (children[i].get() == &w) return content.box;
+        return std::nullopt;
+    }
     void refresh(bool fromServer) {
         const auto& data = level(host);
         // 팝업 뒤에 있는 동안에는 권한 알림이 오지 않고, 복귀 시 난이도만 다시 본다.
@@ -222,9 +226,11 @@ public:
 
 // 확인 창과 규칙 목록에서 돌아올 때 선택, 스크롤, 포커스를 그대로 이어 간다.
 class OptionsPage final : public Screen {
-    addons::Panel panel() const override { return {"options"}; }
+    addons::Panel panel() const override { return {"options", false, "world"}; }
 public:
     std::shared_ptr<General> content;
+    std::vector<Widget*> widgets() override { return content->widgets(); }
+    std::optional<GuiRect> clip(const Widget& w) const override { return content->clip(w); }
     OptionsPage(ScreenHost& h, std::shared_ptr<General> body) : Screen(h), content(std::move(body)) { content->refresh(false); }
     void layout(int w, int h) override { Screen::layout(w, h); content->layout(w, h); }
     void initialFocus() override { content->initialFocus(); }
@@ -344,6 +350,8 @@ bool worldOptionsPacket(ScreenHost& host, Screen* open, const Packet& packet) {
     }
     return false;
 }
+
+int worldDifficulty(ScreenHost& host) { return level(host).difficulty; }
 
 int world_options_detail::screenFocus(Screen* open) {
     if (auto* page = dynamic_cast<OptionsPage*>(open)) return page->content->focusId();

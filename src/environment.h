@@ -2,6 +2,7 @@
 // 하늘색, 안개, 빛 색처럼 차원·바이옴·시간·날씨로 정해지는 값 (바닐라 EnvironmentAttributeSystem + Probe), 세계 시계
 #include "matrix.h"
 #include "registries.h"
+#include "view_tweaks.h"
 
 #include <functional>
 
@@ -11,6 +12,7 @@ struct Weather {
     float rain = 0, thunder = 0;  // 서버가 준 값
     float rainLevel() const { return rain; }
     float thunderLevel() const { return thunder * rain; }
+    Weather seen(const ViewTweaks& t) const { return t.weather < 0 ? *this : Weather{float(t.weather > 0), float(t.weather > 1)}; }  // 화면에 보일 날씨 (camera.weather)
 };
 
 class Clocks {  // ClientClockManager
@@ -20,6 +22,7 @@ public:
     void setTime(Reader packet);  // play/set_time
     void tick() { advance(gameTime + 1); }
     std::int64_t total(int clockId) const;
+    std::int64_t seen(int clockId, const ViewTweaks& t) const { return t.time ? *t.time : total(clockId); }  // 화면에 보일 시각 (camera.time)
 
 private:
     struct Clock { std::int64_t total = 0; float partial = 0, rate = 1; };
@@ -32,7 +35,7 @@ class Environment {
 public:
     using BiomeAt = std::function<int(int, int, int)>;  // 4칸 단위 좌표의 바이옴 번호 (BiomeManager.getNoiseBiomeAtQuart)
 
-    Environment(const Registries& registries, int dimensionType, bool weatherHere, const Clocks& clocks, const Weather& weather);
+    Environment(const Registries& registries, int dimensionType, bool weatherHere, const Clocks& clocks, const Weather& weather, const ViewTweaks& tweaks);
 
     void tick(double x, double y, double z, const BiomeAt& biomeAt, int standing = 0);  // 매 틱, 카메라 위치로. standing: 그 칸의 바이옴. 공간 보간을 안 하는 값이 본다
     Float4 get(const std::string& attribute, float partial);          // "visual/sky_color" 등. 색은 r,g,b,a
@@ -56,6 +59,7 @@ private:
 
     const Clocks& clocks;
     const Weather& weather;
+    const ViewTweaks& tweaks;
     bool canHaveWeather;
     std::map<std::string, Modifier> dimension;
     std::vector<std::map<std::string, Modifier>> biomes;  // 바이옴 번호 순

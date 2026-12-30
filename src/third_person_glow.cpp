@@ -35,10 +35,10 @@ GlowVertex painted(std::uint32_t c) {
 
 }  // namespace
 
-std::uint32_t ModelGlow::color(const Entity& e, const Scoreboard& board) {
+std::uint32_t ModelGlow::color(const Entity& e, const Scoreboard& board, bool forced) {
     static const int kFlags = entityField("Entity.DATA_SHARED_FLAGS_ID");
     const int* flags = e.get<int>(kFlags);
-    if (!flags || !(*flags & 64)) return 0;
+    if (!forced && (!flags || !(*flags & 64))) return 0;
     const auto& type = entityType(e.type).name;
     if (e.display) {
         // TextDisplayRenderer는 발광해도 배경과 글자에 외곽선을 넘기지 않는다.
@@ -48,8 +48,7 @@ std::uint32_t ModelGlow::color(const Entity& e, const Scoreboard& board) {
         const int* value = e.get<int>(kOverride);
         const int c = value ? *value : e.display->glowColor;
         if (c != -1) return 0xff000000u | std::uint32_t(c);
-    } else if (type != "minecraft:item" && type != "minecraft:ominous_item_spawner" &&
-               type != "minecraft:item_frame" && type != "minecraft:glow_item_frame") return 0;
+    }
     if (!board.teams.empty()) {
         static thread_local std::string member(36, '-');
         std::size_t at = 0;

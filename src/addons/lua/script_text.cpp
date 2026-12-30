@@ -176,19 +176,30 @@ struct TextReader {
 void set(lua_State* l, const char* key, const std::string& text) {
     lua_pushlstring(l,text.data(),text.size()), lua_setfield(l,-2,key);
 }
-void writeParts(lua_State* l, const Component& text, const Language& lang, int depth, int& left) {
+std::string cut(std::string text, std::size_t most) {  // 글자의 가운데에서 자르지 않는다
+    if (text.size() <= most) return text;
+    while (most && (text[most] & 0xc0) == 0x80) --most;
+    return text.resize(most),text;
+}
+std::string letters(const StyledRun& run) {
+    std::u16string utf;
+    for (auto c : run.text) {
+        if (c > 65535) utf += char16_t(0xd800+((c-65536)>>10)), c = 0xdc00+(c&1023);
+        utf += char16_t(c);
+    }
+    return widgets::utf8(utf);
+}
+struct Room { int parts = 128; std::size_t bytes = 65536; };  // 글 하나에서 내주는 조각의 수와 글의 길이
+void writeParts(lua_State* l, const StyledText& runs, const Language& lang, int depth, Room& left) {
     lua_createtable(l,0,0);
     int i = 0;
-    if (depth > 4 || left <= 0 || !lua_checkstack(l,12)) return;
-    for (const auto& run : visualOrder(flatten(text,lang))) {
-        if (--left < 0) break;
-        std::u16string utf;
-        for (auto c : run.text) {
-            if (c > 65535) utf += char16_t(0xd800+((c-65536)>>10)), c = 0xdc00+(c&1023);
-            utf += char16_t(c);
-        }
+    if (depth > 4 || left.parts <= 0 || !lua_checkstack(l,12)) return;
+    for (const auto& run : runs) {
+        if (--left.parts < 0 || !left.bytes) break;
         lua_createtable(l,0,6);
-        set(l,"text",widgets::utf8(utf));
+        const auto word = cut(letters(run),left.bytes);
+        left.bytes -= word.size();
+        set(l,"text",word);
         const auto& style = run.style;
         if (style.color) lua_pushinteger(l,*style.color & 0xffffff), lua_setfield(l,-2,"color");
         for (const auto& [field,attr] : flags)
@@ -203,16 +214,26 @@ void writeParts(lua_State* l, const Component& text, const Language& lang, int d
             auto v = e->string(c.key);
             if (v.size()>4096 || (c.field==std::string_view("url") && !link(v))) continue;
             if (ChatSession::signIn(ChatSession::normalize(v))) continue;
+            if (c.field==std::string_view("run") && (v.empty() || v.front()!='/')) v.insert(0,"/");  // 서버는 빼고 보내기도 한다 (Commands.trimOptionalPrefix). 되돌려 줄 때는 있어야 한다
             set(l,c.field,v);
         }
-        if (const auto& e=style.hoverEvent; e && left>0 && depth<4) {
+        if (const auto& e=style.hoverEvent; e && left.parts>0 && depth<4) {
             if (e->string("action")=="show_text" && e->find("value")) {
-                writeParts(l,Component::fromNbt(*e->find("value")),lang,depth+1,left);
+                writeParts(l,visualOrder(flatten(readText(*e->find("value")),lang)),lang,depth+1,left);
                 lua_setfield(l,-2,"hover");
             } else if (e->string("action")=="show_item" && pushItem(l,itemFromNbt(*e),&lang)) lua_setfield(l,-2,"hover");
         }
         lua_rawseti(l,-2,++i);
     }
+}
+const Language& words(const Language* language) {
+    static const Language empty;
+    return language ? *language : empty;
+}
+void pushRuns(lua_State* l, const StyledText& runs, const Language& lang) {
+    Room left;
+    writeParts(l,runs,lang,0,left);
+    if (!lua_rawlen(l,-1)) lua_createtable(l,0,1),set(l,"text",""),lua_rawseti(l,-2,1);  // 빈 글도 그대로 되돌려 줄 수 있게. styled 는 빈 목록을 받지 않는다
 }
 }
 
@@ -222,16 +243,23 @@ Component styled(lua_State* l, int index, std::size_t limit, std::size_t* size) 
     if (size) *size = std::max(input.bytes,std::size_t(input.nodes));
     return out;
 }
-void parts(lua_State* l, const Component& text, const Language* language) {
-    static const Language empty;
-    int left = 128;
-    writeParts(l,text,language ? *language : empty,0,left);
+void parts(lua_State* l, const Component& text, const Language* language) { pushRuns(l,visualOrder(flatten(text,words(language))),words(language)); }
+void textField(lua_State* l, const char* key, const char* styled, const Component& text, const Language* language) {
+    const auto runs = visualOrder(flatten(text,words(language)));
+    std::string all;
+    for (const auto& run : runs) all += letters(run);  // 보이는 글자만. 점수판의 이름에는 § 가 흔하다
+    set(l,key,cut(std::move(all),Room{}.bytes));
+    pushRuns(l,runs,words(language)),lua_setfield(l,-2,styled);
+}
+Component readText(const Nbt& text) {
+    try { if (text) return Component::fromNbt(text); } catch (const std::exception&) {}
+    return {};
 }
 bool titleEvent(const char* kind, Component* text, int* times) {
     if (Controls::acting) return true;
     ScreenLock lock;
     bool allow = true;
-    const char* fields[] = {"fadeIn","stay","fadeOut"};
+    const char* fields[] = {"fade_in","stay","fade_out"};
     for (auto* r=runningHead; r; r=r->next) if (active(*r) && r->script->wants(Script::Title)) {
         auto& s = *r->script;
         const auto start = Clock::now();

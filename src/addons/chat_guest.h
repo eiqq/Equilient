@@ -16,12 +16,14 @@ class GuiGraphics;
 class Hud;
 class ModelDrawer;
 class HudFeed;
+class SoundEngine;
 struct GuiRect;
 struct HudInput;
 struct Image;
 struct MousePress;
 struct Options;
 struct ScreenHost;
+class ToastManager;
 
 struct ChatPlace {
     ScreenHost& ui;              // 소리, 화면 열기, 링크 열기
@@ -29,11 +31,13 @@ struct ChatPlace {
     std::filesystem::path home;  // 이 인스턴스의 .minecraft
     std::function<void(const std::string& id, const Image& image)> texture;  // 이 이름으로 그릴 수 있게 올린다
     HudFeed* feed = nullptr;     // 이 화면의 HUD 와 그것이 보는 것: 체력, 효과, 겨눈 곳 (hud_feed.h). 없을 수 있다
-    std::function<void(const std::string& id, std::string ogg)> offer;       // 이 이름으로 낼 수 있게 소리를 맡긴다 (ScreenHost::sound). 빈 것을 주면 치운다
+    std::function<void(const std::string& id, std::string ogg)> offer;       // 이 이름으로 낼 수 있게 소리를 맡긴다 (SoundEngine::play). 빈 것을 주면 치운다
+    std::function<SoundEngine*()> sound;  // 지금 장면의 소리. 장면을 새로 짓는 동안에는 nullptr
     const BlockModels* models = nullptr;  // 이 장면의 블록 모델: 어느 그림으로 그리는가. 없을 수 있다
     const std::vector<BiomeTint>* tints = nullptr;
     std::function<void(bool world)> watch;  // 세계를 그릴 때(true)나 화면에서 키를 누를 때(false) 불러 달라
     std::function<bool(const std::filesystem::path&)> folder;
+    ToastManager* toasts = nullptr;  // 이 화면의 알림. 없을 수 있다
 };
 
 struct ChatInfo {
@@ -69,7 +73,7 @@ public:
     virtual Tail said(const Said& m, bool fresh, int width, std::int64_t now) = 0;  // 말을 늘어놓을 때. fresh: 처음이다. width: 채팅의 너비
     virtual void row(GuiGraphics& g, const HudInput& in, Note& note, const GuiRect& area, int from, int to, float opacity) = 0;  // 비워 둔 줄들. from, to: 보이는 높이
     virtual void draw(GuiGraphics& g, const HudInput& in) = 0;                   // 채팅 다음에
-    virtual void replace(int, GuiGraphics&, const HudInput&, const GuiRect&) {}
+    virtual void part(int /*id*/, GuiGraphics&, const HudInput&, const GuiRect&) {}  // HUD 의 요소에 끼어들어 그리기로 한 것 (HudParts 의 번호)
     virtual void filter(const Component&, const ChatInfo&, ChatEdit&) {}
     virtual void beforeChat(GuiGraphics&, const HudInput&) {}
     virtual void chatOverlay(GuiGraphics&, int, int, int) {}  // 채팅 입력란 위. 마우스 x, y, 한 쪽 줄 수

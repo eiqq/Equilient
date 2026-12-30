@@ -110,15 +110,16 @@ int translate(lua_State* l) {
     return lua_pushlstring(l, out.data(), out.size()), 1;
 }
 
-enum Operation { Move, Scale, Show, Box, Replace };
+enum Operation { Move, Scale, Show, Opacity, Box, Replace, Before, After };  // Replace 부터는 Adjustments::Part::drawers 의 차례
 template<Operation op> int part(lua_State* l) {
     static const char* const names[] = {"hotbar", "offhand", "health", "armor", "food", "air", "mount", "experience", "level", "jump", "locator",
         "held_item", "crosshair", "effects", "bosses", "scoreboard", "chat", "title", "actionbar", "tab_list", "subtitles", "vignette", "scope",
-        "equipment", "frozen", "portal", "nausea", "sleep", "attack", "spectator", "spectator_label", nullptr};
+        "equipment", "frozen", "portal", "nausea", "sleep", "attack", "spectator", "spectator_label", "hud", nullptr};
     static_assert(std::size(names) == HudParts::Count + 1);
     luaL_checktype(l, 1, LUA_TSTRING);
     const int i = luaL_checkoption(l, 1, nullptr, names);
     if (str(l, 1, 32) != names[i]) return luaL_argerror(l, 1, "unknown HUD part");
+    if constexpr (op == Move || op == Scale) if (i == HudParts::Everything) return luaL_argerror(l, 1, "move and scale the parts one by one");
     auto& r = script(l).owner;
     auto& a = r.changes.parts[i];
     if constexpr (op == Move) {
@@ -126,16 +127,18 @@ template<Operation op> int part(lua_State* l) {
         a.dx = x, a.dy = y;
     }
     if constexpr (op == Scale) a.scale = float(range(l, 2, .05, 16));
+    if constexpr (op == Opacity) a.opacity = float(range(l, 2, 0, 1));
     if constexpr (op == Show) {
         luaL_checktype(l, 2, LUA_TBOOLEAN);
         a.visibility = lua_toboolean(l, 2) ? 1 : -1;
     }
-    if constexpr (op == Replace) {
+    if constexpr (op >= Replace) {
         if (!lua_isnil(l, 2)) luaL_checktype(l, 2, LUA_TFUNCTION);
         lua_pushvalue(l, 2);
         int next = luaL_ref(l, LUA_REGISTRYINDEX);
-        luaL_unref(l, LUA_REGISTRYINDEX, a.fn);
-        a.fn = next, a.order = ++order;
+        auto& d = a.drawers[op - Replace];
+        luaL_unref(l, LUA_REGISTRYINDEX, d.fn);
+        d = {next, ++order};
     }
     const auto* v = r.view();
     auto* feed = v ? v->at.feed : nullptr;
@@ -156,6 +159,7 @@ template<Operation op> int part(lua_State* l) {
 }  // namespace
 
 void Running::updateHud(Hud& hud) {
+    if (hud.drawing) return void(hud.outdated = true);  // 다음 프레임에 (View::frame)
     std::array<std::uint64_t, HudParts::Count> latest{};
     bool active = false;
     for (auto* r = runningHead; r; r = r->next) {
@@ -170,17 +174,23 @@ void Running::updateHud(Hud& hud) {
                 const bool drawn = e.drawn;
                 e = {}, e.drawn = drawn, e.box = box;
             }
+            for (auto& rows : hud.custom->rows) rows.clear();
             active = true;
         }
         for (int i = 0; i < HudParts::Count; ++i) {
             auto& e = hud.custom->entries[i];
             const auto& a = r->changes.parts[i];
             e.dx += a.dx, e.dy += a.dy, e.hidden |= a.visibility < 0, e.show |= a.visibility > 0;
-            e.scale = std::clamp(e.scale * a.scale, .05f, 16.f);
-            if (a.fn >= 0 && a.order > latest[i]) e.replacement = v, latest[i] = a.order;
+            e.scale *= a.scale, e.opacity *= a.opacity;
+            if (a.drawers[0].fn >= 0 && a.drawers[0].order > latest[i]) e.replacement = v, latest[i] = a.drawers[0].order;
+            if (a.drawers[1].fn >= 0) e.before.push_back(v);
+            if (a.drawers[2].fn >= 0) e.after.push_back(v);
         }
+        for (const auto& [id, bar] : r->changes.bars) if (bar.shown) hud.custom->rows[bar.side].push_back({v, id, bar.height});
     }
-    if (!active) hud.custom.reset();
+    if (!active) return hud.custom.reset();
+    for (auto& e : hud.custom->entries) e.scale = std::clamp(e.scale, .05f, 16.f);
+    for (auto& rows : hud.custom->rows) std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.id < b.id; });  // 먼저 만든 것이 아래에
 }
 
 void Running::refresh(bool send) {
@@ -190,6 +200,7 @@ void Running::refresh(bool send) {
     Controls::brand = Controls::language = nullptr, Controls::unsignedChat = false;
     std::uint64_t brand = 0, lang = 0;
     WindowHost::Habits window;
+    bool bar = true;
     for (auto* r = runningHead; r; r = r->next) {
         const auto& c = r->changes;
         if (!c.brand.empty() && c.brandOrder > brand) Controls::brand = &c.brand, brand = c.brandOrder;
@@ -197,7 +208,7 @@ void Running::refresh(bool send) {
         Controls::chatLimit = std::max(Controls::chatLimit, c.history);
         Controls::sentLimit = std::max(Controls::sentLimit, c.sent);
         Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat;
-        window.grab |= c.window.grab;
+        window.grab |= c.window.grab, bar &= c.bar;
         if (c.window.minimize) window.minimize = window.minimize.value_or(false) || *c.window.minimize;
         if (!c.window.title.empty()) window.title = c.window.title;
         if (!r->joined) continue;
@@ -205,6 +216,7 @@ void Running::refresh(bool send) {
         if (!c.camera.resting(seconds())) Controls::lens = lens;
     }
     if (WindowHost::now) WindowHost::now->habits(window);
+    if (TabHost::now) TabHost::now->bar(bar);
     auto* v = view();
     if (!v) return;
     auto& ui = v->at.ui;
@@ -223,10 +235,11 @@ void Running::refresh(bool send) {
 
 void openControls(lua_State* l) {
     library(l, "key", {{"name", safe<binding>}});
-    library(l, "client", {{"text", safe<translate>}});
+    library(l, "client", {{"translate", safe<translate>}});
     library(l, "server", {{"language", safe<identity<false>>}, {"brand", safe<identity<true>>}});
     library(l, "chat", {{"limit", safe<history<false>>}, {"sent_limit", safe<history<true>>}, {"sign", safe<sign>}});
-    library(l, "hud", {{"move", safe<part<Move>>}, {"show", safe<part<Show>>}, {"scale", safe<part<Scale>>}, {"box", safe<part<Box>>}, {"replace", safe<part<Replace>>}});
+    library(l, "hud", {{"move", safe<part<Move>>}, {"show", safe<part<Show>>}, {"scale", safe<part<Scale>>}, {"opacity", safe<part<Opacity>>}, {"box", safe<part<Box>>},
+                       {"replace", safe<part<Replace>>}, {"before", safe<part<Before>>}, {"after", safe<part<After>>}});
 }
 
 }  // namespace mc::addons::lua

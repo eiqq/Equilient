@@ -30,6 +30,7 @@ inline std::optional<InputType> inputType(const KeyPress& e, bool captured) {  /
 struct Preedit { std::string text; int caret = 0, selected = 0; };                                // 한글처럼 조합 중인 글자. caret, selected 는 코드 포인트
 
 class Screen;
+class Widget;
 namespace containers { struct Hooks; }
 
 // 화면이 바깥에 시키는 일. 프로그램이 채운다
@@ -115,6 +116,12 @@ public:
     virtual Portal inPortal() const { return Portal::Close; }                                    // 네더 차원문 안에서 닫힌다, 남는다, 서버에 알리고 닫힌다 (isAllowedInPortal)
     virtual const Component* screenTitle() const { return nullptr; }                             // 화면의 제목만. 입력 중인 글은 내주지 않는다
     virtual const ItemStack* slotItem(int) const { return nullptr; }                            // 칸이 없으면 nullptr
+    // 애드온이 보고 고치는 위젯 (Screens.getWidgets). 화면이 스스로 그리는 것은 들지 않는다
+    virtual std::vector<Widget*> widgets() { return {}; }
+    virtual void place(Widget&, const GuiRect& to);                                              // 옮긴다. 두루마리 안의 줄이면 굴려도 그 자리에서 움직인다
+    virtual std::optional<GuiRect> clip(const Widget&) const { return {}; }                      // 두루마리 안의 줄이면 그것이 보이는 테두리
+    virtual bool room(Widget&, int /*pixels*/) { return false; }                                 // 두루마리에서 이 줄부터 아래를 내려 빈자리를 만든다
+    unsigned rebuilt = 0;                                                                        // 위젯을 새로 만들 때마다 커진다
     virtual bool slot(int /*index*/, int /*button*/, bool /*shift*/) { return false; }          // 그 칸의 한가운데를 마우스로 눌렀다 뗀 것과 같다. button: SDL (1 왼쪽, 3 오른쪽). 누를 수 없었으면 거짓
 
     // 참이면 이 화면이 처리했다

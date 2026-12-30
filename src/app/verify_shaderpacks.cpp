@@ -837,12 +837,18 @@ void switching(Scene& scene) {
     settings.init(home);
     check(!fs::exists(home/"shaderpacks.cache") && !fs::exists(home/"shaderpacks.txt") && fs::exists(home/"shaderpacks/mine.zip") && fs::exists(home/"options.txt"),"old cache goes, the player's files stay");
     settings.values.clear(),settings.init(home);
-    settings.selected="bad.zip",settings.save(),settings.trying(true);  // 여기서 게임이 꺼졌다
+    settings.selected="bad.zip",settings.save(),settings.trying(true);
+    {
+        Settings second;  // 그사이에 하나 더 켠 창은 쥐고 있는 표시를 건드리지 않는다
+        second.init(home);
+        check(second.selected=="bad.zip" && second.recovered.empty(),"a second window leaves the running one alone");
+    }
+    settings.mark.close();  // 여기서 게임이 꺼졌다
     settings.selected="*",settings.init(home);
     check(settings.selected=="*" && settings.recovered=="bad.zip","a pack the game closed with gives way to Basic");
     settings.recovered.clear(),settings.selected="bad.zip",settings.save(),settings.init(home);
     check(settings.selected=="bad.zip" && settings.recovered.empty(),"a normal end keeps the pack");
-    settings.selected="*",settings.save(),settings.trying(true),settings.init(home);
+    settings.selected="*",settings.save(),settings.trying(true),settings.mark.close(),settings.init(home);
     check(settings.selected.empty() && settings.recovered=="*","Basic itself gives way to no shaders");
     settings.recovered.clear(),settings.selected="*",settings.save();
     addons::enable({});

@@ -7,13 +7,19 @@
 #include "../sound.h"
 #include "../particles.h"
 #include "../addons/lua/script.h"
+#include "../block_group.h"
 #include "../block_models.h"
 #include "../chat_screen.h"
 #include "../container_screen.h"
+#include "../debug_screen.h"
 #include "../dialog_screen.h"
+#include "../entity_look.h"
 #include "../widgets.h"
+#include "../encode.h"
 #include "../gen/packet_ids.h"
 #include "../game.h"
+#include "../gizmos.h"
+#include "../hands.h"
 #include "../hud_feed.h"
 #include "../instances.h"
 #include "../interaction.h"
@@ -26,10 +32,14 @@
 #include "../player.h"
 #include "../screen.h"
 #include "../session.h"
+#include "../toasts.h"
 #include "../version.h"
 #include "../option_screens.h"
+#include "../world_options.h"
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#include <sstream>
+#include <thread>
 #include <windows.h>
 #include <winioctl.h>
 #include <chrono>
@@ -38,6 +48,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <thread>
 
 using namespace mc;
 namespace fs = std::filesystem;
@@ -164,7 +175,7 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     put(at / ".hidden/addon.json", "{");
     put(at / "notes.txt", "x");
     put(at / "plain/readme.txt", "x");
-    const std::string tooNew = "addon.json: needs a newer Equilient (api " + std::to_string(lua::kApi + 1) + ")";
+    const std::string tooNew = "addon.json: needs api " + std::to_string(lua::kApi + 1) + ", but this Equilient has api " + std::to_string(lua::kApi) + ". Look for a newer version of the add-on";
     const std::pair<const char*, const char*> kWant[] = {
         {"a_notjson", "addon.json: not valid JSON"}, {"b_noapi", "addon.json: \"api\" is missing"}, {"c_newapi", tooNew.c_str()},
         {"d_badid", "addon.json: \"id\" must be 1 to 32"}, {"e_device", "addon.json: \"id\" must be"}, {"f_noname", "addon.json: \"name\" is missing"},
@@ -192,7 +203,7 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     }
     korean = true;
     const auto hangul = addons::packages(at);
-    check(hangul.size() > 15 && hangul[2]->problem.find("더 새로운 Equilient") != std::string::npos && hangul[15]->problem.find("이미 쓰는 id") != std::string::npos, "까닭은 한국어로도");
+    check(hangul.size() > 15 && hangul[2]->problem.find("애드온의 새 판을 찾아 보세요") != std::string::npos && hangul[15]->problem.find("이미 쓰는 id") != std::string::npos, "까닭은 한국어로도");
     korean = false;
 
     const fs::path many = kRoot / "many";
@@ -261,20 +272,20 @@ net.on("hello:ping", function(data) seen.ping = data end)
 client.on("tick", function()
   seen.ticks = (seen.ticks or 0) + 1
   if seen.ticks > 1 then return end
-  try("message", client.message, "§ahello")
-  try("actionbar", client.actionbar, "bar")
-  try("title", client.title, "Title", "Sub", 1, 2, 3)
-  try("sound", client.sound, "minecraft:block.note_block.pling", 1, 1)
-  try("sound of the package", client.sound, "sounds/ding.ogg")
-  seen.escape = pcall(client.sound, "sounds/../addon.json")
-  seen.screen = client.screen()
+  try("message", chat.show, "§ahello")
+  try("actionbar", hud.actionbar, "bar")
+  try("title", hud.title, "Title", {subtitle = "Sub", fade_in = 1, stay = 2, fade_out = 3})
+  try("sound", sound.play, "minecraft:block.note_block.pling", {volume = 1, pitch = 1})
+  try("sound of the package", sound.play, "sounds/ding.ogg")
+  seen.escape = pcall(sound.play, "sounds/../addon.json")
+  seen.screen = screen.is_open()
   seen.time = math.type(client.time())
   seen.date = client.date("%H:%M"):match("^%d%d:%d%d$") ~= nil and pcall(client.date, "%Q") == false and pcall(client.date, "%") == false
   seen.fps = math.type(client.fps())
   seen.language = client.language()
   seen.app, seen.minecraft = client.version()
   seen.copy = pcall(client.copy, "x")
-  client.log("log line", 1)
+  print("log line", 1)
   seen.name = player.name()
   seen.pos = table.concat({player.pos()}, " ")
   seen.rotation = table.concat({player.rotation()}, " ")
@@ -285,10 +296,10 @@ client.on("tick", function()
   seen.armor = player.armor()
   seen.air = table.concat({player.air()}, " ")
   seen.gamemode = player.gamemode()
-  seen.moves = tostring(player.sneaking()) .. tostring(player.sprinting()) .. tostring(player.grounded())
+  seen.moves = tostring(player.sneaking()) .. tostring(player.sprinting()) .. tostring(player.on_ground())
   seen.selected = player.selected()
   local item = player.item("mainhand")
-  seen.item = item and (item.id .. " " .. item.count .. " " .. tostring(item.damage) .. " " .. tostring(item.maxDamage) .. " " .. item.name)
+  seen.item = item and (item.id .. " " .. item.count .. " " .. tostring(item.damage) .. " " .. tostring(item.max_damage) .. " " .. item.name)
   seen.same = player.item(1).id
   seen.empty = tostring(player.item(5)) .. tostring(player.item("offhand")) .. tostring(pcall(player.item, 37)) .. tostring(pcall(player.item, "tail"))
   seen.head = player.item("head").id
@@ -309,12 +320,12 @@ client.on("tick", function()
   seen.nokey = pcall(key.down, "nope")
   seen.camera = camera.view()
   camera.view(2)
-  try("particle", particle, "minecraft:flame", 1, 2, 3, 0, 0.1, 0)
+  try("particle", particles.spawn, "minecraft:flame", {x = 1, y = 2, z = 3, vy = 0.1})
   seen.settings = tostring(setting("shadow")) .. " " .. setting("size") .. " " .. setting("corner")
   seen.nosetting = pcall(setting, "nope")
 end)
 
-client.on("hud", function(g)
+client.on("draw_hud", function(g)
   seen.huds = (seen.huds or 0) + 1
   pen = g
   local w, h = g:size()
@@ -366,6 +377,8 @@ static Resources testResources(bool fixture) {
     return Resources({Pack::open(path)});
 }
 
+static SoundBank samples();
+
 struct Bench {  // 작은 가짜 세계와 화면
     Resources resources;
     Atlas atlas{resources, "minecraft:gui"};
@@ -380,6 +393,8 @@ struct Bench {  // 작은 가짜 세계와 화면
     ScreenHost host{game, play, options};
     HudFeed feed{game, options};
     std::vector<std::string> sounds, copied, textures;
+    SoundEngine audio{samples(), {{}, "", false, 255}};  // 소리 장치 없이
+    SoundEngine* heard = &audio;
     std::vector<Bytes> sent;
     int camera = 0;
     HitResult hit;
@@ -390,6 +405,8 @@ struct Bench {  // 작은 가짜 세계와 화면
         g.resolveItem = [](const ItemStack&, const ItemContext&, ItemRender&) {};  // 아이템의 모델 없이
         host.language = &language, host.address = "example.org", host.font = &font, host.resources = &resources;
         host.sound = [this](const std::string& id, float, float) { sounds.push_back(id); };
+        place.sound = [this] { return heard; };
+        place.offer = &SoundEngine::offer;
         host.copy = [this](const std::string& text) { copied.push_back(text); };
         game.playerId = 1, game.gameMode = 1, game.myUuid[0] = 7;
         Entity& me = game.entities.add(1, game.registries.id("minecraft:entity_type", "player"));
@@ -625,9 +642,9 @@ static void hostile(Bench& w, addons::Link& link) {  // 멈추지는 않는 것�
     check(big == "false" && w.textures.back().find("iphone") == std::string::npos, "크기를 숨긴 PNG (2049 x 1 인데 머리는 1 x 1 로 보인다) 는 올리지 않는다: " + big);
 
     s = &fresh();
-    check(ask(*s, R"lua(client.message('\xff\xfe\xf0') client.actionbar('\xc3') client.title('\xe3\x81', '\xf0\x9f\x98')
-      pcall(client.sound, 'minecraft:x', 0/0, 1/0) pcall(particle, 'minecraft:flame', 1e308, -1e308, 0, 1e308) pcall(particle, 'x', 0/0, 0, 0) pcall(camera.view, 0/0)
-      pcall(player.item, 2^53) pcall(client.title, 'x', 'y', 1/0) pcall(client.date, '%') pcall(client.date, '%Z') pcall(client.date, ('%A'):rep(32))
+    check(ask(*s, R"lua(chat.show('\xff\xfe\xf0') hud.actionbar('\xc3') hud.title('\xe3\x81', {subtitle = '\xf0\x9f\x98'})
+      pcall(sound.play, 'minecraft:x', {volume = 0/0, pitch = 1/0}) pcall(particles.spawn, 'minecraft:flame', {x = 1e308, y = -1e308, z = 0, vx = 1e308}) pcall(particles.spawn, 'x', {x = 0/0, y = 0, z = 0}) pcall(camera.view, 0/0)
+      pcall(player.item, 2^53) pcall(hud.title, 'x', {subtitle = 'y', fade_in = 1/0}) pcall(client.date, '%') pcall(client.date, '%Z') pcall(client.date, ('%A'):rep(32))
       pcall(net.send, 'minecraft:brand', 'x') pcall(net.send, 'a:b\0c', 'x') pcall(setting, '\0') pcall(key.down, ('k'):rep(100))
       return tostring(pcall(json.encode, ('\1'):rep(5000000))))lua") == "false", "이상한 값들, 그리고 json.encode 는 큰 글을 부풀리지 않는다");
     link.tick(), w.frame();
@@ -663,7 +680,7 @@ static void game() {
     put(at / "sleepy/addon.json", manifest("sleepy")), put(at / "sleepy/main.lua", "error('must not run')");
     put(at / "broken/addon.json", "{"), put(at / "broken/main.lua", "error('must not run')");
     put(at / "probe/addon.json", R"({"api": 1, "id": "probe", "name": "Probe"})"), put(at / "probe/sub/file.lua", "count = (count or 0) + 1\nreturn {n = count}");
-    put(at / "probe/main.lua", "client.on('hud', function(g) pen = g if paint then painted = paint(g) end end)\nfunction boom()\n  error('kaboom')\nend");
+    put(at / "probe/main.lua", "client.on('draw_hud', function(g) pen = g if paint then painted = paint(g) end end)\nfunction boom()\n  error('kaboom')\nend");
     put(at / "evil.eqa", zip({{"addon.json", manifest("evil")}, {"main.lua", "got = tostring(pcall(require, '..up')) .. tostring(pcall(require, 'sub\\\\back')) .. tostring(pcall(require, 'C:/abs')) .. tostring(pcall(require, 'lie'))"},
                               {"../up.lua", "return 1"}, {"sub\\back.lua", "return 1"}, {"C:/abs.lua", "return 1"}, {"lie.lua", "return 1"}}, 1000));  // 이상한 이름들, 그리고 크기를 속인 파일
     put(at / "kit/addon.json", manifest("kit", R"(,"keys":[{"id":"hot","name":"Hot","default":"h"}])"));
@@ -692,7 +709,7 @@ client.on("key", function(id, down)
   if id == "toggle" and down then shown = not shown end
 end)
 
-client.on("world", function(w)
+client.on("draw_world", function(w)
   local x, y, z = player.pos()
   if not shown or not x then return end
   local ids, colors = {}, {}
@@ -778,7 +795,8 @@ end))lua");
             {"seen.language", "en_us"}, {"seen.app", "0.1.0"}, {"seen.minecraft", MC_NAME}, {"seen.copy", "false"}, {"seen.escape", "false"}, {"seen.ticks", "1"}};
         for (const auto& [what, want] : kSeen) check(ask(s, std::string("return ") + what) == want, std::string(what) + " = " + ask(s, std::string("return ") + what));
         check(w.camera == 1 && w.body(1) == std::string("\x0ahello:pong", 11) + "data" && w.sent.size() == 2, "시점을 바꾸고 추가 신호를 보낸다. 바닐라의 채널로는 못 보낸다");
-        check(w.sounds.size() == 2 && w.sounds[0] == "minecraft:block.note_block.pling" && w.sounds[1] == "equilient:addon/hello/1/sounds/ding.ogg", "소리: 게임의 것과 꾸러미의 것");
+        const auto played = w.audio.takeStarts();
+        check(played.size() == 2 && played[0].id == "minecraft:block.note_block.pling" && played[1].id == "equilient:addon/hello/1/sounds/ding.ogg", "소리: 게임의 것과 꾸러미의 것");
         w.hit.type = HitResult::Entity, w.hit.entity = 2;
         w.game.entities.add(2, w.game.registries.id("minecraft:entity_type", "cat"));
         check(ask(s, "local t = player.target() return t.type .. ' ' .. t.id .. ' ' .. t.name .. tostring(t.x)") == "entity minecraft:cat Catnil", "겨눈 엔티티는 종류와 이름만");
@@ -786,7 +804,7 @@ end))lua");
         check(ask(s, "return tostring(player.target())") == "nil", "겨눈 것이 없으면 nil");
 
         check(w.frame() && !w.frame(), "틱이 지나면 HUD 를 한 번 다시 그리게 한다");
-        check(w.line(0) == U"hello" && ask(s, "return tostring(seen.chat)") == "nil", "client.message 는 채팅에 보이고, 자기 말은 chat 으로 오지 않는다");
+        check(w.line(0) == U"hello" && ask(s, "return tostring(seen.chat)") == "nil", "chat.show 는 채팅에 보이고, 자기 말은 chat 으로 오지 않는다");
         w.feed.hud.addChat(Component::literal("from the server"), {}, 0, Hud::ChatSource::Server);
         check(w.line(0) == U"from the server" && ask(s, "return seen.chat") == "from the server", "서버가 보낸 말은 chat 으로 온다");
 
@@ -847,7 +865,8 @@ end))lua");
         check(ask(next, "return tostring(marker) .. tostring(seen.ticks) .. tostring(seen.join)") == "2nilnil" && w.view("hello").on.generation == 2, "다시 읽으면 새 상태");
         link.tick(), w.frame(), w.draw();
         check(ask(next, "return seen.join .. ' ' .. seen.ticks .. ' ' .. seen.huds") == "1 1 1" && w.sent.size() > sentBefore && w.body(sentBefore).find("hello:ping") != std::string::npos, "월드 안이었으면 join 과 채널을 다시 알린다");
-        check(w.textures.back() == "equilient:addon/hello/2/textures/dot.png" && w.sounds.back() == "equilient:addon/hello/2/sounds/ding.ogg", "그림과 소리도 다시 읽는다");
+        const auto replayed = w.audio.takeStarts();
+        check(w.textures.back() == "equilient:addon/hello/2/textures/dot.png" && !replayed.empty() && replayed.back().id == "equilient:addon/hello/2/sounds/ding.ogg", "그림과 소리도 다시 읽는다");
 
         sandbox(w, link);
         hostile(w, link);
@@ -978,7 +997,7 @@ static void drawings(Bench& w, addons::Link& link) {
     auto& v = w.view("kit");
     auto& s = *v.on.script;
     check(ask(s, R"lua(
-        client.on("world",function(w)
+        client.on("draw_world",function(w)
           pen=w
           visits=(visits or 0)+1
           if animate then w:smooth() end
@@ -992,7 +1011,7 @@ static void drawings(Bench& w, addons::Link& link) {
           assert(not pcall(w.box,w,1,1,1,1,1,1e30,0))
           assert(not pcall(w.text,w,"hi",1,1,1,1,1/0))
         end)
-        client.on("world",function(w) w:line(0,0,0,1,1,1) end)
+        client.on("draw_world",function(w) w:line(0,0,0,1,1,1) end)
         return true
     )lua") == "true", "world 사건 등록");
     const auto& marks = v.sketch(0.5f);
@@ -1003,7 +1022,7 @@ static void drawings(Bench& w, addons::Link& link) {
     link.tick(), v.sketch(0.25f), v.sketch(0.75f);
     check(ask(s, "return visits")=="3" && marks.size()==4 && marks[0].a[0]==12.5, "w:smooth를 부르면 프레임마다 보간");
     ask(s,R"lua(
-        client.on("world",function(w)
+        client.on("draw_world",function(w)
           local a = ("x"):rep(1024)
           for i=1,7 do w:text(a,1,2,3) end
           fullText = not pcall(w.text,w,a,1,2,3)
@@ -1027,7 +1046,7 @@ static void drawings(Bench& w, addons::Link& link) {
     auto& script=*other.on.script;
     check(ask(script, R"lua(
         p=client.picture(4,4)
-        client.on("world",function(w)
+        client.on("draw_world",function(w)
           if pictured then return end
           pictured = true
           w:through(true) w:image("textures/dot.png",1,2,3,"north",4,2.5)
@@ -1047,12 +1066,12 @@ static void drawings(Bench& w, addons::Link& link) {
               shown[1]->facing==-1 && !shown[1]->top && shown[1]->uv[1]==0.5f && shown[1]->uv[3]==0.25f && shown[1]->image.find("/picture/")!=std::string::npos &&
               shown[2]->facing==1 && shown[2]->image=="minecraft:textures/item/apple.png", "w:image: 꾸러미, client.picture, 게임의 그림과 방향, 크기, 조각");
     }
-    check(ask(script, "local a,b=client.now(),client.now() return math.type(a)=='float' and a>1.7e9 and b>=a and b-a<1 and client.focused()")=="true", "client.now 와 창이 없을 때의 client.focused");
+    check(ask(script, "local a,b=client.now(),client.now() return math.type(a)=='float' and a>1.7e9 and b>=a and b-a<1 and window.focused()")=="true", "client.now 와 창이 없을 때의 window.focused");
     }
     timing(s, "picture:set 256x256", "for y=0,255 do for x=0,255 do p:set(x,y,0x300000+x+y*256) end end return p:get(255,255)==0xff30ffff", "true");
     check(ask(s, R"lua(
         for i=2,8 do client.picture(512,512) end
-        client.on("hud", function(g) g:smooth() g:image(p,0,0,128,128,0,0,0.5,0.5) g:image(p,0,0,16,16) end)
+        client.on("draw_hud", function(g) g:smooth() g:image(p,0,0,128,128,0,0,0.5,0.5) g:image(p,0,0,16,16) end)
         return not pcall(client.picture,1,1)
     )lua")=="true", "picture: 512 x 512, 여덟 개까지");
     const auto before = w.textures.size();
@@ -1126,7 +1145,7 @@ static void controls(Bench& w, addons::Link& link) {
         const auto manual = std::exchange(sent,{});
         const auto history = chat.history;
         const bool queued = s.call([&](lua_State* l) {
-            lua_getglobal(l,"client"), lua_getfield(l,-1,"chat"), lua_pushlstring(l,text.data(),text.size()), lua_call(l,1,1);
+            lua_getglobal(l,"chat"), lua_getfield(l,-1,"send"), lua_pushlstring(l,text.data(),text.size()), lua_call(l,1,1);
             if (!lua_toboolean(l,-1)) luaL_error(l,"chat");
         });
         link.tick();
@@ -1134,17 +1153,17 @@ static void controls(Bench& w, addons::Link& link) {
     }
     sent.clear();
     w.game.chatAllowed=false;
-    ask(s,"client.chat('hidden')"), link.tick();
+    ask(s,"chat.send('hidden')"), link.tick();
     w.game.chatAllowed=true, w.options.chatVisibility=2;
-    ask(s,"client.chat('/hidden')"), link.tick();
+    ask(s,"chat.send('/hidden')"), link.tick();
     w.options.chatVisibility=0;
     check(sent.empty(), "채팅과 명령의 계정 및 화면 설정");
     std::string signedText;
     chat.sender = [&](std::string_view t, bool command) { signedText += command ? "/" : ""; signedText += t; };
-    ask(s,"client.chat('one  two') client.chat('/say hi')"), link.tick();
+    ask(s,"chat.send('one  two') chat.send('/say hi')"), link.tick();
     check(signedText=="one two/say hi" && sent.empty(), "서명하는 쪽이 있으면 채팅과 명령을 그쪽으로 보냄");
     v.on.saidAt={};
-    check(ask(s,"local n=0 for i=1,100 do if client.chat('hi') then n=n+1 end end return n")=="20", "채팅 전송 한도");
+    check(ask(s,"local n=0 for i=1,100 do if chat.send('hi') then n=n+1 end end return n")=="20", "채팅 전송 한도");
     link.tick();
 
     const int h = KeyBinds::parse("key.keyboard.h");
@@ -1158,7 +1177,7 @@ static void controls(Bench& w, addons::Link& link) {
     chest->layout(400,300);
     now = chest.get();
     link.tick();
-    check(!keys.isDown(forward) && v.on.holds.empty() && ask(s,"return client.screen() and not input.hold('forward',true) and not player.select(1)")=="true", "화면을 열면 키를 뗀다");
+    check(!keys.isDown(forward) && v.on.holds.empty() && ask(s,"return screen.is_open() and not input.hold('forward',true) and not player.select(1)")=="true", "화면을 열면 키를 뗀다");
     v.spare(h,true), v.spare(h,false);
     check(ask(s, R"lua(
         local a=screen.slots()
@@ -1293,7 +1312,7 @@ static void expanded() {
     check(ask(w.script("kit"),R"lua(
         return world.entities()==nil and world.block(0,0,0)==nil and world.top(0,0)==nil
           and world.scan(0,0,0,1,1,1,{"minecraft:stone"})==nil and not input.hold("forward",true)
-          and not player.look(0,0) and not client.chat("no world") and not screen.title()
+          and not player.look(0,0) and not chat.send("no world") and not screen.title()
     )lua")=="true", "들어오기 전에는 세계와 조작이 닫혀 있다");
     link.event(addons::Join);
     queries(w);
@@ -1374,12 +1393,12 @@ static void spyglass(Bench& w) {
 }
 static void badArguments(lua::Script& s) {
     for (const std::string call : {
-        "client.open(0)", "client.open{title=false}", "client.open{draw=4}", "client.open{background=1}",
+        "screen.open(0)", "screen.open{title=false}", "screen.open{draw=4}", "screen.open{background=1}",
         "hud.move('food',1/0,1)", "hud.move('mount',0,1e30)", "hud.move('chat',0/0,1)", "hud.show('health',0)",
         "hud.scale('attack',0/0)", "hud.scale('jump',17)", "hud.box('other')", "hud.replace('food',{})",
         "player.vehicle(1)", "player.using(1)", "world.entity(0/0)", "key.name('key.nope')", "key.name('key.addon.other.test')",
-        "client.text('',false)", "client.text('x',{})", "client.text('x',1/0)", "chat.limit(99)", "chat.limit(16385)",
-        "chat.sent_limit(1001)", "chat.sign()", "chat.sign('no')", "chat.sign(0)", "chat.sent_limit(0/0)", "client.on('stop',0)", "client.on('wheel',nil)", "file.open()", "file.open('x')",
+        "client.translate('',false)", "client.translate('x',{})", "client.translate('x',1/0)", "chat.limit(99)", "chat.limit(16385)",
+        "chat.sent_limit(1001)", "chat.sign()", "chat.sign('no')", "chat.sign(0)", "chat.sent_limit(0/0)", "client.on('stop',0)", "client.on('wheel',nil)", "file.show_folder()", "file.show_folder('x')",
         "camera.zoom(0/0)", "camera.zoom(101)", "camera.zoom(2,{ease='no'})", "camera.zoom(2,{time=1e40})",
         "camera.zoom(2,{sensitivity=0/0})", "camera.fov(0)", "camera.fov(2.1)", "camera.fov(1,{sensitivity=true})",
         "server.language('en us')", "server.language('')", "server.language(('a'):rep(17))", "server.brand('')",
@@ -1534,11 +1553,11 @@ static void more(Bench& w, lua::Script& s) {
     const auto& keys=w.options.keys;
     check(ask(s,"return key.name('key.jump')")==lua::plain(keys.display(keys.find("key.jump"),w.language),&w.language) &&
           ask(s,"return #key.name('hot')>0")=="true", "게임 키와 애드온 키의 표시 이름");
-    check(ask(s,"return client.text('chat.type.text','Steve',42)")=="<Steve> 42","번역의 자리 채우기");
+    check(ask(s,"return client.translate('chat.type.text','Steve',42)")=="<Steve> 42","번역의 자리 채우기");
     check(ask(s,"return player.vehicle()==nil and player.using()==nil")=="true","걷고 있고 손이 비었음");
     mount(w);
-    check(ask(s,R"(local a=player.vehicle() return a.number==3 and a.id=="minecraft:horse" and a.name=="Horse" and a.health==19 and a.maxHealth==32
-        and a.canJump and a.jump==.5 and world.entity(3).maxHealth==32)")=="true", "타고 있는 말, 체력과 점프");
+    check(ask(s,R"(local a=player.vehicle() return a.number==3 and a.id=="minecraft:horse" and a.name=="Horse" and a.health==19 and a.max_health==32
+        and a.can_jump and a.jump==.5 and world.entity(3).max_health==32)")=="true", "타고 있는 말, 체력과 점프");
     w.game.entities.find(1)->vehicle=-1;
     spyglass(w);
     check(ask(s,"local a,n=player.using() return a and a.id=='minecraft:spyglass' and n>=1")=="true", "쓰는 망원경과 시간");
@@ -1552,7 +1571,7 @@ static void screens(Desktop& d, lua::Script& s, lua::Script& other) {
     w.feed.head=[&](GuiGraphics&, const HudInput::Player& p,int,int,int size,std::uint32_t) {
         if (p.uuid==w.game.myUuid && p.hat && size==16) ++faces;
     };
-    ask(s,"client.on('key',function(id,down) if id=='hot' and down then opened=file.open() and not file.open() end end)");
+    ask(s,"client.on('key',function(id,down) if id=='hot' and down then opened=file.show_folder() and not file.show_folder() end end)");
     w.options.keys.click(KeyBinds::parse("key.keyboard.h"));
     w.view("kit").keys(w.options,w.feed.hud);
     check(ask(s,"return opened")=="true" && d.folders==std::vector<fs::path>{fs::absolute(w.place.home/"addons-data/kit")},"키에서만 자기 폴더, 1초에 한 번");
@@ -1561,11 +1580,11 @@ static void screens(Desktop& d, lua::Script& s, lua::Script& other) {
     const auto opened=ask(s,R"lua(
         rows,layouts,last,draws,closes=0,0,0,0,0
         input.hold("forward",true)
-        page=client.open{
+        page=screen.open{
           title="Test",
           layout=function(p,w,h)
             layouts=layouts+1 width=w
-            b=p:button{x=5,y=5,text="Go",tooltip="ok",on=function() clicked=file.open() end}
+            b=p:button{x=5,y=5,text="Go",tooltip="ok",on=function() clicked=file.show_folder() end}
             f=p:field{x=110,y=5,max=8,hint="Search",on=function(t) typed=t end}
             t=p:toggle{x=215,y=5,on=function(value) toggle=value end}
             c=p:choice{x=320,y=5,options={"A","B"},on=function(i) choice=i end}
@@ -1587,13 +1606,13 @@ static void screens(Desktop& d, lua::Script& s, lua::Script& other) {
           click=function(x,y,n) free=n end, release=function(x,y,n) released=n end,
           drag=function(x,y,n,a,b) drag=a+b end, scroll=function(x,y,n) scrolled=n end,
           key=function(k,down) if down then pressed=k else up=k end end,
-          close=function() closes=closes+1 refused=client.open{}==nil end
+          close=function() closes=closes+1 refused=screen.open{}==nil end
         }
         return page~=nil
     )lua");
     check(opened=="true" && d.now && !w.options.keys.isDown(forward) && ask(s,"return layouts==1 and width==640")=="true","화면을 열어 이동을 멈추고 배치");
     if (!d.now) return;
-    check(ask(other,"return client.open{}")== "nil" && !addons::Controls::wheel(1),"다른 화면을 빼앗지 않음, 게임 휠 중지");
+    check(ask(other,"return screen.open{}")== "nil" && !addons::Controls::wheel(1),"다른 화면을 빼앗지 않음, 게임 휠 중지");
     d.draw();
     check(faces==2 && ask(s,"return invalid and over==1 and rows>=10 and rows<=12 and not pcall(pen.face,pen,'a',0,0,1)")=="true","얼굴, 그리기 순서, 보이는 줄만");
     if (!d.now) return;
@@ -1629,12 +1648,12 @@ static void screens(Desktop& d, lua::Script& s, lua::Script& other) {
     check(ask(s,"return layouts==3 and width==600 and not pcall(old.set,old,{})")=="true","다시 배치와 크기 변경, 예전 위젯 무효");
     if (d.now) d.now->key({41,27});
     check(!d.now && ask(s,"return refused and closes==1 and not pcall(page.close,page)")=="true","Esc, 닫는 도중 다시 못 엶");
-    ask(s,"p=client.open{background=false,click=function() next=client.open{} end,close=function() closes=closes+1 end}");
+    ask(s,"p=screen.open{background=false,click=function() next=screen.open{} end,close=function() closes=closes+1 end}");
     d.click(20,20);
     check(d.now && ask(s,"return closes==2 and not pcall(p.layout,p)")=="true","자기 화면 교체");
     ask(s,"next:close()");
     check(!d.now,"직접 닫기");
-    ask(s,R"lua(p=client.open{layout=function(p)
+    ask(s,R"lua(p=screen.open{layout=function(p)
         invalid=not pcall(p.button,p,{x=0/0}) and not pcall(p.field,p,{max=1e30}) and not pcall(p.list,p,{row=0})
           and not pcall(p.choice,p,{options={}}) and not pcall(p.slider,p,{min=5,max=1}) and not pcall(p.toggle,p,{value=3})
           and not pcall(p.layout,p)
@@ -1646,12 +1665,12 @@ static void screens(Desktop& d, lua::Script& s, lua::Script& other) {
     check(d.now && !s.off,"한도 안의 위젯을 한 프레임에 그리기");
     ChatSession chat(w.host);
     w.host.open(std::make_unique<ChatScreen>(w.host,chat,w.feed.hud));
-    check(!s.page && ask(s,"return client.open{}")== "nil","게임 화면으로 넘어가면 닫힘");
+    check(!s.page && ask(s,"return screen.open{}")== "nil","게임 화면으로 넘어가면 닫힘");
     w.host.open(nullptr);
-    ask(s,"p=client.open{}");
+    ask(s,"p=screen.open{}");
     w.game.health=0;
     if (d.now) d.now->tick();
-    check(!d.now && ask(s,"return client.open{}")== "nil","죽으면 닫힘");
+    check(!d.now && ask(s,"return screen.open{}")== "nil","죽으면 닫힘");
     w.game.health=20;
     w.feed.head={};
 }
@@ -1667,7 +1686,7 @@ static void failures(Desktop& d) {
         const auto errors=s->errors;
         const bool child=name=="button" || name=="field" || name=="choice" || name=="toggle" || name=="slider" || name=="list" || name=="row";
         const auto body=child ? "layout=function(p) p:"+(name=="row"?"list":name)+"{w=150,h=40,count=10,options={'a','b'},"+(name=="row"?"draw":"on")+"=fail} end" : name+"=fail";
-        ask(*s,"function fail() error('"+name+"') end page=client.open{"+body+"}");
+        ask(*s,"function fail() error('"+name+"') end page=screen.open{"+body+"}");
         if (d.now) {
             if (name=="draw" || name=="over" || name=="row") d.draw();
             else if (name=="key") d.now->key({5,'b'});
@@ -1699,19 +1718,20 @@ static void failures(Desktop& d) {
     check(s->errors==1 && w.line(0)==U"intact","잘못된 채팅 반환값은 원문을 손대지 않음");
     s=&fresh();
     ask(*s,R"lua(
-        client.on("stop",function() file.write("stopped","ok") end)
+        plan=client.blocks() plan:set(0,0,0,"stone")
+        client.on("stop",function() plan:clear() client.blocks():set(1,1,1,"stone") file.write("stopped","ok") end)
         server.brand("Kit") camera.zoom(5) chat.limit(200) hud.scale("chat",2)
-        p=client.open{close=function() error("close") end}
+        p=screen.open{close=function() error("close") end}
     )lua");
     s->errors=lua::kErrors-1;
     w.host.open(nullptr);
     check(s->off && !s->page && slurp(w.place.home/"addons-data/kit/stopped")=="ok" && !addons::Controls::brand &&
-          !addons::Controls::lens && w.feed.hud.chatLimit==100, "닫는 중 오류로 꺼져도 stop과 설정 정리");
+          !addons::Controls::lens && w.feed.hud.chatLimit==100 && s->groups.empty(), "닫는 중 오류로 꺼져도 stop과 설정 정리. 블록 묶음은 stop 다음에 놓는다");
     s=&fresh();
     ask(*s,R"lua(
         client.on("stop",function() file.write("disabled","ok") end)
         camera.zoom(8) server.language("ko_kr") hud.move("crosshair",16,1)
-        p=client.open{click=function() error("last") end}
+        p=screen.open{click=function() error("last") end}
     )lua");
     s->errors=lua::kErrors-1;
     d.click(2,2);
@@ -1725,7 +1745,7 @@ static void lifecycle(Desktop& d, addons::Link& link) {
     ask(*r.script,R"lua(
         stops=0
         client.on("stop",function() stops=stops+1 file.write("leave",tostring(stops)) end)
-        camera.zoom(4) p=client.open{}
+        camera.zoom(4) p=screen.open{}
     )lua");
     link.event(addons::Leave);
     check(!d.now && !addons::Controls::lens && ask(*r.script,"return stops==1 and camera.zoom()==1")=="true","월드를 나갈 때 종료하고 줌을 놓음");
@@ -1733,14 +1753,14 @@ static void lifecycle(Desktop& d, addons::Link& link) {
     ask(*r.script,R"lua(
         server.brand("Mod") chat.limit(16000) server.language("fr_fr") hud.move("chat",2,3)
         client.on("wheel",function() return true end)
-        p=client.open{close=function() assert(client.open{}==nil) end}
+        p=screen.open{close=function() assert(screen.open{}==nil) end}
     )lua");
     addons::reload();
     check(!d.now && slurp(w.place.home/"addons-data/kit/leave")=="2" && !addons::Controls::wheel &&
           !addons::Controls::language && !addons::Controls::brand && !w.feed.hud.custom && w.feed.hud.chatLimit==100,
           "다시 들어온 뒤 다시 읽을 때 종료와 원상 복구");
     w.feed.hud.guests=addons::chat(w.place);
-    check(ask(w.script("kit"),"return stops==nil and client.open{}~=nil")=="true" && d.now,"다시 읽은 뒤 새 상태");
+    check(ask(w.script("kit"),"return stops==nil and screen.open{}~=nil")=="true" && d.now,"다시 읽은 뒤 새 상태");
     link.event(addons::Leave);
     addons::reload();
 }
@@ -1754,7 +1774,7 @@ static void roundTwo() {
     addons::Link link(w.bridge());
     auto& s=w.script("kit");
     auto& other=w.script("zipped");
-    check(ask(s,"return client.open{}==nil and not player.using() and not player.vehicle()")=="true" && !d.now,"월드 밖 화면과 플레이어 정보");
+    check(ask(s,"return screen.open{}==nil and not player.using() and not player.vehicle()")=="true" && !d.now,"월드 밖 화면과 플레이어 정보");
     link.event(addons::Join);
     badArguments(s);
     more(w,s);
@@ -1768,7 +1788,7 @@ static void roundTwo() {
 
 static SoundBank samples() {
     const auto at = kRoot / "audio";
-    put(at/"assets/minecraft/sounds.json", R"({"tone":{"subtitle":"caption","sounds":["a"]},"chime":{"subtitle":"new","sounds":["b"]}})");
+    put(at/"assets/minecraft/sounds.json", R"({"tone":{"subtitle":"caption","sounds":["a"]},"chime":{"subtitle":"new","sounds":["b"]},"block.note_block.pling":{"sounds":["a"]},"block.beacon.ambient":{"sounds":["b"]}})");
     for (auto* name : {"a.ogg","b.ogg"}) put(at/"assets/minecraft/sounds"/name, "fixture");
     return SoundBank(Resources({Pack::open(at)}));
 }
@@ -1825,7 +1845,7 @@ static void original() {
 static void dependencies() {
     const auto dir = kRoot/"dependencies";
     const auto add = [&](const char* id, const std::string& list, const std::string& code = "return") {
-        put(dir/id/"addon.json", "{\"api\":3,\"name\":\"" + std::string(id) + "\",\"id\":\"" + id + "\",\"needs\":" + list + "}");
+        put(dir/id/"addon.json", "{\"api\":1,\"name\":\"" + std::string(id) + "\",\"id\":\"" + id + "\",\"needs\":" + list + "}");
         put(dir/id/"main.lua", code);
     };
     add("aaa", R"(["zzz"])", "loaded=share.call('zzz','ready') lib=require('zzz:sub.file')");
@@ -1914,7 +1934,7 @@ static void commandHooks(Desktop& d, lua::Script& a, lua::Script& z, addons::Lin
     w.host.clientCommands["builtin"] = [&] { built=true; };
     ask(z,R"lua(
       client.command("arrange",{run=function() ran=true end})
-      client.on("send",function(t,cmd) last=t if t=="changed" then return "finished" end end)
+      client.on("chat_send",function(t,cmd) last=t if t=="changed" then return "finished" end end)
     )lua");
     check(ask(a,R"lua(
       local run=function(words,text) ran=text first=words[1] end
@@ -1924,7 +1944,7 @@ static void commandHooks(Desktop& d, lua::Script& a, lua::Script& z, addons::Lin
         calls=(calls or 0)+1 at=i
         return {"name","count","type"}
       end})
-      client.on("send",function(t,cmd)
+      client.on("chat_send",function(t,cmd)
         sends=(sends or 0)+1 command=cmd
         if t=="replace" then return "changed" end
         if t=="cancel" then return false end
@@ -1962,14 +1982,14 @@ static void commandHooks(Desktop& d, lua::Script& a, lua::Script& z, addons::Lin
     session.runCommand("/tools server");
     check(ask(a,"return ran")=="long","서버가 보낸 클릭은 애드온 명령을 실행하지 않음");
     const auto n=session.history.size();
-    ask(a,"sends=0 assert(client.chat('/tools local'))");
+    ask(a,"sends=0 assert(chat.send('/tools local'))");
     link.tick();
     check(ask(a,"return ran=='local' and sends==0")=="true" && session.history.size()==n && sent.empty(), "client.chat으로 명령, 기록과 send는 건드리지 않음");
     check(session.submit("replace") && sent.back()=="finished" && !session.submit("cancel") &&
           sent.size()==1 && ask(z,"return last")=="cancel", "id 순서대로 바꾸고 거절 후에도 모두 부름");
     check(session.submit("/new") && sent.back().size()==256 && ask(a,"return command")=="true","명령 교체 후 글자 제한");
     check(session.submit("oops") && sent.back()=="oops", "send 오류는 원문 전송");
-    ask(a,"client.command('once',{run=function() end}) client.on('send',function(t) if t=='once' then client.command('once',nil) end end)");
+    ask(a,"client.command('once',{run=function() end}) client.on('chat_send',function(t) if t=='once' then client.command('once',nil) end end)");
     const auto before=sent.size();
     check(!session.submit("/once") && sent.size()==before,"보내는 도중 없앤 로컬 명령도 서버에 보내지 않음");
     ask(a,"sends=0");
@@ -2022,7 +2042,7 @@ static void inputHooks(Desktop& d, lua::Script& a, lua::Script& z) {
     auto& keys=w.options.keys;
     check(ask(a,R"lua(
       local p=particles
-      return not pcall(p.hide,"",true) and not pcall(p.hide,"*",0) and not pcall(p.hide,"x:..",true)
+      return not pcall(p.show,"",true) and not pcall(p.show,"*",0) and not pcall(p.show,"x:..",true)
         and not pcall(p.scale,"*",0/0) and not pcall(p.scale,"*",1e300) and not pcall(p.scale,"*",0.09)
         and not pcall(p.scale,1,1) and not pcall(p.scale,"*",4.1) and not pcall(p.scale,"*")
         and not pcall(screen.hovered,1) and not pcall(screen.position,0/0) and not pcall(screen.position,1e100)
@@ -2030,19 +2050,19 @@ static void inputHooks(Desktop& d, lua::Script& a, lua::Script& z) {
     )lua")=="true","입자 규칙과 화면 조회의 잘못된 인자");
     ask(a,R"lua(
       pressed=0
-      client.on("press",function(id,down)
+      client.on("control",function(id,down)
         pressed=pressed+1
         if id=="key.drop" then return false end
         if id=="key.attack" and down then error("press") end
       end)
       particles.scale("*",1.5)
-      particles.hide("minecraft:smoke",true)
+      particles.show("minecraft:smoke",false)
     )lua");
     ask(z,R"lua(
       presses=0
-      client.on("press",function() presses=presses+1 end)
+      client.on("control",function() presses=presses+1 end)
       particles.scale("flame",2)
-      particles.hide("smoke",false)
+      particles.show("smoke",true)
     )lua");
     using C=addons::Controls;
     const int drop=keys[keys.find("key.drop")].key;
@@ -2061,7 +2081,7 @@ static void inputHooks(Desktop& d, lua::Script& a, lua::Script& z) {
     changed.create(p,{});
     p.type="minecraft:smoke";
     check(!changed.create(p,{}), "숨긴 입자는 만들어지지 않음");
-    ask(a,"particles.scale('*',nil) particles.hide('smoke',nil)");
+    ask(a,"particles.scale('*',nil) particles.show('smoke',nil)");
     ask(z,"particles.scale('flame',nil)");
     normal.tick(), changed.tick();
     float small=0,big=0;
@@ -2110,11 +2130,10 @@ static void inputHooks(Desktop& d, lua::Script& a, lua::Script& z) {
         check(C::sound(r) && r.id==id && r.volume==1,"소리 처리기 오류는 원래 소리");
     }
     check(a.errors==errors+2,"소리 오류 두 번");
-    const auto saved=w.host.sound;
-    w.host.sound=[&](const auto& id, float, float) { SoundRequest q; q.id=id; engine.play(q); };
-    ask(a,"client.sound('minecraft:tone')");
-    w.host.sound=saved;
-    check(ask(z,"return sounds")=="4","직접 낸 소리는 들려주지 않음");
+    w.heard=&engine;
+    ask(a,"mine=sound.play('minecraft:tone')");
+    w.heard=&w.audio;
+    check(ask(a,"return mine~=nil")=="true" && ask(z,"return sounds")=="4","직접 낸 소리는 들려주지 않음");
     const auto start=lua::Clock::now();
     r.id="minecraft:tone";
     for (int i=0;i<10000;i++) C::sound(r);
@@ -2145,7 +2164,7 @@ static void overlayHooks(Desktop& d, lua::Script& a, lua::Script& z) {
         meta=info
         return not refuse
       end)
-      client.on("closed",function(info) closed=closed+1 lastClosed=info.name end)
+      client.on("screen_closed",function(info) closed=closed+1 lastClosed=info.name end)
       client.on("slot",function(i,b,k)
         slots=slots+1 lastSlot={i,b,k}
         if fail then error("slot") end
@@ -2160,7 +2179,7 @@ static void overlayHooks(Desktop& d, lua::Script& a, lua::Script& z) {
         s:draw(function() if drawFault then error("draw") end end)
       end)
       client.on("slot",function(i,b,k) action=k end)
-      client.on("closed",function() if fault then error("closed") end end)
+      client.on("screen_closed",function() if fault then error("closed") end end)
     )lua");
     std::shared_ptr<Screen> layer;
     auto show=[&] { return C::screen(w.host,*d.now,d.now->panel(),layer); };
@@ -2251,7 +2270,7 @@ static void extraWidgets(Desktop& d, lua::Script& a, lua::Script& b) {
         return not pcall(key.down,"key.fake") and not pcall(key.down,"key.addon.hello.toggle")
             and not pcall(key.down,false) and not pcall(key.down,"key.jump",nil) and not pcall(key.reset,"key.forward")
             and not pcall(key.reset,"key.addon.hello.toggle") and not pcall(key.reset,"hot",0)
-            and not pcall(key.reset,0/0) and not pcall(player.attack,1) and not pcall(screen.close,{})
+            and not pcall(key.reset,0/0) and not pcall(player.attack_charge,1) and not pcall(screen.close,{})
             and not pcall(client.copy,"script") and not screen.close()
     )lua")=="true","남의 키와 잘못된 인수, 화면과 입력이 없을 때");
     ask(b,"input.hold('forward',true)");
@@ -2280,27 +2299,27 @@ static void extraWidgets(Desktop& d, lua::Script& a, lua::Script& b) {
     check(ask(b,"return key.down('key.attack') and not key.down('key.forward')")=="true" && polls==2,"실제 마우스와 키보드 조회");
     auto& me=*w.game.entities.find(1);
     me.attributes["minecraft:attack_speed"]=2.5;
-    check(ask(a,"local f,t=player.attack() return t==8 and f==math.min(1,"+std::to_string(w.play.attackTicks())+"/8)")=="true",
+    check(ask(a,"local f,t=player.attack_charge() return t==8 and f==math.min(1,"+std::to_string(w.play.attackTicks())+"/8)")=="true",
         "공격 속성에 따른 조준점 게이지");
     w.game.gameMode=3;
-    check(ask(a,"return player.attack()==nil")=="true","관전자의 공격");
+    check(ask(a,"return player.attack_charge()==nil")=="true","관전자의 공격");
     w.game.gameMode=1;
     me.attributes["minecraft:attack_speed"]=0;
-    check(ask(a,"return player.attack()==nil")=="true","공격 속도가 0");
+    check(ask(a,"return player.attack_charge()==nil")=="true","공격 속도가 0");
     me.attributes.erase("minecraft:attack_speed");
     int saves=0;
     const auto path=(w.place.home/"options.txt").u8string();
     w.host.saveControls=[&] { if (w.options.save(path)) ++saves; };
     check(ask(a,R"lua(
-        page=client.open{
+        page=screen.open{
             layout=function(s)
                 bad=not pcall(s.key,s,{key="key.forward"}) and not pcall(s.key,s,{key="toggle"})
                     and not pcall(s.key,s,{key="key.addon.hello.toggle"}) and not pcall(s.key,s,{})
                     and not pcall(s.text,s,{max=0/0}) and not pcall(s.text,s,{lines=0})
                     and not pcall(s.text,s,{w=1e100}) and not pcall(s.text,s,{text=false})
-                field=s:text{x=10,y=10,w=180,h=40,max=64,lines=6,hint="Words",on=function(t) value=t end}
-                small=s:text{x=240,y=10,w=120,h=40,max=3,lines=1,on=function(t) short=t end}
-                pick=s:key{x=10,y=60,w=100,key="hot",on=function(k) picked=k client.copy(k) end}
+                field=s:textarea{x=10,y=10,w=180,h=40,max=64,lines=6,hint="Words",on=function(t) value=t end}
+                small=s:textarea{x=240,y=10,w=120,h=40,max=3,lines=1,on=function(t) short=t end}
+                pick=s:keybind{x=10,y=60,w=100,key="hot",on=function(k) picked=k client.copy(k) end}
                 s:button{x=120,y=60,on=function()
                     assert(not pcall(client.copy,{}) and not pcall(client.copy,0/0))
                     client.copy("button")
@@ -2402,17 +2421,17 @@ static void escapeMenu(Desktop& d, lua::Script& a) {
         closed=0
         client.on("screen",function(info,s)
             protected=not screen.close()
-            s:text{x=2,y=2,w=100,h=35,on=function(t)
+            s:textarea{x=2,y=2,w=100,h=35,on=function(t)
                 if broken then error("text") end
                 written=t
             end}
-            s:key{x=2,y=42,key="hot",on=function(k)
+            s:keybind{x=2,y=42,key="hot",on=function(k)
                 if broken then error("binding") end
                 client.copy(k)
             end}
             s:button{x=2,y=70,on=function() client.copy("close") done=screen.close() end}
         end)
-        client.on("closed",function(info)
+        client.on("screen_closed",function(info)
             closed=closed+1
             closedSafe=not pcall(client.copy,"closed") and not screen.close()
         end)
@@ -2445,6 +2464,328 @@ static void escapeMenu(Desktop& d, lua::Script& a) {
     }
     w.host.open(nullptr);
     w.host.open=open,w.host.send=send;
+}
+
+static void arrival(Bench& w, lua::Script& a, addons::Link& link) {  // 로그인 패킷 때에는 화면과 월드가 아직 로비의 것이다
+    link.event(addons::Leave);
+    ask(a, "arrivals='' client.on('join',function() arrivals=arrivals..'join '..tostring(player.name()) end) client.on('tick',function() arrivals=arrivals..' tick' end)");
+    const int me = std::exchange(w.game.playerId, 999);
+    link.event(addons::Join);
+    check(ask(a, "return arrivals") == "", "제 월드가 서기 전에는 join 을 알리지 않는다");
+    w.game.playerId = me;
+    link.tick();
+    check(ask(a, "return arrivals") == "join Tester tick", "첫 틱에 앞서 알린다: " + ask(a, "return arrivals"));
+    link.event(addons::Leave), link.event(addons::Join);
+    check(ask(a, "return arrivals") == "join Tester tickjoin Tester", "제 월드가 서 있으면 바로: " + ask(a, "return arrivals"));
+}
+
+static void sights(Desktop& d, lua::Script& a, lua::Script& b) {  // 월드의 모습: 보이는 시각과 날씨, 손, 블록의 색, 세계에 놓는 블록과 아이템
+    using C = addons::Controls;
+    auto& w = d.w;
+    auto& game = w.game;
+    const auto view = [] { return C::lens ? C::lens(lua::seconds()).view : ViewTweaks{}; };
+    const auto refuses = [&](const std::string& call, const std::string& why = "") {
+        const auto said = ask(a, "local ok, err = pcall(function() " + call + " end) return ok and 'taken' or tostring(err)");
+        check(said != "taken" && said != "!" && said.find(why) != said.npos, "거절: " + call + " -> " + said);
+    };
+    auto link = std::make_unique<addons::Link>(w.bridge());
+    link->event(addons::Join);
+    check(!C::lens, "쓰는 애드온이 없으면 고리도 없다");
+
+    // 시각과 날씨
+    for (const char* call : {"camera.time(-1)", "camera.time('noon')", "camera.time(0/0)", "camera.time(1e10)", "camera.weather('snow')", "camera.weather(1)"}) refuses(call);
+    game.weather = {1, 0};
+    ask(a, "camera.time(18000) camera.weather('clear')");
+    check(view().time == std::int64_t(18000) && view().weather == 0 && ask(a, "return camera.time()..camera.weather()..world.weather()") == "18000clearrain" && ask(b, "return tostring(camera.time())..tostring(camera.weather())") == "nilnil", "보이는 것만 바뀌고 world.weather 는 진짜를 준다");
+    ask(b, "camera.time(30000) camera.weather('thunder')");
+    check(view().time == std::int64_t(30000) && view().weather == 2, "나중에 부른 것을 쓴다");
+    ask(b, "camera.time(nil) camera.weather(nil)");
+    check(view().time == std::int64_t(18000) && view().weather == 0, "물리면 앞의 것");
+    {
+        const auto text = [](Writer& to, const char* key, const char* value) { to.u8(Nbt::String).u16(int(std::strlen(key))).raw(key, std::strlen(key)).u16(int(std::strlen(value))).raw(value, std::strlen(value)); };
+        const auto name = [](Writer& to, int type, const char* key) -> Writer& { return to.u8(type).u16(int(std::strlen(key))).raw(key, std::strlen(key)); };
+        Registries reg("data/registries.tsv", nullptr);
+        Writer clock, line, dim, biome;
+        clock.utf("world_clock").varint(1).utf("overworld").boolean(true).u8(Nbt::Compound).u8(0);
+        line.utf("timeline").varint(1).utf("day").boolean(true).u8(Nbt::Compound);
+        text(line, "clock", "minecraft:overworld"), name(line, Nbt::Int, "period_ticks").i32(24000);
+        name(line, Nbt::Compound, "tracks"), name(line, Nbt::Compound, "minecraft:visual/sun_angle"), name(line, Nbt::List, "keyframes").u8(Nbt::Compound).i32(2);
+        for (const float at : {0.f, 1.f}) name(line, Nbt::Int, "ticks").i32(at ? 23999 : 0), name(line, Nbt::Float, "value").f32(at * 360).u8(0);
+        line.u8(0).u8(0).u8(0);
+        dim.utf("dimension_type").varint(1).utf("overworld").boolean(true).u8(Nbt::Compound), text(dim, "timelines", "minecraft:day"), dim.u8(0);
+        biome.utf("worldgen/biome").varint(1).utf("plains").boolean(true).u8(Nbt::Compound).u8(0);
+        for (const Writer* one : {&clock, &line, &dim, &biome}) reg.readRegistryData(Reader(one->data));
+        Clocks clocks;
+        Weather weather{1, 0};
+        ViewTweaks tweaks;
+        Environment env(reg, 0, true, clocks, weather, tweaks);
+        const auto now = [&](const char* what) { env.tick(0, 64, 0, [](int, int, int) { return 0; }); return env.number(what, 1); };
+        clocks.setTime(Reader(Writer().i64(5).varint(1).varint(reg.id("minecraft:world_clock", "overworld")).u8(0xf0).u8(0x2e).f32(0).f32(1).data));  // 6000
+        const float real = now("visual/sun_angle"), wet = now("visual/sky_light_factor");
+        tweaks.time = 18000, tweaks.weather = 0;
+        const float shown = now("visual/sun_angle"), clear = now("visual/sky_light_factor");
+        tweaks.weather = 2;
+        const float dark = now("visual/sky_light_factor");
+        check(std::abs(real - 90) < .1f && std::abs(shown - 270) < .1f && clear == 1 && wet < clear && dark < wet && clocks.total(reg.id("minecraft:world_clock", "overworld")) == 6000, "해와 빛은 보이는 시각과 날씨를, 시계는 진짜를");
+    }
+    ask(a, "camera.time(nil) camera.weather(nil) camera.show('fire',false)");
+    check(view().hidden[ViewTweaks::Fire] && !view().hidden[ViewTweaks::Sky], "눈앞의 불꽃만 감춘다");
+    ask(a, "camera.show('fire',true)"), view();
+    check(!C::lens, "모두 물리면 고리가 없다");
+
+    // 손
+    refuses("camera.hand()"), refuses("camera.hand(1)"), refuses("camera.hand{scale=0}", "scale: "), refuses("camera.hand{x='a'}", "x: "), refuses("camera.hand{main=1}", "main: "), refuses("camera.hand{off={dip=2}}", "dip: ");
+    ask(a, "camera.hand{x=.1, scale=.5, off={y=-.3, scale=2}}"), ask(b, "camera.hand{x=.2, yaw=10, main={swing=0}}");
+    check(bool(view().hands), "손을 옮기면 있고");
+    const auto hands = view().hands.value_or(std::array<ViewTweaks::Grip, 2>{});
+    check(std::abs(hands[0].move[0] - .3f) < 1e-6f && hands[0].scale == .5f && hands[0].swing == 0 && hands[1].move == Float3{hands[0].move[0], -.3f, 0} && hands[1].scale == 2 && hands[1].turn[1] == 10 && hands[1].swing == 1, "바깥의 것은 두 손 모두, 안의 것은 그 손만. 애드온끼리는 더하고 곱한다");
+    {
+        FirstPersonHands held;
+        held.slots[0].visible = newItemStack("minecraft:diamond_sword"), held.slots[0].height = held.slots[0].previous = 1;
+        held.slots[1].visible = newItemStack("minecraft:shield"), held.slots[1].height = held.slots[1].previous = .5f;
+        FirstPersonHands::Frame frame;
+        std::map<int, EntityPose> poses;
+        FirstPersonHands::Callbacks cb;
+        cb.item = [&](const ItemStack&, ItemDisplayContext where, const EntityPose& p, int, int) { poses[int(where)] = p; };
+        const EntityModels models = EntityModels::load("data/entity_models.bin");
+        const auto submit = [&](const std::array<ViewTweaks::Grip, 2>* grips) { return poses.clear(), frame.grips = grips ? grips->data() : nullptr, held.submit(frame, models, nullptr, cb), poses; };
+        const int right = int(ItemDisplayContext::FirstPersonRightHand), left = int(ItemDisplayContext::FirstPersonLeftHand);
+        auto plain = submit(nullptr);
+        const std::array<ViewTweaks::Grip, 2> still{};
+        auto same = submit(&still);
+        check(plain.size() == 2 && !std::memcmp(&plain[right].pose, &same[right].pose, sizeof(Mat4)) && !std::memcmp(&plain[left].pose, &same[left].pose, sizeof(Mat4)), "손대지 않으면 비트까지 그대로");
+        std::array<ViewTweaks::Grip, 2> moved{};
+        for (auto& g : moved) g.move = {.1f, .2f, .3f}, g.scale = 2, g.dip = 0;
+        auto now = submit(&moved);
+        const auto at = [&](std::map<int, EntityPose>& from, int hand) { return from[hand].pose.point({0, 0, 0}); };
+        const Float3 r0 = at(plain, right), r1 = at(now, right), l0 = at(plain, left), l1 = at(now, left);
+        check(std::abs(r1[0] - r0[0] - .1f) < 1e-5f && std::abs(l1[0] - l0[0] + .1f) < 1e-5f && std::abs(r1[1] - r0[1] - .2f) < 1e-5f && std::abs(l1[1] - l0[1] - .5f) < 1e-5f && std::abs(r1[2] - r0[2] - .3f) < 1e-5f && std::abs(now[right].pose.m[0] - 2) < 1e-5f, "바깥, 위, 나에게로 옮기고 키우고, 내려간 손을 올린다");
+        auto& bow = held.slots[0].visible;
+        bow = newItemStack("minecraft:crossbow"), bow.components["minecraft:charged_projectiles"].list.emplace_back();
+        std::array<ViewTweaks::Grip, 2> calm{};
+        for (auto& g : calm) g.swing = 0;
+        auto rest = submit(&calm), usual = submit(nullptr);
+        held.attack = {FirstPersonHands::Main, FirstPersonHands::Swing::Whack, 3, 6, .5f, .5f};
+        auto struck = submit(&calm), swung = submit(nullptr);
+        const auto alike = [&](auto& x, auto& y) { return std::equal(std::begin(x[right].pose.m), std::end(x[right].pose.m), std::begin(y[right].pose.m), [](float i, float j) { return std::abs(i - j) < 1e-5f; }); };
+        check(alike(rest, usual) && alike(rest, struck) && !alike(usual, swung), "휘두르지 않게 하면 장전한 쇠뇌도 때리는 동안 든 자세 그대로다");
+    }
+    ask(a, "camera.hand(nil)"), ask(b, "camera.hand(nil)"), view();
+    check(!C::lens, "손도 물린다");
+
+    // 블록의 색
+    refuses("world.tint('stone')"), refuses("world.tint('nope',0)", "there is no block 'minecraft:nope'"), refuses("world.tint('stone[a=b]',0)", "no such state"), refuses("world.tint('oak_log[axis=y',0)", "] is missing"), refuses("world.tint('stone','red')"), refuses("world.tint(1,0)");
+    const auto id = [&](const char* block) { return game.blocks.defaultState(std::string("minecraft:") + block); };
+    ask(a, "world.tint('grass_block',0x102030) world.tint('minecraft:oak_log[ axis = y ]',0xff0000) world.tint('water',0x00ff00) world.tint('stone',0x808080)"), ask(b, "world.tint('stone',0x404040)");
+    const auto first = view().dyes;
+    const auto dyeOf = [&](const std::shared_ptr<const Dyes>& all, int state) { return (*all)[std::size_t(state)]; };
+    int logs = 0;
+    for (const BlockType& type : game.blocks.types) if (type.name == "minecraft:oak_log") for (int i = 0; i < type.states; i++) logs += dyeOf(first, type.firstState + i).color != 0;
+    check(first && first == view().dyes && dyeOf(first, id("grass_block")).color == 0xff102030 && !dyeOf(first, id("grass_block")).whole && logs == 1 && dyeOf(first, id("oak_log")).whole && dyeOf(first, id("stone")).color == 0xff404040 && !dyeOf(first, id("dirt")).color,
+          "상태마다의 색. 그대로면 같은 표를 주고, 나중에 부른 것을 쓴다");
+    const auto repaint = [&](lua::Script& who, const char* color) { return ask(who, std::string("world.tint('stone',") + color + ")"), dyeOf(view().dyes, id("stone")).color; };
+    check(repaint(a, "0x808080") == 0xff808080 && repaint(b, "0x404040") == 0xff404040, "같은 색을 다시 불러도 나중에 부른 애드온이 이긴다");
+    const auto kept = view().dyes;
+    ask(a, "world.tint('stone',0x808080)"), ask(b, "world.tint('stone',0x404040)");
+    check(kept == view().dyes && *kept == *first, "번갈아 불러도 결과가 같으면 같은 표다");
+    game.world.takeDirty();
+    game.world.dye(first);
+    std::set<std::int64_t> dirty;
+    for (const SectionPos s : game.world.takeDirty()) dirty.insert(s.node());
+    check(dirty.count(SectionPos{0, 4, 0}.node()) && dirty.count(SectionPos{2, 1, 2}.node()) && !dirty.count(SectionPos{0, 5, 0}.node()), "그 블록이 든 구역만 다시 만든다");
+    const auto seen = ask(a, "return ('%06x %06x'):format(world.color(1,64,0),world.color(0,64,0))");
+    check(seen == "102030 00ff00", "world.color 도 칠한 색을 준다: " + seen);
+    {
+        ModelPart part;  // 윗면은 물들고 옆면은 물들지 않는 네모
+        for (int side = 0; side < 6; side++) {
+            Quad q;
+            q.direction = Direction(side), q.tintIndex = side == 1 ? 0 : -1;
+            const int axis = side < 2 ? 1 : side < 4 ? 2 : 0;
+            for (int i = 0; i < 4; i++) q.pos[i][axis] = float(side & 1), q.pos[i][(axis + 1) % 3] = float(i == 1 || i == 2), q.pos[i][(axis + 2) % 3] = float(i > 1);
+            part.faces[side].push_back(q);
+        }
+        const Mesher mesher(game.blocks, {{0x45ca68, 0, 0, 0x2579ab}}, [&](int, std::int64_t, std::vector<const ModelPart*>& out) { out.push_back(&part); }, FluidModel{Layer::Translucent, {}, {}, {}, false, true}, {}, {false, true, 0, {}});
+        const auto colors = [&](Layer layer) {  // 그 층의 면들이 띠는 색
+            const SectionMesh mesh = mesher.build(*game.world.snapshot({0, 4, 0}));
+            std::set<std::uint32_t> out;
+#if MC >= 260400
+            for (std::uint32_t i = 0; i < mesh.faces[std::size_t(layer)]; i++) out.insert(mesh.layers[std::size_t(layer)][i].color >> 8);
+#else
+            for (const BlockVertex& p : mesh.layers[std::size_t(layer)]) out.insert(p.color & 0xffffff);  // 밝기가 1 인 윗면이 섞여 있다
+#endif
+            return out;
+        };
+        const auto solid = colors(Layer::Solid), water = colors(Layer::Translucent);
+        check(solid.count(0x302010) && !solid.count(0x68ca45) && water.count(0x00ff00) && !water.count(0xab7925), "메시에도 그 색이 든다 (빨강이 앞인 메모리 순서)");
+        game.world.dye(nullptr);
+        const auto plain = colors(Layer::Solid), pool = colors(Layer::Translucent);
+        check(plain.count(0x68ca45) && !plain.count(0x302010) && pool.count(0xab7925) && !game.world.takeDirty().empty(), "물리면 바이옴의 색으로 돌아오고 구역을 다시 만든다");
+        // 유체의 색은 그 상태의 것이다. 계단에 든 물은 water[level=0]
+        int thin = 0, wet = 0;
+        for (const BlockType& type : game.blocks.types) for (int s = type.firstState; s < type.firstState + type.states; s++) {
+            if (type.name == "minecraft:water" && w.play.blockProperties(s) == "level=1") thin = s;
+            if (type.name == "minecraft:oak_stairs" && game.blocks[s].fluid == Fluid::Water) wet = s;
+        }
+        const int old = game.world.block(4, 64, 0);
+        game.world.setBlock({4, 64, 0}, thin);
+        Dyes blue(std::size_t(game.blocks.size()));
+        blue[std::size_t(thin)] = {0xff0000ff, true};
+        game.world.dye(std::make_shared<Dyes>(blue));
+        const auto mixed = colors(Layer::Translucent);
+        check(thin && wet && game.blocks.fluidBlock(thin) == thin && game.blocks.fluidBlock(wet) == id("water") && mixed.count(0xff0000) && mixed.count(0xab7925) && !game.world.takeDirty().empty(), "흐르는 물만 칠하면 고인 물은 그대로다");
+        game.world.dye(nullptr), game.world.setBlock({4, 64, 0}, old), game.world.takeDirty();
+    }
+    ask(a, "world.tint('water',nil) world.tint('grass_block',nil)");
+    check(view().dyes && view().dyes != first && !dyeOf(view().dyes, id("water")).color && dyeOf(view().dyes, id("oak_log")).color, "하나만 물린다");
+    ask(a, "world.tint('oak_log',nil) world.tint('stone',nil)"), ask(b, "world.tint('stone',nil)"), view();
+    check(!C::lens, "모두 물리면 색도 고리도 없다");
+
+    // 세계에 놓는 블록과 아이템
+    auto& v = w.view(a.owner.package.addon.id);
+    a.owner.ticks++;
+    const std::size_t before = v.sketch(1).size(), none = v.ghosts().size();
+    ask(a, R"lua(
+        plan=0.5
+        client.on("draw_world",function(w)
+          if not plan then return end
+          pen=w
+          w:block("oak_stairs[facing=east,half=top]",1,70,2,{alpha=plan,color=0xff8040})
+          w:through(true) w:block("minecraft:stone",-3,70,2.5) w:block("air",0,70,0) w:block("stone",0,70,0,{alpha=0})
+          w:item("apple",1,71,2) w:item({id="minecraft:diamond_sword",count=1},1,72,2,{yaw=90,scale=2,light=15})
+          w:through(false)
+          why={}
+          for _,f in ipairs{function() w:block("nope",1,1,1) end, function() w:block("stone",1,1) end, function() w:block("stone",1,1,1,{alpha=2}) end, function() w:block("stone",1,1,1,{light=16}) end,
+            function() w:block("stone",1,1,1,{color="red"}) end, function() w:block("stone",1/0,1,1) end, function() w:block("stone",1,1,1,5) end, function() w:item("nope",1,1,1) end, function() w:item("apple",1,1,1,{scale=0}) end} do
+            why[#why+1]=select(2,pcall(f))
+          end
+        end)
+    )lua");
+    a.owner.ticks++, v.sketch(1);
+    const auto placed = v.ghosts();
+    const unsigned version = v.ghostVersion();
+    check(placed.size() == none + 2 && w.play.blockProperties(placed[none].state).find("facing=east,half=top") != std::string_view::npos && game.blocks.type(placed[none].state).name == "minecraft:oak_stairs" && placed[none].color == 0x80ff8040 && !placed[none].top &&
+          placed[none + 1].top && placed[none + 1].state == id("stone") && placed[none + 1].at == Double3{-3, 70, 2.5} && placed[none + 1].light >> 20 == game.world.skyLight(-3, 70, 3), "w:block: 상태, 색과 비침, 벽 너머, 그 자리의 빛. 공기와 보이지 않는 것은 빼고");
+    check(v.sketch(1).size() == before + 2 && ask(a, "return #why") == "9" && ask(a, "return why[3]..why[4]..why[5]").find("alpha: ") != std::string::npos && ask(a, "return why[4]").find("light: ") != std::string::npos, "w:item, 틀린 인자는 어느 것인지 말한다: " + ask(a, "return table.concat(why,' | ')"));
+    a.owner.ticks++, v.sketch(1);
+    check(v.ghostVersion() == version, "같은 것을 다시 놓으면 새로 올리지 않는다");
+    ask(a, "plan=.25"), a.owner.ticks++, v.sketch(1);
+    check(v.ghostVersion() == version + 1 && v.ghosts()[none].color >> 24 == 64, "달라지면 새로 올린다");
+    ask(a, R"lua(
+        plan=nil crowd=true
+        client.on("draw_world",function(w)
+          if not crowd then return end
+          local ghost={alpha=.5}
+          for i=0,8191 do w:block("minecraft:oak_stairs[facing=west]",i%16,70+i//256,i//16%16,ghost) end
+          full=not pcall(w.block,w,"stone",1,1,1)
+        end)
+    )lua");
+    a.owner.ticks++;
+    const auto start = lua::Clock::now();
+    v.sketch(1);
+    const auto ms = std::chrono::duration<double, std::milli>(lua::Clock::now() - start).count();
+    std::printf("timing w:block x 8192 %.3f ms\n", ms);
+    check(v.ghosts().size() == 8192 && ask(a, "return full") == "true" && !a.off && ms < lua::kCallMs, "블록 8192개까지");
+    ask(a, "crowd=nil"), a.owner.ticks++, v.sketch(1);
+    check(v.ghosts().empty() && ask(a, "return pcall(pen.block,pen,'stone',1,1,1)") == "false", "놓지 않으면 사라지고, 사건 밖에서는 놓지 못한다");
+
+    // 한 번 만들어 두는 블록 묶음
+    {
+        BlockGroup g;
+        for (const BlockPos p : {BlockPos{0, 0, 0}, BlockPos{15, 5, 5}, BlockPos{16, 5, 5}, BlockPos{-1, -1, -1}, BlockPos{40, 0, 0}}) g.set(p, 1);
+        const auto when = [&](int x, int y, int z) { const auto* s = g.find({x, y, z}); return s ? s->changed : 0; };
+        const auto touching = when(0, 0, 0), away = when(2, 0, 0), below = when(-1, -1, -1);
+        g.set({16, 5, 5}, 0), g.set({16, 5, 5}, 0);
+        check(g.count() == 4 && g.sectionCount() == 3 && !g.find({1, 0, 0}) && when(0, 0, 0) > touching && when(2, 0, 0) == away && when(-1, -1, -1) == below && g.get({15, 5, 5}) == 1 && !g.get({16, 5, 5}) && g.get({-1, -1, -1}) == 1,
+              "블록 묶음: 바뀐 구역과 맞닿은 구역만 다시 펴고, 빈 구역은 없앤다");
+        g.set({0, 0, 1}, 1);
+        const auto here = when(0, 0, 0);
+        g.set({0, 0, 1}, 1);
+        check(when(0, 0, 0) == here, "같은 블록을 다시 놓으면 할 일이 없다");
+        g.clear();
+        check(!g.count() && !g.sectionCount() && !g.get({0, 0, 0}), "묶음을 비운다");
+    }
+    ask(a, "house=client.blocks() other=client.blocks()");
+    refuses("house:set(0,0,0)"), refuses("house:set(0,0,0,'nope')", "there is no block 'minecraft:nope'"), refuses("house:set(4096,0,0,'stone')"), refuses("house:set(0,0.5,0,'stone')"), refuses("house:set(0,0,0,1)"), refuses("house.set({},0,0,0,'stone')", "equilient.blocks expected");
+    ask(a, R"lua(
+        house:set(0,0,0,"stone") house:set(-4096,4095,17,"oak_stairs[facing=east]") house:set(1,0,0,"stone") house:set(1,0,0,nil) house:set(2,0,0,"stone") house:set(2,0,0,"air")
+        client.on("draw_world",function(w)
+          if stop then return end
+          pen=w
+          w:blocks(house,10,64.5,-3) w:through(true) w:blocks(house,1,2,3,{alpha=.5,color=0xff8040,bottom=-2,top=4}) w:blocks(house,1,2,3,{alpha=0})
+          why={}
+          for _,f in ipairs{function() w:blocks("stone",1,1,1) end, function() w:blocks(house,1,1) end, function() w:blocks(house,1,1,1,{alpha=2}) end, function() w:blocks(house,1,1,1,{top="a"}) end, function() w:blocks(house,1,1,1,1) end} do why[#why+1]=select(2,pcall(f)) end
+        end)
+    )lua");
+    a.owner.ticks++;
+    {
+        const auto& marks = v.sketch(1);
+        const bool drawn = marks.size() == before + 2;
+        check(drawn, "w:blocks 두 번, 보이지 않는 것은 빼고");
+        if (drawn) {
+            const lua::Mark &one = marks[before], &two = marks[before + 1];
+            check(one.kind == lua::Mark::Group && one.group->count() == 2 && one.group->get({0, 0, 0}) == id("stone") && w.play.blockProperties(one.group->get({-4096, 4095, 17})).find("facing=east") != std::string_view::npos && one.a[1] == 64.5 && one.color == 0xffffffff && !one.top &&
+                  one.bottom == -BlockGroup::kReach && one.high == BlockGroup::kReach - 1 && two.group == one.group && two.top && two.color == 0x80ff8040 && two.bottom == -2 && two.high == 4, "w:blocks: 자리, 색과 비침, 보일 층, 벽 너머");
+        }
+    }
+    check(ask(a, "return #why..why[3]..why[4]").find("alpha: ") != std::string::npos && ask(a, "return why[4]").find("top: ") != std::string::npos && ask(a, "return #why") == "5", "w:blocks 의 틀린 인자");
+    timing(a, "b:set x 100000", "for i=0,99999 do other:set(i%64,i//4096,i//64%64,i%3==0 and 'stone' or 'oak_stairs[facing=east]') end return 1", "1");
+    {
+        BlockGroup& full = *a.groups.rbegin()->second;
+        full.clear();
+        for (int i = 0; i < int(lua::kGrouped) - 2; i++) full.set({i & 127, i >> 14, i >> 7 & 127}, 1);
+        refuses("other:set(0,-1,0,'stone')", "1048576 at most");
+        const auto said = ask(a, "return select(2,pcall(function() other:set(0,0,0,'dirt') other:set(0,0,0,nil) other:set(0,-1,0,'stone') return 'fine' end))");
+        check(said == "fine", "바꾸고 빼는 것은 가득 차도 된다: " + said);
+        full.clear();
+        for (int i = 0; i < int(lua::kGroupSections) - 2; i++) full.set({(i & 63) * 16, 0, (i >> 6) * 16}, 1);
+        refuses("other:set(0,-1,0,'stone')", "4096 sections");
+        full.clear();
+    }
+    std::weak_ptr<BlockGroup> dropped = a.groups.rbegin()->second;
+    ask(a, "many={} for i=1,62 do many[i]=client.blocks() end");
+    refuses("client.blocks()", "64 at most");
+    check(ask(a, "other=nil many=nil return client.blocks()~=nil") == "true" && dropped.expired() && a.groups.size() <= 2, "Lua 가 버린 묶음은 치운다");
+    const auto collect = [&] { return a.call([](lua_State* l) { lua_gc(l, LUA_GCCOLLECT); }); };
+    ask(a, "stop=true house=nil"), a.owner.ticks++, v.sketch(1);
+    int rounds = 0;
+    while (!a.groups.empty() && rounds < 2000) lua::tidy(a), rounds++;
+    check(a.groups.empty() && ask(a, "return pcall(pen.blocks,pen,client.blocks(),1,1,1)") == "false", "아무것도 쥐고 있지 않다");
+
+    // 도면 파일: 이름이 붙은 뿌리 안에 long 15만 개, 또는 블록마다 자리를 적은 것 2만 개
+    for (const bool longs : {true, false}) {
+        const auto name = [](Writer& to, int type, const char* key) -> Writer& { return to.u8(type).u16(int(std::strlen(key))).raw(key, std::strlen(key)); };
+        Writer file;
+        name(file, Nbt::Compound, "house");
+        if (longs) {
+            name(file, Nbt::LongArray, "all").i32(150000);
+            for (std::uint64_t i = 0; i < 150000; i++) file.i64(std::int64_t((i / 7 * 0x9E3779B97F4A7C15ull) & 0x0FFF0FFF0FFF0FFFull));
+        } else {
+            name(file, Nbt::List, "all").u8(Nbt::Compound).i32(20000);
+            for (int i = 0; i < 20000; i++) name(file, Nbt::Int, "state").i32(i % 40), name(file, Nbt::List, "pos").u8(Nbt::Int).i32(3).i32(i % 48).i32(i / 2304).i32(i / 48 % 48).u8(0);
+        }
+        file.u8(0);
+        const Bytes packed = compress(Packing::Gzip, file.data.data(), file.data.size());
+        a.call([&](lua_State* l) { lua_pushlstring(l, reinterpret_cast<const char*>(packed.data()), packed.size()), lua_setglobal(l, "packed"); });
+        double took[2];
+        std::string said[2];
+        for (int i = 0; i < 2; i++) {
+            const auto from = lua::Clock::now();
+            said[i] = ask(a, i ? "local n=bytes.unpack('ushort',data,2) read=bytes.unpack('nbt','\\10'..data:sub(4+n)) return #read.all..type(read.all[50])" : "data=bytes.decompress(packed,'gzip',16*1024*1024) return #data", 2000);
+            took[i] = std::chrono::duration<double, std::milli>(lua::Clock::now() - from).count();
+        }
+        int kb = 0;
+        a.call([&](lua_State* l) { kb = lua_gc(l, LUA_GCCOUNT); });
+        std::printf("timing plan of %s: %zu -> %zu KB, decompress %.1f ms, unpack %.1f ms, Lua %d MB\n", longs ? "150000 longs" : "20000 compounds", packed.size() >> 10, file.data.size() >> 10, took[0], took[1], kb >> 10);
+        check(said[0] == std::to_string(file.data.size()) && said[1] == (longs ? "150000number" : "20000table"), "설계도만 한 파일을 푼다: " + said[1]);
+        if (longs) check(took[0] + took[1] < lua::kCallMs, "long 15만 개짜리는 한 번의 부름 안에 읽힌다");
+        ask(a, "packed=nil data=nil read=nil"), collect();
+    }
+    game.weather = {};
+
+    ask(a, "camera.time(1) camera.weather('rain') camera.hand{scale=2} world.tint('stone',0xff0000)");
+    check(view().dyes && view().time, "떠나기 앞에는 걸려 있다");
+    link.reset(), view();
+    check(!C::lens && ask(a, "camera.time(1) camera.weather('rain') camera.hand{scale=2} world.tint('stone',0xff0000) return tostring(camera.time())") == "nil" && !view().dyes && !C::lens, "월드를 떠나면 모두 되돌아가고, 밖에서는 걸리지 않는다");
 }
 
 static void departures(Desktop& d, lua::Script& a, lua::Script& b, std::unique_ptr<addons::Link>& link) {
@@ -2499,7 +2840,7 @@ static void departures(Desktop& d, lua::Script& a, lua::Script& b, std::unique_p
     link.reset();
     w.feed.hud.guests.clear();
     w.feed.hud.guests=addons::chat(w.place);
-    check(plan.delay()==5 && ask(a,"return order=='LS' and seen.kind=='lost' and not key.down('key.forward') and player.attack()==nil")=="true",
+    check(plan.delay()==5 && ask(a,"return order=='LS' and seen.kind=='lost' and not key.down('key.forward') and player.attack_charge()==nil")=="true",
         "더 긴 쪽이 나중, 나간 뒤 중지");
     int tries=0,back=0;
     std::int64_t now=1000;
@@ -2560,38 +2901,457 @@ static void departures(Desktop& d, lua::Script& a, lua::Script& b, std::unique_p
     w.host.millis={};
 }
 
-// 한 창에서 서버 여럿: 본체(src/tabs.cpp) 대신 가짜를 두고, 애드온이 시키는 것과 듣는 것을 본다. 진짜 접속은 dev/tools/live/tabs_live.py
-static void tabHost(Desktop& d, lua::Script& a) {
+// 한 창에서 서버 여럿: 본체(src/tabs.cpp) 대신 가짜를 두고, 애드온이 시키는 것과 듣는 것을 본다. 진짜 접속은 dev/tools/live/sessions_live.py
+static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     struct Fake final : addons::TabHost {
         std::vector<addons::Tab> all{{1,0,true,"playing","one","one:1",{}},{2,3,false,"lost","two","two:2","Kicked"}};
+        bool drawn = false;
         std::string told;
+        bool line = true;
+        bool tell(const std::string& what, int id, bool ok) { return told += what + " " + std::to_string(id) + ";", ok; }
         std::vector<addons::Tab> list() override { return all; }
-        int open(const std::string& to) override { told+="open "+to+";"; return to=="full" ? 0 : 3; }
-        bool show(int id) override { told+="show "+std::to_string(id)+";"; return id==2; }
-        bool close(int id) override { told+="close "+std::to_string(id)+";"; return id==1; }
+        int open(const std::string& to) override { return told += "open " + to + ";", to == "full" ? 0 : 3; }
+        bool show(int id) override { return tell("show", id, id == 1 || id == 2); }
+        bool close(int id) override { return tell("close", id, id == 1); }
+        bool say(int id, const std::string& text) override { return tell("say " + text, id, id == 2 && all[1].state == std::string_view("playing")); }
+        bool volume(int id, double v) override { return all.at(std::size_t(id - 1)).volume = v, true; }
+        bool rename(int id, const std::string& name) override { return tell("name " + name, id, true); }
+        bool move(int id, int place) override { return tell("move " + std::to_string(place), id, true); }
+        bool reconnect(int id) override { return tell("again", id, id == 2); }
+        std::string picture(int id, const addons::TabPicture& how) override {
+            if (id != 2 || !drawn) return {};
+            return "equilient:session/2" + (how.live ? "/live " + std::to_string(how.width) + " " + std::to_string(how.height) + " " + std::to_string(how.distance) + " " + std::to_string(how.fps) : std::string());
+        }
+        void bar(bool on) override { line = on; }
     } fake;
     auto* before=std::exchange(addons::TabHost::now,nullptr);
     a.inKey=true;
-    check(ask(a,"return #tabs.list()==0 and tabs.open('x')==nil and not tabs.show(1) and not tabs.close(1)")=="true","탭을 열 수 없는 곳에서는 빈 목록과 거절");
+    check(ask(a,"return #sessions.list()==0 and sessions.open('x')==nil and not sessions.show(1) and not sessions.close(1) and sessions.current()==nil and sessions.get(1)==nil and not sessions.chat(1,'x')")=="true","세션을 열 수 없는 곳에서는 빈 목록과 거절");
     addons::TabHost::now=&fake;
-    check(ask(a,"return tabs.open('three:3')==3 and tabs.open()==3 and tabs.open('full')==nil")=="true" && fake.told=="open three:3;open ;open full;","키를 누른 동안에는 연다: "+fake.told);
-    check(ask(a,"return pcall(tabs.open,'  ')")=="false" && ask(a,"return pcall(tabs.open,('x'):rep(300))")=="false","빈 주소와 너무 긴 주소");
+    check(ask(a,"local s=sessions.open('three:3') return s.id==3 and s.state=='connecting' and s.address=='three:3' and sessions.open().id==3 and sessions.open('full')==nil")=="true" && fake.told=="open three:3;open ;open full;","키를 누른 동안에는 연다: "+fake.told);
+    check(ask(a,"return pcall(sessions.open,'  ')")=="false" && ask(a,"return pcall(sessions.open,('x'):rep(300))")=="false","빈 주소와 너무 긴 주소");
     a.inKey=false;
-    check(ask(a,"local ok,why=pcall(tabs.open,'x') return not ok and why:find('key or click')~=nil")=="true","키나 클릭 없이는 열 수 없다");
-    check(ask(a,"local t=tabs.list() return #t==2 and t[1].id==1 and t[1].front and t[1].state=='playing' and t[1].name=='one' and t[1].address=='one:1' and t[1].reason==nil and "
-        "not t[2].front and t[2].unread==3 and t[2].state=='lost' and t[2].reason=='Kicked'")=="true","목록의 칸");
+    check(ask(a,"local ok,why=pcall(sessions.open,'x') return not ok and why:find('key or click')~=nil")=="true","키나 클릭 없이는 열 수 없다");
+    check(ask(a,"local t=sessions.list() return #t==2 and t[1].id==1 and t[1].front and t[1].state=='playing' and t[1].name=='one' and t[1].address=='one:1' and t[1].reason==nil and "
+        "not t[2].front and t[2].unread==3 and t[2].state=='lost' and t[2].reason=='Kicked' and sessions.current().id==1 and sessions.get(2).name=='two' and sessions.get(9)==nil")=="true","목록의 칸");
     fake.told.clear();
-    check(ask(a,"return tabs.show(2) and not tabs.show(1) and tabs.close(1) and not tabs.close(9)")=="true" && fake.told=="show 2;show 1;close 1;close 9;","보이기와 닫기는 번호 그대로: "+fake.told);
-    check(ask(a,"return pcall(tabs.show,'a')")=="false" && ask(a,"return pcall(tabs.close)")=="false","번호가 아닌 것");
-    ask(a,"heard={} client.on('tab',function(t) heard[#heard+1]=t.kind..t.id..t.state end) client.on('tab_chat',function(id,text) heard[#heard+1]=id..text end)");
-    check(addons::TabHost::event && addons::TabHost::chat,"듣는 자리가 이어져 있다");
+    check(ask(a,"two=sessions.get(2) return two:show() and sessions.show(2) and sessions.show(1) and sessions.close(1) and not sessions.close(9)")=="true" && fake.told=="show 2;show 2;show 1;close 1;close 9;","번호로도 세션으로도 부른다: "+fake.told);
+    check(ask(a,"return pcall(sessions.show,'a')")=="false" && ask(a,"return pcall(sessions.close)")=="false" && ask(a,"return pcall(sessions.show,{})")=="false","세션이 아닌 것");
+    fake.told.clear();
+    check(ask(a,"return not two:chat('hi') and two:reconnect() and not sessions.reconnect(1) and two:rename('Mine') and two:rename() and two:move(1)")=="true" &&
+          fake.told=="say hi 2;again 2;again 1;name Mine 2;name  2;move 0 2;","뒤 세션에 시키는 일: "+fake.told);
+    fake.told.clear(), fake.all[1].state="playing";
+    check(ask(a,"return two:chat('hi') and not two:chat('') and not sessions.chat(0,'x') and not sessions.chat(-1,'x') and sessions.get(0)==nil and not pcall(sessions.chat,1.5,'x')")=="true" && fake.told=="say hi 2;","없는 번호는 다른 세션이 되지 않는다: "+fake.told);
+    a.owner.says.clear();
+    check(ask(a,"return sessions.current():chat('here')")=="true" && a.owner.says==std::vector<std::string>{"here"},"앞의 세션에는 chat.send 처럼");
+    a.owner.said=0;
+    check(ask(a,"local n=0 for i=1,30 do if two:chat('x') then n=n+1 end end return n")=="20","1초에 스무 번까지");
+    a.owner.says.clear(), a.owner.said=0;
+    check(ask(a,"return two:volume()==0 and two:volume(.25) and two:volume()==.25 and not pcall(two.volume,two,2)")=="true","뒤에 있을 때의 소리");
+    ask(a,"sessions.bar(false)");
+    check(!fake.line,"세션 줄 감추기");
+    ask(b,"sessions.bar(true)");
+    check(!fake.line,"하나라도 감추면 감춘다");
+    ask(a,"sessions.bar(true)");
+    check(fake.line,"다시 보인다");
+    // 뒤에 있는 세션의 그림
+    check(ask(a,"return two:picture()==nil and sessions.current():picture()==nil and sessions.get(2):picture{live=true}==nil")=="true","아직 그릴 것이 없다");
+    fake.drawn=true;
+    check(ask(a,"return two:picture()..two:picture{live=true}..tostring(sessions.current():picture{live=true})")=="equilient:session/2equilient:session/2/live 480 270 6 30nil","그림의 이름과 정하지 않은 값");
+    check(ask(a,"return two:picture{live=true,width=64,height=36,distance=2,fps=5}")=="equilient:session/2/live 64 36 2 5","크기와 시야와 빠르기");
+    check(ask(a,"local function bad(o) return not pcall(two.picture,two,o) end return bad{width=15} and bad{height=721} and bad{distance=17} and bad{fps=0} and bad(1)")=="true","한도");
+    ask(a,"heard={} client.on('session',function(s) heard[#heard+1]=s.kind..s.id..s.state end) client.on('session_chat',function(s,text) heard[#heard+1]=s.id..text s:chat('back') end) client.on('session_title',function(s,kind,text) heard[#heard+1]=s.name..kind..text end)");
+    check(addons::TabHost::event && addons::TabHost::chat && addons::TabHost::title,"듣는 자리가 이어져 있다");
+    fake.told.clear();
+    fake.all[1].state="lost";
     if (addons::TabHost::event) addons::TabHost::event("lost",fake.all[1]);
-    if (addons::TabHost::chat) addons::TabHost::chat(2,Component::literal("hello"),{},"",d.w.host.language);
-    check(ask(a,"return table.concat(heard,' ')")=="lost2lost 2hello","사건과 뒤에 있는 탭의 채팅");
+    fake.all[1].state="playing";
+    if (addons::TabHost::chat) addons::TabHost::chat(fake.all[1],Component::literal("hello"),{},"",d.w.host.language);
+    if (addons::TabHost::title) addons::TabHost::title(fake.all[1],"actionbar",Component::literal("Queue 7"),d.w.host.language);
+    check(ask(a,"return table.concat(heard,' ')")=="lost2lost 2hello twoactionbarQueue 7" && fake.told=="say back 2;","사건, 뒤 세션의 채팅과 제목: "+ask(a,"return table.concat(heard,' ')")+fake.told);
+    a.owner.said=0;
     addons::TabHost::now=before;
 }
 
-// ---- "api": 10 ----
+// ---- 암호와 바이트, 창, 설정, 카메라 ----
+static void hudAdditions(Desktop& d, lua::Script& a, lua::Script& b) {  // hud.before, after, bar, opacity, debug, toast
+    using C = addons::Controls;
+    using P = HudParts;
+    auto& w = d.w;
+    auto& hud = w.feed.hud;
+    const HudInput before = w.in;
+    w.in = {};
+    w.in.attack = HudInput::Attack::Off, w.in.vignette = false;
+    const auto canvas = [&] {
+        auto g = std::make_unique<GuiGraphics>(1280, 720, 2, w.atlas, w.fonts, w.font, w.language);
+        g->resolveItem = w.g.resolveItem;
+        return g;
+    };
+    const auto draw = [&](unsigned parts) { w.frame(); auto g = canvas(); hud.draw(*g, w.in, parts); return g->elements(); };
+    const auto listed = [](const std::vector<GuiGraphics::Element>& all) {  // 겹쳐 그려서 층의 차례가 그린 차례다
+        std::string out;
+        for (const auto& e : all) out += e.kind + std::to_string(e.stratum) + std::to_string(e.layer) + "/" + std::to_string(e.bounds.w) + " ";
+        return out;
+    };
+    const auto shade = [&](unsigned parts, const std::string& pipeline) {  // 그 파이프라인으로 그린 첫 꼭짓점의 색 (AARRGGBB)
+        w.frame();
+        auto g = canvas();
+        hud.draw(*g, w.in, parts);
+        for (const auto& one : GuiRenderer().prepare(*g).draws) if (one.pipeline == pipeline) {
+            const std::uint8_t* c = &one.vertices[one.texture.empty() ? 12 : 20];
+            return std::uint32_t(c[3]) << 24 | std::uint32_t(c[0]) << 16 | std::uint32_t(c[1]) << 8 | c[2];
+        }
+        return 0u;
+    };
+    const auto tick = [&] { for (auto* s : {&a, &b}) s->owner.ticks++; };
+    const auto spot = [&](int id) { const auto& at = hud.custom->entries[std::size_t(id)].box; return std::to_string(at.x) + "," + std::to_string(at.y); };
+    const int errors = a.errors;
+
+    for (const std::string call : {"hud.before('hotbar')", "hud.before('nope',function() end)", "hud.after('hotbar',1)", "hud.opacity('hotbar')", "hud.opacity('hotbar',1.1)", "hud.opacity('hotbar',0/0)", "hud.move('hud',1,1)", "hud.scale('hud',2)", "hud.bar('top',9,function() end)",
+                                   "hud.bar('left',0,function() end)", "hud.bar('left',65,function() end)", "hud.bar('left',9)", "hud.debug()", "hud.debug({})", "hud.toast()", "hud.toast{}", "hud.toast{title=1}", "hud.toast{title='x',time=0}",
+                                   "hud.toast{title='x',time='5'}", "hud.toast{title='x',icon=1}", "hud.toast{title='x',icon='no_such_item'}", "hud.toast{text=('x'):rep(1025)}"})
+        check(ask(a, "return pcall(function() " + call + " end)") == "false", "거절: " + call);
+
+    // 바로 앞과 바로 뒤
+    const auto plain = listed(draw(Hud::All));
+    ask(a, "hits=0 hud.before('crosshair',function(g,x,y,w,h) hits=hits+1 at=table.concat({x,y,w,h},' ') g:fill(x,y,w+1,h,1) end) hud.after('crosshair',function(g,x,y,w,h) g:fill(x,y,w+3,h,1) end)");
+    ask(b, "hud.after('crosshair',function(g,x,y,w,h) g:fill(x,y,w+4,h,1) end)");
+    const auto framed = listed(draw(Hud::Crosshair));
+    draw(Hud::Crosshair);
+    check(framed == "fill10/16 blit11/15 fill12/18 fill13/19 " && ask(a, "return at..' '..hits") == "312 172 15 15 1", "같은 층에서 앞, 조준점, 뒤의 차례이고 뒤는 id 순. 틱에 한 번: " + framed);
+    tick(), draw(Hud::Crosshair);
+    check(ask(a, "return hits") == "2", "다음 틱에 다시 부른다");
+    ask(b, "hud.replace('crosshair',function(g,x,y,w,h) g:fill(x,y,w+2,h,1) end) hud.move('crosshair',10,0) hud.scale('crosshair',2)");
+    tick();
+    const auto replaced = listed(draw(Hud::Crosshair));
+    check(replaced == "fill10/31 fill11/32 fill12/33 fill13/34 " && ask(a, "return at") == "322 172 30 30", "대신 그려도 앞뒤는 그대로 붙고 옮긴 자리를 받는다: " + replaced);
+    ask(b, "hud.show('crosshair',false)");
+    check(draw(Hud::Crosshair).empty(), "감추면 붙은 것도 함께 사라진다");
+    ask(b, "hud.show('crosshair',true) hud.replace('crosshair',nil) hud.move('crosshair',0,0) hud.scale('crosshair',1) hud.after('crosshair',nil)");
+    ask(a, "hits=0 hud.before('crosshair',nil) hud.after('crosshair',function(g) g:smooth() hits=hits+1 end)");
+    draw(Hud::Crosshair), draw(Hud::Crosshair);
+    check(ask(a, "return hits") == "2", "g:smooth 면 그릴 때마다");
+    ask(a, "hud.after('crosshair',nil) hits=0 hud.replace('crosshair',function(g,x,y,w,h) hits=hits+1 g:fill(x,y,w+2,h,1) end)");
+    draw(Hud::Crosshair), ask(b, "hud.move('crosshair',3,0)");
+    const auto shifted = draw(Hud::Crosshair);
+    check(shifted.size() == 1 && shifted[0].bounds.x == 315 && ask(a, "return hits") == "2", "자리가 바뀌면 틱이 지나지 않아도 다시 부른다");
+    ask(b, "hud.move('crosshair',0,0) hud.before('crosshair',function() hud.show('crosshair',false) end)"), ask(a, "hud.before('crosshair',function() hud.replace('crosshair',nil) end)");
+    const auto last = listed(draw(Hud::Crosshair));
+    check(last == "fill10/17 " && draw(Hud::Crosshair).empty(), "그리는 동안 물리거나 감춘 것은 다음 프레임부터: " + last);
+    ask(b, "hud.before('crosshair',nil) hud.show('crosshair',true)"), ask(a, "hud.before('crosshair',nil)");
+    check(listed(draw(Hud::All)) == plain, "물리고 나면 원래 조준점");
+    ask(a, "hits=0 for _,f in ipairs{hud.before,hud.after} do f('crosshair',function() hits=hits+1 end) end"), tick(), w.frame();
+    for (int id : {P::Before, P::After}) w.view("kit").part(P::Crosshair + id, *canvas(), w.in, {}), std::this_thread::sleep_for(std::chrono::milliseconds(110));
+    draw(Hud::Crosshair);
+    check(ask(a, "return hits") == "4" && !a.off, "남이 쓴 시간은 내 한도에서 빠지지 않는다: " + ask(a, "return hits"));
+    ask(a, "hud.before('crosshair',nil) hud.after('crosshair',nil) hits=0 hud.replace('equipment',function(g) hits=hits+1 g:fill(0,0,9,9,1) if hits==2 then hud.replace('equipment',nil) end end)");
+    Nbt mask;
+    mask.type = Nbt::Compound;
+    for (const char* key : {"slot", "camera_overlay"}) mask.fields.emplace_back(key, Nbt()), mask.fields.back().second.type = Nbt::String;
+    for (const char* slot : {"head", "chest"}) {
+        w.in.equipment.emplace_back(slot, newItemStack("minecraft:carved_pumpkin"));
+        mask.fields[0].second.text = slot, mask.fields[1].second.text = "minecraft:misc/pumpkinblur", w.in.equipment.back().second.components["minecraft:equippable"] = mask;
+    }
+    const auto once = draw(Hud::Camera).size();
+    tick();
+    check(once == 1 && draw(Hud::Camera).size() == 1 && draw(Hud::Camera).size() == 2 && ask(a, "return hits") == "2", "얼굴을 덮는 것이 여럿이어도 한 번만 대신하고, 스스로 물리면 다음 프레임에 원래 것이 모두 돌아온다");
+    w.in.equipment.clear();
+    w.in.hotbar[0].stack = newItemStack("minecraft:diamond_sword");
+    const auto bar = draw(Hud::Hotbar);
+    ask(a, "hud.before('hotbar',function(g,x,y,w,h) g:fill(x,y,w,h,1) end) hud.after('hotbar',function(g,x,y,w,h) g:fill(x,y,w,h,1) end)");
+    const auto around = draw(Hud::Hotbar);
+    check(around.size() == bar.size() + 2 && around.front().kind == "fill" && around.back().kind == "fill" && around.back().layer > around[around.size() - 2].layer, "단축 바의 뒤는 아이템까지 그린 다음이다: " + listed(around));
+    ask(a, "hud.before('hotbar',nil) hud.after('hotbar',nil)");
+    w.in.hotbar[0] = {};
+    check(listed(draw(Hud::All)) == plain, "모두 물리면 처음 그림");
+
+    // 투명도
+    ask(a, "hud.opacity('crosshair',.5) hud.opacity('hotbar',.5)"), ask(b, "hud.opacity('hotbar',.5)");
+    const auto faint = shade(Hud::Hotbar, "gui_textured");
+    check(shade(Hud::Crosshair, "crosshair") == 0xff808080 && faint == 0x40ffffff, "조준점은 색을, 나머지는 투명도를 줄이고 애드온끼리 곱한다");
+    w.in.hotbar[0].stack = newItemStack("minecraft:diamond_sword");
+    check(shade(Hud::Hotbar, "gui_textured_premultiplied_alpha") == 0x40404040, "아이템도 비친다");
+    w.in.hotbar[0] = {};
+    ask(b, "hud.opacity('hotbar',1)"), ask(a, "hud.opacity('hotbar',1) hud.opacity('crosshair',1) hud.replace('crosshair',function(g,x,y) g:push() g:opacity(.5) g:opacity(.5) g:pop() g:fill(x,y,5,5,0xffffff) g:opacity(.25) end)");
+    check(shade(Hud::Crosshair, "gui") == 0xffffffff && shade(Hud::Crosshair | Hud::Hotbar, "gui_textured") == 0xffffffff, "g:opacity 는 g:pop 과 그리기의 끝에서 되돌아간다");
+    ask(a, "hud.replace('crosshair',function(g,x,y) g:opacity(.5) g:fill(x,y,5,5,0x80ffffff) end)");
+    check(shade(Hud::Crosshair, "gui") == 0x40ffffff, "g:opacity 는 색의 투명도에 곱한다");
+    // 뒤집기
+    ask(a, "function pen(code) hud.replace('crosshair',load('local g=... g:smooth() '..code)) end pen[[g:push() g:invert(true) g:push() g:fill(0,0,9,9) g:gradient(10,0,9,9,1,2) g:outline(20,0,9,9) g:sprite('hud/crosshair',40,0,9,9) g:text('x',60,0) g:pop() g:sprite('hud/crosshair',50,0,9,9) g:invert(false) g:fill(70,0,9,9) g:invert(true) g:pop() g:sprite('hud/crosshair',80,0,9,9)]]");
+    w.frame();
+    auto turned = canvas();
+    hud.draw(*turned, w.in, Hud::Crosshair);
+    std::map<std::string, int> quads;
+    for (const auto& one : GuiRenderer().prepare(*turned).draws) quads[one.pipeline] += one.quads;
+    check(quads["gui_invert"] == 6 && quads["crosshair"] == 2 && quads["gui"] == 1 && quads["gui_textured"] == 1 && quads["gui_text"] + quads["gui_text_grayscale"] > 0, "g:invert 는 색칠과 그림만 뒤집고, g:push 와 g:pop 이 되돌린다");
+    ask(a, "pen[[g:invert(true) g:fill(0,0,9,9,0x80ff40ff)]]");
+    const auto half = shade(Hud::Crosshair, "gui_invert");
+    ask(a, "pen[[g:invert(true) g:opacity(.5) g:fill(0,0,9,9,0x80ff40ff)]]");
+    check(half == 0xff802080 && shade(Hud::Crosshair, "gui_invert") == 0xff401040, "비치는 만큼 덜 뒤집는다");
+    ask(a, "hud.replace('crosshair',function(g) ok=pcall(g.invert,g,1) end)"), draw(Hud::Crosshair);
+    check(ask(a, "return ok") == "false" && hud.custom->taken(P::Crosshair), "g:invert 는 참과 거짓만 받는다. 대신 그리면 F3 의 축도 맡는다");
+    ask(a, "hud.replace('crosshair',nil)");
+    const bool free = !hud.custom->taken(P::Crosshair);
+    ask(a, "hud.show('hud',false)");
+    check(free && hud.custom->taken(P::Crosshair), "통째로 감춰도 그렇다");
+    ask(a, "hud.show('hud',true)");
+
+    // 통째로
+    ask(a, "hud.before('hud',function(g,x,y,w,h) g:fill(x,y,w,h,1) end) hud.after('hud',function(g,x,y,w,h) g:fill(x,y,w,h,1) end)");
+    const auto wrapped = draw(Hud::All);
+    ask(a, "hud.before('hud',nil) hud.after('hud',nil)");
+    check(wrapped.size() == draw(Hud::All).size() + 2 && wrapped.front().bounds == GuiRect{0, 0, 640, 360} && wrapped.front().stratum == 0 && wrapped.back().bounds == GuiRect{0, 0, 640, 360}, "HUD 의 맨 밑과 맨 위: " + listed(wrapped));
+    ask(a, "hud.show('hud',false)"), w.in.sleepTimer = 50, w.in.showSubtitles = true;
+    hud.onSound(Component::literal("Boom"), {0, 0, 1}, 16, true, w.in.millis);
+    check(draw(Hud::All & ~Hud::Subtitles).empty() && draw(Hud::Subtitles).empty() && draw(Hud::Chat).empty() && ask(a, "return hud.box('hud')") == "nil", "통째로 감추면 잠든 화면과 따로 그리는 자막과 채팅창의 채팅까지 사라진다");
+    ask(a, "hud.show('hud',true) hud.replace('hud',function(g) g:fill(0,0,9,9,1) end)");
+    check(draw(Hud::All & ~Hud::Subtitles).size() == 1 && draw(Hud::Subtitles).empty(), "통째로 대신한다");
+    ask(a, "hud.replace('hud',nil)"), w.in.hidden = true;
+    check(draw(Hud::All).size() == 1 && ask(a, "return hud.box('hud')") == "nil", "F1 은 바닐라처럼 잠든 화면을 남긴다");
+    w.in.hidden = false, w.in.sleepTimer = 0, ask(a, "hud.opacity('hud',.5)");
+    const auto dim = shade(Hud::Subtitles, "gui");
+    ask(a, "hud.opacity('hud',1)");
+    const auto bright = shade(Hud::Subtitles, "gui");
+    ask(a, "hud.opacity('hud',.5)");
+    check(shade(Hud::All, "gui_textured") == 0x80ffffff && bright >> 24 > 1 && std::abs(int(dim >> 24) * 2 - int(bright >> 24)) <= 1, "통째로 비친다. 자막도");
+    ask(a, "hud.opacity('hud',1)"), w.in.showSubtitles = false;
+    ask(a, "hud.scale('crosshair',4)"), ask(b, "hud.scale('crosshair',8)");
+    check(hud.custom->entries[P::Crosshair].scale == 16, "배율은 모두 곱한 다음에 16 까지로 자른다");
+    ask(a, "hud.scale('crosshair',1)"), ask(b, "hud.scale('crosshair',1)");
+
+    // 하트와 허기 위의 줄. 하트의 맨 아랫줄은 y 321 이다
+    ask(a, "spots={} function row(name) return function(g,x,y,w,h) spots[name]=table.concat({x,y,w,h},' ') g:fill(x,y,w,h,1) end end left=hud.bar('left',9,row('left')) right=hud.bar('right',9,row('right'))");
+    const auto spots = [&] { tick(), draw(Hud::Health); return ask(a, "return (spots.left or '')..' | '..(spots.right or '')"); };
+    std::string got = spots();
+    check(got == "229 311 81 9 | 330 311 81 9", "하트와 허기 바로 위에 게임의 줄과 같은 간격으로: " + got);
+    w.in.armor = 5, w.in.underwater = true, w.in.air = 100;
+    check((got = spots()) == "229 301 81 9 | 330 301 81 9", "갑옷과 공기가 나타나면 밀려 올라간다: " + got);
+    w.in.maxHealth = 60, w.in.mountMaxHealth = 40, w.in.mountHealth = 40;
+    check((got = spots()) == "229 283 81 9 | 330 291 81 9", "하트 세 줄과 탈것의 하트 두 줄 위로: " + got);
+    w.in.maxHealth = 20, w.in.mountMaxHealth = 0, w.in.underwater = false, w.in.air = 300;
+    ask(b, "hud.move('armor',0,-30)");
+    check((got = spots()) == "229 311 81 9 | 330 311 81 9", "게임의 줄을 옮겨 빈 자리가 나면 거기에 놓인다: " + got);
+    ask(b, "hud.move('armor',0,0) hud.show('health',false) hud.show('armor',false)");
+    check((got = spots()) == "229 321 81 9 | 330 311 81 9", "감춘 줄의 자리로 내려온다: " + got);
+    ask(b, "hud.show('health',true) hud.show('armor',true) mine=hud.bar('left',5,function(g,x,y,w,h) spot=y..' '..h end)");
+    spots();
+    check(ask(b, "return spot") == "295 5", "다른 애드온의 줄은 그 위에, 먼저 만든 것이 아래에");
+    hud.tick(w.in), w.in.hotbar[0].stack = newItemStack("minecraft:diamond_sword"), hud.tick(w.in), hud.setOverlayMessage(Component::literal("hi"));
+    draw(Hud::All);
+    check(hud.custom->lift == 16 && spot(P::HeldItem).substr(spot(P::HeldItem).find(',')) == ",285" && spot(P::Actionbar).substr(spot(P::Actionbar).find(',')) == ",272", "든 아이템의 이름과 액션바도 비켜선다: " + spot(P::HeldItem) + " " + spot(P::Actionbar));
+    ask(a, "left:show(false)"), spots();
+    check(ask(b, "return spot") == "305 5" && hud.custom->lift == 6, "감추면 위의 줄이 내려온다");
+    ask(a, "left:show(true) left:height(19)"), spots();
+    check(ask(a, "return spots.left") == "229 291 81 19" && ask(b, "return spot") == "285 5", "높이를 바꾸면 위의 줄이 비켜난다");
+    ask(a, "left:height(12)"), ask(b, "hud.move('armor',0,-10)"), draw(Hud::Health);
+    check(ask(a, "return spots.left") == "229 288 81 12" && ask(b, "return spot") == "282 5", "틱이 지나지 않아도 새 높이로 그리고, 아래에 빈틈이 있어도 줄의 차례는 그대로다: " + ask(a, "return spots.left") + " | " + ask(b, "return spot"));
+    ask(b, "hud.move('armor',0,0)");
+    w.in.survival = false, tick(), ask(b, "spot=nil"), draw(Hud::All);
+    check(ask(b, "return spot") == "nil" && hud.custom->lift == 0, "하트가 없는 크리에이티브에서는 줄도 없다");
+    w.in.survival = true;
+    check(ask(a, "left:remove() local ok,why=pcall(left.show,left,true) return not ok and why:find('removed')~=nil") == "true" && ask(a, "for i=2,16 do hud.bar('left',1,function() end) end return pcall(hud.bar,'left',1,function() end)") == "false", "치운 줄은 쓸 수 없고 열여섯 줄까지다");
+    ask(b, "mine:remove()"), w.in = {}, w.in.attack = HudInput::Attack::Off, w.in.vignette = false;
+
+    // F3
+    DebugScreen f3("");
+    DebugScreen::Input about;
+    about.options = &w.options, about.language = &w.language;
+    const auto written = [&] {
+        auto g = canvas();
+        f3.draw(*g, about);
+        const auto all = g->elements();
+        return int(std::count_if(all.begin(), all.end(), [](const auto& e) { return e.kind == "text"; }));
+    };
+    check(!C::debug, "듣는 애드온이 없으면 고리도 없다");
+    f3.toggleOverlay();
+    const int own = written();
+    f3.toggleOverlay();
+    ask(a, "asked=0 hud.debug(function() asked=asked+1 return {'one','§atwo'},{'three'} end)"), ask(b, "hud.debug(function() return nil,{'four'} end)");
+    written();
+    check(C::debug && ask(a, "return asked") == "0", "F3 를 띄우지 않으면 묻지 않는다");
+    f3.toggleOverlay();
+    const int more = written() - own;
+    written();
+    check(more == 7 && ask(a, "return asked") == "1", "줄마다, 그리고 애드온마다 이름 한 줄. 틱에 한 번만 묻는다: " + std::to_string(more));
+#if MC < 260400
+    const auto& rows = f3.lines(about);
+    const auto ends = [](const std::vector<std::string>& in, const std::vector<std::string>& with) { return in.size() > with.size() && std::equal(with.begin(), with.end(), in.end() - std::ptrdiff_t(with.size())); };
+    check(ends(rows.left, {"", "§nkit", "one", "§atwo"}) && ends(rows.right, {"", "§nkit", "three", "", "§nProbe", "four"}), "양쪽의 끝에 id 순으로");
+#endif
+    tick(), written();
+    check(ask(a, "return asked") == "2", "틱이 지나면 다시 묻는다");
+    for (const char* wrong : {"return 'one'", "return {1}", "return {('x'):rep(257)}", "local t={} for i=1,33 do t[i]='x' end return t"}) {
+        const int had = a.errors;
+        ask(a, std::string("hud.debug(function() ") + wrong + " end)"), written();
+        check(a.errors == had + 1 && written() - own == 2, std::string("틀린 줄은 그 애드온의 것만 빠진다: ") + wrong);
+    }
+    ask(a, "hud.debug(nil)"), ask(b, "hud.debug(nil)");
+    check(!C::debug && written() == own, "물리면 게임의 줄만");
+    a.errors = errors;
+    ask(a, "asked=0 hud.debug(function() asked=asked+1 return {'one'} end)"), ask(b, "hud.debug(function() return {'two'} end)");
+    written(), ask(b, "hud.debug(nil)"), written();
+    check(ask(a, "return asked") == "1", "다른 애드온이 물러나도 같은 틱에 다시 묻지 않는다");
+    for (int i = 0; i < int(DebugScreen::Id::Count); ++i) f3.setStatus(DebugScreen::Id(i), DebugScreen::Status::Never);
+    const int alone = written();
+    ask(a, "hud.debug(nil)");
+    check(alone == 2 && written() == 0, "게임의 줄을 모두 꺼도 애드온의 줄은 나온다: " + std::to_string(alone));
+    f3.loadProfile(DebugScreen::Profile::Default);
+    w.feed.hidden = true, w.feed.debugOpen = [&] { return f3.overlay(); };
+    check(ask(a, "return hud.is_hidden() and hud.is_debug_open()") == "true", "F1 과 F3");
+    w.feed.hidden = false, f3.toggleOverlay();
+    check(ask(a, "return not hud.is_hidden() and not hud.is_debug_open()") == "true", "틱을 기다리지 않고 안다");
+    w.feed.debugOpen = {};
+
+    // 알림
+    check(ask(a, "return hud.toast{title='x'}") == "false", "알림이 없는 곳");
+    ToastManager toasts(w.host);
+    w.place.toasts = &toasts, w.feed.hud.guests = addons::chat(w.place);
+    const auto shown = [&](std::int64_t at) {
+        for (int t : {0, 10, 700}) toasts.update(at + t);  // 자리를 얻고, 미끄러져 들어오기 시작하고, 다 들어온다
+        auto g = canvas();
+        toasts.draw(*g);
+        return g->elements();
+    };
+    check(ask(a, "return pcall(hud.toast,{title='x',icon='textures/none.png'})") == "false", "없는 그림");
+    w.textures.clear();
+    check(ask(a, "return hud.toast{title='Hi',text='There',icon='diamond'} and hud.toast{text=('word '):rep(40),icon='pictures/dot.png',time=2} and hud.toast{text='last'}") == "true" && w.textures.size() == 1, "아이템과 그림");
+    const auto both = shown(1000);
+    const auto find = [&](const char* kind, int n) { for (const auto& e : both) if (e.kind == kind && !n--) return e.bounds; return GuiRect{}; };
+    const auto icon = find("item", 0), title = find("text", 0), body = find("text", 1), dot = [&] { for (const auto& e : both) if (e.kind == "blit" && e.bounds.w == 16 && e.bounds.h == 16) return e.bounds; return GuiRect{}; }();
+    check(icon == GuiRect{488, 8, 16, 16} && title.x >= 509 && title.x <= 511 && title.y >= 6 && title.y <= 8 && body.y - title.y >= 9 && body.y - title.y <= 13, "발전 과제의 알림과 같은 자리");
+    const int texts = int(std::count_if(both.begin(), both.end(), [](const auto& e) { return e.kind == "text"; }));
+    check(texts >= 6 && dot.w == 16 && dot.x < 480 && find("text", 2).y >= 38 && find("text", texts - 1).y >= find("text", texts - 2).y + 14, "긴 글은 줄을 나누고 알림이 커지고, 다음 것은 그 아래에 온다");
+    toasts.update(4400), toasts.update(5100);
+    check(toasts.visible() && ask(a, "local n=0 while hud.toast{title='x'} do n=n+1 end return n") == "8", "기다리는 것은 여덟까지");
+    w.textures.clear();
+    check(ask(a, "return hud.toast{title='x',icon=client.picture(4,4)}") == "false" && w.textures.empty() && ask(b, "return hud.toast{title='x'}") == "true", "자리가 없으면 그림을 올리지 않는다. 다른 애드온의 자리는 따로다");
+    toasts.resourcesChanged(), a.alive.reset(), b.alive.reset();
+    for (int t : {5200, 5210, 6000}) toasts.update(t);
+    check(!toasts.visible(), "주인이 사라지면 떠 있던 것도 기다리던 것도 사라진다");
+    // 게임의 큰 알림은 바닐라의 자리(칸 x 제 높이)에 그려져서 제 칸보다 아래로 내려온다
+    for (int i : {0, 1}) toasts.advancement(Component::literal(std::to_string(i)));
+    toasts.system(ToastManager::System::PackCopyFailure, Component::literal("Big"), Component::literal("one\ntwo\nthree"));
+    ask(a, "hud.toast{title='mine'}");
+    const auto rowsAt = [&](std::int64_t at) { std::string ys; for (const auto& e : shown(at)) if (e.kind == "text") ys += std::to_string(e.bounds.y) + " "; return ys; };
+    const auto crowd = rowsAt(7000), after = rowsAt(14000);
+    check(std::count(crowd.begin(), crowd.end(), ' ') == 8 && std::count(after.begin(), after.end(), ' ') == 1, "애드온의 것은 게임의 큰 알림에 겹치지 않고 기다린다: " + crowd + "| " + after);
+    toasts.clear();
+    check(!C::toast, "듣지 않으면 묻지 않는다");
+    ask(a, "seen={} client.on('toast',function(kind,title,text) seen[#seen+1]=kind..' '..title..' '..tostring(text) return kind=='system' end)");
+    a.owner.joined = false, a.owner.hooks();
+    toasts.system(ToastManager::System::LowDiskSpace, Component::literal("Disk"), Component::literal("Full")), toasts.system(ToastManager::System::LowDiskSpace, Component::literal("Disk"));
+    a.owner.joined = true, a.owner.hooks();
+    toasts.advancement(Component::literal("Age"));
+    for (int i = 0; i < 300; i++) toasts.recipe(newItemStack("minecraft:stone"), newItemStack("minecraft:stone"));
+    toasts.tutorial(ToastManager::Icon::Mouse, Component::literal("Look")), ask(a, "hud.toast{title='mine'}");
+    const auto left = shown(6000);
+    check(ask(a, "return #seen..seen[1]..seen[2]..seen[4]") == "4system Disk Fulladvancement Age niltutorial Look nil" && std::count_if(left.begin(), left.end(), [](const auto& e) { return e.kind == "text"; }) == 2, "게임이 새로 띄우는 것만 묻고, 거짓이면 뜨지 않는다. 한꺼번에 온 조합법은 한 번만 묻는다");
+    ask(a, "seen={}"), toasts.handle({-1, {}}), toasts.recipe(newItemStack("minecraft:stone"), newItemStack("minecraft:stone"));
+    check(ask(a, "return #seen") == "1", "다음 패킷의 조합법은 다시 묻는다");
+    ask(a, "client.on('toast',function() return false end) seen={}");
+    const auto token = toasts.downloadToken();
+    for (int i = 0; i < 100; i++) toasts.download(token, 1, 1, i, 100);
+    const auto asked = ask(a, "return #seen");
+    toasts.downloadFinished(token, 1, 1);
+    check(asked == "1" && ask(a, "return #seen") == "2", "막은 내려받기는 다 받을 때까지 다시 묻지 않는다. 실패는 따로 묻는다: " + asked);
+    a.handlers[lua::Script::Toast].clear(), a.owner.hooks(), toasts.clear();
+    const fs::path hello = kRoot / "home/addons/hello/main.lua";
+    put(hello, "hud.toast{title='x',icon='textures/dot.png'} hud.bar('left',9,function() end) hud.debug(function() end) hud.before('hud',function() end) client.on('toast',function() end)");
+    auto& early = w.view("hello").on;
+    early.start(), toasts.update(8000);
+    check(toasts.visible() && C::debug && C::toast && !early.script->errors && !w.textures.empty() && w.textures.back().find("/hello/") != std::string::npos, "main.lua 를 읽는 동안에도 모두 부를 수 있다");
+    put(hello, "hud.bar('left',9,function() drawn=(drawn or 0)+1 end)"), early.start(), toasts.update(8100);
+    check(!toasts.visible() && !C::debug && !C::toast, "다시 읽으면 옛것은 남지 않는다");
+    auto& idle = w.view("hello");
+    const auto due = [&] { early.ticks++, early.due = true; return idle.frame(2, true); };
+    draw(Hud::Health), due();
+    const bool busy = due();
+    ask(*early.script, "for i=1,3 do hud.bar('left',1,function() end):show(false) end"), early.changes.bars.begin()->second.shown = false, early.updateHud(hud), idle.frame(2, true);
+    check(busy && !due(), "보이는 줄은 틱마다 다시 그리게 하고, 감춘 줄은 그러지 않는다");
+    ask(*early.script, "hud.toast{title='x'}"), w.feed.hud.guests.clear();
+    w.place.toasts = nullptr, early.stale = true, w.feed.hud.guests = addons::chat(w.place);
+    for (int t : {8200, 8300}) toasts.update(t);
+    check(!toasts.visible(), "뒤에 있던 세션의 알림도 다시 읽으면 사라진다");
+    put(hello, kHello), early.start(), w.place.toasts = &toasts, w.feed.hud.guests.clear(), w.feed.hud.guests = addons::chat(w.place);
+    ask(b, "hud.toast{title='x'} hud.bar('left',9,function() end) hud.debug(function() end) hud.before('chat',function() end)"), toasts.update(9000);
+    const bool up = toasts.visible() && C::debug;
+    b.stop(true), toasts.update(9100);
+    check(up && !toasts.visible() && !C::debug && hud.custom->rows[0].size() == 15 && hud.custom->entries[P::Chat].before.empty(), "애드온이 멎으면 모두 물러난다");
+    ask(a, "for name in ('crosshair hotbar'):gmatch('%S+') do hud.before(name,nil) end");
+    a.owner.changes.bars.clear(), a.owner.updateHud(hud);
+    w.place.toasts = nullptr, w.feed.hud.guests = addons::chat(w.place);
+    w.in = before;
+    check(a.errors == errors && !a.off && !b.off, "틀린 것 없이 끝났다");
+}
+
+static void hudExamples(Desktop& d, addons::Link& link) {  // 예제 vitals 와 aim. 설정은 값만 흉내 낸다
+    auto& w = d.w;
+    auto& hud = w.feed.hud;
+    const HudInput before = w.in;
+    w.in = {}, w.in.attack = HudInput::Attack::Off;
+    auto& at = w.view("hello").on;
+    const auto run = [&](const std::string& id, const std::string& prelude) -> lua::Script& {
+        std::ifstream in(project / "examples/addons" / id / "main.lua");
+        const std::string code{std::istreambuf_iterator<char>(in), {}};
+        check(!code.empty(), "예제: " + id);
+        put(kRoot / "home/addons/hello/main.lua", "function setting(id) return values[id] end " + prelude + code), at.start();
+        return *at.script;
+    };
+
+    lua::Script& v = run("vitals", "values={warn=10} sent,room=0,true hud.toast=function() sent=sent+1 return room end ");
+    auto& bag = w.play.inventory;
+    ItemStack &hand = bag.item(bag.selected()), &other = bag.item(40);
+    const ItemStack held = hand, off = other;
+    const auto worn = [](const char* id, int damage) {
+        ItemStack s = newItemStack(id);
+        Nbt n;
+        n.type = Nbt::Int, n.integer = damage, s.components["minecraft:damage"] = n;
+        return s;
+    };
+    const auto sent = [&](const char* first = "") { ask(v, first); for (int i = 0; i < 3; i++) link.tick(); return ask(v, "return sent"); };
+    hand = worn("minecraft:diamond_pickaxe", 1550), other = worn("minecraft:diamond_pickaxe", 3);
+    check(sent() == "1", "낡은 것과 새것을 두 손에 들어도 한 번만 알린다: " + ask(v, "return sent"));
+    hand = worn("minecraft:diamond_sword", 1550);
+    check(sent("room=false") == "4" && sent("room=true") == "5" && sent() == "5", "자리가 없어 못 띄운 것은 띄울 때까지 다시 한다");
+    hand = worn("minecraft:diamond_pickaxe", 1550);
+    check(sent() == "5", "번갈아 들어도 되풀이하지 않는다");
+    hand = worn("minecraft:diamond_pickaxe", 0), sent(), hand = worn("minecraft:diamond_pickaxe", 1550);
+    check(sent() == "6", "고친 다음에 다시 닳으면 또 알린다");
+    hand = held, other = off;
+    check(!v.errors, "vitals 에 오류가 없다");
+
+    lua::Script& aim = run("aim", "values={shape=1,color=1,size=8,width=2,gap=3,invert=true,spread=true,target=true,hit=true} charge=1 player.attack_charge=function() return charge end window.size=function() return 1280,720 end ");
+    int edge = 0;  // 맨 왼쪽
+    const auto drawn = [&](const std::string& change) {  // 파이프라인마다 네모가 몇 개인가와 맨 왼쪽 위
+        ask(aim, change), link.tick(), w.frame();
+        GuiGraphics g(1280, 720, 2, w.atlas, w.fonts, w.font, w.language);
+        hud.draw(g, w.in, Hud::Crosshair);
+        std::string out;
+        for (const auto& one : GuiRenderer().prepare(g).draws) out += one.pipeline + std::to_string(one.quads) + " ";
+        edge = 640;
+        for (const auto& e : g.elements()) edge = std::min(edge, e.bounds.x);
+        return out;
+    };
+    const auto cross = drawn("");
+    const int still = edge;
+    drawn("charge=0");
+    check(still == 314 && edge == 310, "때린 다음에는 벌어진다: " + std::to_string(still) + " " + std::to_string(edge));
+    ask(aim, "charge=1");
+    const auto whole = drawn("values.gap=0"), solid = drawn("values.invert=false"), point = drawn("values.shape=2"), circle = drawn("values.shape=3");
+    check(cross == "gui_invert4 " && whole == "gui_invert5 " && solid == "gui5 " && point == "gui32 " && circle == "gui32 ", "십자, 점, 원: " + cross + whole + solid + point + circle);
+    aim.fire(lua::Script::Key, [](lua_State* l) { return lua_pushliteral(l, "draw"), lua_pushboolean(l, 1), 2; });
+    check(bool(d.now), "그리는 화면");
+    if (!d.now) return;
+    d.draw(), d.click(320, 180), d.click(330, 180), d.click(340, 180), d.click(340, 180, 3), d.click(5, 5);
+    w.host.open(nullptr), d.leaving.clear();
+    check(ask(aim, "local d,n=save.get().dots,0 for i=1,225 do n=n+(d[i] and 1 or 0) end return n..tostring(d[113])..tostring(d[114])") == "2truetrue" && drawn("values.shape=4") == "gui2 ", "눌러 그린 두 점이 저장되고 조준점이 된다: " + drawn(""));
+    aim.fire(lua::Script::Attack, [](lua_State* l) { return lua_newtable(l), lua_pushliteral(l, "entity"), lua_setfield(l, -2, "type"), 1; });
+    check(drawn("") == "gui6 ", "맞힌 표시");
+    check(!aim.errors, "aim 에 오류가 없다");
+    put(kRoot / "home/addons/hello/main.lua", kHello), at.start();
+    w.in = before;
+}
+
 static void encoding(lua::Script& a) {  // 정답은 표준 문서의 것: RFC 1321, RFC 3174, FIPS 180-4, RFC 4231, RFC 7748, NIST SP 800-38A 와 GCM 규격의 시험 14~16
     const auto same = [&](const std::string& what, const std::string& code) { const auto got = ask(a, code); check(got == "true", what + ": " + got); };
     ask(a, "h=bytes.unhex function is(v,x) return v~=nil and bytes.hex(v)==x end return 1");
@@ -2632,22 +3392,23 @@ static void encoding(lua::Script& a) {  // 정답은 표준 문서의 것: RFC 1
     same("NBT 풀기", "local t,at=bytes.unpack('nbt',h'0a0100016101080001730002686909000178030000000200000005000000060b000179000000010000000700') return t.a==1 and t.s=='hi' and #t.x==2 and t.x[2]==6 and t.y[1]==7 and at==45");
 }
 
+struct FakeWindow final : addons::WindowHost {
+    std::string told, chosen;
+    Mode now_ = Windowed;
+    Habits habit;
+    Mode mode() const override { return now_; }
+    void mode(Mode m) override { now_ = m, told += std::string("mode ") + kModes[m] + ";"; }
+    void start(const std::string& addon, std::optional<Mode> m) override { told += "start " + addon + " " + (m ? kModes[*m] : "nil") + ";"; }
+    std::vector<Monitor> monitors() const override { return {{"One", "One", 2560, 1440, 143.9f, true}, {"One #2", "One", 1920, 1080, 60, false}}; }
+    std::string monitor() const override { return chosen; }
+    bool monitor(const std::string& id) override { return id.empty() || id == "One #2" ? chosen = id, true : false; }
+    void habits(const Habits& h) override { habit = h; }
+    std::pair<int, int> size() const override { return {1280, 720}; }
+    void flash() override { told += "flash;"; }
+    void option(const std::string& name, const std::string& value) override { told += name + "=" + value + ";"; }
+};
 static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
-    struct Fake final : addons::WindowHost {
-        std::string told, chosen;
-        Mode now_ = Windowed;
-        Habits habit;
-        Mode mode() const override { return now_; }
-        void mode(Mode m) override { now_ = m, told += std::string("mode ") + kModes[m] + ";"; }
-        void start(const std::string& addon, std::optional<Mode> m) override { told += "start " + addon + " " + (m ? kModes[*m] : "nil") + ";"; }
-        std::vector<Monitor> monitors() const override { return {{"One", "One", 2560, 1440, 143.9f, true}, {"One #2", "One", 1920, 1080, 60, false}}; }
-        std::string monitor() const override { return chosen; }
-        bool monitor(const std::string& id) override { return id.empty() || id == "One #2" ? chosen = id, true : false; }
-        void habits(const Habits& h) override { habit = h; }
-        std::pair<int, int> size() const override { return {1280, 720}; }
-        void flash() override { told += "flash;"; }
-        void option(const std::string& name, const std::string& value) override { told += name + "=" + value + ";"; }
-    } fake;
+    FakeWindow fake;
     auto* before = std::exchange(addons::WindowHost::now, nullptr);
     check(ask(a, "return window.mode()=='windowed' and #window.monitors()==0 and window.monitor()==nil and window.size()==0") == "true", "창이 없는 곳에서도 부를 수 있다");
     addons::WindowHost::now = &fake;
@@ -2684,6 +3445,590 @@ static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
     (void)d;
 }
 
+static void gameFacts(Desktop& d, lua::Script& a, addons::Link& link) {  // 게임이 이미 아는 것 읽기: 점수판, 보스 막대, 접속자, 엔티티, 블록의 내용, 태그, 상자의 숫자, 월드
+    namespace in = packets::play_in;
+    auto& w = d.w;
+    auto& game = w.game;
+    auto& board = game.scoreboard;
+    const auto yes = [&](const char* code, const std::string& what) {
+        const std::string got = ask(a, code);
+        check(got == "true", what + ": " + got);
+    };
+    const auto text = [](Writer& to, std::string_view s) -> Writer& { return to.u8(Nbt::String).u16(int(s.size())).raw(s.data(), s.size()); };
+    const int errors = a.errors;
+    ask(a, "function colors(parts) local t={} for i,p in ipairs(parts) do t[i]=('%s/%x'):format(p.text,p.color or 0) end return table.concat(t,' ') end");
+
+    // 점수판
+    yes("return server.scoreboard()==nil and server.scoreboard('list')==nil and server.team('red')==nil", "걸린 점수판도 팀도 없다");
+    check(ask(a, "return pcall(server.scoreboard,'side')").rfind("false", 0) == 0 && ask(a, "return pcall(server.team)").rfind("false", 0) == 0, "모르는 자리, 없는 이름");
+    board.teams["red"] = {parseSnbt(R"({text:"Reds",color:"red"})"), parseSnbt(R"({text:"[R] ",color:"gold"})"), parseSnbt(R"("!§a")"), 0, 0, 12, false, {}};
+    board.handle(in::SET_PLAYER_TEAM, Reader(Writer().utf("red").u8(3).varint(1).utf("Tester").data), game.registries);
+    board.objectives["main"] = {parseSnbt(R"({text:"SKY",color:"gold",extra:[{text:"BLOCK",color:"aqua"}]})"), {}, 0}, board.slots[1] = "main";
+    auto& scores = board.scores["main"];
+    scores["Tester"] = {3, {}, {}}, scores["b"] = {7, parseSnbt(R"({text:"Purse: 12",color:"green"})"), parseSnbt(R"({type:"minecraft:blank"})")};
+    scores["A"] = {7, {}, parseSnbt(R"({type:"minecraft:fixed",value:{text:"ok",color:"blue"}})")}, scores["#gone"] = {99, {}, {}};
+    yes(R"lua(
+        local s=server.scoreboard()
+        local one,two,me=s.lines[1],s.lines[2],s.lines[3]
+        return s.name=="main" and s.title=="SKYBLOCK" and colors(s.title_parts)=="SKY/ffaa00 BLOCK/55ffff" and #s.lines==3
+          and one.owner=="A" and one.text=="A" and one.score==7 and one.value=="ok" and colors(one.value_parts)=="ok/5555ff"
+          and two.owner=="b" and two.text=="Purse: 12" and colors(two.parts)=="Purse: 12/55ff55" and two.score==7 and two.value=="" and #two.value_parts==1 and two.value_parts[1].text==""
+          and me.owner=="Tester" and me.text=="[R] Tester!" and colors(me.parts)=="[R] /ffaa00 Tester!/ff5555" and me.value=="3" and colors(me.value_parts)=="3/ff5555"
+    )lua", "옆 점수판: 점수와 이름의 차례, 감춘 것, 팀의 꾸밈, 서버가 정한 글과 숫자");
+    for (int i = 0; i < 20; i++) scores["n" + std::to_string(i)] = {-i, {}, {}};
+    yes("local s=server.scoreboard('sidebar') return #s.lines==15 and s.lines[15].owner=='n11'", "화면처럼 열다섯 줄");
+    board.objectives["mine"] = {parseSnbt(R"("Reds only")"), {}, 0}, board.slots[3 + 12] = "mine";
+    yes("local s=server.scoreboard() return s.title=='Reds only' and #s.lines==0", "내 팀의 색에 따로 건 것이 먼저다");
+    board.slots[3 + 12].clear();
+    board.objectives["kills"] = {parseSnbt(R"("Kills")"), {}, 0}, board.slots[0] = board.slots[2] = "kills", board.scores["kills"]["Tester"] = {4, {}, {}};
+    yes("local l,b=server.scoreboard('list'),server.scoreboard('below_name') return l.lines[1].value=='4' and colors(l.lines[1].value_parts)=='4/ffff55' and b.title=='Kills' and colors(b.lines[1].value_parts)=='4/0'", "목록과 이름 밑의 점수");
+    yes(R"lua(
+        local t=server.team("red")
+        return t.name=="red" and t.text=="Reds" and colors(t.parts)=="Reds/ff5555" and t.prefix=="[R] " and #t.prefix_parts==1 and t.suffix=="!" and t.color==0xff5555
+          and #t.members==1 and t.members[1]=="Tester" and player.team()=="red"
+    )lua", "팀과 내 팀");
+
+    // 보스 막대, 접속자 목록
+    Writer bar;
+    text(bar.uuid({1}).varint(0), "Dragon").f32(.25f).varint(5).varint(2).u8(0), w.feed.handle(in::BOSS_EVENT, Reader(bar.data), 0);
+    Writer second;
+    text(second.uuid({2}).varint(0), "Raid").f32(1).varint(2).varint(0).u8(0), w.feed.handle(in::BOSS_EVENT, Reader(second.data), 0);
+    Writer tab;
+    text(text(tab, "Welcome\nhere"), ""), w.feed.handle(in::TAB_LIST, Reader(tab.data), 0), w.feed.tick();
+    yes(R"lua(
+        local b,t=server.bossbars(),server.tab_list()
+        return #b==2 and b[1].text=="Dragon" and b[1].parts[1].text=="Dragon" and b[1].progress==.25 and b[1].color=="purple" and b[1].notches==10 and b[2].color=="red" and b[2].notches==0
+          and t.header=="Welcome\nhere" and #t.header_parts==1 and t.footer==nil and t.footer_parts==nil
+    )lua", "보스 막대, 목록의 머리글과 바닥글");
+    const auto add = [&](std::uint8_t id, const char* name) -> packet::PlayerInfo& {
+        auto& p = game.players[Uuid{id}];
+        p.id = {id}, p.listed = true, p.profile = parseSnbt(std::string("{name:\"") + name + "\"}");
+        return p;
+    };
+    add(1, "zed").gameMode = 3, add(2, "Bob").displayName = parseSnbt(R"({text:"[VIP] Bob",color:"yellow"})"), add(3, "amy").latency = 9, add(4, "Top").listOrder = 5, add(5, "npc").listed = false;
+    game.players[Uuid{4}].displayName = parseSnbt(R"({text:"Top",click_event:{action:"run_command",command:"help"}})");  // 서버는 / 를 빼고 보내기도 한다
+    game.players[game.myUuid].gameMode = 1;
+    yes(R"lua(
+        assert(server.players()[1].text==nil)
+        local all,names=server.players{text=true},{}
+        for i,p in ipairs(all) do names[i]=p.name end
+        local top,amy,bob,me,zed=table.unpack(all)
+        return table.concat(names," ")=="Top amy Bob Tester zed" and amy.ping==9 and amy.uuid=="03000000-0000-0000-0000-000000000000" and amy.gamemode=="survival" and amy.text=="amy" and not amy.team and not amy.score
+          and bob.text=="[VIP] Bob" and colors(bob.parts)=="[VIP] Bob/ffff55" and me.text=="[R] Tester!" and me.team=="red" and me.score==4 and me.gamemode=="creative"
+          and zed.gamemode=="spectator" and zed.parts[1].italic and not amy.parts[1].italic
+          and top.parts[1].run=="/help" and pcall(chat.show,top.parts) and pcall(chat.show,server.scoreboard().lines[2].value_parts)
+    )lua", "접속자: 화면의 차례, 보이는 이름, 팀, 점수. 조각은 그대로 되돌려 줄 수 있다");
+
+    // 엔티티
+    const auto type = [&](const char* name) { return game.registries.id("minecraft:entity_type", name); };
+    const auto put = [&](int id, const char* name, const char* field, EntityValue value) -> Entity& {
+        Entity& e = game.entities.add(id, type(name));
+        if (field) e.data[std::size_t(entityField(field))] = std::move(value);
+        return e;
+    };
+    Entity& sign = put(200, "text_display", "TextDisplay.DATA_TEXT_ID", parseSnbt(R"({text:"Shop\n",extra:[{text:"open",color:"green"}]})"));
+    sign.uuid = {9, 9};
+    put(201, "item", "ItemEntity.DATA_ITEM", newItemStack("minecraft:apple", 3)), put(202, "item_display", "ItemDisplay.DATA_ITEM_STACK_ID", newItemStack("minecraft:diamond")), put(203, "item_frame", "ItemFrame.DATA_ITEM", newItemStack("minecraft:stone"));
+    const int log = game.blocks.defaultState("minecraft:oak_log");
+    put(204, "block_display", "BlockDisplay.DATA_BLOCK_STATE_ID", log), put(205, "falling_block", nullptr, {}).spawnData = log, put(206, "falling_block", nullptr, {}).spawnData = 1 << 30;
+    Entity &zombie = put(207, "zombie", "Zombie.DATA_BABY_ID", true), &horse = put(208, "horse", "Entity.DATA_CUSTOM_NAME", parseSnbt(R"({text:"Bolt",color:"aqua"})"));
+    zombie.data[std::size_t(entityField("Entity.DATA_SHARED_FLAGS_ID"))] = 64, zombie.pos = {3, 65, 1}, zombie.old = {2.5, 65, 1}, zombie.onGround = true;
+    zombie.vehicle = 208, horse.passengers = {207}, zombie.uuid = {8};
+    board.handle(in::SET_PLAYER_TEAM, Reader(Writer().utf("red").u8(3).varint(1).utf(lua::uuidText(zombie.uuid)).data), game.registries);
+    yes(R"lua(
+        local t,i,d,f=world.entity(200),world.entity(201),world.entity(202),world.entity(203)
+        return t.uuid=="09090000-0000-0000-0000-000000000000" and t.text=="Shop\nopen" and colors(t.parts)=="Shop\n/0 open/55ff55" and not t.item and not t.block and t.baby==nil
+          and i.item.id=="minecraft:apple" and i.item.count==3 and not i.text and d.item.id=="minecraft:diamond" and f.item.id=="minecraft:stone"
+    )lua", "글과 아이템: 디스플레이, 떨어진 것, 액자");
+    yes(R"lua(
+        local d,f=world.entity(204),world.entity(205)
+        return d.block=="minecraft:oak_log" and d.state.axis=="y" and f.block==d.block and world.entity(206).block==nil and world.entity(207).block==nil
+    )lua", "블록 디스플레이와 떨어지는 블록. 없는 상태 번호는 모르는 것");
+    yes(R"lua(
+        local z,h,c=world.entity(207),world.entity(208),world.entity(7)
+        return z.baby and z.glowing and z.on_ground and z.vx==.5 and z.vy==0 and z.vehicle==208 and #z.passengers==0 and z.team=="red" and z.width>0 and z.height<1.2 and z.name_parts==nil
+          and h.passengers[1]==207 and h.vehicle==nil and h.baby==false and h.name=="Bolt" and colors(h.name_parts)=="Bolt/55ffff" and h.height>1.5 and not h.glowing and not h.team
+          and c.head.id=="minecraft:iron_helmet"
+    )lua", "새끼, 빛, 탄 것과 태운 것, 팀, 크기, 이름의 꾸밈");
+    yes("for _,e in ipairs(world.entities()) do if e.uuid or e.passengers or e.item or e.text then return false end end return #world.entities()>=10", "여럿을 훑는 것은 가볍다");
+
+    // 블록 엔티티의 내용과 태그
+    const auto tile = [&](BlockPos at, const char* block, const std::string& data) {
+        game.world.setBlock(at, game.blocks.defaultState(std::string("minecraft:") + block));
+        if (auto* e = const_cast<BlockEntity*>(game.world.blockEntity(at))) e->data = parseSnbt(data);
+    };
+    tile({20, 65, 4}, "oak_sign", R"({front_text:{messages:["Hi",{text:"Bob",color:"red"},"",""],color:"black",has_glowing_text:0b},back_text:{messages:["","","",""],color:"red",has_glowing_text:1b},is_waxed:1b})");
+    tile({21, 65, 4}, "campfire", R"({Items:[{Slot:0b,id:"minecraft:beef",count:1},{Slot:1b,id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":5}}]})");
+    yes(R"lua(
+        local s,c=world.data(20,65,4),world.data(21,65,4)
+        local front,second=s.front_text,c.Items[2]
+        return #front.messages==4 and front.messages[1]=="Hi" and front.messages[2]=="Bob" and front.color=="black" and front.has_glowing_text==false and s.back_text.has_glowing_text and s.is_waxed==true
+          and c.Items[1].Slot==0 and c.Items[1].id=="minecraft:beef" and second.Slot==1 and item.component(second,"damage")==5
+          and next(world.data(10,65,-4))==nil and world.data(0,60,0)==nil and world.data(9999,65,4)==nil
+    )lua", "표지판의 글, 모닥불의 아이템, 내용을 보내지 않는 상자, 블록 엔티티가 없는 곳");
+    std::string deep = "1", wide = "[0";
+    for (int i = 0; i < 40; i++) deep = "{a:" + deep + "}";
+    for (int i = 0; i < 40000; i++) wide += ",0";
+    for (const std::string& big : {"{a:" + deep + "}", "{a:" + wide + "]}"}) tile({22, 65, 4}, "oak_sign", big), yes("return not pcall(world.data,22,65,4)", "너무 깊거나 많은 내용");
+    auto& reg = game.registries;
+    reg.readTags(Reader(Writer().varint(3).utf("block").varint(2).utf("logs").varint(1).varint(reg.id("minecraft:block", "oak_log")).utf("burns").varint(1).varint(reg.id("minecraft:block", "oak_log"))
+        .utf("entity_type").varint(1).utf("undead").varint(1).varint(type("zombie")).utf("worldgen/biome").varint(1).utf("is_flat").varint(1).varint(0).data));
+    yes(R"lua(
+        return world.tagged("block","minecraft:oak_log","minecraft:logs") and world.tagged("block","oak_log","burns") and world.tagged("block","stone","logs")==false and world.tagged("block","oak_log","nothing")==false
+          and world.tagged("entity",world.entity(207).id,"undead") and world.tagged("biome",world.biome(),"is_flat") and world.tagged("item","apple","logs")==false and world.tagged("block","myaddon:none","logs")==nil
+          and table.concat(world.tags("block","oak_log")," ")=="minecraft:burns minecraft:logs" and #world.tags("fluid","water")==0 and world.tags("block","nope")==nil
+    )lua", "태그");
+    for (const char* call : {"world.tagged('blocks','stone','logs')", "world.tagged('block','stone','#logs')", "world.tagged('block',1,'logs')", "world.tagged('block','stone')", "world.tags('block','Oak Log')", "world.tags()", "world.data(1,2)", "world.data(0/0,1,2)"})
+        yes((std::string("return not pcall(function() ") + call + " end)").c_str(), std::string("거절 ") + call);
+
+    // 플레이어와 월드
+    BlockPhysics table;
+    PlayerPhysics body(table);
+    body.swimming = true, game.playerPhysics = &body, game.mayFly = true;
+    w.play.inventory.cooldown(newItemStack("minecraft:ender_pearl"), 20), w.play.inventory.tick();
+    yes(R"lua(
+        local left,total=player.cooldown("ender_pearl")
+        local none,zero=player.cooldown({id="minecraft:apple"})
+        return player.uuid()=="07000000-0000-0000-0000-000000000000" and left==19 and total==20 and none==0 and zero==0 and player.cooldown(nil)==nil and not pcall(player.cooldown) and not pcall(player.cooldown,"nope")
+          and player.swimming() and not player.gliding() and not player.flying() and player.can_fly() and not player.sneaking() and player.last_death()==nil
+    )lua", "기다릴 시간, 헤엄, 날기");
+    body.swimming = false, body.fallFlying = game.flying = true, game.lastDeath = GlobalPos{"minecraft:the_nether", {4, 5, -6}}, game.spawn = GlobalPos{"minecraft:overworld", {8, 64, 8}};
+    yes("local x,y,z,where=player.last_death() local a,b,c,home=world.spawn() return x==4 and y==5 and z==-6 and where=='minecraft:the_nether' and b==64 and home=='minecraft:overworld' and player.gliding() and player.flying() and not player.swimming()", "마지막으로 죽은 곳과 나침반이 가리키는 곳, 겉날개");
+    game.playerPhysics = nullptr, game.flying = game.mayFly = false;
+    worldOptionsPacket(w.host, nullptr, {in::CHANGE_DIFFICULTY, Writer().varint(3).boolean(false).data});
+    game.border.handle(in::SET_BORDER_CENTER, Reader(Writer().f64(16).f64(-8).data));
+    game.border.handle(in::SET_BORDER_LERP_SIZE, Reader(Writer().f64(200).f64(100).varint(50).data));
+    for (int i = 0; i < 25; i++) game.border.tick();
+    game.simulationDistance = 5, w.feed.hardcore = true;
+    yes("local b=world.border() return world.difficulty()=='hard' and world.hardcore() and b.x==16 and b.z==-8 and b.size==150 and b.target==100 and b.ticks==25 and server.view_distance()==8 and server.simulation_distance()==5",
+        "난이도, 움직이는 경계, 시야 거리");
+    w.feed.hardcore = false, game.border = {};
+
+    // 열린 상자의 숫자
+    auto& inv = w.play.inventory;
+    const auto open = [&](const char* menu, std::initializer_list<int> values) {
+        inv.open(9, menu);
+        int i = 0;
+        for (const int v : values) inv.handle({in::CONTAINER_SET_DATA, Writer().varint(9).u16(i++).u16(v).data});
+        w.host.open(containerScreen(w.host));
+    };
+    yes("return screen.progress()==nil and screen.enchantments()==nil and screen.anvil_cost()==nil and screen.trades()==nil", "열린 상자가 없다");
+    open("blast_furnace", {400, 1600, 25, 100});
+    yes("local p=screen.progress() return p.done==.25 and p.left==75 and p.fuel==.25 and p.fuel_left==400 and screen.trades()==nil", "화로");
+    open("furnace", {0, 0, 0, 200});
+    yes("local p=screen.progress() return p.done==0 and p.left==0 and p.fuel==0 and p.fuel_left==0", "꺼진 화로");
+    open("smoker", {0, 100, 25, 100});
+    yes("local p=screen.progress() return p.done==.25 and p.left==0", "불이 꺼져 식는 중");
+    open("brewing_stand", {100, 5, 400, 20});
+    yes("local p=screen.progress() return p.done==.75 and p.left==100 and p.fuel==.25 and p.fuel_left==5", "양조기");
+    const auto key = [](Writer& to, int kind, std::string_view name) -> Writer& { return to.u8(kind).u16(int(name.size())).raw(name.data(), name.size()); };
+    Writer sharp;
+    key(sharp.utf("enchantment").varint(1).utf("sharpness").boolean(true).u8(Nbt::Compound), Nbt::String, "description").u16(5).raw("Sharp", 5), key(sharp, Nbt::Int, "max_level").i32(5).u8(0);
+    reg.readRegistryData(Reader(sharp.data)), w.language.entries["enchantment.level.4"] = "IV";
+    open("enchantment", {8, 0, 30, 1234, 0, -1, -1, 4, -1, -1});
+    yes(R"lua(
+        local e=screen.enchantments()
+        return #e==3 and e[1].needs==8 and e[1].cost==1 and e[1].id=="minecraft:sharpness" and e[1].level==4 and e[1].name=="Sharp IV" and e[2]==false and e[3].needs==30 and e[3].cost==3 and e[3].id==nil and screen.progress()==nil
+    )lua", "마법부여대: 셋, 비어 있는 자리, 무엇인지 모르는 것");
+    open("anvil", {}), inv.slot(0) = newItemStack("minecraft:diamond_sword"), inv.slot(2) = newItemStack("minecraft:diamond_sword");
+    const auto cost = [&](int n) { return inv.handle({in::CONTAINER_SET_DATA, Writer().varint(9).u16(0).u16(n).data}), ask(a, "local cost,far=screen.anvil_cost() return cost..tostring(far)"); };
+    game.gameMode = 0;
+    const std::string cheap = cost(7);
+    inv.slot(2) = {};
+    check(cheap == "7false" && cost(7) == "0false" && cost(45) == "45true", "모루: 값, 결과가 없을 때, 너무 비쌀 때");
+    game.gameMode = 1;
+    inv.open(9, "merchant");
+    const int emerald = reg.id("minecraft:item", "emerald"), apple = reg.id("minecraft:item", "apple"), book = reg.id("minecraft:item", "book");
+    Writer deals;
+    deals.varint(9).varint(2);
+    deals.varint(emerald).varint(10).varint(0).varint(2).varint(apple).varint(0).varint(0).boolean(true).varint(book).varint(1).varint(0).boolean(false).i32(3).i32(12).i32(5).i32(-4).f32(.05f).i32(0);
+    deals.varint(apple).varint(1).varint(0).varint(1).varint(emerald).varint(0).varint(0).boolean(false).boolean(true).i32(0).i32(16).i32(2).i32(0).f32(0).i32(0);
+    inv.handle({in::MERCHANT_OFFERS, deals.varint(2).varint(30).boolean(true).boolean(true).data}), w.host.open(containerScreen(w.host));
+    yes(R"lua(
+        local t=screen.trades()
+        local a,b=t[1],t[2]
+        return #t==2 and #a.price==2 and a.price[1].id=="minecraft:emerald" and a.price[1].count==6 and a.price[2].id=="minecraft:book" and a.result.id=="minecraft:apple" and a.result.count==2
+          and a.uses==3 and a.max_uses==12 and a.xp==5 and a.sold_out==false and #b.price==1 and b.sold_out and b.result.id=="minecraft:emerald"
+    )lua", "주민의 거래: 깎인 값, 두 가지 값, 다 팔린 것");
+    w.host.open(nullptr), inv.close(w.host.send);
+
+    // 많아도 한 번의 부름 안에
+    for (int i = 0; i < 300; i++) {
+        Uuid id{200};
+        id[1] = std::uint8_t(i), id[2] = std::uint8_t(i >> 8);
+        auto& p = game.players[id];
+        p.listed = true, p.profile = parseSnbt("{name:\"p" + std::to_string(i) + "\"}"), p.displayName = parseSnbt(R"({text:"[",extra:[{text:"VIP",color:"gold"},"] player"]})");
+    }
+    timing(a, "server.players 300", "return #server.players()", "305");
+    timing(a, "server.players{text} 300", "return #server.players{text=true}", "305");
+    timing(a, "server.scoreboard x 10", "for i=1,10 do server.scoreboard() end return true", "true");
+    timing(a, "world.entity x 300", "for i=1,300 do world.entity(207) end return true", "true");
+
+    link.event(addons::Leave);
+    yes(R"lua(
+        for _,f in ipairs{server.scoreboard,server.bossbars,server.players,server.tab_list,server.view_distance,server.simulation_distance,player.uuid,player.team,player.flying,player.can_fly,player.swimming,player.gliding,player.last_death,
+                          world.difficulty,world.hardcore,world.border,world.spawn,screen.progress,screen.enchantments,screen.anvil_cost,screen.trades} do
+          if select("#",f())~=1 or f()~=nil then return false end
+        end
+        return server.team("red")==nil and world.data(20,65,4)==nil and world.tagged("block","stone","logs")==nil and world.tags("block","stone")==nil and player.cooldown("apple")==nil
+    )lua", "월드 밖에서는 모두 nil");
+    link.event(addons::Join);
+    check(a.errors == errors, "읽는 동안 난 오류는 없다");
+    const packet::PlayerInfo me = game.players[game.myUuid];
+    game.players.clear(), game.players[game.myUuid] = me, board = {}, game.simulationDistance = 0, game.lastDeath.reset(), game.spawn.reset();
+    game.entities.handle(in::REMOVE_ENTITIES, Reader(Writer().varint(9).varint(200).varint(201).varint(202).varint(203).varint(204).varint(205).varint(206).varint(207).varint(208).data));
+}
+
+static void gameWidgets(Desktop& d, lua::Script& a) {  // 게임 화면의 위젯과 거기 온 키와 마우스 (이슈 12)
+    using C = addons::Controls;
+    using In = addons::ScreenInput;
+    auto& w = d.w;
+    FakeWindow fake;
+    auto* before = std::exchange(addons::WindowHost::now, &fake);
+    std::shared_ptr<Screen> layer;
+    const auto show = [&] { return C::screen(w.host, *d.now, d.now->panel(), layer); };
+    const auto open = [&](OptionPage page) {
+        OptionHooks h;
+        h.inGame = h.vulkanOnly = h.extras = true;
+        if (layer) layer->closed(), layer.reset();
+        w.host.open(optionScreen(w.host, page, h));
+        return show();
+    };
+    const auto draw = [&] {
+        GuiGraphics g(1280, 720, 2, w.atlas, w.fonts, w.font, w.language);
+        d.now->draw(g, 5, 5, 0), layer->draw(g, 5, 5, 0);
+    };
+    const auto place = [&](const std::string& name) {  // 화면에서의 자리. 붙인 위젯(own)은 붙은 곳에서 잰 자리를 준다
+        const std::string at = ask(a, "local g,f=" + name + ":get()," + (name == "own" ? "full:get()" : "{x=0,y=0}") + " return g.x+f.x..' '..g.y+f.y..' '..g.w..' '..g.h");
+        GuiRect r;
+        std::istringstream(at) >> r.x >> r.y >> r.w >> r.h;
+        return r;
+    };
+    ask(a, R"lua(
+      client.on("screen", function(info, s)
+        game, page = s, info.type
+        if info.type ~= "video" then return end
+        full, exclusive = s:find("fullscreen"), s:find("exclusiveFullscreen")
+        full:set{visible = false}
+        exclusive:set{visible = false}
+        local modes = {"windowed", "borderless", "exclusive"}
+        own = s:choice{at = full, w = 310, text = "Window", options = modes, value = 1, on = function(i) window.mode(modes[i]) end}
+        gamma = s:find("gamma")
+      end)
+      heard = ""
+      client.on("screen_key", function(name, pressed, info) heard = heard .. name .. (pressed and "+" or "-") return name ~= "q" end)
+      client.on("screen_click", function(x, y, button, pressed, info)
+        heard = heard .. ("%d,%d,%d"):format(x, y, button) .. (pressed and "+" or "-") .. info.type
+        if pressed then client.copy("clicked") window.mode("windowed") else late = pcall(client.copy, "late") end
+        return button ~= 3
+      end)
+      client.on("screen_drag", function(x, y, button, dx, dy) heard = heard .. ("drag%d,%d"):format(dx, dy) end)
+      client.on("screen_wheel", function(x, y, amount) heard = heard .. ("wheel%d"):format(amount) return false end)
+    )lua");
+    check(open(OptionPage::Video) && layer && ask(a, "return page") == "video", "설정의 쪽 이름");
+    check(ask(a, "local g=full:get() return g.id..' '..g.kind..' '..tostring(g.visible)..' '..tostring(g.text)..' '..#game:widgets()").rfind("fullscreen choice false ", 0) == 0 &&
+          ask(a, "return #game:widgets()>25 and game:find('nope')==nil and game:find('gui.done'):get().kind") == "button", "게임의 위젯을 이름으로 찾는다");
+    draw();
+    GuiRect mine = place("own"), theirs = place("full");
+    check(mine.x == theirs.x && mine.y == theirs.y && mine.w == 310 && mine.h == 20 && ask(a, "return own:get().kind..own:get().value") == "choice1", "감춘 위젯의 자리에 놓인다");
+    check(!d.now->pressed({double(theirs.x + 5), double(theirs.y + 5), 1}), "감춘 위젯은 눌리지 않는다");
+    fake.told.clear();
+    check(layer->pressed({double(mine.x + 200), double(mine.y + 5), 1}) && layer->released({double(mine.x + 200), double(mine.y + 5), 1}) && fake.told == "mode borderless;",
+          "게임 화면에 붙인 위젯을 눌러 창의 모양을 바꾼다: " + fake.told);
+    check(ask(a, "return pcall(window.mode,'windowed')").rfind("false", 0) == 0, "누르지 않았으면 여전히 바꾸지 못한다");
+    check(!layer->scrolled(mine.x + 200, mine.y + 5, 0, -1) && d.now->scrolled(mine.x + 200, mine.y + 5, 0, -2), "휠은 목록의 것이다");
+    draw();
+    theirs = place("full");
+    check(theirs.y < mine.y && place("own").y == theirs.y, "목록을 굴리면 따라간다");
+    d.now->scrolled(320, 150, 0, -100), draw();
+    const GuiRect gone = place("own");
+    check(gone.y < 33 && !layer->pressed({double(gone.x + 200), double(gone.y + 5), 1}), "목록 밖으로 나간 것은 눌리지 않는다");
+    d.now->scrolled(320, 150, 0, 100), draw();
+    const int brightness = place("gamma").y, done = std::atoi(ask(a, "return game:find('gui.done'):get().y").c_str());
+    check(ask(a, "return gamma:room(25) and not game:find('gui.done'):room(5)") == "true" && place("gamma").y == brightness + 25 &&
+          std::atoi(ask(a, "return game:find('gui.done'):get().y").c_str()) == done, "목록에 빈 줄을 만든다");
+    ask(a, "local g=gamma:get() gamma:set{x=g.x+3,y=g.y+4,w=60,text='Light',tooltip='Tip'}"), d.now->scrolled(320, 150, 0, -1), draw(), d.now->scrolled(320, 150, 0, 1), draw();
+    check(place("gamma").y == brightness + 29 && place("gamma").w == 60 && ask(a, "return gamma:get().text") == "Light", "옮긴 줄은 굴려도 그 자리에서 움직인다");
+    ask(a, "gamma:set{active=false}");
+    check(ask(a, "return tostring(gamma:get().active)") == "false" && !d.now->pressed({double(place("gamma").x + 5), double(place("gamma").y + 5), 1}), "게임의 위젯 끄기");
+    check(ask(a, "return pcall(own.set,own,{x=4,y=6,w=20}) and own:get().w") == "20" && (draw(), place("own").x == place("full").x + 4) && place("own").y == place("full").y + 6, "제 위젯도 옮긴다");
+    check(ask(a, "local g=own:get() own:set{x=g.x,y=g.y,w=g.w,h=g.h} local n=own:get() return g.x==4 and g.y==6 and n.x==4 and n.y==6") == "true", "읽은 자리를 그대로 적으면 움직이지 않는다");
+
+    // 누르기: 부른 함수가 끝난 다음에. 화면을 새로 놓는 동안과 필수 화면에서는 하지 않는다
+    ask(a, "old=gamma");
+    check(ask(a, "return game:find('gui.done'):press()") == "true" && !d.now, "완료를 누르면 닫힌다");
+    layer->closed(), layer.reset();
+    check(ask(a, "local ok,why=pcall(old.get,old) return not ok and why:find('closed screen')~=nil") == "true", "닫힌 화면의 위젯은 낡은 것이다");
+    open(OptionPage::Main);
+    check(ask(a, "return page") == "main" && ask(a, "vid=game:find('options.video') return vid:press()") == "true" && d.now && d.now->panel().type == "video", "게임의 단추로 다른 쪽을 연다");
+    open(OptionPage::Packs);
+    check(ask(a, "for _,p in ipairs(game:widgets()) do local g=p:get() if g.kind=='field' then return page..tostring(g.text)..tostring(pcall(p.set,p,{text='x'})) end end") == "packsnilfalse", "게임의 글자 칸에 적힌 것은 주지 않는다");
+    if (layer) layer->closed(), layer.reset();
+    w.host.open(menus::pause(w.host, {}));
+    show();
+    check(ask(a, "local p=game:find('menu.returnToGame') return p:get().kind..tostring(pcall(p.set,p,{visible=false}))..tostring(p:press())") == "buttonfalsefalse" && d.now, "나가는 데 필요한 화면은 볼 수만 있다");
+
+    // 키와 마우스
+    open(OptionPage::Sound);
+    const auto say = [&](const In& in) { return C::input(w.host, *d.now, d.now->panel(), in); };
+    w.copied.clear(), fake.told.clear();
+    check(say({In::Key, 4}) && say({In::Key, 4, false}) && !say({In::Key, 20}) && ask(a, "return heard") == "a+a-q+", "화면에서 누른 키를 보고 막는다: " + ask(a, "return heard"));
+    ask(a, "heard=''");
+    check(say({In::Button, 1, true, 10, 20}) && say({In::Button, 1, false, 10, 20}) && !say({In::Button, 3, true, 1, 2}) && ask(a, "return heard") == "10,20,1+sound10,20,1-sound1,2,3+sound", "누른 자리와 단추");
+    check(w.copied.size() == 2 && w.copied[0] == "clicked" && fake.told == "mode windowed;mode windowed;" && ask(a, "return tostring(late)") == "false", "누른 때에만 플레이어가 시킨 것으로 친다");
+    ask(a, "heard=''");
+    check(say({In::Drag, 1, true, 10, 20, 3, 4}) && !say({In::Wheel, 0, true, 1, 1, 0, 2}) && ask(a, "return heard") == "drag3,4wheel2", "끌기와 휠");
+    if (layer) layer->closed(), layer.reset();
+    w.host.open(nullptr);
+    addons::WindowHost::now = before;
+}
+
+static void soundWork(Desktop& d, lua::Script& a, lua::Script& b) {  // sound.*
+    auto& w = d.w;
+    auto link = std::make_unique<addons::Link>(w.bridge());
+    link->event(addons::Join), link->tick();
+    SoundEngine engine(samples(), {{}, "", false, 255});
+    w.heard = &engine;
+    std::vector<std::string> captions;
+    engine.onSubtitle = [&](const SoundPlayback& p, const SoundPosition&) { captions.push_back(*p.sound.subtitle); };
+    const auto last = [&] { const auto all = engine.takeStarts(); return all.empty() ? SoundPlayback{} : all.back(); };
+    const auto now = [&](const SoundPlayback& p) { return engine.playing(p.handle).value_or(SoundPlayback{}); };
+    const auto loud = [&](SoundHandle h) { return engine.playing(h).value_or(SoundPlayback{}).gain; };
+    const auto close = [](double x, double y) { return std::abs(x - y) < 1e-3; };
+    const auto pass = [&](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)), engine.tick(), link->tick(); };
+
+    for (const char* call : {"sound.play()", "sound.play('')", "sound.play('A b')", "sound.play('tone',.5)", "sound.play('tone',{volume=1.1})", "sound.play('tone',{volume='x'})", "sound.play('tone',{pitch=.4})", "sound.play('tone',{pitch=0/0})",
+                             "sound.play('tone',{x=1,y=2})", "sound.play('tone',{x=1,y=2,z=1/0})", "sound.play('tone',{x=1,y=2,z=3,entity=7})", "sound.play('tone',{category='musik'})", "sound.play('tone',{loop=1})", "sound.play('tone',{fade=61})",
+                             "sound.play('tone',{distance=5})", "sound.play('sounds/none.ogg')", "sound.stop('tone','x')", "sound.volume('x')", "sound.volume('music',2)", "sound.volume('music',1,{fade=-1})"})
+        check(ask(a, std::string("return pcall(function() ") + call + " end)") == "false", std::string("거절: ") + call);
+    check(ask(a, "local _,why=pcall(sound.play,'tone',{volume='x'}) return why").find("volume: a number expected, got string") != std::string::npos && ask(a, "local _,why=pcall(sound.play,'tone',{pitch=3}) return why").find("pitch: from 0.5 to 2 expected") != std::string::npos,
+          "틀린 칸의 이름을 말한다");
+    check(engine.takeStarts().empty() && ask(a, "return tostring(sound.play('nothing'))..tostring(sound.play('tone',{entity=999}))") == "nilnil", "없는 소리와 없는 엔티티는 nil");
+
+    // 하나하나
+    check(ask(a, "s=sound.play('tone') return tostring(s~=nil and s:playing())..s:volume()..s:pitch()") == "true1.01.0", "물건을 준다");
+    SoundPlayback p = last();
+    check(p.id == "minecraft:tone" && p.source == SoundSource::UI && p.relative && p.attenuation == Attenuation::NONE && p.gain == 1 && !p.loop && captions == std::vector<std::string>{"caption"}, "아무것도 고르지 않으면 UI 소리로 어디서나 똑같이");
+    ask(a, "s:volume(.25) s:pitch(2)");
+    check(close(now(p).gain, .25) && now(p).pitch == 2 && ask(a, "s:pause(true) return s:volume()") == "0.25" && now(p).paused && ask(a, "s:pause(false) return s:playing()") == "true" && !now(p).paused, "크기, 높이, 잠깐 멈추기는 틱을 기다리지 않는다");
+    check(ask(a, "s:stop() return tostring(s:playing())..tostring(s:volume())..tostring((s:stop()))") == "falsenilnil" && !engine.playing(p.handle), "멈추면 끝난 것이다");
+    check(ask(a, "return pcall(s.volume) or pcall(s.stop,{}) or pcall(function() s:pause() end) or pcall(function() s:volume(2) end) or getmetatable(s)") == "false", "틀린 부름, 속은 보이지 않는다");
+
+    captions.clear();
+    ask(a, "s=sound.play('chime',{x=1,y=2,z=3,volume=.5,pitch=.5,category='blocks',distance=50,subtitle='50% off'})");
+    p = last();
+    check(p.source == SoundSource::BLOCKS && !p.relative && p.attenuation == Attenuation::LINEAR && p.position == std::array<float, 3>{1, 2, 3} && p.maxDistance == 50 && p.gain == .5f && p.pitch == .5f && captions == std::vector<std::string>{"50%% off"} && lua::plain(Component::translatable(captions[0]), &w.language) == "50% off", "자리, 들리는 거리, 분류, 자막");
+    ask(a, "s:place(4,5,6)");
+    check(now(p).position == std::array<float, 3>{4, 5, 6} && ask(a, "return tostring(s:follow(999))..tostring(s:follow(7))") == "falsetrue", "옮기기와 따라가기");
+    Entity& cat = *w.game.entities.find(7);
+    const Double3 home = cat.pos;
+    cat.pos = {20, 70, -8}, engine.tick();
+    check(now(p).position == std::array<float, 3>{20, 70, -8}, "엔티티를 따라간다");
+    ask(a, "s:follow(nil)"), cat.pos = home, engine.tick();
+    check(now(p).position == std::array<float, 3>{20, 70, -8} && ask(a, "s:follow(7) ui=sound.play('tone') return tostring(pcall(ui.place,ui,1,2,3))..tostring(pcall(ui.follow,ui,7))") == "falsefalse", "놓으면 그 자리에 남는다. 자리 없이 낸 것은 옮길 수 없다");
+    const Uuid id = cat.uuid;
+    cat.uuid[0] ^= 1, engine.tick();  // 같은 번호의 다른 것
+    check(!engine.playing(p.handle) && ask(a, "return s:playing()") == "false" && ask(a, "return ui:playing()") == "true", "따라가던 것이 사라지면 끝난다");
+    cat.uuid = id;
+
+    // 서서히
+    ask(a, "ui:stop() s=sound.play('tone',{fade=20})");
+    p = last();
+    check(p.gain < .01f && ask(a, "return s:playing()") == "true", "들리지 않는 크기에서 시작한다");
+    pass(50);
+    const float rising = now(p).gain;
+    ask(a, "s:volume(.5,{fade=.02})"), pass(40);
+    check(rising > 0 && rising < .5f && now(p).gain == .5f, "서서히 커진다: " + std::to_string(rising));
+    ask(a, "s:stop{fade=20} s:volume(1)"), pass(50);
+    check(now(p).gain > 0 && now(p).gain < .5f && ask(a, "return s:playing()") == "true", "서서히 멈추는 동안에는 아직 나고 있다");
+    ask(a, "s:stop{fade=.02}"), pass(40);
+    check(!engine.playing(p.handle) && ask(a, "return s:playing()") == "false", "다 작아지면 끝난다");
+
+    // 되풀이와 장면이 바뀔 때
+    captions.clear();
+    ask(a, "cut=sound.play('tone',{loop=true}) cut:pause(true)");
+    p = last();
+    const auto pass20 = [&] { for (int i = 0; i < 20; i++) engine.tick(); };
+    pass20();
+    check(captions.size() == 1, "멈춰 둔 되풀이는 자막을 다시 내지 않는다");
+    ask(a, "cut:pause(false)"), pass20();
+    check(captions.size() == 3 && now(p).loop, "나고 있으면 열 틱마다 낸다");
+    engine.finish(p.handle), pass20(), link->tick();  // 파일이 도중에 깨져 있었다
+    check(engine.takeStarts().empty() && ask(a, "return cut:playing()") == "false", "스스로 끝난 되풀이는 되살리지 않는다");
+
+    ask(a, "loop=sound.play('tone',{loop=true,volume=.5}) once=sound.play('chime')");
+    const auto two = engine.takeStarts();
+    check(two.size() == 2 && two.at(0).loop && !two.at(1).loop, "되풀이");
+    engine.restart({{}, "", false, 255}), link->tick();
+    check(engine.takeStarts().size() == 1 && ask(a, "return loop:playing()") == "true", "소리 장치를 다시 열면 되풀이하던 것만 다시 낸다");
+    SoundEngine other(samples(), {{}, "", false, 255});
+    w.heard = &other, engine.restart({{}, "", false, 255}), link->tick();
+    auto again = other.takeStarts();
+    check(again.size() == 1 && again.at(0).loop && again.at(0).gain == .5f && ask(a, "return tostring(loop:playing())..tostring(once:playing())") == "truefalse", "팩을 다시 읽어 엔진이 바뀌면 되풀이하던 것만 다시 낸다");
+    ask(a, "fall=sound.play('tone',{loop=true})"), w.heard = nullptr, link->tick();
+    check(ask(a, "fall:stop{fade=.02} return loop:playing()") == "true" && ask(a, "wait=sound.play('chime') no=sound.play('chime') return wait:playing()") == "true", "장면을 짓는 동안에는 기다린다");
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    check(ask(a, "return fall:playing()") == "false", "기다리는 동안에도 멈출 때가 되면 끝난다");
+    SoundEngine third(samples(), {{}, "", false, 255});
+    w.heard = &third;
+    check(ask(a, "local on=no:playing() no:stop() return tostring(on)..tostring(no:playing())") == "truefalse" && third.takeStarts().empty(), "묻거나 멈추는 것이 기다리던 소리를 내지 않는다");
+    link->tick(), again = third.takeStarts();
+    check(again.size() == 2 && ask(a, "return loop:playing() and wait:playing()") == "true", "장면이 서면 낸다");
+    ask(a, "loop:stop() wait:stop()"), w.heard = &engine;
+
+    // main.lua 에서 낸 것
+    lua::Running& early = w.view("hello").on;
+    const fs::path main = kRoot / "home/addons/hello/main.lua";
+    const std::string text = slurp(main);
+    put(main, "one=sound.play('minecraft:tone') two=sound.play('sounds/ding.ogg',{loop=true}) function wrong() return pcall(sound.play,'sounds/ding.ogg',{volume=2}) end"), early.start();
+    check(engine.takeStarts().empty() && ask(*early.script, "return one:playing() and two:playing()") == "true", "main.lua 에서 낸 것은 월드의 틱을 기다린다");
+    link->tick();
+    check(engine.takeStarts().size() == 2 && early.sounds.size() == 1, "첫 틱에 난다");
+    put(main, "function wrong() return pcall(sound.play,'sounds/ding.ogg',{volume=2}) end"), early.start();
+    check(ask(*early.script, "return wrong()") == "false" && early.sounds.empty() && engine.playing(engine.play([] { SoundRequest q; q.id = "tone"; return q; }())), "틀린 부름은 파일을 맡기지 않는다");
+    put(main, text), early.start(), engine.stop(), engine.takeStarts();
+
+    // 자리가 적은 장치와 장치가 없는 PC
+    SoundEngine small(samples());
+    w.heard = &small;
+    check(small.limits().fixed == 25 && ask(a, "local n=0 for i=1,20 do if sound.play('tone',{volume=0}) then n=n+1 end end return n") == "8", "애드온들은 채널의 셋 가운데 하나까지만 쓴다");
+    SoundRequest r;
+    r.id = "tone";
+    int game = 0;
+    while (small.play(r)) game++;
+    check(game == 17, "나머지는 게임의 것이다: " + std::to_string(game));
+    SoundEngine deaf(samples(), {"no/such.dll"});
+    int read = 0;
+    deaf.onSubtitle = [&](const SoundPlayback&, const SoundPosition&) { read++; };
+    for (int i = 0; deaf.error().empty() && i < 200; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    w.heard = &deaf;
+    check(ask(a, "return tostring(sound.play('tone'))..tostring(sound.play('tone',{loop=true}))") == "nilnil" && read == (MC >= 260400 ? 2 : 0), "소리 장치가 없으면 nil. 26.4 부터는 자막은 나온다: " + std::to_string(read));
+    w.heard = &engine, link->tick(), a.owner.played = 0;
+    ask(a, "loop=sound.play('tone',{loop=true,volume=.5})");
+    const auto mine = last().handle;
+
+    // 게임의 소리: 목록, 멈추기, 줄이기
+    r.source = SoundSource::MUSIC, r.position = {1, 2, 3}, r.volume = .5f;
+    const auto music = engine.play(r);
+    r.source = SoundSource::BLOCKS, r.id = "chime";
+    const auto block = engine.play(r);
+    check(ask(a, "local t=sound.list() return #t..' '..t[1].id..' '..t[1].category..' '..t[1].x..' '..t[1].volume..' '..t[2].category") == "2 minecraft:tone music 1.0 0.5 blocks", "게임이 내고 있는 것만 적는다: " + ask(a, "return #sound.list()"));
+    ask(a, "sound.volume('music',.5)"), ask(b, "sound.volume('music',.5) sound.volume('master',.5)");
+    check(close(loud(music), .0625) && close(loud(block), .25) && close(loud(mine), .5) && ask(a, "return sound.volume('music')..sound.volume('blocks')") == "0.51.0", "애드온들이 줄인 것을 곱한다. 애드온이 낸 소리는 그대로");
+    ask(b, "sound.volume('music',1) sound.volume('master',1,{fade=.05})"), pass(60);
+    check(close(loud(music), .25) && close(loud(block), .5) && b.owner.ducks.empty() && a.owner.ducks.size() == 1, "돌려주면 다른 애드온의 것만 남는다");
+    engine.stop("tone", {}), engine.stop();
+    check(!engine.playing(music) && !engine.playing(block) && engine.playing(mine), "서버와 차원 이동은 애드온의 소리를 멈추지 않는다");
+    r.id = "tone", engine.play(r), r.id = "chime", engine.play(r), r.source = SoundSource::WEATHER, engine.play(r);
+    check(ask(a, "return sound.stop('chime','blocks')..sound.stop('tone','music')..#sound.list()..sound.stop('weather')..sound.stop()..#sound.list()") == "102110" && engine.playing(mine), "이름과 분류로 멈추고 몇 개였는지 준다");
+    check(ask(a, "return table.concat(sound.names(),' ')") == "minecraft:block.beacon.ambient minecraft:block.note_block.pling minecraft:chime minecraft:tone", "이름 모두");
+
+    // 차원과 떠나기
+    ask(a, "here=sound.play('tone',{x=1,y=2,z=3,loop=true})"), link->event(addons::Dimension);
+    check(ask(a, "return tostring(here:playing())..tostring(loop:playing())") == "falsetrue", "차원을 옮기면 자리가 있는 것만 끝난다");
+    r.source = SoundSource::MUSIC;
+    const auto left = engine.play(r);
+    check(close(loud(left), .25), "그동안에도 줄여 둔다");
+    link->event(addons::Leave);
+    check(!engine.playing(mine) && a.owner.tones.empty() && loud(left) == .5f && ask(a, "return tostring(loop:playing())..sound.volume('music')") == "false1.0", "월드를 떠나면 모두 멈추고 돌려준다");
+    engine.stop(left), engine.takeStarts();
+    ask(a, "client.on('join',function() if waiting then early=sound.play('tone',{loop=true}) end end) waiting=true");
+    link->event(addons::Join);
+    check(engine.takeStarts().empty() && ask(a, "return early:playing()") == "true", "join 에서 낸 것은 새 장면을 기다린다");
+    link->tick();
+    check(engine.takeStarts().size() == 1, "첫 틱에 난다");
+
+    // 한도
+    a.owner.played = 0;
+    check(ask(a, "waiting=false early:stop() local n=0 for i=1,200 do if sound.play('tone') then n=n+1 end end return n") == "64", "1초에 예순넷까지");
+    const auto crowd = engine.takeStarts();
+    a.stop(true);
+    check(crowd.size() == 64 && std::none_of(crowd.begin(), crowd.end(), [&](const SoundPlayback& one) { return engine.playing(one.handle); }) && a.owner.tones.empty(), "애드온이 꺼지면 모두 멈춘다");
+    link->event(addons::Leave), link.reset(), w.heard = &w.audio;
+}
+
+static void particleWork(Desktop& d, lua::Script& a) {  // particles.spawn
+    auto& w = d.w;
+    ParticleEngine engine(7);
+    engine.bindBlocks(w.game.blocks);
+    engine.camera = {0, 64, 0};
+    put(kRoot / "sparks/assets/minecraft/atlases/particles.json", R"({"sources":[{"type":"directory","source":"particle","prefix":""}]})"), put(kRoot / "sparks/assets/kit/textures/particle/spark.png", dot());
+    const Resources sparks({Pack::open(kRoot / "sparks")});
+    const Atlas pictures(sparks, "minecraft:particles");
+    engine.reload(sparks, pictures);
+    auto bridge = w.bridge();
+    bridge.particles = [&] { return &engine; };
+    auto link = std::make_unique<addons::Link>(std::move(bridge));
+    check(ask(a, "return particles.spawn('flame',{x=1,y=2,z=3})") == "0", "월드 밖에서는 하나도 뿌리지 않는다");
+    link->event(addons::Join), link->tick();
+    using Shot = ParticleEngine::Snapshot;
+    const auto spawned = [&](const std::string& code) {  // 뿌린 것들. 돌려준 수는 answer 에
+        engine.clear();
+        const std::string answer = ask(a, "return " + code);
+        link->tick(), engine.tick();
+        std::vector<Shot> all;
+        engine.visit([&](const Shot& p) { all.push_back(p); });
+        check(answer == std::to_string(all.size()), code + " = " + answer + ", " + std::to_string(all.size()));
+        return all;
+    };
+    const auto close = [](double x, double y) { return std::abs(x - y) < 1e-4; };
+    const auto red = [&](const Shot& p) { return p.color[0] > .4 && !p.color[1] && !p.color[2]; };
+
+    for (const char* call : {"particles.spawn('flame')", "particles.spawn('flame',1,2,3)", "particles.spawn('flame',{})", "particles.spawn('flame',{x=1,y=2})", "particles.spawn('nope',{x=1,y=2,z=3})", "particles.spawn('flame',{x=0/0,y=2,z=3})",
+                             "particles.spawn('block',{x=1,y=2,z=3})", "particles.spawn('block',{x=1,y=2,z=3,block='nope'})", "particles.spawn('item',{x=1,y=2,z=3})", "particles.spawn('item',{x=1,y=2,z=3,item='nope'})", "particles.spawn('dust',{x=1,y=2,z=3,color='red'})",
+                             "particles.spawn('dust',{x=1,y=2,z=3,size=0})", "particles.spawn('dust',{x=1,y=2,z=3,count=0})", "particles.spawn('dust',{x=1,y=2,z=3,spread={1,2}})", "particles.spawn('dust',{points={1,2}})", "particles.spawn('dust',{points={1,2,'x'}})", "particles.spawn('dust',{points=1})", "particles.spawn('dust',{points={1,2,3,4,5,6},colors={0}})", "particles.spawn('dust',{x=1,y=2,z=3,colors={0}})"})
+        check(ask(a, std::string("return pcall(function() ") + call + " end)") == "false", std::string("거절: ") + call);
+    check(ask(a, "local _,why=pcall(particles.spawn,'block',{x=1,y=2,z=3}) return why").find("needs a block") != std::string::npos && ask(a, "local _,why=pcall(particles.spawn,'flaem',{x=1,y=2,z=3}) return why").find("unknown particle 'minecraft:flaem'") != std::string::npos, "무엇이 틀렸는지 말한다");
+
+    auto all = spawned("particles.spawn('minecraft:dust',{x=1,y=65,z=3,color=0xff0000})");
+    check(all.size() == 1 && all[0].type == "dust" && all[0].pos == Double3{1, 65, 3} && red(all[0]) && all[0].alpha == 1, "색 먼지");
+    all = spawned("particles.spawn('end_rod',{x=1,y=65,z=3,color=0x8000ff00,size=3,life=77,vx=.5})");
+    const auto plain = spawned("particles.spawn('end_rod',{x=1,y=65,z=3})");
+    check(all.size() == 1 && all[0].color == Float3{0, 1, 0} && close(all[0].alpha, 128 / 255.) && all[0].life == 77 && close(all[0].vel[0], .5) && all[0].size > .2 && plain.size() == 1 && plain[0].color == Float3{1, 1, 1} && plain[0].size < .2 && plain[0].life < 77, "어느 종류든 색, 크기, 수명, 속도를 정한다");
+    check(engine.picture("kit:spark") == &pictures.find("kit:spark") && engine.picture("kit:spark") != &pictures.missing() && engine.picture("kit:none") == &pictures.missing(), "꾸러미의 자원에 든 그림");
+    Camera eye;
+    eye.position = {1, 65, 6};
+    const auto drawn = [&](const char* sprite) {
+        spawned(std::string("particles.spawn('heart',{x=1,y=65,z=3,sprite=") + sprite + "})");
+        const auto layers = engine.extract(eye, 1);
+        float u = -1;
+        if (const auto& quad = layers[ParticleEngine::Opaque]; quad.size() >= 28) std::memcpy(&u, quad.data() + 12, 4);
+        return u;
+    };
+    check(drawn("'kit:spark'") == pictures.find("kit:spark").u1 && drawn("'kit:none'") == pictures.missing().u1, "입자를 제 그림으로 그린다: " + std::to_string(drawn("'kit:spark'")));
+
+    all = spawned("particles.spawn('block',{x=1,y=65,z=3,block='stone'}) + particles.spawn('falling_dust',{x=1,y=65,z=3,block='minecraft:sand'}) + particles.spawn('item',{x=1,y=65,z=3,item='minecraft:apple'})");
+    check(all.size() == 3 && all[0].type == "block" && all[2].type == "item", "블록과 아이템 조각");
+    all = spawned("particles.spawn('trail',{x=1,y=65,z=3,target={5,65,3},life=4,color=0xff0000})");
+    check(all.size() == 1 && all[0].life == 4 && red(all[0]) && all[0].pos == Double3{1, 65, 3}, "날아가는 입자");
+    engine.tick();
+    engine.visit([&](const Shot& p) { check(close(p.pos[0], 1 + 4 / 3.), "정한 곳으로 날아간다: " + std::to_string(p.pos[0])); });
+
+    all = spawned("particles.spawn('flame',{x=1,y=65,z=3,count=200,spread={2,0,1},speed=.1})");
+    double wide = 0, high = 0, deep = 0, fast = 0;
+    for (const Shot& p : all) wide += std::abs(p.pos[0] - 1), high += std::abs(p.pos[1] - 65), deep += std::abs(p.pos[2] - 3), fast += std::abs(p.vel[1]);
+    check(all.size() == 200 && wide / 200 > 1.2 && wide / 200 < 2 && high / 200 < .1 && deep / 200 > .6 && deep / 200 < 1 && fast / 200 > .05 && fast / 200 < .12, "퍼짐과 속도");
+    engine.clear(), ask(a, "particles.spawn('flame',{x=1,y=65,z=40})"), link->tick(), engine.tick();
+    check(!engine.count() && spawned("particles.spawn('flame',{x=1,y=65,z=40,force=true})").size() == 1, "멀면 보이지 않는다. force 면 보인다");
+
+    all = spawned("particles.spawn('dust',{x=10,y=60,z=0,points={0,1,0, 1,1,0, 2,1,0},colors={0xff0000,0x00ff00,0x0000ff},count=2})");
+    check(all.size() == 6 && all[0].pos == Double3{10, 61, 0} && all[2].pos == Double3{11, 61, 0} && all[5].pos == Double3{12, 61, 0} && red(all[1]) && all[2].color[1] > .4 && all[5].color[2] > .4, "점마다의 자리와 색");
+    check(ask(a, "return particles.spawn('dust',{points={}})") == "0", "빈 목록");
+    engine.clear();
+    ask(a, "ring={} for i=1,4096 do ring[#ring+1]=math.cos(i)*20 ring[#ring+1]=64 ring[#ring+1]=math.sin(i)*20 end");
+    const auto begun = lua::Clock::now();
+    const std::string many = ask(a, "return particles.spawn('dust',{points=ring})..' '..particles.spawn('dust',{x=1,y=2,z=3})");
+    const auto asked = lua::Clock::now();
+    link->tick(), engine.tick();
+    std::printf("timing 4096 particles: lua %.3f ms, spawn %.3f ms\n", std::chrono::duration<double, std::milli>(asked - begun).count(), std::chrono::duration<double, std::milli>(lua::Clock::now() - asked).count());
+    check(many == "4096 0" && engine.count() == 4096 && ask(a, "return pcall(particles.spawn,'dust',{points=table.move(ring,1,3,#ring+1)})") == "false", "한 틱에 4096개까지: " + many);
+    engine.clear(), ask(a, "client.on('tick',function() if greedy then got=particles.spawn('dust',{x=1,y=65,z=3,count=4096}) end end) greedy=true");
+    check(ask(a, "return particles.spawn('dust',{x=1,y=65,z=3,count=4000})") == "4000", "틱 사이에 뿌린 것");
+    link->tick(), engine.tick();
+    check(engine.count() == 4096 && ask(a, "greedy=false return got") == "96", "도 다음 틱의 몫에 든다: " + std::to_string(engine.count()));
+    check(ask(a, "local n=particles.names() local has={} for _,v in ipairs(n) do has[v]=true end return #n>100 and has['minecraft:dust'] and n[1]<n[2]") == "true", "이름 모두");
+}
+
 static void cameraWork(Desktop& d, lua::Script& a, lua::Script& b) {
     using C = addons::Controls;
     auto& w = d.w;
@@ -2703,7 +4048,7 @@ static void cameraWork(Desktop& d, lua::Script& a, lua::Script& b) {
     check(C::lens && close(C::lens(a.owner.changes.camera.light.start + 1).view.light, .625), "빛도 서서히 바뀐다");
     ask(a, "camera.light(0) camera.fog(4,{color=0xff8000}) camera.show('hand',false) camera.show('clouds',false) camera.outline(0x80ff0000,2)"), ask(b, "camera.fog(2) camera.show('sky',false)");
     ViewTweaks v = view();
-    check(close(v.fog, 8) && v.fogColor && close((*v.fogColor)[0], 1) && close((*v.fogColor)[1], 128 / 255.) && v.hidden == std::array<bool, 5>{true, false, true, false, true} && v.outline && v.outlineWidth == 2 && !v.light, "안개, 감춘 것, 윤곽선을 모은다");
+    check(close(v.fog, 8) && v.fogColor && close((*v.fogColor)[0], 1) && close((*v.fogColor)[1], 128 / 255.) && v.hidden == std::array<bool, ViewTweaks::Parts>{true, false, true, false, true} && v.outline && v.outlineWidth == 2 && !v.light, "안개, 감춘 것, 윤곽선을 모은다");
     ask(a, "camera.fog(1) camera.show('hand',true) camera.show('clouds',true) camera.outline(nil)"), ask(b, "camera.fog(1) camera.show('sky',true)");
     check(!C::lens, "모두 처음 값이면 다시 고리가 없다");
 
@@ -2744,6 +4089,162 @@ static void cameraWork(Desktop& d, lua::Script& a, lua::Script& b) {
     check(ask(a, "local t,x,y,z=world.ray(.5,70,.5,0,-2,0,5.5) return t==nil and y==64.5") == "true" && ask(a, "local t=world.ray(.5,70,.5,0,-1,0,20,{fluids=true}) return t.id") == "minecraft:water" && ask(a, "local t=world.ray(.5,70,.5,0,-1,0,20) return t.id") == "minecraft:stone", "거리의 끝, 물에 닿기와 지나기");
 }
 
+// entity.look: 규칙이 어떻게 합쳐지고 언제 끝나나, 그리고 그리는 쪽이 그대로 따르나. 이름표의 글과 발광, 크기까지는 dev/tools/live/looks_live.py
+static void looks(Bench& w, lua::Script& a, lua::Script& b) {
+    using C = addons::Controls;
+    using L = EntityLook;
+    auto link = std::make_unique<addons::Link>(w.bridge());
+    check(ask(a, "local ok,why=pcall(entity.look,'*',{hidden=true}) return not ok and why:find('join')~=nil and entity.look('*',nil)") == "true" && a.owner.looks.empty(), "월드 밖에서는 걸 수 없다고 말하고, 물리는 것은 된다");
+    link->event(addons::Join);
+    check(!C::look, "쓰는 애드온이 없으면 고리도 없다");
+    for (const char* call : {"entity.look()", "entity.look('Alex')", "entity.look(nil,{})", "entity.look({},{})", "entity.look(7,5)", "entity.look(1e10,{})", "entity.look(6.6,{hidden=true})", "entity.look('minecraft:nope',{hidden=true})", "entity.look(7,{true})", "entity.look(7,{hidden=1})",
+                             "entity.look(7,{outline='red'})", "entity.look(7,{outline=-1})", "entity.look(7,{outline=0/0})", "entity.look(7,{name=5})", "entity.look(7,{name={}})", "entity.look(7,{name=('x'):rep(257)})", "entity.look(7,{name_scale=0})", "entity.look(7,{scale=17})",
+                             "entity.look(7,{scale=true})", "entity.look(7,{opacity=1.1})", "entity.look(7,{opacity=0/0})", "entity.look(7,{color=true})", "entity.look(999,{cape=0})"})
+        check(ask(a, std::string("return pcall(function() ") + call + " end)") == "false", std::string("거절: ") + call);
+    check(ask(a, "local _,x=pcall(entity.look,7,{outlien=1}) local _,y=pcall(entity.look,7,{name_scale='big'}) return x:find(\"'outlien'\",1,true)~=nil and y:find('name_scale: a number',1,true)~=nil") == "true" && a.owner.looks.empty() && !C::look, "어느 칸이 틀렸는지 말하고, 틀린 것은 걸리지 않는다");
+
+    w.game.entities.find(1)->uuid = w.game.myUuid;
+    const Entity &cat = *w.game.entities.find(7), &item = *w.game.entities.find(8), &me = *w.game.entities.find(1);
+    const auto at = [&](const Entity& e) { return C::look ? C::look(w.game, e) : L{}; };
+    ask(a, "entity.look('*',{cape=false,outline=0x112233}) entity.look('minecraft:cat',{outline=0x80445566,hidden=true,name='Tom'}) entity.look(7,{hidden=false})");
+    check(at(item).has(L::NoCape) && at(item).outline == 0xff112233 && !at(item).name && at(cat).has(L::NoCape) && at(cat).outline == 0xff445566 && at(cat).name && !at(cat).has(L::Hidden), "칸마다 가장 좁은 규칙: 번호, 종류, 모두");
+    check(!at(me).stamp && !at(me).known, "나에게는 넓은 규칙이 걸리지 않는다");
+    check(ask(a, "return entity.look('tESTER',{scale=2}) and not entity.look(1,{hidden=true}) and not entity.look(999,{hidden=true})") == "true" && at(me).scale == 2 && !at(me).knows(L::Outline), "이름을 적으면 나에게도. 내 번호와 없는 번호는 거짓");
+    const auto stamp = at(item).stamp, other = at(cat).stamp;
+    ask(a, "entity.look('*',{outline=0x112233,cape=false})");
+    check(at(item).stamp == stamp, "같은 것을 또 걸면 그대로다");
+    ask(a, "entity.look(7,{name=false})");
+    check(at(item).stamp == stamp && at(cat).stamp != other && at(cat).has(L::NoName) && !at(cat).name && at(cat).has(L::Hidden), "바뀐 것만 달라진다. 새로 걸면 앞의 것을 갈아 끼운다");
+    ask(a, "entity.look(7,{name=true})");
+    check(at(cat).knows(L::NoName) && !at(cat).has(L::NoName) && !at(cat).name, "name=true 는 게임의 이름");
+    // 애드온 둘 (kit, probe)
+    ask(a, "entity.look('minecraft:cat',{hidden=true,outline=0xff,scale=2,color=0xff8000,opacity=.5,name='A',name_always=false}) entity.look(7,nil)");
+    ask(b, "entity.look(7,{hidden=false,cape=true,outline=false,scale=3,color=0x80ff80,opacity=.5,name='B',name_always=true})");
+    const L both = at(cat);
+    check(both.has(L::Hidden) && both.has(L::NoCape) && both.has(L::NameAlways) && both.knows(L::Outline) && !both.outline && both.scale == 6 && both.opacity == .25f && both.color == 0xff808000 && both.name && both.name->text == "B", "애드온 둘: 감추기가 이기고, 크기와 색은 곱하고, 나머지는 id 가 뒤인 것");
+    ask(b, "entity.look(7,{name=true})");
+    check(at(cat).knows(L::NoName) && !at(cat).has(L::NoName) && !at(cat).name, "뒤의 애드온이 게임의 이름으로 되돌린다");
+    ask(b, "entity.look(7,{})");
+    check(b.owner.looks.empty() && at(cat).scale == 2, "빈 표는 물리는 것과 같다");
+    const auto still = at(cat).stamp;
+    ask(b, "entity.look('minecraft:cow',{hidden=true}) entity.look('Alex',{hidden=true})");
+    check(at(cat).stamp == still, "저에게 걸리지 않는 규칙이 생겨도 그대로다");
+    // 규칙이 모두 갈렸는데 표시가 같아져 옛 이름표가 남은 적이 있다
+    ask(a, "entity.look('*',nil) entity.look('minecraft:cat',nil) entity.look(7,{name='Old',armor=false})"), ask(b, "entity.look('minecraft:cow',nil) entity.look('Alex',nil) entity.look('*',{fire=false}) entity.look(7,{shadow=false})");
+    const auto old = at(cat).stamp;
+    ask(a, "entity.look(7,nil)"), ask(b, "entity.look(7,{name='New'})");
+    check(at(cat).stamp != old && at(cat).name && at(cat).name->text == "New" && !at(cat).has(L::NoArmor), "모두 갈리면 표시도 다르다");
+    ask(b, "entity.look('*',nil) entity.look(7,nil)");
+    ask(a, "entity.look('*',nil) entity.look('minecraft:cat',nil) entity.look('Tester',nil)");
+    check(!C::look && a.owner.looks.empty(), "모두 물리면 고리도 없다");
+    // 끝나는 때
+    auto& cow = w.game.entities.add(70, w.game.registries.id("minecraft:entity_type", "cow"));
+    check(ask(a, "return entity.look(70,{outline=true}) and entity.look('Tester',{outline=true})") == "true" && at(cow).outline == L::kTeam, "outline=true 는 게임이 고를 색");
+    Writer gone;
+    gone.varint(1).varint(70);
+    w.game.entities.handle(packets::play_in::REMOVE_ENTITIES, Reader(gone.data));
+    link->tick();
+    check(a.owner.looks.size() == 1, "엔티티가 사라지면 그 번호의 규칙도 끝난다");
+    const auto spawn = [&](const char* type, std::uint8_t who) -> const Entity& { auto& e = w.game.entities.add(70, w.game.registries.id("minecraft:entity_type", type)); return e.uuid[0] = who, e; };
+    spawn("cow", 1);
+    ask(a, "entity.look(70,{hidden=true}) entity.look('minecraft:pig',{scale=2})");
+    w.game.entities.handle(packets::play_in::REMOVE_ENTITIES, Reader(gone.data));
+    check(at(spawn("pig", 2)).scale == 2 && !at(*w.game.entities.find(70)).has(L::Hidden), "틱 사이에 번호를 물려받은 다른 엔티티에는 걸리지 않는다");
+    check(ask(a, "return entity.look(70,{hidden=true})") == "true" && at(*w.game.entities.find(70)).has(L::Hidden), "그것에 새로 걸면 걸린다");
+    w.game.entities.handle(packets::play_in::REMOVE_ENTITIES, Reader(gone.data));
+    check(at(spawn("cow", 2)).scale == 1, "종류만 바뀌어도 다시 합친다");
+    w.game.entities.handle(packets::play_in::REMOVE_ENTITIES, Reader(gone.data));
+    spawn("cow", 3), link->tick();
+    check(a.owner.looks.size() == 2, "물려받은 번호의 규칙은 다음 틱에 치운다");
+    w.game.entities.handle(packets::play_in::REMOVE_ENTITIES, Reader(gone.data));
+    ask(a, "entity.look('minecraft:pig',nil)");
+    check(ask(a, "local n=0 for i=1,5000 do if not pcall(entity.look,'p'..i,{hidden=true}) then n=n+1 end end return n") == std::to_string(5001 - int(lua::kLooks)) && a.owner.looks.size() == lua::kLooks, "개수의 한도");
+    link->event(addons::Leave);
+    check(!C::look && a.owner.looks.empty(), "월드를 떠나면 모두 되돌아간다");
+    link->event(addons::Join);
+
+    // 그리는 쪽: 낸 그림의 이름을 모은다
+    put(kRoot / "looks/assets/minecraft/equipment/iron.json", R"({"layers":{"humanoid":[{"texture":"iron"}],"humanoid_leggings":[{"texture":"iron_legs"}]}})");
+    put(kRoot / "looks/assets/minecraft/equipment/plate.json", R"({"layers":{"humanoid":[{"texture":"plate"}]}})");
+    put(kRoot / "looks/assets/minecraft/equipment/angel.json", R"({"layers":{"humanoid":[{"texture":"plate"}],"wings":[{"texture":"feather"}]}})");
+    put(kRoot / "looks/assets/minecraft/equipment/elytra.json", R"({"layers":{"wings":[{"texture":"elytra","use_player_texture":true}]}})");
+    const Resources pack({Pack::open(kRoot / "looks")});
+    const EntityModels& models = EntityModels::shared("data/entity_models.bin");
+    std::map<std::string, gpu::Texture> textures;
+    std::set<std::string> drawn;
+    std::map<std::string, std::pair<std::string, std::uint32_t>> how;  // 그림 -> 파이프라인과 첫 점의 색 (ABGR)
+    float tag = 0;
+    bool through = false;
+    EntityCallbacks cb;
+    cb.resources = &pack;
+    cb.texture = [&](const std::string& id) { return &textures[id]; };
+    cb.sprite = [](const std::string&) { return Float4{0, 0, 1, 1}; };
+    cb.shadowBlock = [](int, int, int) { return EntityShadowBlock{15}; };
+    cb.item = [&](const ItemStack& stack, ItemDisplayContext, const EntityPose&, int, int) { drawn.insert(stack.item.substr(10)); };
+    cb.nameTag = [&](const std::string& which, const EntityPose& p, int, bool seen, int) { drawn.insert("tag:" + which), tag = p.pose.m[5], through = seen; };
+    cb.observe = [&](Features::Phase, Features::Kind kind, const RenderType& type, const std::string& texture, const Bytes& data, int) {
+        const std::string name = kind == Features::Shadow ? "shadow" : kind == Features::Flame ? "fire" : fs::path(texture).stem().string();
+        drawn.insert(name);
+        std::uint32_t color = 0;
+        if (data.size() >= 16) std::memcpy(&color, &data[12], 4);
+        how[name] = {type.pipeline.str(), color};
+    };
+    EntityView v;
+    gpu::Texture skin, cape;
+    v.type = "player", v.name = "Robin", v.id = 70, v.skin = &skin, v.cape = &cape, v.pos = v.prevPos = {0, 0, 3};
+    const auto wear = [&](const char* slot, const char* id, const char* asset) {
+        v.equipment[slot] = newItemStack(std::string("minecraft:") + id);
+        if (*asset) v.equipment[slot].components["minecraft:equippable"] = parseSnbt(std::string("{slot:\"") + slot + "\",asset_id:\"minecraft:" + asset + "\"}");
+    };
+    wear("head", "iron_helmet", "iron"), wear("chest", "iron_chestplate", "plate"), wear("mainhand", "stick", "");
+    v.data.set("DATA_ARROW_COUNT_ID", 2), v.data.set("DATA_STINGER_COUNT_ID", 1), v.data.set("DATA_SHARED_FLAGS_ID", 1);
+    const auto show = [&](const char* fields) {  // 비었으면 규칙 없이
+        L style;
+        if (fields) ask(a, std::string("entity.look('minecraft:cat',{") + fields + "})"), style = at(cat), v.look = &style;
+        drawn.clear(), how.clear();
+        renderEntity(models, v, nullptr, cb);
+        v.look = nullptr;
+        std::string out;
+        for (const std::string& name : drawn) out += (out.empty() ? "" : " ") + name;
+        return out;
+    };
+    const std::string all = show(nullptr), left = show("armor=false,fire=false,shadow=false,name=false,arrows=false,held_items=false");
+    check(all == "arrow bee_stinger cape fire iron plate shadow skin stick tag:Robin", "떼지 않은 것: " + all);
+    check(left == "cape skin", "떼어 낸 다음: " + left);
+    const auto same = [&](const char* fields, const std::string& want, const std::string& what) { const std::string got = show(fields); check(got == want, what + ": " + got); };
+    same("cape=false,elytra=false", "arrow bee_stinger fire iron plate shadow skin stick tag:Robin", "망토만");
+    wear("chest", "elytra", "elytra");
+    same("armor=false", "arrow bee_stinger cape fire shadow skin stick tag:Robin", "겉날개는 갑옷이 아니고");
+    check(how["cape"].first.rfind("armor_", 0) == 0, "망토의 무늬를 쓴다: " + how["cape"].first);
+    same("elytra=false", "arrow bee_stinger cape fire iron shadow skin stick tag:Robin", "겉날개를 떼면");
+    check(how["cape"].first == "entity_solid", "망토가 보인다: " + how["cape"].first);
+    same("cape=false,armor=false", "arrow bee_stinger elytra fire shadow skin stick tag:Robin", "망토를 끄면 겉날개는 제 무늬");
+    wear("chest", "iron_chestplate", "angel");
+    same("armor=false", "arrow bee_stinger feather fire shadow skin stick tag:Robin", "갑옷이면서 겉날개인 것에서 갑옷만");
+    same("elytra=false", "arrow bee_stinger cape fire iron plate shadow skin stick tag:Robin", "겉날개만");
+    // 색과 투명도
+    show("color=0xff8000");
+    check(how["skin"] == std::pair<std::string, std::uint32_t>("entity_translucent", 0xff0080ff) && how["iron"] == std::pair<std::string, std::uint32_t>("armor_cutout_no_cull", 0xff0080ff), "색을 입힌다");
+    show("opacity=.5");
+    check(how["skin"].second == 0x7fffffff && how["iron"] == std::pair<std::string, std::uint32_t>("entity_translucent", 0x7fffffff), "비치게 한다: " + how["iron"].first);
+    v.equipment["head"].components["minecraft:enchantments"] = parseSnbt("{\"minecraft:protection\":1}");
+    show("opacity=.5");
+    check(how["iron"] == std::pair<std::string, std::uint32_t>("item_translucent_glint", 0x7fffffff), "비쳐도 마법이 걸린 것은 반짝인다: " + how["iron"].first);
+    v.equipment["head"].components["minecraft:trim"] = parseSnbt("{material:\"minecraft:gold\",pattern:\"minecraft:coast\"}");
+    check(show(nullptr).find("enchanted_glint_armor") != std::string::npos && how["iron"].first == "armor_cutout_no_cull" && show("opacity=.5").find("enchanted_glint_armor") == std::string::npos && how["iron"].first == "item_translucent_glint", "무늬가 있는 갑옷도: " + how["iron"].first);
+    // 이름표
+    show(nullptr);
+    const float usual = tag;
+    show("name_scale=2,name_through=false");
+    check(std::abs(tag - 2 * usual) < 1e-6f && !through, "이름표의 크기와 벽 너머");
+    v.data.set("DATA_SHARED_FLAGS_ID", 2), v.pos[2] = v.prevPos[2] = 90;
+    check(show(nullptr).find("tag:") == std::string::npos && show("name_always=true").find("tag:Robin") != std::string::npos && !through, "멀고 웅크려도 늘 보이고, 벽 너머로는 보이지 않는다");
+    show("name_always=true,name_through=true");
+    check(through, "웅크려도 벽 너머로");
+    v.data.set("hideHud", 1);
+    check(show("name_always=true").find("tag:") == std::string::npos, "F1 은 따른다");
+}
+
 static void channels(Bench& w, lua::Script& a) {
     auto link = std::make_unique<addons::Link>(w.bridge());
     ask(a, "got={} net.on('kit:hello',function(data,phase) got[#got+1]=data..' '..phase if data=='ping' then answered=net.send('kit:hello','pong') end end) return 1");
@@ -2774,12 +4275,21 @@ static void port() {
     auto& b=w.script("probe");
     extraWidgets(d,a,b);
     escapeMenu(d,a);
-    tabHost(d,a);
+    sessionHost(d,a,b);
     encoding(a);
+    hudAdditions(d,a,b);
+    hudExamples(d,*link);
     gameWindow(d,a,b);
+    gameWidgets(d,a);
+    gameFacts(d,a,*link);
     cameraWork(d,a,b);
+    soundWork(d,a,b);
+    particleWork(d,a);
     channels(w,a);
+    looks(w,a,b);
+    sights(d,a,b);
     link->event(addons::Join);
+    arrival(w,a,*link);
     departures(d,a,b,link);
 }
 
@@ -2800,9 +4310,9 @@ static void roundThree() {
     inputHooks(d,a,z);
     overlayHooks(d,a,z);
     w.host.escaped=true;
-    check(ask(a,"return not client.open{} and not input.press('inventory')")=="true" && !d.now, "Escape 직후 다시 가두지 못함");
+    check(ask(a,"return not screen.open{} and not input.press('inventory')")=="true" && !d.now, "Escape 직후 다시 가두지 못함");
     w.host.escaped=false;
-    ask(a,"particles.hide('*',true)");
+    ask(a,"particles.show('*',false)");
     for (int i=a.errors; i<lua::kErrors; ++i) ask(a,"error('turn off')");
     check(a.off && !C::particle && !w.host.extraCommands.count("tools") && ask(z,"return share.call('aaa','back')==nil")=="true", "꺼지면 규칙과 명령과 공유 함수가 사라짐");
     ask(z,"particles.scale('*',2) client.command('again',{run=function() end})");
@@ -3010,13 +4520,13 @@ static void stackEvents(Desktop& d, addons::Link& link, lua::Script& a, lua::Scr
         check(next.size()==8 && next[0].text[0].text==U"added" && a.errors==++errors,"잘못된 설명은 한 함수의 수정만 버림");
     }
     ask(a,R"lua(
-        client.on("item",function(g,v,where)
+        client.on("draw_item",function(g,v,where)
           paints=(paints or 0)+1
           last=where
           g:fill(-40,-40,100,100,0xffffff)
         end)
     )lua");
-    ask(b,"client.on('item',function(g) g:fill(0,0,1,1,0xff0000) error('bad item') end)");
+    ask(b,"client.on('draw_item',function(g) g:fill(0,0,1,1,0xff0000) error('bad item') end)");
     if (!C::item) return check(false,"아이템 그리기 연결");
     const auto started=std::chrono::steady_clock::now();
     auto icon=newItemStack("minecraft:stone");
@@ -3035,12 +4545,12 @@ static void stackEvents(Desktop& d, addons::Link& link, lua::Script& a, lua::Scr
     icon.count=1,draw(),icon.count=513,draw(),icon.count=1,draw();
     check(ask(a,"return paints")=="518","다시 그리기와 512개를 넘으면 오래된 것부터 버리기");
     auto& fresh=w.script("probe");
-    ask(fresh,"client.on('item',function(g) for i=1,65 do g:fill(i,0,1,1,1) end end)");
+    ask(fresh,"client.on('draw_item',function(g) for i=1,65 do g:fill(i,0,1,1,1) end end)");
     n=w.g.elements().size(),draw();
     check(fresh.errors==1 && w.g.elements().size()==n+1,"한 아이템의 그리기 한도");
     w.view("probe").on.start();
     auto& paint=w.script("probe");
-    ask(paint,"client.on('item',function(g) count=(count or 0)+1 item.redraw() g:smooth() end)");
+    ask(paint,"client.on('draw_item',function(g) count=(count or 0)+1 item.redraw() g:smooth() end)");
     draw(),draw(),draw(),link.tick(),draw(),draw();
     check(ask(paint,"return count")=="2","그리는 동안 다시 그리기를 요청해도 틱에 한 번만");
     w.view("probe").on.start();
@@ -3154,7 +4664,7 @@ static void nativeItems(Desktop& d, lua::Script& a) {
     auto& w=d.w;
     ask(a,R"lua(
         pictures={}
-        client.on("item",function(g,s,place)
+        client.on("draw_item",function(g,s,place)
           pictures[place..s.id]=(pictures[place..s.id] or 0)+1
           g:fill(0,0,2,2,0x77ff66)
         end)
@@ -3196,7 +4706,7 @@ static void faces(Desktop& d, lua::Script& a) {
     one.id=id;
     one.profile=parseSnbt(R"({id:[I;16909060,84281096,151653132,219025168],name:"Robin",properties:[{name:"textures",value:"c2tpbg=="}]})");
     const auto face=[&](const std::string& part) {  // 채팅의 맨 아래 줄에 있는 얼굴
-        ask(a,"client.message({"+part+",' hi'})");
+        ask(a,"chat.show({"+part+",' hi'})");
         w.frame();  // 보일 것은 다음 프레임에 나온다
         w.line(0);
         std::optional<FontDescription> found;
@@ -3215,8 +4725,8 @@ static void faces(Desktop& d, lua::Script& a) {
     check(gone && uuidOf(gone->profile)==id && !gone->profile.find("properties"),"목록에 없으면 UUID 만");
     const auto named=face("{player='Robin'}");
     check(named && named->profile.string("name")=="Robin" && !named->profile.find("id"),"목록에 없으면 이름만");
-    check(ask(a,"for _,bad in ipairs{{player=''},{player=1},{player=('x'):rep(37)},{player='Robin',hat=1}} do if pcall(client.message,{bad}) then return false end end return true")=="true","틀린 얼굴 조각");
-    check(ask(a,"return client.text('options.generic_value',{{player='Robin'}},'B')~=nil")=="true","번역의 인자로도");
+    check(ask(a,"for _,bad in ipairs{{player=''},{player=1},{player=('x'):rep(37)},{player='Robin',hat=1}} do if pcall(chat.show,{bad}) then return false end end return true")=="true","틀린 얼굴 조각");
+    check(ask(a,"return client.translate('options.generic_value',{{player='Robin'}},'B')~=nil")=="true","번역의 인자로도");
     ask(a,"client.on('chat',function(t,i) returned=i.parts return {text=i.parts,before={{player='"+text+"'},' '}} end)");
     hud.addChat(Component::head(id),{},0,Hud::ChatSource::Server);
     w.line(0);
@@ -3234,18 +4744,18 @@ static void richText(Desktop& d, lua::Script& a, lua::Script& b) {
         cyclic[1]={text="x",hover=cyclic}
         local many={key=("%1$s"):rep(32),with={"X"}}
         for i=1,3 do many={key=("%1$s"):rep(32),with={many}} end
-        if pcall(client.message,{many}) then return false end
-        if client.text("options.generic_value",{{text="A",bold=true}},"B")~="A: B" then return false end
+        if pcall(chat.show,{many}) then return false end
+        if client.translate("options.generic_value",{{text="A",bold=true}},"B")~="A: B" then return false end
         for _,bad in ipairs({{},true,{false},cyclic,{{text="x",bold=1}},{{text="x",color=0/0}},{{text="x",color=1e80}},
              {{text="x",url="file:///x"}},{{text="x",run="cmd"}},{{text="x",copy="a",suggest="b"}},
              {{key=true}},{{key=""}},{{text="x",font="../bad"}},{{key="x",with=9}},{{text="x",hover={item="invalid_id"}}}}) do
-          for _,f in ipairs({client.title,client.message,client.actionbar}) do
+          for _,f in ipairs({hud.title,chat.show,hud.actionbar}) do
             if pcall(f,bad) then return false end
           end
         end
         local parts={}
         for i=1,129 do parts[i]="a" end
-        return not pcall(client.message,parts)
+        return not pcall(chat.show,parts)
     )lua")=="true","꾸민 글 길이, 순환, 색, 동작, 번역 검사");
     ask(b,R"lua(
         client.on("title",function(kind,text,i)
@@ -3279,7 +4789,7 @@ static void richText(Desktop& d, lua::Script& a, lua::Script& b) {
     Component line=Component::literal("original");
     int durations[]={10,50,20};
     check(C::title && C::title("title",&line,nullptr) && lua::plain(line,&w.language)=="[original]" &&
-          C::title("times",nullptr,durations) && durations[1]==55 && ask(b,"return info.fadeIn==10 and info.stay==55 and info.fadeOut==20")=="true",
+          C::title("times",nullptr,durations) && durations[1]==55 && ask(b,"return info.fade_in==10 and info.stay==55 and info.fade_out==20")=="true",
           "ID 순으로 제목과 시간 변경");
     check(C::title && !C::title("subtitle",&line,nullptr) && !C::title("clear",nullptr,nullptr),"부제와 지우기 거절");
     w.feed.handle(packets::play_in::CLEAR_TITLES,Reader(Writer().boolean(true).data),0);
@@ -3294,7 +4804,7 @@ static void richText(Desktop& d, lua::Script& a, lua::Script& b) {
     )lua")=="true","꾸민 글과 아이템 설명·명령·제안·링크를 다시 읽음");
     hud.setTitle(Component::literal("error"));
     check(a.errors==1 && ask(b,"return what")=="error","제목 오류 때 원문");
-    ask(a,"client.on('title',function(k) if k=='times' then return {fadeIn=4,stay=0/0} end end)");
+    ask(a,"client.on('title',function(k) if k=='times' then return {fade_in=4,stay=0/0} end end)");
     if (C::title) C::title("times",nullptr,durations);
     check(a.errors==2 && durations[0]==10 && durations[1]==60,"잘못된 시간은 그 함수 전체를 제외");
     auto word=Component::literal("word");
@@ -3328,8 +4838,8 @@ static void richText(Desktop& d, lua::Script& a, lua::Script& b) {
     check(ask(a,R"lua(
         local parts={{text="a",hover={item="apple"},run="/help",font="minecraft:default"},
           {text="b",suggest="/say ",strikethrough=true},{text="c",url="https://example.org",obfuscated=true}}
-        client.message(parts) client.actionbar(parts) client.title(parts,parts)
-        page=client.open{title=parts,layout=function(s)
+        chat.show(parts) hud.actionbar(parts) hud.title(parts,{subtitle=parts})
+        page=screen.open{title=parts,layout=function(s)
           s:button{text=parts,tooltip=parts}
           s:choice{options={parts,"x"}}
           s:field{hint=parts}
@@ -3365,7 +4875,7 @@ static void videos(Desktop& d, addons::Link& link, lua::Script& a) {  // 플레�
         local flat=v
         v=video.play{id='aaaaaaaaaaa',picture=720}
         local fine=v:state()=='loading' and not pcall(v.place,v,1,2,300,200) and not pcall(video.play,{id='aaaaaaaaaaa',picture=100}) and not pcall(video.play,{id='aaaaaaaaaaa',picture=720.5})
-        client.on("world",function(w)
+        client.on("draw_world",function(w)
           if seen then return end
           seen=true
           w:image(v,1,2,3,"north",16,9) w:image(flat,1,2,3,"north",16,9)
@@ -3422,7 +4932,7 @@ static void roundFour() {
     const auto original=slurp(path);
     put(path,R"lua(
         client.on("chunks",function(l) loaded=#l end)
-        client.on("item",function() painted=(painted or 0)+1 end)
+        client.on("draw_item",function() painted=(painted or 0)+1 end)
     )lua");
     w.feed.hud.guests=addons::chat(w.place);
     link.tick();
@@ -3437,14 +4947,14 @@ static void roundFour() {
 static void resourcePacks() {
     const auto at=kRoot/"assets-test";
     const std::string file="assets/example/lang/en_us.json";
-    put(at/"a/addon.json",R"({"api":4,"name":"A","id":"lowz"})");
+    put(at/"a/addon.json",R"({"api":1,"name":"A","id":"lowz"})");
     put(at/"a/resources"/file,"Z");
     put(at/"a/resources/assets/example/shaders/core/x.vsh","code");
     put(at/"z/addon.json",manifest("lowa",R"(,"needs":["lowz"])"));
     put(at/"z/resources"/file,"A");
     put(at/"z/resources/pack.mcmeta",R"({"filter":{"block":[{"namespace":"example","path":"hidden"}]}})");
     put(at/"z/main.lua","return");
-    put(at/"priority.eqa",zip({{"addon.json",R"({"api":4,"id":"high","name":"H","resources":"top"})"},
+    put(at/"priority.eqa",zip({{"addon.json",R"({"api":1,"id":"high","name":"H","resources":"top"})"},
         {"resources/"+file,"H"},{"resources/assets/example/models/item/x.json","{}"},{"resources/assets/example/items/x.json","{}"},
         {"resources/assets/example/sounds.json","{}"},{"resources/assets/example/font/x.json","{}"},{"resources/assets/example/post_effect/x.json","{}"}}));
     for (auto id:{"disabledpack","badmeta","badpriority","badpath","emptytop"}) {
@@ -3534,22 +5044,49 @@ static void exampleEvents(Bench& w) {
     check(wild && safe && sneak && !w.script("gentle").errors,"이름 있는 고양이와 보호 대상, 웅크리면 허용");
 }
 
+static void deathMark(Bench& w, addons::Link& link, ParticleEngine& engine) {
+    auto& s=w.script("death_mark");
+    auto& me=*w.game.entities.find(1);
+    const auto home=me.pos;
+    const auto live=[&](float health,const Double3& at) { w.game.health=health, me.pos=at, w.feed.tick(), w.audio.tick(), link.tick(); };
+    engine.camera={100,70,100}, w.options.extras["death_mark.volume"]=40;
+    live(20,home), w.audio.takeStarts();
+    live(0,{100,70,100}), live(0,{100,70,100});
+    live(20,{100,70,100}), live(20,home);
+    const auto hum=w.audio.takeStarts();
+    if (hum.empty()) return check(false,"death_mark 소리");
+    check(!s.errors && hum.size()==1 && hum[0].id=="minecraft:block.beacon.ambient" && hum[0].loop && hum[0].maxDistance==48 && hum[0].gain==.4f && hum[0].position==std::array<float,3>{100,71,100},"death_mark 죽은 자리에서 나는 소리");
+    engine.tick(), engine.clear();
+    for (int i=0;i<10;i++) live(20,{100,70,90});
+    engine.tick();
+    check(engine.count()==96,"death_mark 다섯 틱마다 고리: "+std::to_string(engine.count()));
+    live(20,{100,70,101});
+    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+    live(20,home);
+    check(!s.errors && !w.audio.playing(hum[0].handle) && w.audio.takeStarts().empty(),"death_mark 돌아가면 사라짐");
+}
+
 static void newExamples() {
     addons::load(project/"examples/addons", {"armor","coords","minimap"});
     Bench w;
     terrain(w);
     w.place.home=kRoot/"examples";
     Desktop d(w);
-    std::set<std::string> expected{"chat_log","mount_hud","zoom","reconnect","tooltips","durability","gentle","crosshair"};
+    std::set<std::string> expected{"chat_log","mount_hud","zoom","reconnect","tooltips","durability","gentle","crosshair","sessions","sidebar","friends","vitals","death_mark","blueprint","aim"};
     for (const auto* a:addons::active()) if (expected.erase(a->id))
         for (auto& o:a->settings) if (o.id) w.options.extras[o.id]=o.initial;
     check(expected.empty(),"버전별 예제 읽기");
     if (!expected.empty()) return;
     w.feed.hud.guests=addons::chat(w.place);
-    addons::Link link(w.bridge());
+    ParticleEngine engine(7);
+    auto bridge=w.bridge();
+    bridge.particles=[&] { return &engine; };
+    addons::Link link(std::move(bridge));
     link.event(addons::Join);
     exampleEvents(w);
     thirdExamples(d,link);
+    w.draw(), link.tick();
+    check(!w.script("sessions").errors,"세션 예제: 세션을 쓸 수 없는 곳에서도 오류가 없다");
     for (const auto* id : {"probe","zoom"}) check(ask(w.script(id),R"lua(
       share.offer("older",function() return true end)
       client.command("older",{run=function() end})
@@ -3586,6 +5123,7 @@ static void newExamples() {
     spyglass(w);
     key(zoom,"zoom",true);
     check(!zoom.errors && zoom.owner.changes.camera.zoom.to==1 && !addons::Controls::wheel(1),"zoom 망원경 양보");
+    deathMark(w,link,engine);
     const auto dir=w.place.home/"addons-data/chat_log";
     auto day=dir/(ask(log,"return client.date('%Y-%m-%d')")+".tsv");
     std::string lines;
@@ -3611,6 +5149,35 @@ static void newExamples() {
     addons::reload();
 }
 
+// 스크립트에 보이는 모든 이름을 적는다. 안내서와 견주는 데 쓴다 (dev/tools/lua_defs.py)
+static void names(const fs::path& to) {
+    fs::remove_all(kRoot), game();
+    put(kRoot / "names/all/addon.json", manifest("all")), put(kRoot / "names/all/main.lua", "");
+    addons::load(kRoot / "names", {});
+    Bench w;
+    w.feed.hud.guests = addons::chat(w.place);
+    lua::Script& s = w.script("all");
+    std::string out = ask(s, R"lua(
+        local skip, all = {string = 1, table = 1, math = 1, utf8 = 1, coroutine = 1, _G = 1}, {}
+        for lib, t in pairs(_G) do
+          if type(t) == "table" and not skip[lib] then for name in pairs(t) do all[#all + 1] = lib .. "." .. name end end
+        end
+        all[#all + 1] = "setting"
+        return table.concat(all, "\n")
+    )lua");
+    static const std::pair<const char*, const char*> kinds[] = {{"equilient.g", "Canvas"}, {"equilient.w", "WorldCanvas"}, {"equilient.screen", "ScreenPage"}, {"equilient.widget", "Widget"}, {"equilient.piece", "Widget"},
+                                                                {"equilient.picture", "Picture"}, {"equilient.video", "Video"}, {"equilient.bar", "Bar"}, {"equilient.sound", "Sound"}, {"equilient.blocks", "BlockGroup"}};
+    for (const auto& [type, shown] : kinds) check(s.call([&, type = type, shown = shown](lua_State* l) {
+        if (luaL_getmetatable(l, type) != LUA_TTABLE) luaL_error(l, "%s", type);
+        lua_getfield(l, -1, "__index");
+        for (lua_pushnil(l); lua_next(l, -2); lua_pop(l, 1)) out += std::string("\n") + shown + ":" + lua_tostring(l, -2);
+    }), std::string("물건의 함수: ") + type);
+    for (const char* e : lua::kEvents) if (e) out += std::string("\non ") + e;
+    std::ofstream file(to, std::ios::binary);
+    file << out;
+    check(bool(file.flush()), "이름을 적은 파일");
+}
+
 int main(int argc, char** argv) try {
     SetConsoleOutputCP(CP_UTF8);
     SetDllDirectoryW((project/"dev/natives").c_str());
@@ -3619,6 +5186,7 @@ int main(int argc, char** argv) try {
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     kRoot += L"_" + fs::path(self).parent_path().filename().wstring();
+    if (argc > 2 && std::string(argv[1]) == "--names") return names(argv[2]), bad ? 1 : 0;
     if (argc > 1) {  // 딸린 프로세스: 덫 하나
         only = std::atoi(argv[1]), kRoot /= "trap";
         fs::remove_all(kRoot), game();

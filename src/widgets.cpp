@@ -80,16 +80,20 @@ bool Widget::pressed(const MousePress& e) {
 }
 void Widget::setFocused(bool state) { focused = state; }
 void Widget::draw(GuiGraphics& g, int x, int y, float partial) {
-    if (!visible) return;
+    if (!visible || hidden) return;
     hovered = contains(x, y) && g.containsPointInScissor(x, y);
+    const bool dimmed = active && barred;  // 애드온이 껐으면 꺼진 모양으로 그린다
+    if (dimmed) active = false;
 #if MC >= 260400
     hovered = hovered && !host.byKeys();
     render(g, x, y, partial);
+    if (dimmed) active = true;
     if (!tooltip || !highlighted()) return hoverTime.reset();
     if (!hoverTime) hoverTime = now();
     if (now() - *hoverTime >= tooltipDelay) widgetTooltip(g, *this, x, y);
 #else
     render(g, x, y, partial);
+    if (dimmed) active = true;
     if (!tooltip || !(hovered || (focused && keyboardFocus))) hoverTime.reset();
     else if (!hoverTime) hoverTime = now();
     else if (now() - *hoverTime > tooltipDelay) widgetTooltip(g, *this, x, y);
@@ -100,7 +104,13 @@ Widget& WidgetScreen::addWidget(std::unique_ptr<Widget> child) {
     children.push_back(std::move(child));
     return *children.back();
 }
+std::vector<Widget*> WidgetScreen::widgets() {
+    std::vector<Widget*> all;
+    for (const auto& w : children) all.push_back(w.get());
+    return all;
+}
 void WidgetScreen::clearWidgets() {
+    ++rebuilt;
     setFocus(nullptr), pressing = nullptr;
     dragging = false;
     children.clear();
@@ -422,11 +432,14 @@ bool CycleButton::scrolled(double, double, double, double dy) {
 }
 void CycleButton::render(GuiGraphics& g, int x, int y, float t) {
     if (index < 0 || index >= int(values.size())) return;
-    Component label = std::move(message);
-    message = valueOnly ? values[index] : Component::translatable("options.generic_value", {label, values[index]});
+    Component label = std::exchange(message, caption());
     Button::render(g,x,y,t);
     message = std::move(label);
 }
+Component CycleButton::caption() const {
+    return valueOnly ? values.at(index) : Component::translatable("options.generic_value", {message, values.at(index)});
+}
+void Screen::place(Widget& w, const GuiRect& to) { w.box = to; }
 Slider::Slider(ScreenHost& h, GuiRect b, Component text, double initial, std::function<void(double)> change)
     : Widget(h,b,std::move(text)), value(initial), onChange(std::move(change)) {}
 void Slider::setFocused(bool state) {

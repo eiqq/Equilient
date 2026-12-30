@@ -36,13 +36,40 @@ void ScreenStack::setInput(InputType type) {  // Minecraft.setLastInputType, Mou
 void ScreenStack::arrange(bool first) {
     auto* now = screen.get();
     now->layout(width, height);
-    if (now != screen.get() || !addons::Controls::screen) return;
+    if (now != screen.get()) return;
+    fresh = first, decorated = now->rebuilt - 1;
+    decorate();
+}
+
+void ScreenStack::decorate() {  // 애드온이 시킨 일을 하는 동안에는 붙이지 못한다. 그때는 settle 이 다시 부른다
+    if (!addons::Controls::screen) return void(fresh = false);  // 열 때 듣는 애드온이 없었으면 나중에 와서 막지 못한다
+    if (!screen || decorated == screen->rebuilt || addons::Controls::acting) return;
+    auto* now = screen.get();
+    decorated = now->rebuilt;
+    const bool first = std::exchange(fresh, false);
     const auto info = now->panel();
     if (info.name && !addons::Controls::screen(host, *now, info, extra) && first && !info.protectedMenu && now == screen.get()) {
         extra.reset();
         now->refused();
         if (now == screen.get()) open(nullptr);
     }
+}
+
+// 애드온에 알린다. 참이면 화면에 넘기지 않고, 비었으면 알리지 않은 것이다. 글자 칸에 치는 것은 애드온에 보이지 않는다
+std::optional<bool> ScreenStack::tell(const addons::ScreenInput& in) {
+    if (!addons::Controls::input || !screen || screen->guestScreen() || screen->choosingKey()) return std::nullopt;
+    const auto info = screen->panel();
+    if (!info.name) return std::nullopt;
+    const auto serial = screen->serial;
+    const bool allow = addons::Controls::input(host, *screen, info, in);
+    return !screen || screen->serial != serial || (!allow && !info.protectedMenu);
+}
+
+std::optional<bool> ScreenStack::letGo(int code) {
+    const auto it = heard.find(code);
+    if (it == heard.end()) return std::nullopt;
+    const bool refused = it->second;
+    return heard.erase(it), refused;
 }
 
 void ScreenStack::open(std::unique_ptr<Screen> next) {
@@ -101,6 +128,7 @@ void ScreenStack::adopt(std::unique_ptr<Screen> next) {
 
 void ScreenStack::settle() {
     leaving.clear();
+    decorate();
     const auto area = extra && extra->inputCaptured() ? extra->textArea() : screen ? screen->textArea() : std::nullopt;
     window.textInput(area.has_value());
     if (area) {
@@ -155,7 +183,12 @@ void ScreenStack::button(const WindowEvent& e, bool down) {
         const MousePress press{x, y, e.key, mods, false};
         Screen* s = screen.get();
         if (auto layer = extra; layer && !s->choosingKey() && (down ? layer->pressed(press) : layer->released(press))) return;
+        const auto was = letGo(-e.key);
         if (down) {
+            const auto refused = tell({addons::ScreenInput::Button, e.key, true, x, y});
+            if (screen.get() != s) return;  // 듣는 애드온이 화면을 바꿨다
+            if (refused) heard[-e.key] = *refused;
+            if (refused.value_or(false)) return;
             const std::int64_t now = host.millis();
             MousePress first = press;
             const std::uint64_t serial = s->serial;
@@ -164,8 +197,9 @@ void ScreenStack::button(const WindowEvent& e, bool down) {
                 lastScreen = serial, lastButton = e.key, lastClick = now;
                 return;
             }
-        } else if (s->released(press)) {
-            return;
+        } else {
+            if (was) tell({addons::ScreenInput::Button, e.key, false, x, y});
+            if (was.value_or(false) || screen.get() != s || s->released(press)) return;
         }
     }
     if (screen || overlay) return;
@@ -182,6 +216,8 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
         else layer->keyUp(press);
         return;
     }
+    const auto was = e.repeat ? std::nullopt : letGo(e.key);
+    if (const auto it = heard.find(e.key); e.repeat && it != heard.end() && it->second) return;  // 넘기지 않은 키의 되풀이. 화면이 닫힌 뒤에도
     if (screen && e.key == 41 && down && !screen->choosingKey() && (screen->guestScreen() || screen->slotItem(0) || !host.clientCommands.empty())) host.escaped = true;
     if (host.escaped && !screen && down && !e.repeat && e.key != 41) host.escaped = false;
     static const int kModifier = keys.find("key.debug.modifier");
@@ -199,6 +235,12 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
     if (screen) {
         const KeyPress press{e.key, e.code, mods, e.repeat};
         Screen* before = screen.get();
+        if (!e.repeat && (down ? e.key && e.key != 41 && !before->textArea() : was.has_value())) {
+            const auto refused = tell({addons::ScreenInput::Key, e.key, down});
+            if (screen.get() != before) return;  // 듣는 애드온이 화면을 바꿨다
+            if (down && refused) heard[e.key] = *refused;
+            if (down ? refused.value_or(false) : *was) return;
+        }
         const std::uint64_t serial = before->serial;
         const bool notify = host.spare && !e.repeat && e.key && e.key != 41 && before->slotItem(0) && !before->textArea();
         const bool handled = down ? screen->key(press) : screen->keyUp(press);
@@ -249,7 +291,8 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
                 auto amount = [&](float v) { return double(o.discreteMouseScroll ? float((v > 0) - (v < 0)) : v) * o.mouseWheelSensitivity; };
                 if (screen) {
                     const auto [x, y] = mouse();
-                    if (auto layer = extra; !layer || !layer->scrolled(x, y, amount(e.x), amount(e.y))) screen->scrolled(x, y, amount(e.x), amount(e.y));
+                    if (auto layer = extra; (!layer || !layer->scrolled(x, y, amount(e.x), amount(e.y))) && !tell({addons::ScreenInput::Wheel, 0, true, x, y, amount(e.x), amount(e.y)}).value_or(false))
+                        screen->scrolled(x, y, amount(e.x), amount(e.y));
                 } else if (wheel) {
                     wheel(float(amount(e.x)), float(amount(e.y)));
                 }
@@ -278,7 +321,7 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
                 break;
             }
             case WindowEvent::Drop: dropped.push_back(e.text); break;
-            case WindowEvent::FocusLost: host.options.keys.shiftDown = false, host.options.keys.releaseHeld(); if (host.spare) host.spare(0, false); break;
+            case WindowEvent::FocusLost: heard.clear(), host.options.keys.shiftDown = false, host.options.keys.releaseHeld(); if (host.spare) host.spare(0, false); break;
             default: break;
         }
     }
@@ -290,7 +333,9 @@ void ScreenStack::input(const std::vector<WindowEvent>& events) {
             if (active && screen) {
                 const auto [dx, dy] = scaled(movedX, movedY);
                 const MousePress press{x, y, active, {}, false};
-                if (auto layer = extra; !layer || !layer->dragged(press, dx, dy)) screen->dragged(press, dx, dy);
+                const auto down = heard.find(-active);
+                if (auto layer = extra; (!layer || !layer->dragged(press, dx, dy)) && !tell({addons::ScreenInput::Drag, active, true, x, y, dx, dy}).value_or(false) && (down == heard.end() || !down->second))
+                    screen->dragged(press, dx, dy);
             }
         } else if (window.mouseGrabbed()) {
             turnX = movedX, turnY = movedY;

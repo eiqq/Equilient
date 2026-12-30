@@ -14,12 +14,6 @@ constexpr gpu::SamplerInfo kNearestClamp{false, false, false, false, 1, 0};
 constexpr gpu::SamplerInfo kNearestRepeat{false, false, true, true, 1, 0};
 constexpr const char* kItemGlint = "minecraft:textures/misc/enchanted_glint_item.png";
 
-std::uint32_t multiply(std::uint32_t a, std::uint32_t b) {  // ARGB.multiply
-    std::uint32_t o = 0;
-    for (int s = 0; s < 32; s += 8) o |= ((a >> s & 255) * (b >> s & 255) / 255) << s;
-    return o;
-}
-
 // 나침반과 시계의 반짝임은 화면에 맞춰 흐른다 (SheetedDecalTextureGenerator). 1인칭과 화면에서는 무늬가 커 보이도록 행렬을 줄여서 뒤집는다
 Mat4 decalInverse(Mat4 pose, ItemDisplayContext context) {
     const float k = context == ItemDisplayContext::Gui ? 0.5f : context == ItemDisplayContext::FirstPersonLeftHand || context == ItemDisplayContext::FirstPersonRightHand ? 0.75f : 1.0f;
@@ -189,7 +183,7 @@ void ModelDrawer::item(Features& out, const ItemStack& stack, const ItemRender& 
         if (record) steps = record->steps;
         const EntityPose p = layerPose(pose, l, isLeftHand(item.context), record ? &steps : nullptr);
         if (l.special) {
-            blockEntities.special(*l.special, stack, p, item.context, light, overlay, l.foil != FoilType::None, &out, callbacks);
+            blockEntities.special(*l.special, stack, p, item.context, light, overlay, l.foil != FoilType::None, &out, callbacks, edge);
             continue;
         }
         if (!l.model || l.model->quads.empty()) continue;
@@ -274,7 +268,7 @@ Box ModelDrawer::bounds(const ItemRender& item) const {
 
 void ModelDrawer::block(Features& out, int state, const EntityPose& pose, int light, int overlay, BlockDisplayContext context) {
     target = &out;
-    blockEntities.block(state, context, pose, light, overlay, &out, callbacks);
+    blockEntities.block(state, context, pose, light, overlay, &out, callbacks, edge);
 }
 
 void ModelDrawer::faces(int state, const EntityPose& pose, int light, int overlay) {
@@ -298,6 +292,8 @@ void ModelDrawer::faces(int state, const EntityPose& pose, int light, int overla
     type.texture = &a.atlases.at("minecraft:blocks").texture();
     type.sampler = kNearestClamp;
     type.sort = clear;
+    if (edge) glow(*target, Features::BlockModel, pose.pose, distanceSqOf(pose.pose, {0.5f, 0.5f, 0.5f}), {&mesh}, type.texture);
+    if (hollow) return;
     MeshInstance& m = target->submit(clear ? Features::TranslucentBlocksAndItems : Features::Solid, Features::BlockModel, clear ? distanceSqOf(pose.pose, {0.5f, 0.5f, 0.5f}) : 0).mesh(type);
     m.mesh = &mesh, m.pose = pose.pose, m.overlay = overlay;
     m.light = std::max(light & 0xFFFF, own & 0xFFFF) | std::max(light >> 16, own >> 16) << 16;
@@ -309,7 +305,6 @@ void ModelDrawer::faces(int state, const EntityPose& pose, int light, int overla
         const int own2 = f.is(BlockFacts::Emissive) ? kFullBright : f.lightEmission << 4;  // BlockEntityRenderer::block 이 먼저 섞은 것까지 같다
         keep(type, m, clear ? Features::TranslucentBlocksAndItems : Features::Solid, Features::BlockModel, clear, {0.5f, 0.5f, 0.5f}, own2, record->steps);
     }
-    if (edge) glow(*target, Features::BlockModel, pose.pose, distanceSqOf(pose.pose, {0.5f, 0.5f, 0.5f}), {&mesh}, type.texture);
 }
 
 void ModelDrawer::keep(const RenderType& type, const MeshInstance& m, Features::Phase phase, Features::Kind kind, bool far, const Float3& center, int own, const PoseSteps& steps) {
@@ -342,9 +337,9 @@ void ModelDrawer::compare(std::vector<Kept>& kept, std::vector<Kept>& fresh) {
 }
 
 void ModelDrawer::glow(Features& out, Features::Kind kind, const Mat4& pose, float distance, std::initializer_list<const QuadMesh*> meshes, const gpu::Texture* texture) {
-    static const PipelineName kOutline = "outline_cull";
+    static const PipelineName kOutline = "outline_cull", kBoth = "outline_no_cull";
     RenderType type;
-    type.pipeline = kOutline, type.texture = texture, type.vertexSize = 24;
+    type.pipeline = hollow ? kBoth : kOutline, type.texture = texture, type.vertexSize = 24;
     auto& list = out.submit(Features::Outline, kind, distance).meshes(type);
     for (const QuadMesh* mesh : meshes) {
         if (mesh->faces.empty()) continue;
@@ -361,6 +356,87 @@ bool ModelDrawer::translucent(int state) {
             for (const Quad& q : face)
                 if (q.layer == Layer::Translucent) return true;
     return false;
+}
+
+std::uint32_t ModelDrawer::hue(int state, int tint, BlockPos at) const {
+    if (tint == Stamp::kBare) return 0xffffffff;
+    const bool wet = tint == Stamp::kWet;
+    return Stamp::rgba(std::uint32_t(moving.hue(wet ? a.blocks.fluidBlock(state) : state, wet ? 0 : tint, at)) | 0xff000000u);  // 서버가 수로 적은 바이옴의 색에는 비침이 없다
+}
+
+bool ModelDrawer::covered(int state, int neighbor, int side, bool wet) const {
+    const BlockFacts &f = a.blocks[state], &o = a.blocks[neighbor];
+    return wet ? o.fluid == f.fluid || a.blocks.occludesFluid(o.face[std::size_t(opposite(side))], side, f.fluidHeight) : !a.blocks.shouldRenderFace(f, o, side);
+}
+
+const ModelDrawer::Stamp& ModelDrawer::stamp(int state) {
+    const auto [at, fresh] = stamps.try_emplace(state);
+    Stamp& out = at->second;
+    if (!fresh) return out;
+    const BlockFacts& f = a.blocks[state];
+    const Atlas& atlas = a.atlases.at("minecraft:blocks").atlas;
+    const gpu::Texture* const blocks = &a.atlases.at("minecraft:blocks").texture();
+    const auto add = [&](const gpu::Texture* texture, const gpu::SamplerInfo& sampler, bool clear) -> Stamp::Face& {
+        for (auto& s : out.sheets) if (s.texture == texture && s.clear == clear) return s.faces.emplace_back();
+        return out.sheets.emplace_back(Stamp::Sheet{texture, sampler, clear, {}}).faces.emplace_back();
+    };
+    const auto shaded = [](std::uint32_t rgba, float shade) {
+        for (int bit : {0, 8, 16}) rgba = (rgba & ~(255u << bit)) | std::uint32_t(float(rgba >> bit & 255) * shade) << bit;
+        return rgba;
+    };
+    const auto quad = [&](const Quad& q, int side) {
+        Stamp::Face& to = add(blocks, {true, false, false, false, 1, 1000}, q.layer == Layer::Translucent);
+        to.side = side, to.tint = q.tintIndex;
+        const auto color = shaded(0xffffffff, a.blocks.dayShade[int(q.shadeDirection.value_or(q.direction))]);
+        const int own = lightWithEmission(f.is(BlockFacts::Emissive) ? kFullBright : f.lightEmission << 4, q.lightEmission);
+        for (int i = 0; i < 4; i++) to.at[i] = {q.pos[i][0], q.pos[i][1], q.pos[i][2], color, q.uv[i][0], q.uv[i][1], std::uint32_t(own)};
+    };
+    if (f.is(BlockFacts::HasModel)) {
+        parts.clear();
+        a.blockModels.parts(state, 42, parts);
+        for (const ModelPart* p : parts)
+            for (int side = 0; side < 7; side++)
+                for (const Quad& q : p->faces[side]) quad(q, side < 6 ? side : -1);
+    }
+    if (f.fluid != Fluid::None) {  // 물과 용암은 그 높이까지 찬 네모로, 계단에 든 물도. 흐르는 모양은 이웃을 보는 지형에만 있다
+        static constexpr float kCorners[6][4][3] = {{{0,0,0},{1,0,0},{1,0,1},{0,0,1}}, {{0,1,0},{0,1,1},{1,1,1},{1,1,0}}, {{0,1,0},{1,1,0},{1,0,0},{0,0,0}},
+                                                    {{1,1,1},{0,1,1},{0,0,1},{1,0,1}}, {{0,1,1},{0,1,0},{0,0,0},{0,0,1}}, {{1,1,0},{1,1,1},{1,0,1},{1,0,0}}};
+        const Sprite& s = atlas.find(f.fluid == Fluid::Water ? "minecraft:block/water_still" : "minecraft:block/lava_still");
+        for (int side = 0; side < 6; side++) {
+            if (side != 1 && a.blocks.occludesFluid(f.face[std::size_t(side)], opposite(side), 1)) continue;  // 제 모양에 가린다 (FluidRenderer.isFaceOccludedBySelf)
+            Quad q;
+            q.direction = Direction(side), q.tintIndex = Stamp::kWet;
+            q.layer = f.fluid == Fluid::Water ? Layer::Translucent : Layer::Solid;
+            for (int i = 0; i < 4; i++) {
+                for (int k = 0; k < 3; k++) q.pos[i][k] = kCorners[side][i][k] * (k == 1 ? f.fluidHeight : 1);
+                q.pos[i][side < 2 ? 1 : side < 4 ? 2 : 0] += side & 1 ? -0.001f : 0.001f;  // 함께 있는 블록의 면과 겹치지 않게 지형처럼 조금 들인다
+                q.uv[i][0] = i < 2 ? s.u0 : s.u1, q.uv[i][1] = i == 0 || i == 3 ? s.v0 : s.v1;
+            }
+            quad(q, side);
+        }
+    }
+    // 상자, 침대, 머리처럼 코드가 그리는 것. 엔티티의 정점에서 옮겨 적고, 밝기는 법선으로 블록처럼 셈한다
+    auto bare = callbacks;
+    bare.block = nullptr;
+    if (!scratch) scratch = std::make_unique<Features>(device);
+    scratch->clear();
+    blockEntities.block(state, BlockDisplayContext::Display, {}, 0, kNoOverlay, scratch.get(), bare);
+    scratch->inspect([&](int, Features::Phase, Features::Kind, float, const RenderType& type, const std::vector<std::uint8_t>& bytes) {
+        if (type.vertexSize != 36 || !type.texture || type.glint || type.pipeline.shape() != PipelineName::Shape::Quads) return;
+        struct Vertex { float x, y, z; std::uint32_t color; float u, v; std::uint32_t overlay, light; std::int8_t n[4]; } v[4];
+        static_assert(sizeof v == 4 * 36);
+        for (std::size_t i = 0; i + sizeof v <= bytes.size(); i += sizeof v) {
+            std::memcpy(v, &bytes[i], sizeof v);
+            Stamp::Face& to = add(type.texture, type.sampler.value_or(type.texture->sampler), type.pipeline.blended());
+            to.tint = Stamp::kBare;
+            for (int k = 0; k < 4; k++) {
+                const float x = float(v[k].n[0]) / 127, y = float(v[k].n[1]) / 127, z = float(v[k].n[2]) / 127;
+                to.at[k] = {v[k].x, v[k].y, v[k].z, shaded(v[k].color, std::min(1.0f, x * x * 0.6f + y * y * (3 + y) / 4 + z * z * 0.8f)), v[k].u, v[k].v, v[k].light};
+            }
+        }
+    });
+    scratch->clear();
+    return out;
 }
 
 void ModelDrawer::crack(Features& out, int state, std::int64_t seed, const Float3& origin, int stage) {

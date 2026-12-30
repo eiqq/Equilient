@@ -10,7 +10,7 @@
 
 namespace mc::addons::lua {
 
-constexpr int kApi = 10;
+constexpr int kApi = 1;  // 2~10 은 12/31 에 이름을 모두 정리하기 전의 것이다. 그때의 애드온은 받지 않는다
 constexpr std::size_t kPackages = 256, kFiles = 4096;
 constexpr std::uint64_t kPackageBytes = 64u << 20, kManifestBytes = 256u << 10, kScriptBytes = 1u << 20;  // 펴기 전에 본다
 

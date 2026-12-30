@@ -36,7 +36,7 @@ client.on("slot", function(slot, button, action)
   end
 end)
 
-client.on("press", function(id, down)
+client.on("control", function(id, down)
   if not down then return end
   local selected = locks["player." .. player.selected()]
   if id == "key.pickItem" or id == "key.loadToolbarActivator" then
@@ -62,4 +62,4 @@ client.on("screen", function(info, s)
     end
   end)
 end)
-client.on("closed", function() menu = nil end)
+client.on("screen_closed", function() menu = nil end)

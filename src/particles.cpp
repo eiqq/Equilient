@@ -239,6 +239,7 @@ struct ParticleEngine::Impl {
     std::vector<Explosion> explosions;
     std::vector<std::array<double,2>> patterns[2];
     int black=0,spores=0,rainSoundTime=0;
+    const Atlas* atlas=nullptr;
     std::vector<P> groups[Groups];
     bool used[Groups]{};  // 바닐라는 처음 쓸 때 묶음을 만들고, 비어도 둔다
     std::deque<P> pending;
@@ -513,6 +514,7 @@ void ParticleEngine::bind(const World& world,const Blocks& blocks,const BlockMod
 
 void ParticleEngine::reload(const Resources& packs,const Atlas& atlas) {
     clear();
+    impl->atlas=&atlas;
     for (auto& pair:impl->defs) {
         auto& def=pair.second;
         if (!def.textured) continue;
@@ -532,6 +534,7 @@ void ParticleEngine::sprites(std::string_view type,std::vector<const Sprite*> fr
 const std::vector<const Sprite*>& ParticleEngine::sprites(std::string_view type) const {
     return impl->defs.at(splitId(type).second).frames;
 }
+const Sprite* ParticleEngine::picture(std::string_view id) const { return impl->atlas?&impl->atlas->find(id):nullptr; }
 void ParticleEngine::seed(std::int64_t engine,std::int64_t level,std::int64_t spell,std::int64_t packet) {
     impl->engineRandom.setSeed(engine);
     impl->levelRandom.setSeed(level);
@@ -546,6 +549,17 @@ LegacyRandom& ParticleEngine::spellRandom() { return impl->mathRandom; }
 bool ParticleEngine::add(const Particle& o,Double3 pos,Double3 v,bool force,bool always) {
     const auto it=impl->defs.find(splitId(o.type).second);
     return filtered(o,pos,v,force || (it!=impl->defs.end() && it->second.force),always);
+}
+bool ParticleEngine::add(const Particle& o,Double3 pos,Double3 v,bool force,const Tune& tune) {
+    if (!add(o,pos,v,force,force)) return false;
+    auto& p=impl->pending.back();  // 방금 만든 것
+    if (tune.color) p.color=p.from=p.to=particleRgb(*tune.color);
+    if (tune.toColor) p.to=particleRgb(*tune.toColor), p.fade=true;
+    if (tune.alpha<1) p.alpha=p.originalAlpha=tune.alpha, p.translucent=true;
+    p.size*=tune.size, p.minSize*=tune.size, p.maxSize*=tune.size;
+    if (tune.life) p.life=tune.life;
+    if (tune.sprite) p.sprite=tune.sprite;
+    return true;
 }
 bool ParticleEngine::addAlwaysVisible(const Particle& o,Double3 pos,Double3 v) {
     // 강제 여부를 받지 않는 오버로드는 종류의 overrideLimiter 도 무시한다.

@@ -10,7 +10,7 @@ client.on("key", function(id, pressed)
   end
 end)
 
-client.on("hud", function(g)
+client.on("draw_hud", function(g)
   local x, y, z = player.pos()
   if not shown or not x then return end -- x is nil while not in a world
   local yaw = player.rotation()

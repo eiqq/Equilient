@@ -20,8 +20,8 @@ client.on("tooltip", function(stack, lines, info)
       table.insert(lines, {{text = label, color = 0xffbf66}})
     end
   end
-  if setting("wear") and stack.maxDamage then
-    table.insert(lines, ("Durability %d / %d"):format(stack.maxDamage - stack.damage, stack.maxDamage))
+  if setting("wear") and stack.max_damage then
+    table.insert(lines, ("Durability %d / %d"):format(stack.max_damage - stack.damage, stack.max_damage))
   end
   if setting("contents") then
     local grid, columns = contents(stack)

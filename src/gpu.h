@@ -132,7 +132,7 @@ public:
 
     BufferPtr createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool cpuVisible = false);
     TexturePtr createTexture(VkFormat format, int width, int height, VkImageUsageFlags usage, int mips = 1, int layers = 1);
-    TexturePtr mipView(const TexturePtr& of, int mip);  // 밉 한 단계에 그릴 때
+    TexturePtr mipView(const TexturePtr& of, int mip, bool opaque = false);  // 밉 한 단계에 그릴 때. opaque: 적힌 투명도와 상관없이 비치지 않는 그림으로 읽는다
     VkSampler sampler(const SamplerInfo& info);
     PipelinePtr createPipeline(const PipelineInfo& info, const ShaderFiles& files, const ShaderCompiler& compiler);  // 여러 스레드에서 불러도 된다
 
@@ -148,6 +148,7 @@ public:
     void clear(const Texture& t, float r, float g, float b, float a);
     void clearDepth(const Texture& t, float value);
     void copy(const Texture& from, const Texture& to);
+    void blit(const Texture& from, const Texture& to, bool flip = false);  // 크기를 맞춰 옮긴다. flip: 위아래를 뒤집는다 (그린 화면은 아래에서부터, 읽은 그림은 위에서부터다)
     std::uint8_t* reserve(std::size_t size, std::size_t align, Slice& out);  // transient 와 같은 곳을 비워 준다. 받은 자리에 차례로 쓰고(읽지 않는다) flush 를 부른다
     void flush(const Slice& written);
     std::vector<std::uint8_t> read(const Texture& from, int mip = 0);  // 끝날 때까지 기다려 픽셀을 가져온다

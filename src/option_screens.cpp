@@ -189,15 +189,15 @@ struct ChoiceSlider : Slider {
 struct OptionCycle : CycleButton {
     using CycleButton::CycleButton;
     int displayed = -1;
-    Component caption;
-    void render(GuiGraphics& g, int x, int y, float partial) override {
-        if (displayed != index) {
-            if (displayed == -1) caption = message;
-            message = label(caption, values.at(index));
-            displayed = index;
-        }
-        Button::render(g, x, y, partial);
+    Component name;
+    void refresh() {
+        if (displayed == index) return;
+        if (displayed == -1) name = message;
+        message = label(name, values.at(index));
+        displayed = index;
     }
+    void render(GuiGraphics& g, int x, int y, float partial) override { refresh(), Button::render(g, x, y, partial); }
+    Component caption() const override { return displayed == index ? message : label(displayed == -1 ? message : name, values.at(index)); }
 };
 
 struct MenuScreen : WidgetScreen {
@@ -386,6 +386,7 @@ class SettingsPanel final : public MenuScreen {
 #endif
         if (spec.kind == "unit" || spec.kind == "slider") {
             auto& slider = add<ChoiceSlider>(box, Component{});
+            slider.scriptName = spec.name;
             sliders.push_back(&slider);
             slider.spec = &spec;
             sync(slider);
@@ -398,7 +399,8 @@ class SettingsPanel final : public MenuScreen {
             return slider;
         }
         auto& widget = add<OptionCycle>(box, tr(spec.caption), spec.labels);
-        syncCycle(widget, spec);
+        widget.scriptName = spec.name, widget.byHand = spec.name == "fullscreen" || spec.name == "exclusiveFullscreen";
+        syncCycle(widget, spec), widget.refresh();
         widget.onChange = [this, &widget, &spec](int i) { cycle(widget, spec, i); };
         cycles.push_back({&widget, &spec});
         if (spec.name == "narrator" || (spec.name == "rotateWithMinecart" && !hooks.minecartImprovements)) widget.active = false;
@@ -458,6 +460,24 @@ public:
     void closed() override;
     void close() override;
     bool allowGlobalShortcut() const override { return !host.millis || host.millis() - lastKeySelection >= 20; }
+    addons::Panel panel() const override {
+        static constexpr const char* names[] = {"main", "video", "sound", "controls", "mouse", "keys", "chat", "skin", "language", "accessibility", "online", "packs", "font", "equilient"};
+        return {"options", false, names[int(page)]};
+    }
+    std::vector<Row>::iterator rowOf(const Widget& w) { return std::find_if(rows.begin(), rows.end(), [&](const Row& r) { return r.widget == &w; }); }
+    void place(Widget& w, const GuiRect& to) override {
+        if (const auto row = rowOf(w); row != rows.end()) row->y += to.y - w.box.y;
+        w.box = to;
+    }
+    std::optional<GuiRect> clip(const Widget& w) const override { return const_cast<SettingsPanel*>(this)->rowOf(w) == rows.end() ? std::nullopt : std::optional(area->box); }
+    bool room(Widget& w, int pixels) override {
+        const auto row = rowOf(w);
+        if (row == rows.end()) return false;
+        const int from = row->y;
+        for (auto& r : rows) if (r.y >= from) r.y += pixels, r.widget->box.y += pixels;
+        area->rowHeight += pixels, area->setCount(1);
+        return true;
+    }
     bool key(const KeyPress&) override;
     bool keyUp(const KeyPress&) override;
     bool pressed(const MousePress&) override;
@@ -558,6 +578,7 @@ void SettingsPanel::content() {
         const auto place = [&] { return GuiRect{width / 2 + 25, 37 + offset, 130, 20}; };
         const auto row = [&](const std::string& name, Widget& control) -> Widget& {
             captions.emplace(&control, visualOrder(flatten(text(name), *host.language)));
+            control.scriptName = "equilient." + name;
             offset += 25;
             return control;
         };
@@ -620,7 +641,7 @@ void SettingsPanel::content() {
                 (opts.modelParts & bit) ? 0 : 1, [this, bit](int i) {
                     if (i) opts.modelParts &= ~bit;
                     else opts.modelParts |= bit;
-                });
+                }).scriptName = part.second;  // 켜고 끄면 글의 번역 키가 바뀐다
             if (column) offset += 25;
             column ^= 1;
         }
@@ -689,6 +710,7 @@ void SettingsPanel::keyRow(int i) {
         opts.keys.bind(i, opts.keys[i].defaultKey);
         updateKeys();
     });
+    change.scriptName = opts.keys[i].name, restore.scriptName = change.scriptName + ".reset";
     keyRows.push_back({i, &change, &restore, std::move(name)});
     offset += 20;
 }
@@ -916,6 +938,7 @@ bool SettingsPanel::scrolled(double x, double y, double dx, double dy) {
 }
 
 struct LanguagePanel final : MenuScreen {
+    addons::Panel panel() const override { return {"options", false, "language"}; }
     const Component* screenTitle() const override { static const auto label = tr("options.language.title"); return &label; }
     using MenuScreen::MenuScreen;
     std::vector<LanguageRow> languages;
@@ -1084,6 +1107,11 @@ std::string packCompatibility(const Json& pack) {
 namespace {
 
 struct PackPanel final : MenuScreen {
+    addons::Panel panel() const override { return {"options", false, "packs"}; }
+    std::vector<Widget*> widgets() override {  // 묻는 말과 그 답은 애드온에 보이지 않는다
+        auto all = MenuScreen::widgets();
+        return all.resize(std::min(all.size(), regular)), all;
+    }
     const Component* screenTitle() const override { static const auto label = tr("resourcePack.title"); return &label; }
     using MenuScreen::MenuScreen;
     struct Info {
@@ -1405,7 +1433,8 @@ void PackPanel::layout(int w, int h) {
     search->responder = [this](const std::string&) { filter(); };
     if (!query.empty()) search->setValue(query);
     else filter();
-    button(footer(0), "pack.openFolder", hooks.openFolder).tooltip = tr("pack.folderInfo");
+    auto& folder = button(footer(0), "pack.openFolder", hooks.openFolder);
+    folder.tooltip = tr("pack.folderInfo"), folder.byHand = true;
     button(footer(1), "gui.done", [this] { close(); });
     regular = children.size();
     add<TextLabel>({0, 0, 0, 9}, Component{});

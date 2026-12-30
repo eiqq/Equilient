@@ -1,5 +1,5 @@
 {
-  "api": 3,
+  "api": 1,
   "id": "quiet",
   "name": {"en": "Quiet", "ko": "소리 조절"},
   "description": {"en": "Use /quiet to adjust recent sounds and hide particles.", "ko": "/quiet으로 최근 소리의 크기를 바꾸고 입자를 숨깁니다."},

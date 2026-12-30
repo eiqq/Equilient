@@ -359,7 +359,7 @@ void DebugScreen::gather(const Input& in, const Language* lang) {
         fact(Kind::Misc, "Packets").value(Decimal{in.tx, 0}).text(" tx, ").value(Decimal{in.rx, 0}).text(" rx");
     }
     if (const auto misc = std::find(order_.begin(), order_.end(), Kind::Misc); misc != order_.end()) std::rotate(misc, misc + 1, order_.end());
-    if (overlay()) {
+    if (overlay() && mask_) {
         nameKeys(settings(in.options), lang);
         const auto status = [](bool visible) { return visible ? " visible" : " hidden"; };
         auto& lines = group(Kind::Help).lines;
@@ -382,9 +382,7 @@ void DebugScreen::drawGroups(GuiGraphics& g, const Input& in, int w, int h) {
         if (measure && line.width < 0) line.width = g.font.width(line.text);
         return line.width;
     };
-    const auto add = [&](Kind kind, int side) {
-        const Group& group = groups_[int(kind)];
-        const Look& look = looks[int(kind)];
+    const auto box = [&](const Group& group, const Look& look, int side) {
         // DebugGroupContents.extract 가 재는 차례(줄, 제목, 이름, 값)대로 글리프가 글자판에 붙는다. 이름 뒤의 쌍점은 재지 않는다
         const std::size_t first = texts_, count = group.facts.size();
         int names = 0, width = 0;
@@ -422,8 +420,8 @@ void DebugScreen::drawGroups(GuiGraphics& g, const Input& in, int w, int h) {
         }
         if (look.accent >= 0) g.fill(side ? w - 1 : 0, top - 1, side ? w : 1, top + height + 1, 0xff000000 | std::uint32_t(look.accent));
         column.height += height + 9;
-        column.now.push_back(kind);
     };
+    const auto add = [&](Kind kind, int side) { box(groups_[int(kind)], looks[int(kind)], side), sides_[side].now.push_back(kind); };
     for (Side& s : sides_) s.before = std::move(s.now), s.now.clear(), s.height = 2;
     for (int side : {0, 1}) if (!groups_[side].lines.empty()) add(Kind(side), side);
     order_.erase(std::remove_if(order_.begin(), order_.end(), [&](Kind k) { return groups_[int(k)].empty(); }), order_.end());
@@ -442,13 +440,21 @@ void DebugScreen::drawGroups(GuiGraphics& g, const Input& in, int w, int h) {
         if (sides_[0].height < sides_[1].height && !full(0)) add(k, 0);
         else if (!full(1)) add(k, 1);
     }
+    if (overlay() && addons::Controls::debug) addons::Controls::debug([&](const addons::DebugLines& one) {
+        for (int side : {0, 1}) if (const auto& rows = side ? one.right : one.left; !rows.empty() && !full(side)) {
+            Group group;
+            group.lines = rows;
+            box(group, {one.name.c_str(), -1, side}, side);
+        }
+    });
 }
 
 #else
 const DebugScreen::Lines& DebugScreen::lines(const Input& in) { return makeLines(in, in.language); }
 
 const DebugScreen::Lines& DebugScreen::makeLines(const Input& in, const Language* lang) {
-    if (!mask_) {
+    const bool added = overlay() && addons::Controls::debug;
+    if (!mask_ && !added) {
         lines_.left.clear();
         lines_.right.clear();
         return lines_;
@@ -559,7 +565,7 @@ const DebugScreen::Lines& DebugScreen::makeLines(const Input& in, const Language
     if (pos) position(group(), in, enabled(Id::PlayerPosition), enabled(Id::PlayerSectionPosition), enabled(Id::PlayerSpeed));
     if (specs) systemStats(group(), in);
 
-    if (overlay()) {
+    if (overlay() && mask_) {
         nameKeys(settings(in.options), lang);
         auto key = [&](Line row, int i) { row << keyName(i); };
         auto status = [](bool visible) { return visible ? " visible" : " hidden"; };
@@ -577,6 +583,14 @@ const DebugScreen::Lines& DebugScreen::makeLines(const Input& in, const Language
         bottom << " Lightmap" << status(chart() == Chart::Lightmap);
         key(left.add() << "To edit: press ", 5);
     }
+    if (added) addons::Controls::debug([&](const addons::DebugLines& one) {
+        for (bool side : {false, true}) if (const auto& rows = side ? one.right : one.left; !rows.empty()) {
+            auto& out = side ? right : left;
+            out.gap();
+            out.add() << "§n" << one.name;
+            for (const auto& row : rows) out.add() << row;
+        }
+    });
     lines_.left.resize(left.used);
     lines_.right.resize(right.used);
     return lines_;

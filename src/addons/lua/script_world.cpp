@@ -2,11 +2,14 @@
 #include "script.h"
 
 #include "../../entity_data.h"
+#include "../../entity_motion.h"
 #include "../../hud_feed.h"
 #include "../../item_tooltip.h"
 #include "../../physics.h"
 #include "../../raycast.h"
 #include "../../screen.h"
+#include "../../teams.h"
+#include "../../world_options.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,12 +33,29 @@ struct Here {  // 지금 보이는 세계. 월드에 없으면 me 가 없다
 int text(lua_State* l, const std::string& s) { return lua_pushlstring(l, s.data(), s.size()), 1; }
 void field(lua_State* l, const char* name, const std::string& value) { lua_pushlstring(l, value.data(), value.size()), lua_setfield(l, -2, name); }
 void field(lua_State* l, const char* name, lua_Integer value) { lua_pushinteger(l, value), lua_setfield(l, -2, name); }
+int truth(lua_State* l, bool value) { return lua_pushboolean(l, value), 1; }
+int place(lua_State* l, const std::optional<GlobalPos>& at) {  // x, y, z, 차원
+    if (!at) return 0;
+    for (const int v : at->pos) lua_pushinteger(l, v);
+    return text(l, at->dimension), 4;
+}
 
 // ---- player ----
 int name(lua_State* l) {
     const Here at(l);
+    if (!at.me) return 0;
+    const auto mine = at.game.players.find(at.game.myUuid);  // 막 들어왔을 때는 접속자 목록이 아직 비어 있다
+    return text(l, mine != at.game.players.end() ? mine->second.profile.string("name") : at.game.myName);
+}
+int uuid(lua_State* l) {
+    const Here at(l);
+    return at.me ? text(l, uuidText(at.game.myUuid)) : 0;
+}
+int myTeam(lua_State* l) {
+    const Here at(l);
     const auto mine = at.game.players.find(at.game.myUuid);
-    return at.me && mine != at.game.players.end() ? text(l, mine->second.profile.string("name")) : 0;
+    const std::string* team = at.me && mine != at.game.players.end() ? at.game.scoreboard.teamName(mine->second.profile.string("name")) : nullptr;
+    return team ? text(l, *team) : 0;
 }
 int pos(lua_State* l) {
     const Here at(l);
@@ -79,24 +99,34 @@ int air(lua_State* l) {
     return at.me && at.in ? (lua_pushinteger(l, at.in->air), lua_pushinteger(l, at.in->maxAir), 2) : 0;
 }
 int gamemode(lua_State* l) {
-    static const char* const kModes[] = {"survival", "creative", "adventure", "spectator"};
     const Here at(l);
-    return at.me && at.game.gameMode >= 0 && at.game.gameMode < 4 ? (lua_pushstring(l, kModes[at.game.gameMode]), 1) : 0;
+    return at.me && at.game.gameMode >= 0 && at.game.gameMode < 4 ? (lua_pushstring(l, kGameModes[at.game.gameMode]), 1) : 0;
 }
-int sneaking(lua_State* l) {
+template <bool PlayerPhysics::*Is> int moving(lua_State* l) {
     const Here at(l);
-    return at.me ? (lua_pushboolean(l, at.game.playerPhysics && at.game.playerPhysics->crouching), 1) : 0;
+    return at.me ? truth(l, at.game.playerPhysics && at.game.playerPhysics->*Is) : 0;
 }
-int sprinting(lua_State* l) {
+template <bool Game::*Is> int able(lua_State* l) {
     const Here at(l);
-    return at.me ? (lua_pushboolean(l, at.game.playerPhysics && at.game.playerPhysics->sprinting), 1) : 0;
+    return at.me ? truth(l, at.game.*Is) : 0;
 }
 int grounded(lua_State* l) {
     const Here at(l);
-    return at.me ? (lua_pushboolean(l, at.me->onGround), 1) : 0;
+    return at.me ? truth(l, at.me->onGround) : 0;
+}
+int lastDeath(lua_State* l) {
+    const Here at(l);
+    return at.me ? place(l, at.game.lastDeath) : 0;
+}
+int cooldown(lua_State* l) {
+    luaL_checkany(l, 1);
+    const Here at(l);
+    if (!at.me || lua_isnil(l, 1)) return 0;  // 빈손(player.item 이 nil)을 그대로 넘겨도 되게
+    const auto [left, total] = at.view.at.ui.play.inventory.cooldownTicks(stackAt(l, 1));
+    return lua_pushinteger(l, left), lua_pushinteger(l, total), 2;
 }
 int attack(lua_State* l) {
-    if (lua_gettop(l)) return luaL_error(l, "player.attack takes no arguments");
+    if (lua_gettop(l)) return luaL_error(l, "player.attack_charge takes no arguments");
     const Here at(l);
     if (!at.me || at.game.spectator() || at.game.health <= 0) return 0;
     const auto [strength, ticks] = at.view.at.ui.play.attackGauge(*at.me);
@@ -160,9 +190,9 @@ int vehicle(lua_State* l) {
     const auto& fields = entityType(e->type).fields;
     const float* h = unsigned(hp) < fields.size() && fields[hp].name == "LivingEntity.DATA_HEALTH_ID" ? e->get<float>(hp) : nullptr;
     lua_pushnumber(l, h ? *h : 0), lua_setfield(l, -2, "health");
-    lua_pushnumber(l, e->attribute("minecraft:max_health", h ? 20 : 0)), lua_setfield(l, -2, "maxHealth");
+    lua_pushnumber(l, e->attribute("minecraft:max_health", h ? 20 : 0)), lua_setfield(l, -2, "max_health");
     const bool jump = at.view.at.feed && at.view.at.feed->canJump();
-    lua_pushboolean(l, jump), lua_setfield(l, -2, "canJump");
+    lua_pushboolean(l, jump), lua_setfield(l, -2, "can_jump");
     lua_pushnumber(l, jump ? std::clamp(e->jumpScale, 0.f, 1.f) : 0.f), lua_setfield(l, -2, "jump");
     return 1;
 }
@@ -226,12 +256,8 @@ int block(lua_State* l) {
     if (!s) return 0;
     return blockName(l, game.blocks, stateAt(*s, p)), 1;
 }
-int state(lua_State* l) {
-    const Here at(l);
-    const BlockPos p = point(l);
-    const Section* s = at.me ? section(at.game.world, p) : nullptr;
-    if (!s) return 0;
-    auto props = at.view.at.ui.play.blockProperties(stateAt(*s, p));
+int pushState(lua_State* l, const Here& at, int state) {
+    auto props = at.view.at.ui.play.blockProperties(state);
     lua_newtable(l);
     while (!props.empty()) {
         const auto end = props.find(',');
@@ -245,6 +271,19 @@ int state(lua_State* l) {
         props.remove_prefix(end + 1);
     }
     return 1;
+}
+int state(lua_State* l) {
+    const Here at(l);
+    const BlockPos p = point(l);
+    const Section* s = at.me ? section(at.game.world, p) : nullptr;
+    return s ? pushState(l, at, stateAt(*s, p)) : 0;
+}
+int blockData(lua_State* l) {
+    const Here at(l);
+    const BlockPos p = point(l);
+    script(l).check(l);
+    const BlockEntity* e = at.me ? at.game.world.blockEntity(p) : nullptr;
+    return e ? (pushData(l, e->data, at.view.at.ui.language), 1) : 0;
 }
 int top(lua_State* l) {
     const Here at(l);
@@ -283,6 +322,61 @@ int biome(lua_State* l) {
     if (!section(at.game.world, p)) return 0;
     const std::string found = at.game.registries.name("minecraft:worldgen/biome", at.game.world.biome(p.x, p.y, p.z));
     return found.empty() ? 0 : text(l, found);
+}
+
+// ---- 태그: 서버가 준 것 ----
+std::string named(lua_State* l, int index) {
+    luaL_checktype(l, index, LUA_TSTRING);
+    const auto id = str(l, index, 256);
+    const auto [space, path] = splitId(id);
+    if (path.empty() || !validNamespace(space) || !validPath(path)) luaL_argerror(l, index, "expected an id such as \"minecraft:stone\", without #");
+    return space + ":" + path;
+}
+std::pair<const char*, int> thing(lua_State* l, const Here& at) {  // 앞의 두 인자: 종류와 이름 -> 등록부와 번호
+    static const char* const kinds[] = {"block", "item", "entity", "fluid", "biome", "enchantment", nullptr};
+    static const char* const registries[] = {"minecraft:block", "minecraft:item", "minecraft:entity_type", "minecraft:fluid", "minecraft:worldgen/biome", "minecraft:enchantment"};
+    const char* const registry = registries[luaL_checkoption(l, 1, nullptr, kinds)];
+    const auto id = named(l, 2);
+    return {registry, at.me ? at.game.registries.id(registry, id) : -1};
+}
+int tagged(lua_State* l) {
+    const Here at(l);
+    const auto [registry, id] = thing(l, at);
+    const auto tag = named(l, 3);
+    return id >= 0 ? truth(l, at.game.registries.tagged(registry, tag, id)) : 0;
+}
+int tags(lua_State* l) {
+    const Here at(l);
+    const auto [registry, id] = thing(l, at);
+    script(l).check(l);
+    if (id < 0) return 0;
+    lua_newtable(l);
+    lua_Integer n = 0;
+    for (const std::string& tag : at.game.registries.tagsOf(registry, id)) text(l, tag), lua_rawseti(l, -2, ++n);
+    return 1;
+}
+
+int difficulty(lua_State* l) {
+    static const char* const names[] = {"peaceful", "easy", "normal", "hard"};
+    const Here at(l);
+    return at.me ? (lua_pushstring(l, names[worldDifficulty(at.view.at.ui) & 3]), 1) : 0;
+}
+int hardcore(lua_State* l) {
+    const Here at(l);
+    return at.me && at.view.at.feed ? truth(l, at.view.at.feed->hardcore) : 0;
+}
+int border(lua_State* l) {
+    const Here at(l);
+    if (!at.me) return 0;
+    const WorldBorder& b = at.game.border;
+    lua_createtable(l, 0, 5);
+    const std::pair<const char*, double> numbers[] = {{"x", b.centerX}, {"z", b.centerZ}, {"size", b.width()}, {"target", b.nextWidth()}};
+    for (const auto& [key, v] : numbers) lua_pushnumber(l, v), lua_setfield(l, -2, key);
+    return field(l, "ticks", b.ticksLeft()), 1;
+}
+int spawn(lua_State* l) {
+    const Here at(l);
+    return at.me ? place(l, at.game.spawn) : 0;
 }
 
 int scan(lua_State* l) {
@@ -331,7 +425,41 @@ int scan(lua_State* l) {
     return 1;
 }
 
-void pushEntity(lua_State* l, const Here& at, const Entity& e, bool equipment) {
+void details(lua_State* l, const Here& at, const Entity& e) {  // world.entity 에만 있는 것. 표는 스택의 맨 위
+    static const int flags = entityField("Entity.DATA_SHARED_FLAGS_ID"), custom = entityField("Entity.DATA_CUSTOM_NAME");
+    const Language* const words = at.view.at.ui.language;
+    const auto number = [&](const char* key, double v) { lua_pushnumber(l, v), lua_setfield(l, -2, key); };
+    const auto yes = [&](const char* key, bool v) { lua_pushboolean(l, v), lua_setfield(l, -2, key); };
+    field(l, "uuid", uuidText(e.uuid));
+    number("vx", e.pos[0] - e.old[0]), number("vy", e.pos[1] - e.old[1]), number("vz", e.pos[2] - e.old[2]);
+    const EntitySize size = motion::size(e);
+    number("width", size.width), number("height", size.height);
+    yes("on_ground", e.onGround);
+    if (const int* bits = e.get<int>(flags)) yes("glowing", *bits & 64);
+    if (const Nbt* tag = e.get<Nbt>(custom); tag && *tag) parts(l, readText(*tag), words), lua_setfield(l, -2, "name_parts");
+    if (const auto* mine = teams::teamOf(at.game, e))  // 길들인 것은 주인의 팀이다
+        for (const auto& [id, team] : at.game.scoreboard.teams) if (&team == mine) field(l, "team", id);
+    if (e.vehicle >= 0) field(l, "vehicle", e.vehicle);
+    lua_createtable(l, int(e.passengers.size()), 0);
+    for (std::size_t i = 0; i < e.passengers.size(); i++) lua_pushinteger(l, e.passengers[i]), lua_rawseti(l, -2, lua_Integer(i + 1));
+    lua_setfield(l, -2, "passengers");
+    for (const auto& [key, stack] : e.equipment) if (pushItem(l, stack, words)) lua_setfield(l, -2, key.c_str());
+
+    // 종류마다 이름이 다른 칸들: 아이템(떨어진 것, 디스플레이, 액자, 던진 것), 블록(디스플레이, TNT, 엔더맨이 든 것, 광산 수레에 얹은 것), 새끼인가, 글
+    int block = entityType(e.type).name == "minecraft:falling_block" ? e.spawnData : -1;
+    const auto& fields = entityType(e.type).fields;
+    for (std::size_t i = 0; i < std::min(fields.size(), e.data.size()); i++) {
+        const std::string &name = fields[i].name, &codec = entitySerializers()[std::size_t(fields[i].serializer)];
+        const EntityValue& v = e.data[i];
+        if (const auto* stack = std::get_if<ItemStack>(&v)) {
+            if (pushItem(l, *stack, words)) lua_setfield(l, -2, "item");
+        } else if (const int* state = std::get_if<int>(&v); state && (codec == "BLOCK_STATE" || codec == "OPTIONAL_BLOCK_STATE")) block = *state;
+        else if (const bool* baby = std::get_if<bool>(&v); baby && name.find(".DATA_BABY_ID") != name.npos) yes("baby", *baby);
+        else if (const Nbt* said = std::get_if<Nbt>(&v); said && name == "TextDisplay.DATA_TEXT_ID") textField(l, "text", "parts", readText(*said), words);
+    }
+    if (block >= 0 && block < at.game.blocks.size()) blockName(l, at.game.blocks, block), lua_setfield(l, -2, "block"), pushState(l, at, block), lua_setfield(l, -2, "state");
+}
+void pushEntity(lua_State* l, const Here& at, const Entity& e, bool detailed) {
     static const int flags = entityField("Entity.DATA_SHARED_FLAGS_ID"), healthId = entityField("LivingEntity.DATA_HEALTH_ID");
     const float t = script(l).partial;
     const Double3 p = t == 1 ? e.pos : e.at(t);
@@ -346,10 +474,9 @@ void pushEntity(lua_State* l, const Here& at, const Entity& e, bool equipment) {
     const auto& fields = entityType(e.type).fields;
     if (unsigned(healthId) < fields.size() && fields[healthId].name == "LivingEntity.DATA_HEALTH_ID") {
         if (const float* hp = e.get<float>(healthId)) number("health", *hp);
-        if (const auto it = e.attributes.find("minecraft:max_health"); it != e.attributes.end()) number("maxHealth", it->second);
+        if (const auto it = e.attributes.find("minecraft:max_health"); it != e.attributes.end()) number("max_health", it->second);
     }
-    if (equipment) for (const auto& [key, stack] : e.equipment)
-        if (pushItem(l, stack, at.view.at.ui.language)) lua_setfield(l, -2, key.c_str());
+    if (detailed) details(l, at, e);
 }
 int entities(lua_State* l) {
     const Here at(l);
@@ -380,19 +507,6 @@ int ping(lua_State* l) {
     const Here at(l);
     const auto mine = at.game.players.find(at.game.myUuid);
     return at.me && mine != at.game.players.end() ? (lua_pushinteger(l, mine->second.latency), 1) : 0;
-}
-int players(lua_State* l) {  // 접속자 목록(Tab)에 보이는 그대로
-    const Here at(l);
-    if (!at.me) return 0;
-    lua_newtable(l);
-    lua_Integer n = 0;
-    for (const auto& [id, p] : at.game.players) {
-        if (!p.listed) continue;
-        lua_createtable(l, 0, 2);
-        field(l, "name", p.profile.string("name")), field(l, "ping", p.latency);
-        lua_rawseti(l, -2, ++n);
-    }
-    return 1;
 }
 
 int ray(lua_State* l) {  // 어디서 어디로든. 겨눈 것(player.target)과 달리 손이 닿는 거리를 따지지 않는다
@@ -588,7 +702,7 @@ void batches(Script& s) {
                     lua_pushboolean(l,v.flags & 2),lua_setfield(l,-2,"sneaking");
                     lua_pushboolean(l,v.flags & 32),lua_setfield(l,-2,"invisible");
                     if (v.health) lua_pushnumber(l,*v.health),lua_setfield(l,-2,"health");
-                    if (v.maximum) lua_pushnumber(l,*v.maximum),lua_setfield(l,-2,"maxHealth");
+                    if (v.maximum) lua_pushnumber(l,*v.maximum),lua_setfield(l,-2,"max_health");
                 }
             };
             listOf(l,c.added,push), listOf(l,c.removed,push);
@@ -663,7 +777,7 @@ bool pushItem(lua_State* l, const ItemStack& stack, const Language* language) {
     field(l, "id", stack.item), field(l, "name", plain(itemName(stack), language)), field(l, "count", stack.count);
     if (const Nbt* most = stack.component("minecraft:max_damage")) {
         const Nbt* damage = stack.component("minecraft:damage");
-        field(l, "damage", damage ? damage->i32() : 0), field(l, "maxDamage", most->i32());
+        field(l, "damage", damage ? damage->i32() : 0), field(l, "max_damage", most->i32());
     }
     return true;
 }
@@ -681,13 +795,18 @@ void openWorld(lua_State* l) {
     lua_createtable(l, v ? int(v->at.ui.game.blocks.types.size()) : 0, 0);
     script(l).names = luaL_ref(l, LUA_REGISTRYINDEX);
     library(l, "player", {{"vehicle", ask<vehicle>}, {"using", ask<usingItem>}});
+    library(l, "player", {{"uuid", ask<uuid>}, {"team", ask<myTeam>}, {"cooldown", ask<cooldown>}, {"flying", ask<able<&Game::flying>>}, {"can_fly", ask<able<&Game::mayFly>>},
+                          {"swimming", ask<moving<&PlayerPhysics::swimming>>}, {"gliding", ask<moving<&PlayerPhysics::fallFlying>>}, {"last_death", ask<lastDeath>}});
     library(l, "player", {{"name", ask<name>}, {"pos", ask<pos>}, {"rotation", ask<rotation>}, {"velocity", ask<velocity>}, {"health", ask<health>}, {"food", ask<food>},
-                          {"xp", ask<xp>}, {"armor", ask<armor>}, {"air", ask<air>}, {"gamemode", ask<gamemode>}, {"sneaking", ask<sneaking>}, {"sprinting", ask<sprinting>},
-                          {"grounded", ask<grounded>}, {"attack", ask<attack>}, {"selected", ask<selected>}, {"item", ask<item>}, {"effects", ask<effects>}, {"target", ask<target>}});
+                          {"xp", ask<xp>}, {"armor", ask<armor>}, {"air", ask<air>}, {"gamemode", ask<gamemode>}, {"sneaking", ask<moving<&PlayerPhysics::crouching>>}, {"sprinting", ask<moving<&PlayerPhysics::sprinting>>},
+                          {"on_ground", ask<grounded>}, {"attack_charge", ask<attack>}, {"selected", ask<selected>}, {"item", ask<item>}, {"effects", ask<effects>}, {"target", ask<target>}});
     library(l, "world", {{"time", ask<worldTime>}, {"weather", ask<weather>}, {"dimension", ask<dimension>}, {"biome", ask<biome>},
                          {"block", ask<block>}, {"state", ask<state>}, {"top", ask<top>}, {"color", ask<color>}, {"light", ask<light>},
                          {"scan", ask<scan>}, {"entities", ask<entities>}, {"entity", ask<entity>}, {"ray", ask<ray>}});
-    library(l, "server", {{"address", ask<address>}, {"ping", ask<ping>}, {"players", ask<players>}});
+    library(l, "world", {{"data", ask<blockData>}, {"tagged", ask<tagged>}, {"tags", ask<tags>}, {"difficulty", ask<difficulty>}, {"hardcore", ask<hardcore>}, {"border", ask<border>},
+                         {"spawn", ask<spawn>}});
+    library(l, "server", {{"address", ask<address>}, {"ping", ask<ping>}});
+    openServer(l);
 }
 
 }  // namespace mc::addons::lua

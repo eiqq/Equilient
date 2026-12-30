@@ -1,5 +1,5 @@
 {
-  "api": 2,
+  "api": 1,
   "id": "mount_hud",
   "name": {"en": "Mount HUD", "ko": "탈것 체력"},
   "description": {"en": "Shows the mount's health without covering hunger or experience.", "ko": "허기와 경험치를 가리지 않고 탈것의 체력을 보여 줍니다."},

@@ -16,13 +16,13 @@ client.command("reconnect", {
   run = function()
     local draft, ko = words, client.language() == "ko_kr"
     local title = ko and "다시 연결하지 않을 문구 (한 줄에 하나씩)" or "Skip reconnect for these words (one per line)"
-    client.open{
+    screen.open{
       title = title,
       draw = function(g, x, y)
         g:text(title, 12, 10, 0xffffff)
       end,
       layout = function(s, w, h)
-        s:text{x = 12, y = 26, w = w - 24, h = h - 64, max = 1024,
+        s:textarea{x = 12, y = 26, w = w - 24, h = h - 64, max = 1024,
                text = draft, hint = "ban", on = function(text) draft = text end}
         s:button{x = w//2 - 84, y = h - 30, w = 80, text = ko and "저장" or "Save",
                  on = function()

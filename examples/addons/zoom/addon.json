@@ -1,5 +1,5 @@
 {
-  "api": 2,
+  "api": 1,
   "id": "zoom",
   "name": {"en": "Zoom", "ko": "확대"},
   "description": {"en": "Hold a key and turn the wheel to zoom. A spyglass keeps its own view.", "ko": "키를 누르고 휠을 돌려 확대합니다. 망원경은 그대로 둡니다."},

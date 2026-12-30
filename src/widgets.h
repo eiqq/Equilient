@@ -13,12 +13,18 @@ public:
     GuiRect box;
     Component message;
     bool visible = true, active = true, hovered = false, focused = false, focusable = true;
+    static inline std::uint64_t made = 0;
+    const std::uint64_t serial = ++made;  // Screen::serial 처럼. 지운 위젯의 주소에 새것이 놓이기도 한다
+    std::string scriptName;               // 애드온이 찾는 이름. 비었으면 글의 번역 키다
+    bool hidden = false, barred = false;  // 애드온이 감추었다 · 껐다. visible 과 active 는 게임이 다시 정하므로 따로 둔다
+    bool byHand = false;                  // 창 밖까지 바꾼다. 애드온은 플레이어가 시킨 때만 누를 수 있다
     float alpha = 1;
     int tabGroup = 0, tooltipDelay = 0;
     std::optional<Component> tooltip;
     bool contains(double x, double y) const;
     virtual bool hitTest(double x, double y) const { return contains(x,y); }
-    bool enabled() const { return active && visible; }
+    bool enabled() const { return active && visible && !hidden && !barred; }
+    virtual Component caption() const { return message; }  // 그려지는 글
 #if MC >= 260400
     bool highlighted() const { return host.byKeys() ? focused : hovered; }  // isHighlighted
     bool byKeys() const { return host.byKeys(); }
@@ -77,6 +83,7 @@ public:
     Widget& addWidget(std::unique_ptr<Widget> child);
     void clearWidgets();
     void removeWidget(Widget* child);
+    std::vector<Widget*> widgets() override;
     Widget* focused() const { return focus; }
     void setFocus(Widget* child, bool keyboard = false, bool tab = false);
     virtual void close();
@@ -145,6 +152,7 @@ public:
     void activate(InputMods) override;
     bool scrolled(double, double, double, double) override;
     void render(GuiGraphics&, int, int, float) override;
+    Component caption() const override;
 };
 class Slider : public Widget {
 public:

@@ -216,16 +216,18 @@ float elastic(float x) {
 }
 
 // SpearAnimations.firstPersonAttack. 지도를 든 손은 26.4 부터 shift 만큼 옮긴 축으로 찌르고, 두 손으로 든 지도는 돌지 않는다.
-void stab(EntityPose& p, float side, float attack, [[maybe_unused]] double shift = 0, [[maybe_unused]] bool turn = true) {
+// wide: 휘두르는 폭 (ViewTweaks::Grip::swing). 1 을 곱하는 것은 비트까지 그대로다
+void stab(EntityPose& p, float side, float attack, float wide, [[maybe_unused]] double shift = 0, [[maybe_unused]] bool turn = true) {
     const float start = sineEase(progress(attack, 0, .05f)), t = progress(attack, .05f, .2f)-1;
     const float mid = 1 + 2.70158f*cube(t) + 1.70158f*(t*t), x = progress(attack, .4f, 1);
     const float end = x == 0 || x == 1 ? x : x < .5f ? float(std::pow(2.0, 20.0*x-10)/2) : float((2-std::pow(2.0, -20.0*x+10))/2);
+    const float reach = (start-mid)*wide, tip = (start-end)*wide, back = (end-mid)*wide;
 #if MC >= 260400
-    p.translate(side*.1f*(start-mid), float(-.075f*(start-end) + shift), .65f*(start-mid));
-    if (turn) p.rotateX(-70*(start-end)*kDegToRad);
-    p.translate(0, float(-shift), -.25f*(end-mid));
+    p.translate(side*.1f*reach, float(-.075f*tip + shift), .65f*reach);
+    if (turn) p.rotateX(-70*tip*kDegToRad);
+    p.translate(0, float(-shift), -.25f*back);
 #else
-    p.translate(side*.1f*(start-mid), -.075f*(start-end), .65f*(start-mid)).rotateX(-70*(start-end)*kDegToRad).translate(0,0,-.25f*(end-mid));
+    p.translate(side*.1f*reach, -.075f*tip, .65f*reach).rotateX(-70*tip*kDegToRad).translate(0,0,-.25f*back);
 #endif
 }
 
@@ -252,10 +254,10 @@ void spear(EntityPose& p, float side, float time, float feedback, const Nbt& wea
     p.translate(0,-hit,0);
 }
 
-void whack(EntityPose& p, float side, float attack) {
-    const float a = std::sqrt(attack)*kPi, s = mth::sin(a);
-    p.translate(side*(-.4f*s), .2f*mth::sin(a*2), -.2f*mth::sin(attack*kPi));
-    p.rotateY(side*(45 + mth::sin(attack*attack*kPi)*-20)*kDegToRad).rotateZ(side*s*-20*kDegToRad)
+void whack(EntityPose& p, float side, float attack, float wide) {
+    const float a = std::sqrt(attack)*kPi, s = mth::sin(a)*wide;
+    p.translate(side*(-.4f*s), .2f*mth::sin(a*2)*wide, -.2f*mth::sin(attack*kPi)*wide);
+    p.rotateY(side*(45 + mth::sin(attack*attack*kPi)*-20*wide)*kDegToRad).rotateZ(side*s*-20*kDegToRad)
         .rotateX(s*-80*kDegToRad).rotateY(side*-45*kDegToRad);
 }
 
@@ -328,14 +330,22 @@ struct HandDraw {
         return MC < 260400 ? Hands::Swing::Whack : hands.attack.hand == h ? hands.attack.type : Hands::Swing::None;
     }
 
+    float wide(Hand h) const { return f.grips ? f.grips[h].swing : 1; }
+    void grip(EntityPose& p, Hand h, float side) const {  // 휘두른 다음에 든 자리에서 돌린다. 휘두르는 쪽은 그대로다
+        if (!f.grips || f.grips[h].still()) return;
+        const auto& g = f.grips[h];
+        p.rotateY(-side*g.turn[1]*kDegToRad).rotateX(g.turn[0]*kDegToRad).rotateZ(-side*g.turn[2]*kDegToRad).scale(g.scale,g.scale,g.scale);
+    }
+
     void emptyArm(EntityPose p, Hand h, float side, float height, float attack) const {
         const auto swing = swinging(h);
         const float amount = swing == Hands::Swing::Whack ? attack : 0;
-        const float x = std::sqrt(amount)*kPi, s = mth::sin(x);
-        p.translate(side*(-.3f*s+.64000005f), .4f*mth::sin(x*2)-.6f+height*-.6f, -.4f*mth::sin(amount*kPi)-.71999997f)
+        const float w = wide(h), x = std::sqrt(amount)*kPi, s = mth::sin(x)*w;
+        p.translate(side*(-.3f*s+.64000005f), .4f*mth::sin(x*2)*w-.6f+height*-.6f, -.4f*mth::sin(amount*kPi)*w-.71999997f)
             .rotateY(side*45*kDegToRad);
-        if (swing == Hands::Swing::Whack) p.rotateY(side*s*70*kDegToRad).rotateZ(side*mth::sin(amount*amount*kPi)*-20*kDegToRad);
-        if (swing == Hands::Swing::Stab) stab(p,side,attack);
+        if (swing == Hands::Swing::Whack) p.rotateY(side*s*70*kDegToRad).rotateZ(side*mth::sin(amount*amount*kPi)*w*-20*kDegToRad);
+        if (swing == Hands::Swing::Stab) stab(p,side,attack,w);
+        grip(p,h,side);
         p.translate(-side,3.6f,3.5f).rotateZ(side*120*kDegToRad).rotateX(200*kDegToRad).rotateY(side*-135*kDegToRad)
             .translate(side*5.6f,0,0);
         arm(p, side);
@@ -357,14 +367,15 @@ struct HandDraw {
     }
 
     void map(EntityPose p, int id, Hand h, bool two, float side, float height, float attack) const {
-        const float a = std::sqrt(attack)*kPi, s = mth::sin(a), t = mth::sin(attack*kPi);
+        const float w = wide(h), a = std::sqrt(attack)*kPi, s = mth::sin(a)*w, t = mth::sin(attack*kPi)*w;
         // 두 손으로 들면 어느 손이 휘두르는지 가리지 않는다.
         const auto swing = two && hands.attack.hand == Hands::Off ? swinging(Hands::Off) : swinging(h);
         if (two) {
             const float tilt = -mth::cos(std::clamp(1 - f.xRot/45 + .1f,0.f,1.f)*kPi)*.5f + .5f;
             if (swing == Hands::Swing::Whack) p.translate(0,-(-.2f*t)/2,-.4f*s);
-            if (swing == Hands::Swing::Stab) stab(p,1,attack,0,false);
+            if (swing == Hands::Swing::Stab) stab(p,1,attack,w,0,false);
             p.translate(0,.04f+height*-1.2f+tilt*-.5f,-.72f).rotateX(tilt*-85*kDegToRad);
+            grip(p,h,side);
             if (!f.invisible) for (float sign : {1.f,-1.f}) {
                 auto q = p;
                 q.rotateY(90*kDegToRad).rotateY(92*kDegToRad).rotateX(45*kDegToRad).rotateZ(sign*-41*kDegToRad).translate(sign*.3f,-1.1f,.45f);
@@ -376,9 +387,10 @@ struct HandDraw {
             p.translate(side*.125f,-.125f,0);
             if (!f.invisible) emptyArm(EntityPose(p).rotateZ(side*10*kDegToRad),h,side,height,attack);
             p.translate(side*.51f,-.08f+height*-1.2f,-.75f);
-            if (swing == Hands::Swing::Whack) p.translate(side*(-.5f*s),.4f*mth::sin(a*2)-.3f*s,-.3f*t)
+            if (swing == Hands::Swing::Whack) p.translate(side*(-.5f*s),.4f*mth::sin(a*2)*w-.3f*s,-.3f*t)
                 .rotateX(s*-45*kDegToRad).rotateY(side*s*-30*kDegToRad);
-            if (swing == Hands::Swing::Stab) stab(p,side,attack,-.3);
+            if (swing == Hands::Swing::Stab) stab(p,side,attack,w,-.3);
+            grip(p,h,side);
         }
         p.rotateY(180*kDegToRad).rotateZ(180*kDegToRad).scale(.38f,.38f,.38f).translate(-.5f,-.5f,0).scale(1.f/128,1.f/128,1.f/128);
         const auto data = cb.map ? cb.map(id) : Hands::Map{};
@@ -407,7 +419,8 @@ struct HandDraw {
         const auto& item = slot.visible;
         const bool main = h == Hands::Main;
         const float side = main != f.leftHanded ? 1.f : -1.f;
-        const float height = slot.scale*(1-mth::lerp(f.partialTick,slot.previous,slot.height));
+        const float height = slot.scale*(1-mth::lerp(f.partialTick,slot.previous,slot.height))*(f.grips ? f.grips[h].dip : 1), w = wide(h);
+        if (f.grips && !f.grips[h].still()) p.translate(side*f.grips[h].move[0],f.grips[h].move[1],f.grips[h].move[2]);
         if (item.empty()) {
             if (main && !f.invisible) emptyArm(p,h,side,height,attack);
             return;
@@ -428,9 +441,9 @@ struct HandDraw {
             const bool loaded = charged(item);
             if (usingItem && !loaded) pull(p,side,time,true,false,f.charge[h]);
             else {
-                if (swinging(h) == Hands::Swing::Whack) whack(p,side,attack);
-                if (swinging(h) == Hands::Swing::Stab) stab(p,side,attack);
-                if (main && loaded && attack < .001f) p.translate(side*-.641864f,0,0).rotateY(side*10*kDegToRad);
+                if (swinging(h) == Hands::Swing::Whack) whack(p,side,attack,w);
+                if (swinging(h) == Hands::Swing::Stab) stab(p,side,attack,w);
+                if (const float rest = attack < .001f ? 1 : 1-w; main && loaded && rest > 0) p.translate(side*-.641864f*rest,0,0).rotateY(side*10*rest*kDegToRad);  // 덜 휘두르면 그만큼 든 자세가 남는다
             }
         } else if (usingItem) {
             if (eating) {
@@ -440,7 +453,7 @@ struct HandDraw {
                 p.translate(side*-.14142136f,.08f,.14142136f).rotateX(-102.25f*kDegToRad).rotateY(side*13.365f*kDegToRad).rotateZ(side*78.05f*kDegToRad);
             } else if (anim == "bow" || anim == "trident") pull(p,side,time,false,anim == "trident",0);
             else if (anim == "brush") brush(p,side,f.remaining,f.partialTick);
-            else if (anim == "bundle") whack(p,side,attack);
+            else if (anim == "bundle") whack(p,side,attack,w);
             else if (anim == "spear") {
                 p.translate(side*.56f,-.52f,-.72f);
                 if (const auto* weapon = item.component("minecraft:kinetic_weapon")) spear(p,side,time,f.feedback,*weapon);
@@ -448,9 +461,10 @@ struct HandDraw {
         } else if (f.spin) {
             p.translate(side*-.4f,.8f,.3f).rotateY(side*65*kDegToRad).rotateZ(side*-85*kDegToRad);
         } else if (hands.attack.hand == h) {
-            if (hands.attack.type == Hands::Swing::Whack) whack(p,side,attack);
-            if (hands.attack.type == Hands::Swing::Stab) stab(p,side,attack);
+            if (hands.attack.type == Hands::Swing::Whack) whack(p,side,attack,w);
+            if (hands.attack.type == Hands::Swing::Stab) stab(p,side,attack,w);
         }
+        grip(p,h,side);
         if (cb.item) cb.item(item, side > 0 ? ItemDisplayContext::FirstPersonRightHand : ItemDisplayContext::FirstPersonLeftHand, p, f.light, kNoOverlay);
     }
 };
@@ -624,7 +638,7 @@ void Hud3d::render3dHud(RenderContext& gfx, const Assets& a, const Options& opti
         }
     };
     const auto& player = f.player;
-    if (!f.view.panoramic && screen.hasPlayer && screen.firstPerson && !screen.sleeping && !screen.hideGui && !screen.spectator) {
+    if (!f.view.panoramic && !f.noHands && screen.hasPlayer && screen.firstPerson && !screen.sleeping && !screen.hideGui && !screen.spectator) {
         if (split && !handDraws) handDraws = std::make_unique<Features>(device);
         auto& models = split ? *handDraws : out;
         if (part != SceneLook::ClearHand) {

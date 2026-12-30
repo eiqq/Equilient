@@ -1,5 +1,5 @@
 {
-  "api": 4,
+  "api": 1,
   "id": "crosshair",
   "name": {"en": "Small crosshair", "ko": "작은 조준점"},
   "description": {"en": "A small four-point crosshair with an open center.", "ko": "가운데가 빈 네 갈래 조준점입니다."},

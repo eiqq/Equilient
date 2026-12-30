@@ -24,6 +24,11 @@ public:
     float nextFloat();
 };
 
+struct SoundGuest {  // 애드온이 낸 소리에만 있는 것
+    std::string caption;  // 자막. 비면 소리 표에 적힌 것
+    float reach = 0;      // 들리는 거리. 0 이면 파일에 적힌 대로
+};
+
 struct SoundRequest {
     std::string id;
     SoundSource source = SoundSource::MASTER;
@@ -34,6 +39,7 @@ struct SoundRequest {
     Attenuation attenuation = Attenuation::LINEAR;
     bool relative = false, looping = false, canStartSilent = false;
     int loopDelay = 0;
+    std::shared_ptr<const SoundGuest> guest;  // 있으면 애드온이 낸 소리: 서버와 차원 이동이 멈추지 않고, duck 이 줄이지 않고, 채널은 셋 가운데 하나까지만 쓴다
     // 게임 스레드에서 호출한다. 사라졌거나 소리를 내지 않는 엔티티면 nullopt.
     std::function<std::optional<SoundPosition>()> entity;
     std::function<float(SoundRandom&)> volumeSampler, pitchSampler;
@@ -112,6 +118,13 @@ public:
     std::optional<SoundPlayback> playing(SoundHandle handle) const;
     std::vector<SoundPlayback> takeStarts();  // 무음 모드의 재생 기록
     void finish(SoundHandle handle);          // 무음 모드에서 버퍼 끝을 알린다
+    // 애드온이 쓴다 (addons/lua/script_sound.cpp)
+    enum class State { None, Playing, Lost };        // 끝났다(읽지 못한 것도), 나고 있다(읽는 중이어도), 팩을 다시 읽거나 장치가 바뀌어 사라졌다
+    State state(SoundHandle handle) const;
+    void change(SoundHandle handle, const std::function<void(SoundRequest&, bool& paused)>& edit);  // 나고 있는 소리의 자리, 크기, 높이를 고치고 멈춰 둔다
+    void duck(SoundSource source, float factor);     // 게임의 소리를 설정과 따로 이만큼 줄인다. MASTER 는 모두
+    void each(const std::function<void(SoundHandle, const SoundRequest&)>& visit) const;  // 지금 나는 게임의 소리
+    std::vector<std::string> names() const;
     using Subtitle = std::function<void(const SoundPlayback&, const SoundPosition&)>;
     Subtitle onSubtitle;  // 자막은 OpenAL에 맞춰 반올림하기 전의 위치를 쓴다.
 };

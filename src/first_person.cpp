@@ -78,7 +78,7 @@ void FirstPerson::draw(RenderContext& gfx, const Camera& camera, const FirstPers
     if (!me) return;
     Hud3d::Frame f;
     f.view = view;
-    f.keepDepth = keepDepth;
+    f.keepDepth = keepDepth, f.noHands = noHands;
     auto& s = f.screen;
     const Entity* watching = a.game.cameraEntity();
     static const int bed = entityField("LivingEntity.SLEEPING_POS_ID");
@@ -91,7 +91,8 @@ void FirstPerson::draw(RenderContext& gfx, const Camera& camera, const FirstPers
     s.aspect = float(color.width) / float(color.height);
     static const int sharedId = entityField("Entity.DATA_SHARED_FLAGS_ID");
     const int shared = flags(*me, sharedId);
-    s.onFire = (shared & 1) != 0;
+    const bool burning = (shared & 1) != 0;
+    s.onFire = burning && !a.game.tweaks.hidden[ViewTweaks::Fire];
     s.eyeInWater = me->eyeInWater;
     if (!s.sleeping && !s.spectator) {
         // 블록 가림막은 3인칭에서도 카메라 대신 내 몸의 보간 전 눈을 검사한다.
@@ -133,8 +134,9 @@ void FirstPerson::draw(RenderContext& gfx, const Camera& camera, const FirstPers
     p.scoping = a.play.usingItem() && a.play.activeItem().item == "minecraft:spyglass";
     p.remaining = a.play.useRemaining();
     if (a.play.usingItem()) p.duration[p.use] = a.play.useDuration(), p.charge[p.use] = a.play.useChargeDuration();
-    p.light = FirstPersonHands::packedLight(a.game.world, eye, s.onFire);
+    p.light = FirstPersonHands::packedLight(a.game.world, eye, burning);
     p.playerId = me->id;
+    if (const auto& own = a.game.tweaks.hands) p.grips = own->data();
     for (int hand = 0; hand < 2; hand++) {
         ItemContext& c = p.context[hand];
         c = level;

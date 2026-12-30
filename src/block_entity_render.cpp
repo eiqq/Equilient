@@ -1,4 +1,5 @@
 #include "block_entity_render.h"
+#include "dressing.h"
 #include "rows.h"
 
 #include <algorithm>
@@ -236,6 +237,8 @@ void Render::draw(const EntityModel& model, const EntityPose& p, const std::stri
         static ModelPlacement placed;
         placed.place(model, p);
         model.submit(features->submit(phase, Features::Model, distanceSqOf(p.pose), order), rt, placed, light, overlay, color, &models, uv ? &*uv : nullptr);
+        if (edge && !shine && pipeline != "banner_pattern")
+            model.submit(features->submit(Features::Outline, Features::Model, distanceSqOf(p.pose), order), entity::outlineOf(rt), placed, light, overlay, edge, &models, uv ? &*uv : nullptr);
     } else {
         Bytes bytes;
         model.render(bytes, p, light, overlay, color);
@@ -275,6 +278,13 @@ void Render::endCube(bool gateway, int mask) const {
     const std::string portal = "minecraft:textures/entity/end_portal/end_portal.png";
     if (cb.texture) rt.texture = cb.texture(sky);
     if (cb.observe) cb.observe(Features::Solid, Features::Custom, rt, sky + ",Sampler1=" + portal, bytes, order);
+    if (edge && features) {  // AbstractEndPortalRenderer.submitSpecial: 무늬 자리는 모두 0 이다
+        RenderType around;
+        around.pipeline = "outline_cull", around.texture = rt.texture, around.vertexSize = 24;
+        const std::uint8_t rest[12]{0, 0, 0, 0, 0, 0, 0, 0, std::uint8_t(edge >> 16), std::uint8_t(edge >> 8), std::uint8_t(edge), std::uint8_t(edge >> 24)};
+        Bytes& to = features->submit(Features::Outline, Features::Custom, 0, order).vertices(around);
+        for (std::size_t i = 0; i < bytes.size(); i += 12) to.insert(to.end(), &bytes[i], &bytes[i] + 12), to.insert(to.end(), rest, rest + 12);
+    }
     if (cb.portal) cb.portal(rt, cb.texture ? cb.texture(portal) : nullptr, bytes);
     else if (features) features->submit(Features::Solid, Features::Custom, 0, order).vertices(rt) = std::move(bytes);
 }
@@ -435,9 +445,11 @@ bool BlockEntityRenderer::render(const BlockEntityView& v, Features* features, c
 }
 
 bool BlockEntityRenderer::special(const SpecialModel& model, const ItemStack& stack, const EntityPose& pose,
-    ItemDisplayContext context, int light, int overlay, bool foil, Features* features, const BlockEntityCallbacks& cb) const {
+    ItemDisplayContext context, int light, int overlay, bool foil, Features* features, const BlockEntityCallbacks& cb, std::uint32_t edge) const {
     const BlockEntityView unused;
-    return ber::Render{*tables,models,unused,features,cb,model.type,pose,light,overlay}.special(model,stack,context,foil,nullptr);
+    ber::Render r{*tables,models,unused,features,cb,model.type,pose,light,overlay};
+    r.edge = edge;
+    return r.special(model,stack,context,foil,nullptr);
 }
 
 std::string BlockEntityRenderer::property(int state, std::string_view key) const {
@@ -453,7 +465,7 @@ std::vector<Float3> BlockEntityRenderer::getExtents(const SpecialModel& model) c
 }
 
 void BlockEntityRenderer::block(int state, BlockDisplayContext context, const EntityPose& pose, int light, int overlay,
-                                Features* features, const BlockEntityCallbacks& cb) const {
+                                Features* features, const BlockEntityCallbacks& cb, std::uint32_t edge) const {
     const auto& parts = tables->builtin(state);
     if (cb.blocks && state >= 0 && state < cb.blocks->size()) {
         const auto& facts = (*cb.blocks)[state];
@@ -470,7 +482,7 @@ void BlockEntityRenderer::block(int state, BlockDisplayContext context, const En
     if (!chosen.model.type.empty()) {
         auto p = pose;
         ber::applyMatrix(p,chosen.matrix);
-        special(chosen.model,{},p,ItemDisplayContext::None,light,overlay,false,features,cb);
+        special(chosen.model,{},p,ItemDisplayContext::None,light,overlay,false,features,cb,edge);
     }
 }
 }  // namespace mc

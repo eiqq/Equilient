@@ -93,7 +93,7 @@ void DebugScreen::reset() {
 }
 
 void DebugScreen::draw(GuiGraphics& g, const Input& in) {
-    if (!mask_) return;
+    if (!mask_ && !(overlay_ && addons::Controls::debug)) return;
     g.nextStratum();
     int scale = g.guiScale();
     int w = g.width(), h = g.height();
@@ -118,6 +118,7 @@ void DebugScreen::draw(GuiGraphics& g, const Input& in) {
 #else
     drawLines(g, in, w);
 #endif
+    if (!mask_) return g.pop();  // 게임의 줄은 모두 껐고 애드온의 줄만 있다
     g.nextStratum();
     if (overlay_ && chart_ != Chart::None) drawCharts(g, in, w, h);
     if (overlay_ && profiler_ && pie_) drawPie(g, w, h - (chart_ == Chart::Fps || (chart_ == Chart::Network && in.connected) ? 69 : 10));

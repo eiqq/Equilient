@@ -15,7 +15,7 @@ end
 
 local function update(down)
   local scope = spyglass()
-  local active = down and not client.screen() and not scope
+  local active = down and not screen.is_open() and not scope
   if active ~= held or (scope and camera.zoom() ~= 1) then
     held = active
     set(held and setting("start") or 1, scope)

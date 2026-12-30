@@ -158,8 +158,9 @@ int click(lua_State* l) {
 void openAct(lua_State* l) {
     library(l, "input", {{"hold", safe<hold>}, {"press", safe<press>}});
     library(l, "player", {{"look", safe<look>}, {"select", safe<selectSlot>}});
-    library(l, "client", {{"chat", safe<chat>}});
+    library(l, "chat", {{"send", safe<chat>}});
     library(l, "screen", {{"close", safe<closeMenu>}, {"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}, {"cursor", safe<cursor>}, {"hovered", safe<hovered>}, {"position", safe<position>}});
+    openContainer(l);
 }
 
 }  // namespace mc::addons::lua

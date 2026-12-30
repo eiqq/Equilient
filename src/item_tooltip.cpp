@@ -131,13 +131,17 @@ static std::unordered_map<const Registries*,ItemTooltipContext>& contexts() {  /
 ItemTooltipContext& itemTooltipContext(const Registries& reg) { return contexts()[&reg]; }
 void forgetItemTooltips(const Registries& reg) { contexts().erase(&reg); }
 
-Component itemName(const ItemStack& s) {
+std::optional<Component> givenItemName(const ItemStack& s) {
     if (auto* c=s.component("minecraft:custom_name")) return C::fromNbt(*c);
     if (auto* book=s.component("minecraft:written_book_content")) {
         const auto& t=field(*book,"title");
         auto title=t.type==Nbt::String ? t.text : t.string("raw");
         if (!blank(title)) return C::literal(title);
     }
+    return std::nullopt;
+}
+
+Component plainItemName(const ItemStack& s) {
     if (s.item=="minecraft:tipped_arrow" || s.item=="minecraft:potion" || s.item=="minecraft:splash_potion" || s.item=="minecraft:lingering_potion") {
         if (auto* contents=s.component("minecraft:potion_contents")) {
             auto* p=potion(*contents);
@@ -153,6 +157,11 @@ Component itemName(const ItemStack& s) {
     }
     if (auto* c=s.component("minecraft:item_name")) return C::fromNbt(*c);
     return s.item.empty() || s.item=="minecraft:air" ? tr("block.minecraft.air") : C{};
+}
+
+Component itemName(const ItemStack& s) {
+    auto given=givenItemName(s);
+    return given ? std::move(*given) : plainItemName(s);
 }
 
 Component styledItemName(const ItemStack& s) {

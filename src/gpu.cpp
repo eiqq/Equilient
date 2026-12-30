@@ -675,7 +675,7 @@ TexturePtr Device::createTexture(VkFormat format, int width, int height, VkImage
     });
 }
 
-TexturePtr Device::mipView(const TexturePtr& of, int mip) {
+TexturePtr Device::mipView(const TexturePtr& of, int mip, bool opaque) {
     Texture t = *of;
     t.width = std::max(1, of->width >> mip), t.height = std::max(1, of->height >> mip), t.mips = 1, t.memory = nullptr;
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -683,6 +683,7 @@ TexturePtr Device::mipView(const TexturePtr& of, int mip) {
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view.format = of->format;
     view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, std::uint32_t(mip), 1, 0, 1};
+    if (opaque) view.components.a = VK_COMPONENT_SWIZZLE_ONE;
     check(vkCreateImageView(d->device, &view, nullptr, &t.view), "텍스처 뷰 만들기");
     Impl* impl = d.get();
     return TexturePtr(new Texture(t), [impl, of](Texture* p) {
@@ -1130,6 +1131,15 @@ void Device::clearDepth(const Texture& t, float value) {
     const VkClearDepthStencilValue clear{value, 0};
     const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
     vkCmdClearDepthStencilImage(commands(), t.image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+    barrier();
+}
+
+void Device::blit(const Texture& from, const Texture& to, bool flip) {
+    VkImageBlit region{};
+    region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.srcOffsets[1] = {from.width, from.height, 1};
+    region.dstOffsets[0].y = flip ? to.height : 0, region.dstOffsets[1] = {to.width, flip ? 0 : to.height, 1};
+    vkCmdBlitImage(commands(), from.image, VK_IMAGE_LAYOUT_GENERAL, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region, VK_FILTER_LINEAR);
     barrier();
 }
 

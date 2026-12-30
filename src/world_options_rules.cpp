@@ -284,7 +284,7 @@ public:
 };
 
 class RulesScreen final : public WidgetScreen {
-    addons::Panel panel() const override { return {"options"}; }
+    addons::Panel panel() const override { return {"options", false, "rules"}; }
     struct Controls {
         TextLabel* title = nullptr;
         EditBox* search = nullptr;
@@ -373,6 +373,7 @@ public:
         removeWidget(ui.loading);
         ui.loading = nullptr;
         ui.list = &add<RuleList>({0,36,width,height-69}, *ui.done, r);
+        ++rebuilt;
         // 응답을 받기 전 입력한 검색어는 그 다음 수정 때부터 적용한다.
         ui.search->responder = [list = ui.list](const std::string& s) { list->filter(s); };
     }
@@ -385,6 +386,7 @@ public:
         return ui.list && ui.list->selected >= 0 ? 4 + ui.list->selected : 0;
     }
     void tick() override {
+        if (cancelPressed) return discard(true);  // 애드온이 눌렀다
         if (allowed == (host.game.permission >= gamemaster)) return;
         allowed = !allowed;
         if (!allowed) lost();

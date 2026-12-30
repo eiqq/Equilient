@@ -43,7 +43,7 @@ void Game::enter(const packet::SpawnInfo& info, int keep, bool newWorld) {  // C
         const Nbt* type = registries.value("minecraft:dimension_type", world.dimension().type);
         skybox = type ? type->string("skybox", "overworld") : "overworld";
         const bool weatherHere = type && type->i32("has_skylight") && !type->i32("has_ceiling") && info.dimension != "minecraft:the_end";
-        environment.emplace(registries, world.dimension().type, weatherHere, clocks, weather);
+        environment.emplace(registries, world.dimension().type, weatherHere, clocks, weather, tweaks);
         blockEvents.clear(), nextEvents.clear(), mining.clear(), cracks.clear();
     }
     Entity& me = entities.add(playerId, registries.id("minecraft:entity_type", "player"));
@@ -110,7 +110,7 @@ void Game::handle(State state, const Packet& packet) {
         }
         return;
     }
-    if (state == State::Login && packet.id == packets::login_in::LOGIN_FINISHED) myUuid = r.uuid();
+    if (state == State::Login && packet.id == packets::login_in::LOGIN_FINISHED) myUuid = r.uuid(), myName = r.utf();
     if (state != State::Play) return;
     if (packet.id == packets::play_in::START_CONFIGURATION) {
         environment.reset();

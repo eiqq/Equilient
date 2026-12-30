@@ -4,6 +4,8 @@
 #include "../../matrix.h"
 #include "../../words.h"
 
+#include <fstream>
+
 namespace mc {
 class Game;
 class SceneLook;
@@ -159,6 +161,7 @@ struct Settings {
     std::map<std::string, std::string> failures;
     unsigned revision = 0;
     std::string recovered;  // 지난번에 쓰다가 게임이 꺼진 팩
+    std::ofstream mark;     // 켠 뒤 1분 동안 쥐고 있는 표시 (trying)
     void init(const fs::path& home);
     bool compiling = false;
     void save(bool apply=true);

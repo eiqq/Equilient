@@ -7,11 +7,12 @@
 
 namespace mc::addons::lua {
 namespace {
-constexpr const char *kPage = "equilient.screen", *kWidget = "equilient.widget";
+constexpr const char *kPage = "equilient.screen", *kWidget = "equilient.widget", *kPiece = "equilient.piece";
 constexpr int kWidgets = 2048, kRows = 1000000;
 enum Kind { Press, Field, Toggle, Choice, Slide, List, Multi, Bind };
 enum Event { Layout, Draw, Over, Click, Release, Drag, Scroll, Key, Close, Count };
 struct Handle { std::uint64_t serial; unsigned layout; int index; };
+struct Piece { std::uint64_t page, widget; };  // 게임의 위젯. 주소가 아니라 번호로 가리켜, 화면이 위젯을 새로 만들어도 낡은 곳을 읽지 않는다
 
 std::string words(lua_State* l, const char* name, std::size_t limit = 1024) {
     if (!option(l, 2, name)) return {};
@@ -106,6 +107,8 @@ struct Child {
     Widget* widget = nullptr;
     int on = LUA_NOREF, draw = LUA_NOREF;
     std::size_t length = 0, tip = 0;
+    std::uint64_t anchor = 0;  // 따라다닐 게임의 위젯. offset 은 그 왼쪽 위에서 잰 자리다
+    GuiRect offset{};
 };
 }  // namespace
 
@@ -114,12 +117,13 @@ public:
     Script* owner;
     bool background = true, quit = false, redo = false, building = false, mute = false, clicking = false;
     bool attached = false, keying = false;
+    Screen* under = nullptr;     // 붙어 있는 게임 화면
+    bool locked = false;         // 그 화면이 나가거나 이어 있는 데 필요하다. 게임의 위젯을 고칠 수 없다
     Binding* waiting = nullptr;
     std::vector<int> draws;
     Component title;
     int self = LUA_NOREF;
     std::array<int, Count> events;
-    unsigned generation = 0;
     std::vector<Child> controls;
     std::set<int> used;
     DrawingBudget budget;
@@ -166,8 +170,27 @@ public:
         const bool prior = std::exchange(s.processing, true);
         body();
         s.processing = prior;
-        if (!prior) s.settle();
+        if (!prior) s.settle(), s.finish();
         return true;
+    }
+    Widget* piece(std::uint64_t which) const {
+        if (under && owner) for (Widget* w : under->widgets()) if (w->serial == which) return w;
+        return nullptr;
+    }
+    std::optional<GuiRect> follow(Child& c) {  // 게임의 위젯을 따라 자리를 옮기고, 보이는 테두리를 준다
+        if (!c.anchor) return {};
+        const Widget* to = piece(c.anchor);
+        Widget& w = *c.widget;
+        std::optional<GuiRect> clip;
+        if (to) {
+            w.box = {to->box.x + c.offset.x, to->box.y + c.offset.y, c.offset.w, c.offset.h};
+            if (c.kind == List) static_cast<Rows&>(w).scrollbarX = w.box.right() - 6;
+            clip = under->clip(*to);
+        }
+        w.hidden = !to || !to->visible || (clip && (w.box.right() <= clip->x || w.box.x >= clip->right() || w.box.bottom() <= clip->y || w.box.y >= clip->bottom()));
+        if (w.hidden && w.focused) setFocus(nullptr);  // 굴려서 보이지 않는 칸에 글이나 키가 들어가지 않게
+        if (w.hidden && waiting == &w) std::exchange(waiting, nullptr)->refresh(false);
+        return clip;
     }
     using Push = std::function<int(lua_State*)>;
     void invoke(int ref, const Push& push = {}) {
@@ -192,7 +215,7 @@ public:
     void layout(int w, int h) override {
         Screen::layout(w, h);
         dispatch([&] {
-            redo = false, building = true, generation++;
+            redo = false, building = true;
             clearWidgets(), clearRefs();
             invoke(events[Layout], [&](lua_State* l) {
                 lua_rawgeti(l, LUA_REGISTRYINDEX, self), lua_pushinteger(l, w), lua_pushinteger(l, h);
@@ -225,10 +248,7 @@ public:
         owner->owner.view()->rebind(b.index, code);
         b.refresh(false);
         invoke(b.callback, [&](lua_State* l) {
-            auto name = KeyBinds::name(code);
-            if (name.rfind("key.keyboard.", 0) == 0) name.erase(0, 13);
-            else if (name.rfind("key.mouse.", 0) == 0) name.erase(0, 4);
-            return lua_pushstring(l, name.c_str()), 1;
+            return lua_pushstring(l, keyName(code).c_str()), 1;
         });
     }
     void mouse(Event event, const MousePress& e, double dx = 0, double dy = 0) {
@@ -263,9 +283,7 @@ public:
     }
     void button(const KeyPress& e, bool down) {
         invoke(events[Key], [&](lua_State* l) {
-            auto name = KeyBinds::name(e.key);
-            if (name.rfind("key.keyboard.", 0) == 0) name.erase(0, 13);
-            return lua_pushstring(l, name.c_str()), lua_pushboolean(l, down), 2;
+            return lua_pushstring(l, keyName(e.key).c_str()), lua_pushboolean(l, down), 2;
         });
     }
     bool key(const KeyPress& e) override {
@@ -361,13 +379,160 @@ void change(lua_State* l, Page& p, Child& child) {
     if (!w.enabled() && w.focused) p.setFocus(nullptr);
     if (!w.enabled() && p.waiting == &w) std::exchange(p.waiting, nullptr)->refresh(false);
 }
-int update(lua_State* l) {
+Child& own(lua_State* l, Page*& p) {
     auto& h = *static_cast<Handle*>(luaL_checkudata(l, 1, kWidget));
-    Page& p = resolve(l, h);
-    if (p.generation != h.layout || unsigned(h.index) >= p.controls.size()) return luaL_error(l, "old widget");
+    p = &resolve(l, h);
+    if (unsigned(h.index) >= p->controls.size() || unsigned(p->controls[h.index].widget->serial) != h.layout) luaL_error(l, "old widget");
+    return p->controls[h.index];
+}
+GuiRect rectangle(lua_State* l, const GuiRect& now, int w = 1, int h = 1) {
+    return {number(l, "x", -32768, 32768, now.x), number(l, "y", -32768, 32768, now.y), number(l, "w", w, 8192, now.w), number(l, "h", h, 8192, now.h)};
+}
+int update(lua_State* l) {
+    Page* p;
+    Child& c = own(l, p);
     luaL_checktype(l, 2, LUA_TTABLE);
-    change(l, p, p.controls[h.index]);
+    const bool wide = c.kind == List || c.kind == Multi;
+    const GuiRect was = c.anchor ? c.offset : c.widget->box, box = rectangle(l, was, wide ? 16 : 9, c.kind == Multi ? 17 : c.kind == List ? 16 : 1);
+    const auto area = p->area - std::size_t(was.w * was.h) + std::size_t(box.w * box.h);
+    if (area > (32u << 20)) return luaL_error(l, "too much widget area");
+    auto* const list = c.kind == List ? static_cast<Rows*>(c.widget) : nullptr;
+    const int more = list ? box.h / list->rowHeight - was.h / list->rowHeight : 0;
+    if (p->rows + more > 4096) return luaL_error(l, "too many visible rows");
+    change(l, *p, c);
+    p->area = area, p->rows += more, (c.anchor ? c.offset : c.widget->box) = box;
+    if (list) list->rowWidth = box.w - 12, list->scrollbarX = box.right() - 6;
     return 0;
+}
+void describe(lua_State* l, Page& p, const Widget& w, const char* kind) {  // widget:get 의 표. 글자 칸의 글은 애드온의 것만 준다
+    lua_createtable(l, 0, 10);
+    const auto text = [&](const char* key, const std::string& value) { lua_pushlstring(l, value.data(), value.size()), lua_setfield(l, -2, key); };
+    const auto whole = [&](const char* key, int value) { lua_pushinteger(l, value), lua_setfield(l, -2, key); };
+    text("kind", kind), text("text", plain(w.caption(), p.owner->owner.view()->at.ui.language));
+    whole("x", w.box.x), whole("y", w.box.y), whole("w", w.box.w), whole("h", w.box.h);
+    lua_pushboolean(l, w.active && !w.barred), lua_setfield(l, -2, "active");
+    lua_pushboolean(l, w.visible && !w.hidden), lua_setfield(l, -2, "visible");
+}
+int read(lua_State* l) {
+    static const char* const kinds[] = {"button", "field", "toggle", "choice", "slider", "list", "textarea", "keybind"};
+    Page* p;
+    Child& c = own(l, p);
+    p->follow(c);
+    describe(l, *p, *c.widget, kinds[c.kind]);
+    if (c.anchor) lua_pushinteger(l, c.offset.x), lua_setfield(l, -2, "x"), lua_pushinteger(l, c.offset.y), lua_setfield(l, -2, "y");  // set 이 받는 것과 같이
+    if (c.kind == Toggle) lua_pushboolean(l, static_cast<CycleButton*>(c.widget)->index);
+    else if (c.kind == Choice) lua_pushinteger(l, static_cast<CycleButton*>(c.widget)->index + 1);
+    else if (c.kind == Slide) lua_pushnumber(l, static_cast<Steps*>(c.widget)->current);
+    else if (c.kind == Field || c.kind == Multi) {
+        const std::string& written = static_cast<EditBox*>(c.widget)->value();
+        lua_pushlstring(l, written.data(), written.size()), lua_setfield(l, -2, "text");
+        return 1;
+    } else if (c.kind == List) {
+        auto& rows = static_cast<Rows&>(*c.widget);
+        lua_pushinteger(l, rows.count), lua_setfield(l, -2, "count");
+        lua_pushnumber(l, rows.scroll), lua_setfield(l, -2, "scroll");
+        lua_pushinteger(l, rows.selected + 1), lua_setfield(l, -2, "selected");
+        return 1;
+    } else return 1;
+    return lua_setfield(l, -2, "value"), 1;
+}
+
+// ---- 게임의 위젯 (Screens.getWidgets) ----
+std::string nameOf(const Widget& w) { return !w.scriptName.empty() ? w.scriptName : w.message.type == Component::Translate ? w.message.text : std::string(); }
+const char* kindOf(const Widget& w) {
+    if (dynamic_cast<const EditBox*>(&w)) return "field";
+    if (dynamic_cast<const Slider*>(&w)) return "slider";
+    if (dynamic_cast<const Checkbox*>(&w)) return "toggle";
+    if (dynamic_cast<const CycleButton*>(&w)) return "choice";
+    if (dynamic_cast<const Button*>(&w)) return "button";
+    if (dynamic_cast<const TextLabel*>(&w)) return "label";
+    if (dynamic_cast<const TabBar*>(&w)) return "tabs";
+    return dynamic_cast<const ScrollArea*>(&w) ? "list" : "other";
+}
+Page& game(lua_State* l) {
+    Page& p = page(l);
+    if (!p.attached || !p.under) luaL_error(l, "only for a game screen");
+    return p;
+}
+void piece(lua_State* l, const Page& p, const Widget& w) {
+    new (lua_newuserdatauv(l, sizeof(Piece), 0)) Piece{p.serial, w.serial};
+    luaL_setmetatable(l, kPiece);
+}
+int pieces(lua_State* l) {
+    const Page& p = game(l);
+    const auto all = p.under->widgets();
+    lua_createtable(l, int(all.size()), 0);
+    for (std::size_t i = 0; i < all.size(); i++) piece(l, p, *all[i]), lua_rawseti(l, -2, lua_Integer(i + 1));
+    return 1;
+}
+int find(lua_State* l) {
+    const Page& p = game(l);
+    const std::string id = str(l, 2, 256);
+    for (const Widget* w : p.under->widgets()) if (nameOf(*w) == id) return piece(l, p, *w), 1;
+    return lua_pushnil(l), 1;
+}
+Widget& theirs(lua_State* l, Page*& p, int index = 1) {
+    const auto& h = *static_cast<Piece*>(luaL_checkudata(l, index, kPiece));
+    p = &resolve(l, {h.page, 0, 0});
+    Widget* w = p->piece(h.widget);
+    if (!w) luaL_error(l, "old widget");
+    return *w;
+}
+int look(lua_State* l) {
+    Page* p;
+    const Widget& w = theirs(l, p);
+    describe(l, *p, w, kindOf(w));
+    const std::string id = nameOf(w);
+    lua_pushlstring(l, id.data(), id.size()), lua_setfield(l, -2, "id");
+    if (dynamic_cast<const EditBox*>(&w)) lua_pushnil(l), lua_setfield(l, -2, "text");
+    return 1;
+}
+void changeable(lua_State* l, const Page& p) { if (p.locked) luaL_error(l, "the game's widgets on this screen cannot be changed"); }
+int adjust(lua_State* l) {
+    Page* p;
+    Widget& w = theirs(l, p);
+    luaL_checktype(l, 2, LUA_TTABLE);
+    changeable(l, *p);
+    const bool visible = flag(l, "visible", !w.hidden), active = flag(l, "active", !w.barred);
+    const GuiRect box = rectangle(l, w.box);
+    if (option(l, 2, "text")) {
+        if (dynamic_cast<EditBox*>(&w)) luaL_error(l, "the game's fields are private");
+        w.message = styled(l, -1, 1024), lua_pop(l, 1);
+    }
+    if (option(l, 2, "tooltip")) {
+        std::size_t size;
+        auto text = styled(l, -1, 1024, &size);
+        lua_pop(l, 1);
+        if (size) w.tooltip = std::move(text);
+        else w.tooltip.reset();
+    }
+    w.hidden = !visible, w.barred = !active;
+    if (!(box == w.box)) p->under->place(w, box);
+    if (auto* screen = dynamic_cast<WidgetScreen*>(p->under); screen && screen->focused() == &w && !w.enabled()) screen->setFocus(nullptr);
+    return 0;
+}
+int room(lua_State* l) {
+    Page* p;
+    Widget& w = theirs(l, p);
+    const int pixels = integer(l, 2, 1, 4096);
+    changeable(l, *p);
+    return lua_pushboolean(l, p->under->room(w, pixels)), 1;
+}
+int push(lua_State* l) {  // 누르는 것은 부른 함수가 끝난 다음이다. 화면이 바뀔 수 있다
+    Page* p;
+    Widget& w = theirs(l, p);
+    Script& s = script(l);
+    if (p->locked || p->building || ScreenLock::depth || s.borrowed || s.stopping || s.closing || s.canvas || !w.enabled() || !dynamic_cast<Button*>(&w) ||
+        s.owner.actions >= 16 || (w.byHand && !s.inKey && !s.gesture && !s.runningCommand)) return lua_pushboolean(l, 0), 1;
+    ++s.owner.actions;
+    s.later.push_back([&s, page = p->serial, widget = w.serial] {
+        Widget* target = s.layer && s.layer->serial == page ? s.layer->piece(widget) : nullptr;
+        if (!target || !target->enabled()) return;
+        const bool acting = std::exchange(Controls::acting, false);  // 이렇게 연 화면에도 위젯을 붙일 수 있다
+        static_cast<Button*>(target)->activate({});
+        Controls::acting = acting;
+    });
+    return lua_pushboolean(l, 1), 1;
 }
 
 template<Kind kind> int widget(lua_State* l) {
@@ -378,8 +543,15 @@ template<Kind kind> int widget(lua_State* l) {
     if (p.controls.size() >= kWidgets) return luaL_error(l, "too many widgets");
     if (option(l, 2, "on")) luaL_checktype(l, -1, LUA_TFUNCTION), lua_pop(l, 1);
     if constexpr (kind == List) if (option(l, 2, "draw")) luaL_checktype(l, -1, LUA_TFUNCTION), lua_pop(l, 1);
-    const GuiRect box{number(l, "x", -32768, 32768, 0), number(l, "y", -32768, 32768, 0),
-                      number(l, "w", kind == List || kind == Multi ? 16 : 9, 8192, 100), number(l, "h", kind == Multi ? 17 : kind == List ? 16 : 1, 8192, kind == Multi ? 60 : 20)};
+    std::uint64_t anchor = 0;
+    GuiRect usual{0, 0, 100, kind == Multi ? 60 : 20};
+    if (option(l, 2, "at")) {
+        Page* of;
+        const Widget& to = theirs(l, of, lua_gettop(l));
+        if (of != &p) return luaL_error(l, "at: a widget of another screen");
+        anchor = to.serial, usual.w = std::max(16, to.box.w), usual.h = std::max(kind == Multi ? 17 : 16, to.box.h), lua_pop(l, 1);
+    }
+    const GuiRect box = rectangle(l, usual, kind == List || kind == Multi ? 16 : 9, kind == Multi ? 17 : kind == List ? 16 : 1);
     const auto size = std::size_t(box.w * box.h);
     if (p.area + size > (32u << 20)) return luaL_error(l, "too much widget area");
     auto& host = p.owner->owner.view()->at.ui;
@@ -445,6 +617,7 @@ template<Kind kind> int widget(lua_State* l) {
     auto w = make();
     if (p.bytes > 65536) return luaL_error(l, "too much widget text");
     Child child{kind, w.get()};
+    child.anchor = anchor, child.offset = box;
     change(l, p, child);
     const int i = int(p.controls.size());
     auto& c = p.controls.emplace_back(child);
@@ -490,7 +663,7 @@ template<Kind kind> int widget(lua_State* l) {
             return true;
         };
     }
-    return handle(l, kWidget, p.serial, p.generation, i), 1;
+    return handle(l, kWidget, p.serial, unsigned(c.widget->serial), i), 1;
 }
 
 bool room(Script& s, ScreenHost& ui) {
@@ -560,21 +733,10 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
     int mouse = 0;
     bool gone = false;
 
-    Layers(ScreenHost& ui, Screen& screen, const Panel& p) : Screen(ui), info(p) {
+    Screen& under;
+    Layers(ScreenHost& ui, Screen& screen, const Panel& p) : Screen(ui), info(p), under(screen) {
         layout(screen.width, screen.height);
         if (auto* t = screen.screenTitle()) title = plain(*t, ui.language);
-    }
-    void describe(lua_State* l) const {
-        lua_createtable(l, 0, 7);
-        lua_pushstring(l, info.name), lua_setfield(l, -2, "name");
-        lua_pushstring(l, info.type.c_str()), lua_setfield(l, -2, "type");
-        lua_pushlstring(l, title.data(), title.size()), lua_setfield(l, -2, "title");
-        if (info.w) {
-            lua_pushinteger(l, info.x), lua_setfield(l, -2, "x");
-            lua_pushinteger(l, info.y), lua_setfield(l, -2, "y");
-            lua_pushinteger(l, info.w), lua_setfield(l, -2, "w");
-            lua_pushinteger(l, info.h), lua_setfield(l, -2, "h");
-        }
     }
     bool build() {
         ScreenLock lock;
@@ -585,7 +747,7 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
             s.detachLayer();
             auto& p = *pages.emplace_back(std::make_unique<Page>(host, s));
             p.Screen::layout(width, height);
-            p.background = false, p.attached = p.building = true, s.layer = &p;
+            p.background = false, p.attached = p.building = true, s.layer = &p, p.under = &under, p.locked = info.protectedMenu;
             const auto start = Clock::now();
             const auto& list = s.handlers[Script::ScreenEvent];
             for (std::size_t i = 0, n = list.size(); i < n && !s.off; ++i) {
@@ -593,7 +755,7 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
                 const auto controls = p.controls.size(), draws = p.draws.size();
                 if (s.call([&](lua_State* l) {
                     lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
-                    describe(l), handle(l, kPage, p.serial);
+                    pushPanel(l, info, title), handle(l, kPage, p.serial);
                     lua_call(l, 2, 1);
                     veto = lua_isboolean(l, -1) && !lua_toboolean(l, -1);
                 }, Script::left(start))) allow &= !veto;
@@ -619,7 +781,7 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
             auto& s = *r->script;
             auto notify = [layer = shared_from_this(), &s] {
                 ScreenLock lock;
-                s.fire(Script::Closed, [&](lua_State* l) { return layer->describe(l), 1; });
+                s.fire(Script::Closed, [&](lua_State* l) { return pushPanel(l, layer->info, layer->title), 1; });
             };
             if (s.busy) s.afterClose = std::move(notify);
             else notify();
@@ -641,15 +803,28 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
         }
         for (const auto& p : pages) if (p->owner && !p->controls.empty()) p->dispatch([&] {
             g.nextStratum();
-            p->WidgetScreen::draw(g, x, y, partial);
+            for (auto& c : p->controls) {
+                const auto clip = p->follow(c);
+                if (clip) g.enableScissor(clip->x, clip->y, clip->right(), clip->bottom());
+                c.widget->draw(g, x, y, partial);
+                if (clip) g.disableScissor();
+                if (!p->owner) return;
+            }
+            if (p->focused()) p->focused()->drawPreedit(g);
         });
         if (info.protectedMenu) g.disableScissor();
     }
-    Page* hit(double x, double y) const {
+    Page* hit(double x, double y, bool wheel = false) const {
         if (x >= edge()) return nullptr;
-        for (auto it = pages.rbegin(); it != pages.rend(); ++it)
-            if ((*it)->owner) for (const auto& child : (*it)->controls)
-                if (child.widget->enabled() && child.widget->hitTest(x,y)) return it->get();
+        for (auto it = pages.rbegin(); it != pages.rend(); ++it) if ((*it)->owner) {
+            bool found = false;
+            for (auto& child : (*it)->controls) {
+                const auto clip = (*it)->follow(child);
+                if (clip && (wheel || x < clip->x || y < clip->y || x >= clip->right() || y >= clip->bottom())) child.widget->hidden = true;  // 다음에 그릴 때 돌아온다. 휠은 두루마리의 것이다
+                found |= child.widget->enabled() && child.widget->hitTest(x,y);
+            }
+            if (found) return it->get();
+        }
         return nullptr;
     }
     bool pressed(const MousePress& e) override {
@@ -675,7 +850,7 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
         return pressedOn && mouse == e.button && pressedOn->dragged(e, dx, dy);
     }
     bool scrolled(double x, double y, double dx, double dy) override {
-        auto* p = hit(x,y);
+        auto* p = hit(x, y, true);
         return p && p->scrolled(x, y, dx, dy);
     }
     bool inputCaptured() const override { return focus && focus->owner && focus->inputCaptured(); }
@@ -686,6 +861,25 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
     void preedit(const std::optional<Preedit>& ime) override { if (inputCaptured()) focus->preedit(ime); }
     std::optional<GuiRect> textArea() const override { return inputCaptured() ? focus->textArea() : std::nullopt; }
 };
+}
+
+void pushPanel(lua_State* l, const Panel& info, const std::string& title) {
+    lua_createtable(l, 0, 7);
+    lua_pushstring(l, info.name), lua_setfield(l, -2, "name");
+    lua_pushstring(l, info.type.c_str()), lua_setfield(l, -2, "type");
+    lua_pushlstring(l, title.data(), title.size()), lua_setfield(l, -2, "title");
+    if (info.w) {
+        lua_pushinteger(l, info.x), lua_setfield(l, -2, "x");
+        lua_pushinteger(l, info.y), lua_setfield(l, -2, "y");
+        lua_pushinteger(l, info.w), lua_setfield(l, -2, "w");
+        lua_pushinteger(l, info.h), lua_setfield(l, -2, "h");
+    }
+}
+std::string keyName(int code) {
+    std::string name = KeyBinds::name(code);
+    if (name.rfind("key.keyboard.", 0) == 0) name.erase(0, 13);
+    else if (name.rfind("key.mouse.", 0) == 0) name.erase(0, 4);
+    return name;
 }
 
 bool decorate(ScreenHost& host, Screen& screen, const Panel& info, std::shared_ptr<Screen>& layer) {
@@ -735,11 +929,12 @@ void Script::settle() {
 }
 
 void openScreens(lua_State* l) {
-    library(l, "client", {{"open", safe<open>}});
+    library(l, "screen", {{"open", safe<open>}});
     methods(l, kPage, {{"draw", safe<overlayDraw>}, {"close", safe<close>}, {"layout", safe<layout>}, {"button", safe<widget<Press>>}, {"field", safe<widget<Field>>},
-                       {"text", safe<widget<Multi>>}, {"key", safe<widget<Bind>>},
-                       {"toggle", safe<widget<Toggle>>}, {"choice", safe<widget<Choice>>}, {"slider", safe<widget<Slide>>}, {"list", safe<widget<List>>}});
-    methods(l, kWidget, {{"set", safe<update>}});
+                       {"textarea", safe<widget<Multi>>}, {"keybind", safe<widget<Bind>>},
+                       {"toggle", safe<widget<Toggle>>}, {"choice", safe<widget<Choice>>}, {"slider", safe<widget<Slide>>}, {"list", safe<widget<List>>}, {"widgets", safe<pieces>}, {"find", safe<find>}});
+    methods(l, kWidget, {{"set", safe<update>}, {"get", safe<read>}});
+    methods(l, kPiece, {{"set", safe<adjust>}, {"get", safe<look>}, {"press", safe<push>}, {"room", safe<room>}});
 }
 
 }  // namespace mc::addons::lua

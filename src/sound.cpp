@@ -406,7 +406,7 @@ struct OpenAL {
     char (*alcCloseDevice)(void*) = nullptr;
     void* (*alcCreateContext)(void*, const int*) = nullptr;
     void (*alcDestroyContext)(void*) = nullptr;
-    char (*alcMakeContextCurrent)(void*) = nullptr;
+    char (*alcSetThreadContext)(void*) = nullptr;  // 뒤에 있는 세션도 제 엔진으로 소리를 낸다. 프로그램에 하나뿐인 alcMakeContextCurrent 로는 서로 빼앗는다
     void (*alcGetIntegerv)(void*, int, int, int*) = nullptr;
     char (*alIsExtensionPresent)(const char*) = nullptr;
     char (*alcIsExtensionPresent)(void*, const char*) = nullptr;
@@ -434,7 +434,7 @@ struct OpenAL {
 
     ~OpenAL() {
         if (context) {
-            alcMakeContextCurrent(nullptr);
+            alcSetThreadContext(nullptr);
             alcDestroyContext(context);
         }
         if (device) alcCloseDevice(device);
@@ -461,7 +461,7 @@ struct OpenAL {
         if (!dll) throw std::runtime_error("OpenAL DLL 열기 실패");
 #define BIND_AL(name) bind(name, #name)
         BIND_AL(alcOpenDevice); BIND_AL(alcCloseDevice); BIND_AL(alcCreateContext); BIND_AL(alcDestroyContext);
-        BIND_AL(alcMakeContextCurrent); BIND_AL(alcGetIntegerv); BIND_AL(alIsExtensionPresent);
+        BIND_AL(alcSetThreadContext); BIND_AL(alcGetIntegerv); BIND_AL(alIsExtensionPresent);
         BIND_AL(alcIsExtensionPresent); BIND_AL(alcGetString);
         BIND_AL(alEnable); BIND_AL(alGetError); BIND_AL(alListener3f); BIND_AL(alListenerfv);
         BIND_AL(alGenSources); BIND_AL(alDeleteSources); BIND_AL(alSourcei); BIND_AL(alSourcef);
@@ -479,7 +479,7 @@ struct OpenAL {
         alcGetIntegerv(device, ALC_NUM_HRTF_SPECIFIERS_SOFT, 1, &hrtfs);
         const int attributes[] = {ALC_HRTF_SOFT, options.hrtf ? 1 : 0, ALC_HRTF_ID_SOFT, 0, ALC_OUTPUT_LIMITER_SOFT, 1, 0};
         context = alcCreateContext(device, attributes + (hrtfs > 0 ? 0 : 4));
-        if (!context || !alcMakeContextCurrent(context)) throw std::runtime_error("OpenAL 컨텍스트 오류");
+        if (!context || !alcSetThreadContext(context)) throw std::runtime_error("OpenAL 컨텍스트 오류");
         if (!alIsExtensionPresent("AL_EXT_source_distance_model") || !alIsExtensionPresent("AL_EXT_LINEAR_DISTANCE"))
             throw std::runtime_error("OpenAL 거리 모델 없음");
         alEnable(AL_SOURCE_DISTANCE_MODEL);
@@ -749,6 +749,7 @@ struct Instance {
     }
     float volume() { return (request.volumeSampler ? request.volumeSampler(random) : request.volume) * p.sound.volume; }
     float pitch() { return (request.pitchSampler ? request.pitchSampler(random) : request.pitch) * p.sound.pitch; }
+    bool going() const { return channel && !channel->cancel && !channel->stopped; }
 };
 
 std::array<float, 3> narrow(SoundPosition pos) { return {float(pos[0]), float(pos[1]), float(pos[2])}; }
@@ -760,28 +761,38 @@ struct SoundEngine::Impl {
     SoundListener listener;
     std::unique_ptr<Mixer> mixer;
     int silentChannels;
-    std::array<float, int(SoundSource::UI) + 1> sliders, gains;
+    std::array<float, int(SoundSource::UI) + 1> sliders, gains, ducks, levels;  // levels: gains 와 ducks 를 곱해 둔 것
     std::map<SoundHandle, Instance> instances;
     std::vector<SoundPlayback> starts;
-    SoundHandle next = 0;
+    static inline SoundHandle next = 0;  // 장면이 바뀌어 엔진이 새로 생겨도 번호는 겹치지 않는다
+    SoundHandle first = next;            // 이 번호까지는 앞 엔진이나, 다시 열기 전의 장치에서 난 것이다
     std::int64_t time = 0;
 
     Impl(SoundBank b, const SoundDevice& device) : bank(std::move(b)), silentChannels(device.silentChannels) {
         sliders.fill(1);
         gains.fill(1);
+        ducks.fill(1);
+        levels.fill(1);
         if (!device.dll.empty()) mixer = std::make_unique<Mixer>(device, bank.data->resources, bank.data->preloads);
     }
     SoundLimits limits() const { return poolSizes(mixer ? mixer->mono.load() : silentChannels); }
-    float gain(float volume, SoundSource source) const {
-        const auto i = int(source);
-        const float slider = source == SoundSource::MASTER ? sliders[0] : sliders.at(i) * sliders[0];
-        return unit(volume) * unit(slider) * gains[i];
+    float gain(float volume, const SoundRequest& r) const {
+        const auto i = int(r.source);
+        const float slider = r.source == SoundSource::MASTER ? sliders[0] : sliders.at(i) * sliders[0];
+        return unit(volume) * unit(slider) * (r.guest ? 1 : levels[i]);
+    }
+    void level() { for (std::size_t i = 0; i < levels.size(); i++) levels[i] = gains[i] * ducks[0] * (i ? ducks[i] : 1); }
+    void send(Instance& s) {  // 자리와 크기와 높이를 다시 재서 채널에
+        s.p.position = narrow(s.request.position);
+        s.p.gain = gain(s.volume(), s.request);
+        s.p.pitch = std::clamp(s.pitch(), .5f, 2.f);
+        s.channel->update(s.p);
     }
     void refresh(SoundSource source) {
         for (auto& entry : instances) {
             auto& s = entry.second;
             if (s.channel && !s.channel->stopped && (source == SoundSource::MASTER || source == s.request.source)) {
-                s.p.gain = gain(s.volume(), s.request.source);
+                s.p.gain = gain(s.volume(), s.request);
                 s.channel->update(s.p);
             }
         }
@@ -790,8 +801,8 @@ struct SoundEngine::Impl {
         p.id = fullId(r.id);
         p.source = r.source;
         p.position = narrow(r.position);
-        p.gain = gain(raw, r.source);
-        p.maxDistance = std::max(raw, 1.f) * float(p.sound.distance);
+        p.gain = gain(raw, r);
+        p.maxDistance = r.guest && r.guest->reach > 0 ? r.guest->reach : std::max(raw, 1.f) * float(p.sound.distance);
         p.attenuation = r.attenuation;
         p.relative = r.relative;
         p.loop = r.looping && r.loopDelay <= 0;
@@ -809,6 +820,7 @@ struct SoundEngine::Impl {
         p.sound = bank.data->choose(r.id, s.random);
         if (p.sound.file.empty() && offered().find(r.id)) p.sound.file = r.id;
         if (p.sound.file.empty()) return false;
+        if (r.guest && !r.guest->caption.empty()) p.sound.subtitle = r.guest->caption;
         params(p, r, s.volume());
         if (subtitle && p.sound.subtitle) subtitle(p, r.position);
         if (deaf) return false;  // SoundEngine.play: 26.4 부터는 장치가 없어도 자막까지는 나온다
@@ -819,6 +831,13 @@ struct SoundEngine::Impl {
             const auto& other = entry.second;
             if (other.channel && !other.channel->stopped && p.sound.stream == other.p.sound.stream && --slots <= 0)
                 return false;
+        }
+        if (r.guest) {  // 애드온들이 게임의 소리를 밀어내지 못하게
+            const auto guests = std::count_if(instances.begin(), instances.end(), [&](const auto& one) {
+                const Instance& other = one.second;
+                return other.request.guest && other.channel && !other.channel->stopped && p.sound.stream == other.p.sound.stream;
+            });
+            if (guests >= std::max(1, (p.sound.stream ? pools.streaming : pools.fixed) / 3)) return false;
         }
         p.pitch = std::clamp(s.pitch(), .5f, 2.f);
         s.earliestDelete = time + 20;
@@ -859,6 +878,8 @@ std::vector<std::string> SoundEngine::devices() const { return impl->mixer ? imp
 void SoundEngine::restart(const SoundDevice& device) {
     // 기존 손잡이를 재사용하면 이전 루프가 새 소리를 멈출 수 있다.
     stop();
+    impl->instances.clear();
+    impl->first = impl->next;
     impl->mixer.reset();
     impl->silentChannels = device.silentChannels;
     if (!device.dll.empty()) {
@@ -873,11 +894,13 @@ void SoundEngine::setListener(SoundListener listener) {
     if (impl->mixer) impl->mixer->listen(listener);
 }
 void SoundEngine::setVolume(SoundSource source, float slider) {
+    if (impl->sliders.at(int(source)) == unit(slider)) return;
     impl->sliders.at(int(source)) = unit(slider);
     impl->refresh(source);
 }
 void SoundEngine::updateCategoryVolume(SoundSource source, float gain) {
     impl->gains.at(int(source)) = unit(gain);
+    impl->level();
     impl->refresh(source);
 }
 SoundPlayback SoundEngine::preview(const SoundRequest& request, const SoundChoice& sound) const {
@@ -923,11 +946,8 @@ void SoundEngine::tick(bool paused) {
                     r.looping = false;
                     e.stop(s);
                 } else {
-                    s.p.position = narrow(r.position);
-                    s.p.gain = e.gain(s.volume(), r.source);
-                    s.p.pitch = std::clamp(s.pitch(), .5f, 2.f);
-                    s.channel->update(s.p);
-                    if (r.looping && e.time % 10 == 0 && s.p.gain > 0 && s.p.sound.subtitle && onSubtitle) {
+                    e.send(s);
+                    if (r.looping && e.time % 10 == 0 && s.p.gain > 0 && !s.p.paused && s.p.sound.subtitle && onSubtitle) {
                         auto caption = s.p;
                         e.params(caption, r, s.volume());
                         notify(caption, r.position);
@@ -975,11 +995,11 @@ void SoundEngine::stop(std::optional<std::string_view> id, std::optional<SoundSo
     const std::string key = id ? fullId(*id) : "";
     for (auto& entry : impl->instances) {
         auto& s = entry.second;
-        if ((!id || s.request.id == key) && (!source || s.request.source == *source)) impl->stop(s);
+        if (!s.request.guest && (!id || s.request.id == key) && (!source || s.request.source == *source)) impl->stop(s);
     }
     if (!id && !source) {
-        impl->instances.clear();
-        impl->gains.fill(1);
+        for (auto it = impl->instances.begin(); it != impl->instances.end();) it = it->second.request.guest ? std::next(it) : impl->instances.erase(it);
+        impl->gains.fill(1), impl->level();
     }
 }
 void SoundEngine::stop(SoundHandle handle) {
@@ -1010,5 +1030,28 @@ std::vector<SoundPlayback> SoundEngine::takeStarts() {
 void SoundEngine::finish(SoundHandle handle) {
     if (!impl->mixer) stop(handle);
 }
+
+SoundEngine::State SoundEngine::state(SoundHandle handle) const {
+    const auto it = impl->instances.find(handle);
+    if (it == impl->instances.end()) return handle <= impl->first ? State::Lost : State::None;
+    return it->second.going() ? State::Playing : State::None;
+}
+void SoundEngine::change(SoundHandle handle, const std::function<void(SoundRequest&, bool&)>& edit) {
+    const auto it = impl->instances.find(handle);
+    if (it == impl->instances.end() || !it->second.going()) return;
+    edit(it->second.request, it->second.p.paused);
+    impl->send(it->second);
+}
+void SoundEngine::duck(SoundSource source, float factor) {
+    float& now = impl->ducks.at(int(source));
+    if (now == factor) return;
+    now = factor;
+    impl->level();
+    impl->refresh(source);
+}
+void SoundEngine::each(const std::function<void(SoundHandle, const SoundRequest&)>& visit) const {
+    for (const auto& [handle, s] : impl->instances) if (!s.request.guest && s.going()) visit(handle, s.request);
+}
+std::vector<std::string> SoundEngine::names() const { return impl->bank.events(); }
 
 }  // namespace mc

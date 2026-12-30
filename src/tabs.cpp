@@ -1,4 +1,5 @@
 #include "tabs.h"
+#include "log.h"
 #include "menu_screens.h"
 #include "widgets.h"
 #include "words.h"
@@ -28,7 +29,14 @@ StyledText fitted(Font& font, Component text, const Language& language, int widt
 struct Tabs::Seat {
     int id = 0, unread = 0;
     std::uint64_t seen = 0;                 // 앞에 있던 차례. 클수록 최근
-    std::string name, address, reason;
+    std::string name, address, reason, label;  // label: 애드온이 붙인 이름
+    double volume = 0;                      // 뒤에 있을 때의 소리
+    std::vector<std::string> says;          // 뒤에서 보낼 채팅
+    bool again = false;                     // 끊긴 것을 다시 잇는다
+    gpu::TexturePtr still;                  // 뒤로 갈 때의 화면
+    addons::TabPicture preview, wish;       // 지금의 월드를 어떻게 그릴까 · 지난번에 그린 뒤로 애드온들이 바란 것 가운데 큰 것
+    bool wished = false;
+    std::int64_t asked = -1000000, drawn = 0;  // 애드온이 그 그림을 마지막으로 찾은 때와 우리가 그린 때
     const char* told = "";                  // 마지막으로 알린 상태
     std::unique_ptr<WorldView> lobby;       // 아래는 뒤에 있는 동안에만. 앞에 있을 때는 Front 에 나가 있다
     std::unique_ptr<Play> play, next;
@@ -44,6 +52,7 @@ struct Tabs::Backstage {
         std::apply([](auto&... hand) { ((hand = {}), ...); }, addons::Controls::hands());
         shell.window.asleep = shell.options.keys.asleep = true;
         ++addons::Controls::filters;  // 온 채팅을 Ear 가 듣게
+        if (addons::TabHost::title) addons::Controls::title = [](const char* kind, Component* text, int*) { return static_cast<Tabs*>(now)->title(kind, text), true; };
     }
     ~Backstage() {
         --addons::Controls::filters;
@@ -63,8 +72,8 @@ public:
         std::string sender;
         if (info.uuid) if (const auto it = view.game.players.find(*info.uuid); it != view.game.players.end()) sender = it->second.profile.string("name");
         if (sender.empty() && info.sender) sender = addons::plain(*info.sender, view.ui.host.language);
-        tabs.news.push_back([id = seat.id, text, sender, kind = info.kind, trust = info.trust, uuid = info.uuid ? std::optional<Uuid>(*info.uuid) : std::nullopt, language = view.ui.host.language] {
-            if (addons::TabHost::chat) addons::TabHost::chat(id, text, ChatInfo{kind, nullptr, uuid ? &*uuid : nullptr, trust, false}, sender, language);
+        tabs.news.push_back([tab = tabs.describe(seat), text, sender, kind = info.kind, trust = info.trust, uuid = info.uuid ? std::optional<Uuid>(*info.uuid) : std::nullopt, words = view.words()] {
+            if (addons::TabHost::chat) addons::TabHost::chat(tab, text, ChatInfo{kind, nullptr, uuid ? &*uuid : nullptr, trust, false}, sender, words.get());
         });
     }
     bool settings(const addons::Values&) override { return false; }
@@ -95,7 +104,7 @@ public:
     bool world = true;
     std::function<void(bool, int)> answer;
 
-    addons::Panel panel() const override { return {"confirm", true}; }
+    addons::Panel panel() const override { return names.empty() ? addons::Panel{"confirm", true} : addons::Panel{}; }  // 계정의 이름은 애드온에 보이지 않는다
     const Component* screenTitle() const override { return &title; }
     void layout(int w, int h) override {
         Screen::layout(w, h);
@@ -149,14 +158,15 @@ Tabs::Seat* Tabs::find(int id) const {
     return nullptr;
 }
 
-const std::unique_ptr<Play>& Tabs::playing(const Seat& s) const { return &s == front ? set.play : s.play; }
+const std::unique_ptr<Play>& Tabs::playing(const Seat& s) const { return &s == (turning ? turning : front) ? set.play : s.play; }  // 뒤의 것이 도는 동안에는 그것이 앞자리에 나와 있다
 
 addons::Tab Tabs::describe(const Seat& s) const {
     addons::Tab t;
     t.id = s.id, t.unread = s.unread, t.front = &s == front;
-    t.name = s.name, t.address = s.address, t.reason = s.reason;
-    const auto& next = &s == front ? set.next : s.next;
-    if (const auto& play = playing(s)) t.state = !play->ending ? "playing" : play->ending->transfer ? "connecting" : "lost";
+    t.name = s.label.empty() ? s.name : s.label, t.address = s.address, t.reason = s.reason, t.volume = s.volume;
+    const auto& next = &s == (turning ? turning : front) ? set.next : s.next;
+    if (next && !next->ending) t.state = "connecting";
+    else if (const auto& play = playing(s)) t.state = !play->ending ? "playing" : play->ending->transfer ? "connecting" : "lost";
     else t.state = next && next->ending ? "lost" : "connecting";
     return t;
 }
@@ -188,6 +198,7 @@ bool Tabs::show(int id) {
     wanted.push_back([this, id] {
         Seat* s = find(id);
         if (!s || s == front) return;
+        { const Backstage quiet(shell); turn(*s); }  // 그 앞에 시킨 말과 다시 잇기를 마친다
         park(), bring(*s);
     });
     return true;
@@ -211,14 +222,87 @@ bool Tabs::close(int id) {
     return true;
 }
 
+bool Tabs::say(int id, const std::string& text) {
+    Seat* s = find(id);
+    if (!s || s == front || describe(*s).state != std::string_view("playing") || !s->play->joined() || s->says.size() >= 64) return false;
+    return s->says.push_back(text), true;
+}
+
+bool Tabs::volume(int id, double value) {
+    Seat* s = find(id);
+    return s && (s->volume = value, true);
+}
+
+bool Tabs::rename(int id, const std::string& name) {
+    Seat* s = find(id);
+    return s && (s->label = name, true);
+}
+
+bool Tabs::move(int id, int place) {
+    const auto at = std::find_if(seats.begin(), seats.end(), [id](const auto& s) { return s->id == id; });
+    if (at == seats.end()) return false;
+    wanted.push_back([this, id, place] {  // 줄을 도는 도중이 아니게
+        const auto from = std::find_if(seats.begin(), seats.end(), [id](const auto& s) { return s->id == id; });
+        if (from == seats.end()) return;
+        auto seat = std::move(*from);
+        seats.erase(from), seats.insert(seats.begin() + std::clamp(place, 0, int(seats.size())), std::move(seat));
+    });
+    return true;
+}
+
+bool Tabs::reconnect(int id) {
+    Seat* s = find(id);
+    return s && s != front && describe(*s).state == std::string_view("lost") && (s->again = true);
+}
+
+std::string Tabs::picture(int id, const addons::TabPicture& how) {
+    Seat* s = find(id);
+    if (!s || s == front || !view().scene) return {};
+    const std::int64_t now = shell.millis();
+    if (how.live) {
+        auto& w = s->wish;
+        if (std::exchange(s->wished, true)) w = {true, std::max(w.width, how.width), std::max(w.height, how.height), std::max(w.distance, how.distance), std::max(w.fps, how.fps)};
+        else w = how;
+        s->asked = now;
+    }
+    const auto* peek = how.live && s->play ? s->play->view.peeking.get() : nullptr;
+    const bool live = peek && peek->ready;  // 준비되는 동안에는 남겨 둔 화면
+    const gpu::TexturePtr& shown = live ? peek->picture : s->still;
+    if (!shown) return {};
+    const std::string name = "equilient:session/" + std::to_string(id) + (live ? "/live" : "");
+    view().scene->renderer.parts().textures.lend(name, shown), lent[name] = now;
+    return name;
+}
+
+void Tabs::keep(Seat& s) {  // 뒤로 갈 때의 화면을 작게 줄여 둔다
+    s.still = nullptr;
+    gpu::TexturePtr from = shell.shown;
+    if (!set.play || !set.play->view.game.environment || !from) return;
+    try {
+        const auto smaller = [&](double k) { return shell.device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, std::max(1, int(from->width * k)), std::max(1, int(from->height * k)), 0); };
+        while (std::max(from->width, from->height) > 1024) {  // 한 번에 절반까지라야 빠지는 점이 없다
+            auto to = smaller(.5);
+            shell.device.blit(*from, *to), from = std::move(to);
+        }
+        auto still = shell.device.mipView(smaller(std::min(1., 512. / std::max(from->width, from->height))), 0, true);
+        shell.device.blit(*from, *still, true), s.still = std::move(still);
+    } catch (const std::exception& e) { logWarn("The last picture of a session could not be kept: %s", e.what()); }
+}
+
+void Tabs::title(const char* kind, const Component* text) {
+    if (!turning || !text || news.size() >= 256) return;
+    news.push_back([tab = describe(*turning), kind, text = *text, words = view().words()] { if (addons::TabHost::title) addons::TabHost::title(tab, kind, text, words.get()); });
+}
+
 void Tabs::ask(int id, const std::string& address) {
     int who = 0;
     const auto names = hooks.accounts(who);
     const bool open = std::any_of(seats.begin(), seats.end(), [&](const auto& s) { return lower(s->address) == lower(address); });  // 같은 계정으로 두 번 들어가면 앞의 것이 쫓겨난다
     if (address.empty() ? names.empty() : trusted.count(lower(address)) && !(open && !names.empty())) return start(address, -1);
-    WorldView& v = set.play ? set.play->view : *set.lobby;
+    if (front) keep(*front), pictured = true;
+    WorldView& v = view();
     auto screen = std::make_unique<Ask>(v.ui.host);
-    screen->title = Component::literal(phrase("Open a new tab?", "새 탭을 열까요?"));
+    screen->title = Component::literal(phrase("Open a new server tab?", "새 서버 탭을 열까요?"));
     screen->body = Component::literal(address.empty() ? std::string(phrase("Choose the account to play with.", "어느 계정으로 접속할지 고르세요."))
                                                       : address + "\n\n" + phrase("An add-on wants to connect to this server.\nThe server you are on now stays connected.", "애드온이 이 서버에 접속하려고 합니다.\n지금 있는 서버의 접속은 그대로 유지됩니다."));
     screen->names = names, screen->who = who, screen->world = set.play != nullptr;
@@ -234,6 +318,7 @@ void Tabs::ask(int id, const std::string& address) {
 }
 
 void Tabs::forgo() {
+    pictured = false;
     if (const int id = std::exchange(opening, 0); id && addons::TabHost::event) {
         addons::Tab t;
         t.id = id, t.state = "lost";
@@ -286,6 +371,7 @@ void Tabs::park() {  // 앞의 것을 뒤로. 앞은 비게 된다
     }
     const auto words = shell.baked;
     Seat& s = *front;
+    if (!std::exchange(pictured, false)) keep(s);
     for (auto* p : {&set.play, &set.next}) if (*p) {
         (*p)->away(words);
         (*p)->view.hud.hud.guests.push_back(std::make_unique<Ear>(*this, s, (*p)->view));
@@ -299,6 +385,7 @@ void Tabs::park() {  // 앞의 것을 뒤로. 앞은 비게 된다
 void Tabs::bring(Seat& s) {  // 앞은 비어 있다
     forgo();  // 서버 목록만 보고 왔다
     trade(s);
+    shell.shown = nullptr;  // 아직 이 세션의 화면이 아니다
     front = &s, s.unread = 0, s.seen = ++looks;
     if (set.lobby) set.lobby->load(), set.lobby->ui.refresh();
     if (set.play) set.play->back();
@@ -318,7 +405,8 @@ bool Tabs::ended(const Play::Ending& end, const Language* language) {
     if (!front) return false;
     const bool away = end.asked && (std::exchange(closing, false) || set.play);  // 탭을 닫았거나 게임에서 나왔다. 접속 화면의 취소는 서버 목록으로 돌아간다
     front->reason = addons::plain(end.reason, language);
-    if (end.asked || front->told != std::string_view("lost")) tell(end.asked ? "closed" : "lost", *front);
+    if (!end.asked && front->told != std::string_view("lost")) tell("lost", *front);
+    tell("closed", *front);
     seats.erase(std::find_if(seats.begin(), seats.end(), [this](const auto& p) { return p.get() == front; }));
     front = nullptr;
     Seat* best = nullptr;
@@ -331,20 +419,25 @@ bool Tabs::ended(const Play::Ending& end, const Language* language) {
 // ---- 돌리기 ----
 void Tabs::turn(Seat& s) {  // 창을 내려 두었을 때의 주 순환과 같다: 받고, 틱을 돌고, 그리지 않는다
     trade(s), turning = &s;
-    const auto view = [&]() -> WorldView& { return set.play ? set.play->view : *set.lobby; };
     int ticks = view().game.sight.timing.advance(shell.millis());
     if (set.next) set.next->view.game.sight.timing.advance(shell.millis());
     if (set.play) set.play->receive(.003);
     if (set.next) set.next->receive(.003);
     if (set.next && set.next->joined()) hooks.arrived(), ticks = 0;
-    if (set.play && set.next && set.next->ending) set.play->target = set.next->target, set.play->ending = std::move(set.next->ending), set.next.reset();  // 넘어가지 못했다
-    if (set.play && set.play->ending && set.play->ending->transfer && !set.next) {
-        hooks.follow();
-        set.next->away(shell.baked);
-        set.next->view.hud.hud.guests.push_back(std::make_unique<Ear>(*this, s, set.next->view));
+    const Play* over = set.play ? set.play.get() : set.next.get();
+    if (over && !over->ending) over = nullptr;
+    if (over && over->ending->transfer) enter(s, over->target.moved(*over->ending->transfer));
+    else if (std::exchange(s.again, false) && over) {
+        Play::Target to = over->target;
+        to.transferred = false, to.cookies = {};
+        enter(s, std::move(to));
+        s.reason.clear(), s.told = "connecting";
     }
     if (set.play) set.play->idle();
     if (set.next) set.next->idle();
+    for (auto* p : {&set.play, &set.next}) if (*p)
+        if (const double volume = (*p)->ending ? 0 : s.volume; (*p)->view.loudness != volume) (*p)->view.hum(volume);
+    for (const std::string& text : std::exchange(s.says, {})) if (set.play && !set.play->ending && set.play->view.ui.host.say) set.play->view.ui.host.say(text);
     for (; ticks > 0; ticks--) {
         if (set.play) set.play->tick();
         else view().tick();
@@ -353,11 +446,42 @@ void Tabs::turn(Seat& s) {  // 창을 내려 두었을 때의 주 순환과 같�
     trade(s), turning = nullptr;
 }
 
+void Tabs::enter(Seat& s, Play::Target to) {  // 뒤에서 다른 서버로 넘어가거나 다시 잇는다. turn 안에서
+    const auto pack = view().pack();
+    hooks.enter(std::move(to), pack);
+    set.next->away(pack);
+    set.next->view.hud.hud.guests.push_back(std::make_unique<Ear>(*this, s, set.next->view));
+}
+
+void Tabs::watch() {  // 애드온이 보고 있는 뒤의 월드를 그린다. 프레임마다 하나만, 오래 기다린 것부터. 찾지 않으면 바로 멈추고 10초 뒤에 버린다
+    const std::int64_t now = shell.millis();
+    Seat* next = nullptr;
+    bool waited = false;
+    for (const auto& s : seats) {
+        if (s.get() == front || !s->play) continue;
+        auto& peeking = s->play->view.peeking;
+        if (s->play->ending || now - s->asked > 10000) {
+            if (peeking && !std::exchange(waited, true)) shell.device.waitIdle();
+            peeking.reset();
+        } else if (s->play->joined() && now - s->asked < 500 && now - s->drawn >= 1000 / s->preview.fps && (!next || s->drawn < next->drawn)) next = s.get();
+    }
+    if (!next) return;
+    next->drawn = now;
+    if (std::exchange(next->wished, false)) next->preview = next->wish;
+    try {
+        next->play->view.peek(next->preview.width, next->preview.height, next->preview.distance, double(now) / 1000);
+    } catch (const std::exception& e) {  // 곁의 그림 때문에 게임까지 멈추지 않는다
+        logWarn("The live picture of a session could not be drawn: %s", e.what());
+        next->play->view.unpeek(), next->drawn = now + 10000;
+    }
+}
+
 void Tabs::run() {
     for (const auto& job : std::exchange(wanted, {})) job();
     if (seats.size() > (front ? 1u : 0u)) {
         const Backstage quiet(shell);
         for (const auto& s : seats) if (s.get() != front) turn(*s);
+        watch();
     }
     for (const auto& s : seats) {
         const char* state = describe(*s).state;
@@ -371,13 +495,18 @@ void Tabs::run() {
         if (over && over->ending) s->reason = addons::plain(over->ending->reason, over->view.ui.host.language);
         tell("lost", *s);
     }
-    if ((set.play ? set.play->view : *set.lobby).scene) for (const auto& item : std::exchange(news, {})) item();  // 애드온은 장면이 있어야 붙어 있다
+    if (view().scene) for (const auto& item : std::exchange(news, {})) item();  // 애드온은 장면이 있어야 붙어 있다
+    for (auto it = lent.begin(); it != lent.end();) {  // 아무도 찾지 않는 그림을 놓는다. 닫힌 세션의 것도
+        if (shell.millis() - it->second < 10000) { ++it; continue; }
+        if (view().scene) view().scene->renderer.parts().textures.lend(it->first, nullptr);
+        it = lent.erase(it);
+    }
     if (!any() && !opening) shell.over = nullptr;
 }
 
 // ---- 탭 줄 ----
 bool Tabs::shown(const WorldView& v) const {
-    if (seats.empty() || v.ui.overlay) return false;
+    if (seats.empty() || hidden || v.ui.overlay) return false;
     if (!set.play) return true;  // 로비: 서버 목록, 접속하는 중, 끊김
     const Screen* s = v.ui.now();
     if (!s) return seats.size() > 1 && !v.hud.hidden && !v.debug.visible();
@@ -413,7 +542,7 @@ void Tabs::draw(GuiGraphics& g, const WorldView& v) {
             g.text(count, b.area.right() - 4 - size, 3, 0xffffff55, false);
             room -= size + 3;
         }
-        Component name = Component::literal(s->name);
+        Component name = Component::literal(s->label.empty() ? s->name : s->label);
         if (lost) name.style.strikethrough = true;
         g.text(fitted(g.font, std::move(name), g.language, room), x + 4, 3, lost ? 0xffff5555 : here ? 0xffffffff : 0xffb8b8b8, false);
         if (over && lost && !s->reason.empty()) g.text(fitted(g.font, Component::literal(s->reason), g.language, g.width() - 8), 4, kHeight + 3, 0xffff5555, true);
@@ -432,7 +561,7 @@ void Tabs::draw(GuiGraphics& g, const WorldView& v) {
 
 void Tabs::input(std::vector<WindowEvent>& events) {
     if (boxes.empty() && !swallowed) return;
-    WorldView& v = set.play ? set.play->view : *set.lobby;
+    WorldView& v = view();
     const auto [w, h] = shell.window.points();
     auto [px, py] = shell.window.mouse();
     events.erase(std::remove_if(events.begin(), events.end(), [&, w = w, h = h, px = px, py = py](const WindowEvent& e) mutable {

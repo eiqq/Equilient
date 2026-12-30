@@ -37,16 +37,11 @@ private:
     EntitySize size{};
 };
 
-// EntityScene::submit에서 if (e.display) 바로 앞부터 renderEntity까지 발광하는 물체 하나에만 둔다.
-//   std::optional<ModelGlow> glow;
-//   if (auto c = ModelGlow::color(e, a.game.scoreboard)) glow.emplace(a.drawer.callbacks, features, c);
-// ModelDrawer::item에서 flatItems의 if (fresh) 블록 직후
-//   if (auto g = ModelGlow::active(callbacks)) g->item(p.pose, *l.model, flat->second.texture, flat->second.solid, flat->second.clear);
-// ModelDrawer::faces 마지막 줄
-//   if (auto g = ModelGlow::active(callbacks)) g->block(type, m);
+// 발광하는 것의 테두리. 그리는 길은 color 만 쓴다: 그 색을 ModelDrawer::edge 에 두면 아이템과 블록이 테두리도 함께 낸다.
+// 나머지는 같은 정점을 observe 로 엿보아 만드는 것으로, 정답지(glow.bin)와 견주는 검사만 쓴다
 class ModelGlow {
 public:
-    static std::uint32_t color(const Entity& e, const Scoreboard& board);
+    static std::uint32_t color(const Entity& e, const Scoreboard& board, bool forced = false);  // forced: 서버가 발광을 걸지 않았어도 걸렸을 때의 색
     ModelGlow(EntityCallbacks& callbacks, Features& features, std::uint32_t argb);
     ModelGlow(const ModelGlow&) = delete;
     ModelGlow& operator=(const ModelGlow&) = delete;

@@ -58,6 +58,7 @@ private:
 };
 
 struct Dressing;  // 사람 모양이 걸친 것을 그리는 차례 (entity_render_humanoid.cpp)
+struct EntityLook;
 
 struct EntityView {
     int revision = -1; // Entity에서 마지막으로 읽은 메타데이터
@@ -78,6 +79,7 @@ struct EntityView {
     bool slim = false, baby = false, riding = false, crouching = false, inWater = false;
     bool invisible = false, seeInvisible = false, glowing = false, frozen = false, spin = false;
     const gpu::Texture *skin = nullptr, *cape = nullptr, *elytra = nullptr;
+    const EntityLook* look = nullptr;  // 애드온이 정한 모습. 월드를 그리는 동안에만 있다 (EntityScene::submit)
     EntityData data;
     int looks = -1;  // Entity::looks 의 어디까지 반영했나
     int gameTime = -1;

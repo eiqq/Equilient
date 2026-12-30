@@ -207,7 +207,8 @@ Spec load(const fs::path& path, const Values& v, std::string_view dim, std::stri
 static fs::path marker(const Settings& s) { return s.folder.parent_path() / "shaders.trying"; }
 void Settings::trying(bool on) {
     std::error_code ec;
-    if (on && !selected.empty()) std::ofstream(marker(*this)) << selected;
+    if (mark.is_open()) mark.close();
+    if (on && !selected.empty()) mark.open(marker(*this)), mark << selected << std::flush;  // 쥐고 있는 동안 다른 창은 이 파일을 지우지 못한다
     else fs::remove(marker(*this), ec);
 }
 void Settings::init(const fs::path& home) {
@@ -231,7 +232,9 @@ void Settings::init(const fs::path& home) {
         for (int i = 0; i < 262144 && (in >> std::quoted(key) >> std::quoted(id) >> index); ++i) values[key][id] = index;
     }
     in.close();
-    if (std::string last; std::getline(std::ifstream(marker(*this)), last) && last == selected) recovered = std::exchange(selected, last == "*" ? "" : "*"), save();
+    std::string last;
+    std::getline(std::ifstream(marker(*this)), last);  // 지우려면 먼저 닫혀야 한다
+    if (!last.empty() && last == selected && fs::remove(marker(*this), ec)) recovered = std::exchange(selected, last == "*" ? "" : "*"), save();
     trying(false);
     ++revision;
 }

@@ -1,6 +1,6 @@
 #include "script.h"
 
-#include "../../blocks.h"
+#include "../../block_group.h"
 #include "../../gizmos.h"
 #include "../../model_drawer.h"
 #include "../../screen.h"
@@ -9,10 +9,20 @@
 #include <new>
 
 namespace mc::addons::lua {
+
+struct Thing {  // w:item 하나. 모델은 처음 그릴 때 고른다
+    ItemStack stack;
+    ItemRender look;
+    bool ready = false;
+};
+struct Stacked {  // w:block 들. 새로 받은 것이 지난번과 같으면 version 이 그대로라 본체는 올려 둔 것을 또 그린다
+    std::vector<GhostBlock> shown, next;
+    unsigned version = 1;
+};
+
 namespace {
 
-constexpr const char *kBrush = "equilient.w", *kImage = "equilient.picture";
-constexpr std::size_t kMarks = 1024, kLetters = 8192;
+constexpr const char *kBrush = "equilient.w", *kImage = "equilient.picture", *kGroup = "equilient.blocks";
 
 void methods(lua_State* l, const char* type, std::initializer_list<Entry> entries) {
     luaL_newmetatable(l, type);
@@ -30,17 +40,16 @@ int pixel(lua_State* l, int index, int high, int low = 0) {
 }
 int make(lua_State* l) {
     Script& s = script(l);
-    if (s.pictures.size() >= kPictures) return luaL_error(l, "too many pictures");
+    if (s.drawn >= kPictures) return luaL_error(l, "too many pictures");
     const int w = pixel(l, 1, kPicture, 1), h = pixel(l, 2, kPicture, 1);
-    const auto bytes = std::size_t(w * h) * 4;
-    auto* p = new (lua_newuserdatauv(l, sizeof(Picture) + bytes, 0)) Picture{w, h, int(s.pictures.size()), 0, 0, true};
-    std::memset(p->pixels(), 0, bytes);
-    luaL_setmetatable(l, kImage);
-    lua_pushvalue(l, -1), luaL_ref(l, LUA_REGISTRYINDEX);
-    s.pictures.push_back(p);
-    return 1;
+    Picture* const made = newPicture(l, w, h);
+    lua_pushvalue(l, -1), luaL_ref(l, LUA_REGISTRYINDEX);  // 메모리가 모자라면 여기서 그만둔다
+    return s.pictures.push_back(made), s.drawn++, 1;
 }
-Picture& need(lua_State* l) { return *static_cast<Picture*>(luaL_checkudata(l, 1, kImage)); }
+Picture& need(lua_State* l) {
+    auto& p = *static_cast<Picture*>(luaL_checkudata(l, 1, kImage));
+    return p;
+}
 std::uint8_t* at(lua_State* l, Picture& p) {
     const int x = pixel(l, 2, p.width - 1), y = pixel(l, 3, p.height - 1);
     return p.pixels() + (y * p.width + x) * 4;
@@ -74,6 +83,49 @@ int fill(lua_State* l) {
     return 0;
 }
 
+// ---- 블록 묶음 (client.blocks) ----
+std::shared_ptr<BlockGroup>& holding(lua_State* l, int index) { return script(l).groups.at(*static_cast<int*>(luaL_checkudata(l, index, kGroup))); }  // 손잡이에는 번호만 있다. 살아 있는 동안은 sweep 이 치우지 않는다
+void sweep(lua_State* l) {  // Lua 가 버린 묶음을 놓는다. __gc 는 돌지 않으니(lua_library.cpp) 약한 표에 남아 있는지로 안다
+    auto& s = script(l);
+    lua_rawgeti(l, LUA_REGISTRYINDEX, s.handles);
+    for (auto i = s.groups.begin(); i != s.groups.end();) {
+        const bool gone = lua_rawgeti(l, -1, i->first) == LUA_TNIL;
+        lua_pop(l, 1), i = gone ? s.groups.erase(i) : std::next(i);
+    }
+    lua_pop(l, 1);
+}
+template <class Full> void room(lua_State* l, Full full) {  // 자리가 없으면 버린 묶음부터 치워 보고, 그래도 없으면 어느 한도인지 말한다
+    if (!full()) return;
+    lua_gc(l, LUA_GCCOLLECT), sweep(l);
+    if (const char* why = full()) luaL_error(l, "%s", why);
+}
+int gather(lua_State* l) {
+    Script& s = script(l);
+    room(l, [&] { return s.groups.size() >= kGroups ? "too many groups of blocks, 64 at most" : nullptr; });
+    static int made = 0;
+    const int id = *static_cast<int*>(lua_newuserdatauv(l, sizeof(int), 0)) = ++made;
+    luaL_setmetatable(l, kGroup);
+    lua_rawgeti(l, LUA_REGISTRYINDEX, s.handles), lua_pushvalue(l, -2), lua_rawseti(l, -2, id), lua_pop(l, 1);
+    return s.groups.emplace(id, std::make_shared<BlockGroup>()), 1;
+}
+int put(lua_State* l) {
+    BlockGroup& g = *holding(l, 1);
+    BlockPos p;
+    int* const to[] = {&p.x, &p.y, &p.z};
+    for (int i = 0; i < 3; i++) *to[i] = integer(l, 2 + i, -BlockGroup::kReach, BlockGroup::kReach - 1);
+    luaL_checkany(l, 5);
+    Script& s = script(l);
+    int state = lua_isnil(l, 5) ? 0 : blockState(l, 5);
+    if (const View* now = s.owner.view(); state && now && now->at.ui.game.blocks[state].is(BlockFacts::Air)) state = 0;  // 아는 글이면 월드 밖에서도 된다
+    if (state && !g.get(p)) room(l, [&]() -> const char* {
+        std::size_t blocks = 0, sections = 0;
+        for (const auto& [id, one] : s.groups) blocks += std::size_t(one->count()), sections += std::size_t(one->sectionCount());
+        return blocks >= kGrouped ? "too many blocks in groups, 1048576 at most" : sections >= kGroupSections && !g.find({p.x >> 4, p.y >> 4, p.z >> 4}) ? "the blocks in groups are too far apart, at most 4096 sections of 16 x 16 x 16 can hold any" : nullptr;
+    });
+    return g.set(p, state), 0;
+}
+int empty(lua_State* l) { return holding(l, 1)->clear(), 0; }
+
 // ---- 세계의 도형 ----
 Script& painting(lua_State* l) {
     luaL_checkudata(l, 1, kBrush);
@@ -91,6 +143,82 @@ float size(lua_State* l, int index, float fallback) {
     const double v = luaL_optnumber(l, index, fallback);
     if (!(v >= 0.01 && v <= 32)) luaL_argerror(l, index, "size out of range");
     return float(v);
+}
+int lightAt(lua_State* l, const Double3& at) {  // 그 자리의 빛. 꽉 찬 블록 속이면 둘레에서 가장 밝은 것
+    const Game& game = script(l).owner.view()->at.ui.game;
+    const World& w = game.world;
+    const int x = mth::floor(at[0]), y = mth::floor(at[1]), z = mth::floor(at[2]);
+    int block = w.blockLight(x, y, z), sky = w.skyLight(x, y, z);
+    if (game.blocks[w.block(x, y, z)].is(BlockFacts::SolidRender))
+        for (const auto& d : kSteps) block = std::max(block, w.blockLight(x + d[0], y + d[1], z + d[2])), sky = std::max(sky, w.skyLight(x + d[0], y + d[1], z + d[2]));
+    return block << 4 | sky << 20;
+}
+int lightField(lua_State* l, int table, const Double3& at) {  // light = 0~15. 적지 않으면 그 자리의 빛
+    const int level = int(std::lround(numberField(l, table, "light", 0, 15, -1)));
+    return level < 0 ? lightAt(l, at) : level << 4 | level << 20;
+}
+bool options(lua_State* l, int index) {
+    if (lua_isnoneornil(l, index)) return false;
+    return luaL_checktype(l, index, LUA_TTABLE), true;
+}
+std::uint32_t shade(lua_State* l, int table) {  // color 와 alpha 를 합친 색
+    std::uint32_t argb = 0xffffffff;
+    if (option(l, table, "color")) {
+        if (!lua_isinteger(l, -1)) luaL_error(l, "color: a colour such as 0xff8000 is expected");
+        argb = tint(l, -1), lua_pop(l, 1);
+    }
+    return (argb & 0xffffff) | std::uint32_t(std::lround(double(argb >> 24) * numberField(l, table, "alpha", 0, 1, 1))) << 24;
+}
+int block(lua_State* l) {
+    Script& s = painting(l);
+    if (s.stack->size() >= kStacked) return luaL_error(l, "too many blocks in the world drawing");
+    GhostBlock b;
+    b.state = blockState(l, 2), b.top = s.through;
+    position(l, 3, b.at.data());
+    const Double3 middle{b.at[0] + 0.5, b.at[1] + 0.5, b.at[2] + 0.5};
+    if (options(l, 6)) {
+        b.color = shade(l, 6);
+        b.scale = float(numberField(l, 6, "scale", 0.01, 32, 1));
+        b.light = lightField(l, 6, middle);
+    } else b.light = lightAt(l, middle);
+    const BlockFacts& f = s.owner.view()->at.ui.game.blocks[b.state];
+    if (!f.is(BlockFacts::Air) && b.color >> 24) s.stack->push_back(b);
+    return 0;
+}
+int blocks(lua_State* l) {
+    Script& s = painting(l);
+    if (s.sketch->size() >= kMarks) return luaL_error(l, "too many world drawings");
+    Mark m{};
+    m.kind = Mark::Group, m.top = s.through, m.color = 0xffffffff, m.bottom = -BlockGroup::kReach, m.high = BlockGroup::kReach - 1;
+    m.group = holding(l, 2);
+    position(l, 3, m.a);
+    if (options(l, 6)) {
+        m.color = shade(l, 6);
+        m.bottom = int(std::floor(numberField(l, 6, "bottom", -BlockGroup::kReach, BlockGroup::kReach - 1, m.bottom)));
+        m.high = int(std::floor(numberField(l, 6, "top", -BlockGroup::kReach, BlockGroup::kReach - 1, m.high)));
+    }
+    if (m.color >> 24) s.sketch->push_back(std::move(m));
+    return 0;
+}
+std::size_t stowed = 0;  // 이번에 세계에 놓은 아이템들의 크기 (g:item 의 retain 과 같은 한도)
+int item(lua_State* l) {
+    Script& s = painting(l);
+    if (s.sketch->size() >= kMarks) return luaL_error(l, "too many world drawings");
+    Mark m{};
+    m.kind = Mark::Item, m.top = s.through, m.facing = -1, m.size = 1;
+    m.thing = std::make_shared<Thing>();
+    m.thing->stack = stackAt(l, 2);
+    const std::size_t bytes = stackBytes(m.thing->stack);
+    if (stowed + bytes > (16u << 20)) return luaL_error(l, "the items in the world drawing are too large");
+    position(l, 3, m.a);
+    const Double3 at{m.a[0], m.a[1], m.a[2]};
+    if (options(l, 6)) {
+        static const char* const kTurns[] = {"yaw", "pitch", "roll"};
+        for (int i = 0; i < 3; i++) if (const double turn = numberField(l, 6, kTurns[i], -1e6, 1e6, 1e9); turn <= 1e6) m.facing = 0, m.uv[i] = float(std::fmod(turn, 360));
+        m.size = float(numberField(l, 6, "scale", 0.01, 32, 1));
+        m.light = lightField(l, 6, at);
+    } else m.light = lightAt(l, at);
+    return stowed += bytes, s.sketch->push_back(std::move(m)), 0;
 }
 template <Mark::Kind kind> int mark(lua_State* l) {
     Script& s = painting(l);
@@ -138,41 +266,68 @@ int smooth(lua_State* l) { return painting(l).smooth = true, 0; }
 
 }  // namespace
 
+void tidy(Script& s) {
+    s.call([](lua_State* l) { lua_gc(l, LUA_GCSTEP, 0), sweep(l); });  // 표를 새로 만들지 않는 애드온도 버린 것을 알게 조금씩 치운다
+}
+
+Picture* newPicture(lua_State* l, int w, int h) {
+    static int made = 0;  // 올릴 때의 이름에 든다
+    const auto bytes = std::size_t(w * h) * 4;
+    auto* p = new (lua_newuserdatauv(l, sizeof(Picture) + bytes, 0)) Picture{w, h, ++made, 0, 0, true};
+    std::memset(p->pixels(), 0, bytes);
+    luaL_setmetatable(l, kImage);
+    return p;
+}
 Picture* picture(lua_State* l, int index) { return static_cast<Picture*>(luaL_testudata(l, index, kImage)); }
 
 void openShapes(lua_State* l) {
     methods(l, kImage, {{"set", safe<set>}, {"get", safe<get>}, {"fill", safe<fill>}});
     lua_pop(l, 1);
-    library(l, "client", {{"picture", safe<make>}});
+    methods(l, kGroup, {{"set", safe<put>}, {"clear", safe<empty>}});
+    lua_pop(l, 1);
+    lua_newtable(l), lua_createtable(l, 0, 1), lua_pushliteral(l, "v"), lua_setfield(l, -2, "__mode"), lua_setmetatable(l, -2);
+    script(l).handles = luaL_ref(l, LUA_REGISTRYINDEX);
+    library(l, "client", {{"picture", safe<make>}, {"blocks", safe<gather>}});
     lua_newuserdatauv(l, 0, 0);
-    methods(l, kBrush, {{"line", safe<mark<Mark::Line>>}, {"box", safe<mark<Mark::Box>>}, {"text", safe<mark<Mark::Text>>}, {"image", safe<image>}, {"through", safe<through>}, {"smooth", safe<smooth>}});
+    methods(l, kBrush, {{"line", safe<mark<Mark::Line>>}, {"box", safe<mark<Mark::Box>>}, {"text", safe<mark<Mark::Text>>}, {"image", safe<image>}, {"block", safe<block>}, {"blocks", safe<blocks>}, {"item", safe<item>},
+                        {"through", safe<through>}, {"smooth", safe<smooth>}});
     lua_setmetatable(l, -2);
     script(l).brush = luaL_ref(l, LUA_REGISTRYINDEX);
 }
 
+const std::vector<GhostBlock>& View::ghosts() const {
+    static const std::vector<GhostBlock> none;
+    return stacked ? stacked->shown : none;
+}
+unsigned View::ghostVersion() const { return stacked ? stacked->version : 0; }
+
 const std::vector<Mark>& View::sketch(float partial) {
     Script* s = on.script.get();
-    if (!s || !on.joined || !s->wants(Script::World)) return marks.clear(), marks;
+    if (!stacked) stacked = std::make_shared<Stacked>();
+    auto &shown = stacked->shown, &next = stacked->next;
+    const auto settle = [&] { if (shown != next) shown.swap(next), ++stacked->version; };
+    if (!s || !on.joined || !s->wants(Script::World)) return marks.clear(), next.clear(), settle(), marks;
     if (marked == on.ticks && !smoothWorld) return marks;
-    marks.clear(), marked = on.ticks;
-    s->sketch = &marks, s->smooth = false, s->letters = 0, s->partial = partial;
+    marks.clear(), next.clear(), marked = on.ticks;
+    s->sketch = &marks, s->stack = &next, s->smooth = false, s->letters = 0, s->partial = partial, stowed = 0;
     const auto& handlers = s->handlers[Script::World];
     const auto since = Clock::now();
     for (std::size_t i = 0; i < handlers.size() && !s->off; i++) {
-        const auto start = marks.size();
+        const auto start = marks.size(), blocks = next.size(), items = stowed;
         s->through = false;
         if (!s->call([&](lua_State* l) {
             lua_rawgeti(l, LUA_REGISTRYINDEX, handlers[i]), lua_rawgeti(l, LUA_REGISTRYINDEX, s->brush), lua_call(l, 1, 0);
-        }, Script::left(since))) marks.resize(start);
+        }, Script::left(since))) marks.resize(start), next.resize(blocks), stowed = items;
     }
-    s->sketch = nullptr, s->partial = 1, smoothWorld = s->smooth;
-    if (s->off) marks.clear();
-    return marks;
+    s->sketch = nullptr, s->stack = nullptr, s->partial = 1, smoothWorld = s->smooth;
+    if (s->off) marks.clear(), next.clear();
+    return settle(), marks;
 }
 
 void View::world(Gizmos& shapes, ModelDrawer& drawer, float partial) {
     sketch(partial);
     if (on.script) uploads(*on.script);
+    shapes.blocks(drawer, serial, ghostVersion(), ghosts());
     for (const auto& m : marks) {
         shapes.onTop = m.top;
         const Double3 a{m.a[0], m.a[1], m.a[2]};
@@ -181,6 +336,18 @@ void View::world(Gizmos& shapes, ModelDrawer& drawer, float partial) {
             shapes.label(drawer, a, font.prepare(m.text, -float(font.width(m.text))/2, 0, m.color, false), m.color, m.size * 0.32f, m.top);
         }
         else if (m.kind == Mark::Image) shapes.image(drawer, a, m.facing, m.size, m.height, m.uv, m.image);
+        else if (m.kind == Mark::Group) shapes.group(drawer, m.group, a, m.color, m.bottom, m.high);
+        else if (m.kind == Mark::Item) {
+            Thing& t = *m.thing;
+            if (!std::exchange(t.ready, true) || t.look.contextual) {  // 시계와 나침반은 그 자리에서 본다
+                ItemContext here = *shapes.context;
+                here.owner = true, here.x = a[0], here.y = a[1], here.z = a[2];
+                drawer.resolve(t.stack, m.facing < 0 ? ItemDisplayContext::Gui : ItemDisplayContext::Fixed, here, t.look);
+            }
+            // 방향을 적으면 그쪽을 보는 아이템 디스플레이와 같다 (Fixed 의 모델은 등을 돌리고 있다)
+            const Quat turn = Quat::yxz(-kDegToRad * m.uv[0], kDegToRad * m.uv[1], -kDegToRad * m.uv[2]) * Quat::axis(0, 1, 0, kPi);
+            shapes.item(drawer, a, t.stack, t.look, m.facing < 0 ? nullptr : &turn, m.size, m.light);
+        }
         else if (m.kind == Mark::Line) shapes.line(a, {m.b[0], m.b[1], m.b[2]}, m.color, m.size);
         else {
             const Box box{{m.a[0], m.a[1], m.a[2]}, {m.b[0], m.b[1], m.b[2]}};

@@ -250,8 +250,8 @@ Every shader except those of `light` has a uniform block `frame`. Matrices multi
 | `cameraBlock`, `cameraOffset`, `previousBlock`, `previousOffset` | vec4. Add xyz for the eye position, or subtract high and low parts separately. High parts are multiples of 1024. `cameraBlock.w` tells the kind of world: 0 Overworld, −1 Nether, 1 End, 2 other. |
 | `sun`, `moon` | vec4, direction xyz and angle in radians. |
 | `sky`, `fogColor`, `fogRange` | vec4, sky RGB and brightness, fog RGBA, fog start/end and render start/end. |
-| `weather` | vec4, rain, thunder, moon phase, eye fluid (0 air, 1 water, 2 lava, 3 powder snow). |
-| `time` | vec4, real seconds, time of day in ticks modulo 24000, frame number, seconds since previous frame. |
+| `weather` | vec4, rain, thunder, moon phase, eye fluid (0 air, 1 water, 2 lava, 3 powder snow). Rain and thunder are the ones that show, also when an add-on uses `camera.weather`. |
+| `time` | vec4, real seconds, time of day in ticks modulo 24000 (the one that shows, also when an add-on uses `camera.time`), frame number, seconds since previous frame. |
 | `screen` | vec4, window width, height and their reciprocals. Use `textureSize` for other sizes. |
 | `effects` | vec4, blindness flag, darkness, night vision and estimated held block light (0–15). |
 | `eye` | vec4, block and sky light (0–15), biome temperature and downfall. |

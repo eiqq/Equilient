@@ -1,4 +1,4 @@
-// Lua 의 camera: 줌, 빛, 안개, 카메라 놓기 (docs/ADDONS.md 의 Camera). 애드온마다 적어 둔 것(Adjustments::Camera)을 lens 가 프레임마다 하나로 모은다
+// Lua 의 camera: 줌, 빛, 안개, 보이는 시각과 날씨, 손, 카메라 놓기 (docs/ADDONS.md 의 Camera). 애드온마다 적어 둔 것(Adjustments::Camera)을 lens 가 프레임마다 하나로 모은다
 #include "script.h"
 
 #include "../../hud_feed.h"
@@ -77,6 +77,52 @@ int fog(lua_State* l) {  // 안개는 색도 정한다
     return 0;
 }
 
+// ---- 보이는 시각과 날씨. 서버의 것은 그대로라 world.time 과 world.weather 는 진짜를 준다 ----
+int time(lua_State* l) {
+    auto& r = script(l).owner;
+    auto& c = r.changes.camera;
+    if (!lua_gettop(l)) return c.view.time ? lua_pushinteger(l, *c.view.time) : lua_pushnil(l), 1;
+    std::optional<std::int64_t> ticks;
+    if (!lua_isnil(l, 1)) ticks = whole(l, 1, 0, 1000000000);
+    if (r.joined) c.view.time = ticks, c.timeOrder = ++order;
+    return look(seconds()), 0;
+}
+int weather(lua_State* l) {
+    static const char* const kSkies[] = {"clear", "rain", "thunder", nullptr};
+    auto& r = script(l).owner;
+    auto& c = r.changes.camera;
+    if (!lua_gettop(l)) return c.view.weather < 0 ? lua_pushnil(l) : (void)lua_pushstring(l, kSkies[c.view.weather]), 1;
+    const int sky = lua_isnil(l, 1) ? -1 : luaL_checkoption(l, 1, nullptr, kSkies);
+    if (r.joined) c.view.weather = sky, c.weatherOrder = ++order;
+    return look(seconds()), 0;
+}
+
+// ---- 손 ----
+void grip(lua_State* l, int table, ViewTweaks::Grip& g) {  // 적은 칸만 바꾼다
+    const struct { const char* name; float& to; double least, most; } fields[] = {
+        {"x", g.move[0], -8, 8}, {"y", g.move[1], -8, 8}, {"z", g.move[2], -8, 8}, {"pitch", g.turn[0], -360, 360}, {"yaw", g.turn[1], -360, 360}, {"roll", g.turn[2], -360, 360},
+        {"scale", g.scale, 0.01, 16}, {"swing", g.swing, 0, 4}, {"dip", g.dip, 0, 1}};
+    for (const auto& f : fields) f.to = float(numberField(l, table, f.name, f.least, f.most, double(f.to)));
+}
+int hand(lua_State* l) {
+    luaL_checkany(l, 1);
+    std::optional<std::array<ViewTweaks::Grip, 2>> hands;
+    if (!lua_isnil(l, 1)) {
+        luaL_checktype(l, 1, LUA_TTABLE);
+        auto& [main, off] = hands.emplace();
+        grip(l, 1, main), off = main;  // 바깥에 적은 것은 두 손 모두의 것
+        for (std::size_t i = 0; i < 2; i++) {
+            const char* const which = i ? "off" : "main";
+            if (!option(l, 1, which)) continue;
+            if (!lua_istable(l, -1)) return luaL_error(l, "%s: a table is expected", which);
+            grip(l, lua_gettop(l), i ? off : main), lua_pop(l, 1);
+        }
+    }
+    auto& r = script(l).owner;
+    if (r.joined) r.changes.camera.view.hands = hands;
+    return look(seconds()), 0;
+}
+
 // ---- 카메라의 자리 ----
 const Game& game(lua_State* l) {
     const View* v = script(l).owner.view();
@@ -138,7 +184,7 @@ int position(lua_State* l) {
 
 // ---- 보이는 것 ----
 int show(lua_State* l) {
-    static const char* const kParts[] = {"hand", "outline", "clouds", "weather", "sky", nullptr};
+    static const char* const kParts[] = {"hand", "outline", "clouds", "weather", "sky", "fire", nullptr};
     static_assert(std::size(kParts) == ViewTweaks::Parts + 1);
     luaL_checktype(l, 1, LUA_TSTRING), luaL_checktype(l, 2, LUA_TBOOLEAN);
     auto& r = script(l).owner;
@@ -180,14 +226,14 @@ bool turned(double yaw, double pitch) {
 
 bool Adjustments::Camera::resting(double now) const {
     return zoom.resting(1, now) && fov.resting(1, now) && light.resting(0, now) && fog.resting(1, now) && !view.detached() && !view.fogColor &&
-           view.hidden == ViewTweaks{}.hidden && !view.outline && view.outlineWidth == 1;
+           view.hidden == ViewTweaks{}.hidden && !view.outline && view.outlineWidth == 1 && !view.time && view.weather < 0 && !view.hands && tints.empty();
 }
 
 Controls::Lens lens(double now) {
     Controls::Lens out;
     auto& v = out.view;
-    std::uint64_t latest = 0;
-    bool active = false;
+    std::uint64_t latest = 0, timed = 0, clouded = 0;
+    bool active = false, tinted = false;
     for (auto* r = runningHead; r; r = r->next) {
         const auto& c = r->changes.camera;
         if (!r->joined || c.resting(now)) continue;
@@ -200,10 +246,20 @@ Controls::Lens lens(double now) {
         if (c.view.outline) v.outline = c.view.outline;
         v.outlineWidth *= c.view.outlineWidth;
         for (std::size_t i = 0; i < v.hidden.size(); i++) v.hidden[i] |= c.view.hidden[i];
+        if (c.view.time && c.timeOrder > timed) v.time = c.view.time, timed = c.timeOrder;
+        if (c.view.weather >= 0 && c.weatherOrder > clouded) v.weather = c.view.weather, clouded = c.weatherOrder;
+        for (std::size_t i = 0; c.view.hands && i < 2; i++) {
+            auto& to = v.hands ? (*v.hands)[i] : v.hands.emplace()[i];
+            const auto& g = (*c.view.hands)[i];
+            for (std::size_t k = 0; k < 3; k++) to.move[k] += g.move[k], to.turn[k] += g.turn[k];
+            to.scale *= g.scale, to.swing *= g.swing, to.dip *= g.dip;
+        }
+        tinted |= !c.tints.empty();
         // 카메라의 자리는 마지막에 부른 것 하나다. 따라가던 것이 사라졌으면 내 눈으로 돌아온다
         const bool there = c.view.place || (c.view.follow >= 0 && r->view() && r->view()->at.ui.game.entities.find(c.view.follow));
         if (there && c.order > latest) v.place = c.view.place, v.follow = c.view.follow, latest = c.order;
     }
+    if (tinted) v.dyes = dyes();
     if (!active) Controls::lens = nullptr;
     return out;
 }
@@ -217,7 +273,8 @@ void Running::carryCamera() {
 
 void openCamera(lua_State* l) {
     library(l, "camera", {{"view", safe<view>}, {"zoom", safe<zoom>}, {"fov", safe<adjust<kFov>>}, {"light", safe<adjust<kLight>>}, {"fog", safe<fog>},
-                          {"place", safe<place>}, {"turn", safe<spin>}, {"follow", safe<follow>}, {"placed", safe<away>}, {"pos", safe<position>}, {"show", safe<show>}, {"outline", safe<outline>}});
+                          {"place", safe<place>}, {"turn", safe<spin>}, {"follow", safe<follow>}, {"placed", safe<away>}, {"pos", safe<position>}, {"show", safe<show>}, {"outline", safe<outline>},
+                          {"time", safe<time>}, {"weather", safe<weather>}, {"hand", safe<hand>}});
 }
 
 }  // namespace mc::addons::lua

@@ -10,27 +10,30 @@
 namespace mc::addons::lua {
 void openShare(lua_State*);
 
-bool active(const Running& r) {
-    return r.joined && !r.stale && r.view() && r.script && !r.script->off && !r.script->stopping;
+bool attached(const Running& r) {
+    return !r.stale && r.view() && r.script && !r.script->off && !r.script->stopping;
 }
+bool active(const Running& r) { return r.joined && attached(r); }
 
 namespace {
 bool no(lua_State* l) { return lua_isboolean(l, -1) && !lua_toboolean(l, -1); }
 
-template<class Fn> bool ask(Script::Event e, Fn handle) {
+template<class Fn> bool ask(Script::Event e, Fn handle, bool player = false, bool (*ready)(const Running&) = active) {  // player: 플레이어가 방금 누른 것이다
     bool allow = true;
     for (auto* r = runningHead; r; r = r->next) {
-        if (!active(*r) || !r->script->wants(e)) continue;
+        if (!ready(*r) || !r->script->wants(e)) continue;
         auto& s = *r->script;
         const auto start = Clock::now();
         const auto& list = s.handlers[e];
         for (std::size_t i = 0, n = list.size(); i < n && !s.off; ++i) {
             bool cancel = false;
+            const bool prior = std::exchange(s.gesture, player || s.gesture);
             if (s.call([&](lua_State* l) {
                 lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
                 handle(l);
                 cancel = no(l);
             }, Script::left(start))) allow &= !cancel;
+            s.gesture = prior;
         }
     }
     return allow;
@@ -72,6 +75,26 @@ bool press(const std::string& id, bool pressed) {
         lua_pushstring(l, id.c_str()), lua_pushboolean(l, pressed), lua_call(l, 2, 1);
     });
 }
+// 게임 화면에 온 키와 마우스. 잠그지 않으므로 듣는 쪽이 화면을 닫거나 단추를 누를 수 있다
+bool input(ScreenHost& host, const Screen& screen, const Panel& info, const ScreenInput& in) {
+    static constexpr Script::Event kinds[] = {Script::ScreenKey, Script::ScreenClick, Script::ScreenDrag, Script::ScreenWheel};
+    const std::string title = screen.screenTitle() ? plain(*screen.screenTitle(), host.language) : std::string();
+    const auto serial = screen.serial;
+    return ask(kinds[in.kind], [&](lua_State* l) {
+        const Screen* now = host.now ? host.now() : &screen;
+        if (&script(l).owner.view()->at.ui != &host || !now || now->serial != serial) return;  // 앞의 애드온이 화면을 바꿨다
+        int n = 1;
+        const auto number = [&](double v) { lua_pushnumber(l, v), ++n; };
+        if (in.kind == ScreenInput::Key) lua_pushstring(l, keyName(in.code).c_str()), ++n;
+        else number(in.x), number(in.y);
+        if (in.kind == ScreenInput::Button || in.kind == ScreenInput::Drag) lua_pushinteger(l, in.code), ++n;
+        if (in.kind == ScreenInput::Drag) number(in.dx);
+        if (in.kind == ScreenInput::Drag) number(in.dy);
+        else if (in.kind == ScreenInput::Wheel) number(in.dy ? in.dy : -in.dx);  // 옆으로 굴린 것도 게임처럼
+        else lua_pushboolean(l, in.down), ++n;
+        pushPanel(l, info, title), lua_call(l, n, 1);
+    }, in.down && in.kind <= ScreenInput::Button);
+}
 bool slot(int i, int button, int action) {
     ScreenLock lock;
     static const char* const actions[] = {"click","shift","swap","clone","drop","drag","collect"};
@@ -97,6 +120,17 @@ bool send(std::string& text, bool command) {
         }
     });
 }
+bool toast(const char* kind, const Component& title, const Component* text) {
+    ScreenLock lock;
+    std::optional<std::string> name, body;
+    return ask(Script::Toast, [&](lua_State* l) {
+        const auto* lang = script(l).owner.view()->at.ui.language;
+        if (!name) name = plain(title, lang), body = text ? plain(*text, lang) : std::string();
+        lua_pushstring(l, kind), lua_pushstring(l, name->c_str());
+        if (text) lua_pushstring(l, body->c_str());
+        lua_call(l, text ? 3 : 2, 1);
+    }, false, attached);  // 서버에 들어서면서 뜨는 것도 있어서 아직 월드에 없어도 묻는다
+}
 std::string resource(lua_State* l, int index) {
     luaL_checktype(l, index, LUA_TSTRING);
     auto id = str(l, index, 256);
@@ -110,16 +144,9 @@ std::string resource(lua_State* l, int index) {
 
 bool sound(SoundRequest& request) {
     ScreenLock lock;
-    static const char* const categories[] = {"master","music","records","weather","blocks","hostile","neutral","players","ambient","voice","ui"};
     auto& r = request;
     return ask(Script::Sound, [&](lua_State* l) {
-        lua_createtable(l, 0, 8);
-        lua_pushstring(l, r.id.c_str()), lua_setfield(l, -2, "id");
-        lua_pushstring(l, categories[unsigned(r.source)]), lua_setfield(l, -2, "category");
-        const auto number = [&](const char* key, double v) { lua_pushnumber(l, v), lua_setfield(l, -2, key); };
-        number("x", r.position[0]), number("y", r.position[1]), number("z", r.position[2]);
-        number("volume", r.volume), number("pitch", r.pitch);
-        lua_pushboolean(l, r.relative), lua_setfield(l, -2, "relative");
+        pushSound(l, r);
         lua_call(l, 1, 1);
         if (!lua_istable(l, -1)) return;
         std::optional<std::string> id;
@@ -135,7 +162,7 @@ bool sound(SoundRequest& request) {
 
 void leaving(const Departure& info, Reconnect& plan) {
     ScreenLock lock;
-    static const char* const names[] = {"left", "kicked", "lost", "transfer", "failed", "tab"};
+    static const char* const names[] = {"left", "kicked", "lost", "transfer", "failed", "session"};
     for (auto* r = runningHead; r; r = r->next) {
         auto* s = r->script.get();
         if (!s || !r->view() || r->stale || s->stopping || !s->wants(Script::Leave)) continue;
@@ -182,7 +209,7 @@ float factor(const std::string& name) {
     }
     return float(std::clamp(scale, 1e-6, 1e6));
 }
-template<bool hide> int rule(lua_State* l) {
+template<bool showing> int rule(lua_State* l) {
     auto& r = script(l).owner;
     luaL_checktype(l, 1, LUA_TSTRING);
     luaL_checkany(l, 2);
@@ -193,9 +220,9 @@ template<bool hide> int rule(lua_State* l) {
         id = parts.second;
     }
     if (r.particles.size() >= 1024 && !r.particles.count(id) && !lua_isnil(l, 2)) return luaL_error(l, "too many particle rules");
-    if constexpr (hide) {
+    if constexpr (showing) {
         if (!lua_isnil(l, 2)) luaL_checktype(l, 2, LUA_TBOOLEAN);
-        r.particles[id].hide = lua_toboolean(l, 2) != 0;
+        r.particles[id].hide = lua_isboolean(l, 2) && !lua_toboolean(l, 2);
     } else r.particles[id].scale = lua_isnil(l, 2) ? 1 : range(l, 2, .1, 4);
     if (!r.particles[id].hide && r.particles[id].scale == 1) r.particles.erase(id);
     return r.hooks(), 0;
@@ -297,13 +324,15 @@ void Running::hooks() {
     Controls::title = nullptr, Controls::item = nullptr, Controls::tooltip = nullptr;
     Controls::attack = nullptr, Controls::use = nullptr, Controls::broken = nullptr;
     Controls::leaving = nullptr;
-    Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr;
-    Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr, Controls::turn = nullptr;
-    TabHost::event = nullptr, TabHost::chat = nullptr;
+    Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr, Controls::input = nullptr;
+    Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr, Controls::turn = nullptr, Controls::debug = nullptr;
+    TabHost::event = nullptr, TabHost::chat = nullptr, TabHost::title = nullptr, Controls::toast = nullptr;
     for (auto* r = runningHead; r; r = r->next) {
         if (!r->stale && r->view() && r->script && r->script->wants(Script::Leave)) Controls::leaving = leaving;
-        if (r->script && r->script->wants(Script::Tab)) TabHost::event = tabEvent;  // 탭이 바뀌는 동안에는 월드에 없다
-        if (r->script && r->script->wants(Script::TabChat)) TabHost::chat = tabChat;
+        if (!r->stale && r->view() && r->script && r->script->wants(Script::Toast)) Controls::toast = toast;
+        if (r->script && r->script->wants(Script::Session)) TabHost::event = sessionEvent;  // 세션이 바뀌는 동안에는 월드에 없다
+        if (r->script && r->script->wants(Script::SessionChat)) TabHost::chat = sessionChat;
+        if (r->script && r->script->wants(Script::SessionTitle)) TabHost::title = sessionTitle;
         if (!active(*r)) continue;
         auto& s = *r->script;
         watchWorld(&s);
@@ -316,12 +345,15 @@ void Running::hooks() {
         if (s.wants(Script::Press)) Controls::press = press;
         if (s.wants(Script::Slot)) Controls::slot = slot;
         if (s.wants(Script::ScreenEvent) || s.wants(Script::Closed)) Controls::screen = decorate;
+        if (s.wants(Script::ScreenKey) || s.wants(Script::ScreenClick) || s.wants(Script::ScreenDrag) || s.wants(Script::ScreenWheel)) Controls::input = input;
         if (s.wants(Script::Sound)) Controls::sound = sound;
         if (s.wants(Script::Send)) Controls::send = send;
         if (s.wants(Script::Turn)) Controls::turn = turned;
         if (!r->particles.empty()) Controls::particle = factor;
+        if (r->changes.debug.fn >= 0) Controls::debug = debugLines;
     }
     Controls::watchHands = Controls::attack || Controls::use || Controls::broken;
+    lookHooks();
 }
 
 void clearCommands(ScreenHost& ui) {
@@ -345,7 +377,7 @@ void Running::commands() {
 }
 void openHooks(lua_State* l) {
     library(l, "client", {{"command", safe<command>}});
-    library(l, "particles", {{"hide", safe<rule<true>>}, {"scale", safe<rule<false>>}});
+    library(l, "particles", {{"show", safe<rule<true>>}, {"scale", safe<rule<false>>}});
     openShare(l);
 }
 }  // namespace mc::addons::lua

@@ -270,7 +270,7 @@ struct Desk {
         [](const char* channel, const void* data, size_t size) { now->to.send(Writer().utf(channel).raw(data, size).data); },
         [](const char* name) { return now->to.keys.find(name); }, [](int key) { return int(now->to.keys.isDown(key)); }, []() { return int(now->to.screen()); },
         []() { return now->to.camera(); }, [](int camera) { if (camera >= 0 && camera < 3) now->to.look(camera); },
-        [](const char* registry, const char* name) { return now->to.game.registries.id(registry, name); }, block, serializer, display, where, particle,
+        [](const char* registry, const char* name) { return now->to.game.registries.id(registry, name); }, block, serializer, display, where, particle, []() { return now->to.particles(); },
         [](int steps, double ahead, int most) { now->mount.asked = true, now->lead(steps, ahead, most); }};
 };
 

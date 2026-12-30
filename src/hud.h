@@ -15,17 +15,27 @@ struct Options;
 struct HudParts {
     enum Id { Hotbar, Offhand, Health, Armor, Food, Air, Mount, Experience, Level, Jump, Locator, HeldItem,
               Crosshair, Effects, Bosses, Scoreboard, Chat, Title, Actionbar, TabList, Subtitles, Vignette, Scope,
-              Equipment, Frozen, Portal, Nausea, Sleep, Attack, Spectator, SpectatorLabel, Count };
+              Equipment, Frozen, Portal, Nausea, Sleep, Attack, Spectator, SpectatorLabel, Everything, Count };
+    // 애드온이 그리는 것의 번호 (ChatGuest::part). 요소를 대신하는 것은 그 요소의 번호이고, 바로 앞과 바로 뒤에 그리는 것, 하트 위에 쌓은 줄이 그다음이다
+    static constexpr int Before = Count, After = 2 * Count, Rows = 3 * Count;
     struct Entry {
         int dx = 0, dy = 0;
-        float scale = 1;
+        float scale = 1, opacity = 1;
         bool hidden = false, show = false;
         ChatGuest* replacement = nullptr;
+        std::vector<ChatGuest*> before, after;
         GuiRect box{};
         bool drawn = false;
     };
+    struct Row { ChatGuest* guest; int id, height; };
     std::array<Entry, Count> entries{};
+    std::vector<Row> rows[2];  // 하트 쪽과 허기 쪽. 아래에서부터
+    int lift = 0;              // 그 줄들이 높이 쌓여 든 아이템의 이름과 액션바가 비켜선 만큼
     void begin(unsigned parts);
+    bool taken(Id id) const {  // 감췄거나 대신 그린다. 통째로 그런 것도
+        const auto off = [](const Entry& e) { return e.hidden || e.replacement; };
+        return off(entries[id]) || off(entries[Everything]);
+    }
 };
 
 struct HudInput {
@@ -170,6 +180,7 @@ public:
     void overlayChat(Component text);
     bool chatPoint(float& x, float& y) const;
     std::unique_ptr<HudParts> custom;
+    bool drawing = false, outdated = false;  // 그리는 동안에는 custom 을 고치지 않는다. 그사이 애드온이 바꾼 것은 다음 프레임에 (Running::updateHud)
     void chatVisibility(int visibility);
     int chatLimit = 100;  // 두는 말의 수이자 보이는 줄의 수
     const Language* language = nullptr;                         // 채팅을 로그에 적을 때. 장면이 없는 동안은 nullptr
@@ -190,16 +201,21 @@ public:
     void scrollSpectator(const HudInput& in, int wheel);
 
 private:
-    struct Layer {
-        GuiGraphics* pushed;
-        bool draw;
-        Layer(GuiGraphics* g = nullptr, bool visible = true) : pushed(g), draw(visible) {}
-        Layer(Layer&& other) noexcept : pushed(other.pushed), draw(other.draw) { other.pushed = nullptr; }
-        Layer(const Layer&) = delete;
+    enum Portion { Whole, First, Last, Middle };  // 다른 요소를 사이에 두고 나눠 그리는 것이 있다 (단축 바의 바탕과 아이템). 앞에 그리는 것은 First 에, 뒤에 그리는 것은 Last 에 붙고 Middle 에는 붙지 않는다
+    struct Layer {  // 요소 하나를 그리는 동안. 거짓이면 그리지 않는다. 끝나면 옮긴 것을 되돌리고 바로 뒤에 붙은 것을 그린다
+        GuiGraphics* g = nullptr;  // 애드온이 끼어든 것이 없으면 비어 있다
+        const HudInput* in = nullptr;
+        const HudParts::Entry* part = nullptr;
+        int id = 0;
+        bool draw = true, moved = false, faded = false, last = false;
+        Layer() = default;
+        Layer(Layer&& o) noexcept : g(std::exchange(o.g, nullptr)), in(o.in), part(o.part), id(o.id), draw(o.draw), moved(o.moved), faded(o.faded), last(o.last) {}
         explicit operator bool() const { return draw; }
-        ~Layer() { if (pushed) pushed->pop(); }
+        ~Layer() noexcept(false) { if (g) close(); }
+        void close();
     };
-    Layer layer(GuiGraphics& g, const HudInput& in, HudParts::Id id, GuiRect box, bool resume = false);
+    Layer layer(GuiGraphics& g, const HudInput& in, HudParts::Id id, GuiRect box, Portion portion = Whole);
+    void rows(GuiGraphics& g, const HudInput& in);
     bool shown(HudParts::Id id) const { return custom && custom->entries[id].show && !custom->entries[id].hidden; }
     bool filter(Component& text, const ChatInfo& info, std::optional<HudInput::Tag>* tag = nullptr);
     void crosshair(GuiGraphics& g, const HudInput& in);

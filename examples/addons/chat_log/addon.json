@@ -1,5 +1,5 @@
 {
-  "api": 2,
+  "api": 1,
   "id": "chat_log",
   "name": {"en": "Chat log", "ko": "채팅 기록"},
   "description": {"en": "Saves incoming chat by day. Press H to browse and search it.", "ko": "받은 채팅을 날짜별로 저장합니다. H로 열고 검색합니다."},

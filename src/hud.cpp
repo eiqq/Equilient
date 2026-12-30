@@ -81,27 +81,41 @@ void HudParts::begin(unsigned parts) {
         Hud::Hotbar, Hud::Hotbar, Hud::Health, Hud::Health, Hud::Health, Hud::Health, Hud::Health,
         Hud::Bars, Hud::Bars, Hud::Bars, Hud::Bars, Hud::Hotbar, Hud::Crosshair, Hud::Effects, Hud::Boss,
         Hud::Sidebar, Hud::Chat, Hud::Titles, Hud::Action, Hud::Tab, Hud::Subtitles, Hud::Camera, Hud::Camera,
-        Hud::Camera, Hud::Camera, Hud::Camera, Hud::Camera, Hud::Sleep, Hud::Hotbar | Hud::Crosshair, Hud::Hotbar, Hud::Hotbar};
+        Hud::Camera, Hud::Camera, Hud::Camera, Hud::Camera, Hud::Sleep, Hud::Hotbar | Hud::Crosshair, Hud::Hotbar, Hud::Hotbar, Hud::Camera};
     static_assert(std::size(group) == Count);
     for (int i = 0; i < Count; ++i) if (parts & group[i]) entries[i].drawn = false;
+    if (parts & Hud::Health) lift = 0;
 }
 
-Hud::Layer Hud::layer(GuiGraphics& g, const HudInput& in, HudParts::Id id, GuiRect box, bool resume) {
+Hud::Layer Hud::layer(GuiGraphics& g, const HudInput& in, HudParts::Id id, GuiRect box, Portion portion) {
+    Layer out;
     auto& p = custom->entries[id];
-    if (p.hidden || box.w < 0) return {nullptr, false};
-    p.drawn = true;
-    p.box = {box.x + p.dx, box.y + p.dy, int(std::lround(float(box.w) * p.scale)), int(std::lround(float(box.h) * p.scale))};
-    if (p.replacement) {
-        const auto place = p.box;
-        if (!resume) p.replacement->replace(id, g, in, place);
-        return {nullptr, false};
+    if (p.hidden || box.w < 0) {
+        out.draw = false;
+        return out;
     }
-    if (!p.dx && !p.dy && p.scale == 1) return {};
-    g.push();
-    g.translate(float(p.box.x), float(p.box.y));
-    g.scale(p.scale, p.scale);
-    g.translate(float(-box.x), float(-box.y));
-    return {&g};
+    p.drawn |= portion != Middle;
+    p.box = {box.x + p.dx, box.y + p.dy, int(std::lround(float(box.w) * p.scale)), int(std::lround(float(box.h) * p.scale))};
+    const bool first = portion == Whole || portion == First;
+    out.g = &g, out.in = &in, out.part = &p, out.id = id;
+    if (p.opacity < 1) g.push(), g.opacity(p.opacity), out.faded = true;
+    if (first) for (auto* guest : p.before) guest->part(id + HudParts::Before, g, in, p.box);
+    if (p.replacement) {
+        if (first) p.replacement->part(id, g, in, p.box);
+        out.draw = false;
+    } else if (p.dx || p.dy || p.scale != 1) {
+        g.push(), out.moved = true;
+        g.translate(float(p.box.x), float(p.box.y));
+        g.scale(p.scale, p.scale);
+        g.translate(float(-box.x), float(-box.y));
+    }
+    out.last = portion == Whole || portion == Last;
+    return out;
+}
+void Hud::Layer::close() {
+    if (moved) g->pop();
+    if (last) for (auto* guest : part->after) guest->part(id + HudParts::After, *g, *in, part->box);
+    if (faded) g->pop();
 }
 
 void Hud::crosshair(GuiGraphics& g, const HudInput& in) {
@@ -124,11 +138,11 @@ void Hud::crosshair(GuiGraphics& g, const HudInput& in) {
 void Hud::hotbar(GuiGraphics& g, const HudInput& in) {
     const int x = g.width() / 2, y = g.height();
     const GuiRect bar{x - 91, y - 22, 182, 22}, hand{x + (in.leftHanded ? 91 : -120), y - 23, 29, 24};
-    if (auto part = custom ? layer(g, in, HudParts::Hotbar, bar) : Layer{}) {
+    if (auto part = custom ? layer(g, in, HudParts::Hotbar, bar, First) : Layer{}) {
         g.sprite("hud/hotbar", x - 91, y - 22, 182, 22);
         g.sprite("hud/hotbar_selection", x - 92 + in.selected * 20, y - 23, 24, 23);
     }
-    if (!in.offhand.stack.empty()) if (auto part = custom ? layer(g, in, HudParts::Offhand, hand) : Layer{}) {
+    if (!in.offhand.stack.empty()) if (auto part = custom ? layer(g, in, HudParts::Offhand, hand, First) : Layer{}) {
         if (in.leftHanded) g.sprite("hud/hotbar_offhand_right", x + 91, y - 23, 29, 24);
         else g.sprite("hud/hotbar_offhand_left", x - 120, y - 23, 29, 24);
     }
@@ -156,9 +170,9 @@ void Hud::hotbar(GuiGraphics& g, const HudInput& in) {
         g.itemDecorations(s.stack, left, y - 19, s.cooldown);
         if (auto draw = addons::Controls::item) draw(g, s.stack, left, y - 19, "hotbar");
     };
-    if (auto part = custom ? layer(g, in, HudParts::Hotbar, bar, true) : Layer{})
+    if (auto part = custom ? layer(g, in, HudParts::Hotbar, bar, Last) : Layer{})
         for (int i = 0; i < 9; ++i) slot(in.hotbar[i], x - 88 + i * 20, i + 1);
-    if (!in.offhand.stack.empty()) if (auto part = custom ? layer(g, in, HudParts::Offhand, hand, true) : Layer{})
+    if (!in.offhand.stack.empty()) if (auto part = custom ? layer(g, in, HudParts::Offhand, hand, Last) : Layer{})
         slot(in.offhand, x + (in.leftHanded ? 101 : -117), 10);
     if (in.attack == HudInput::Attack::Hotbar && in.strength < 1) {
         const int left = x + (in.leftHanded ? -113 : 97), h = int(in.strength * 19);
@@ -306,10 +320,10 @@ void Hud::titles(GuiGraphics& g, const HudInput& in, unsigned parts) {
         if (actionTime <= 21 || animateAction) in.moving();
         if (opacity > 0) {
             g.nextStratum();
-            const int w = widthOf(g, *action);
-            if (auto part = custom ? layer(g, in, HudParts::Actionbar, {g.width() / 2 - w / 2, g.height() - 72, w, 9}) : Layer{}) {
+            const int w = widthOf(g, *action), y = g.height() - 72 - (custom ? custom->lift : 0);
+            if (auto part = custom ? layer(g, in, HudParts::Actionbar, {g.width() / 2 - w / 2, y, w, 9}) : Layer{}) {
                 g.push();
-                g.translate(float(g.width() / 2), float(g.height() - 68));
+                g.translate(float(g.width() / 2), float(y + 4));
                 backdrop(g, in, *action, -w / 2, -4, w, alpha(opacity) | ((animateAction ? rainbow(t) : white) & 0xffffff));
                 g.pop();
             }
@@ -366,13 +380,15 @@ void Hud::camera(GuiGraphics& g, const HudInput& in) {
         }
     } else if (in.firstPerson) {
         scope = 0.5f;
-        for (const auto& slot : in.equipment) {
+        const auto covers = [](const auto& slot) {
             const auto* eq = slot.second.component("minecraft:equippable");
-            if (!eq || eq->string("slot") != slot.first || !eq->find("camera_overlay")) continue;
-            const auto id = splitId(eq->string("camera_overlay"));
-            if (auto part = custom ? layer(g, in, HudParts::Equipment, full, custom->entries[HudParts::Equipment].drawn) : Layer{})
+            return eq && eq->string("slot") == slot.first && eq->find("camera_overlay") ? eq : nullptr;
+        };
+        if (auto part = custom && std::any_of(in.equipment.begin(), in.equipment.end(), covers) ? layer(g, in, HudParts::Equipment, full) : Layer{})
+            for (const auto& slot : in.equipment) if (const auto* eq = covers(slot)) {
+                const auto id = splitId(eq->string("camera_overlay"));
                 g.blit(id.first + ":textures/" + id.second + ".png", 0, 0, w, h, 0, 1, 0, 1);
-        }
+            }
     }
     if (in.frozen > 0) if (auto part = custom ? layer(g, in, HudParts::Frozen, full) : Layer{})
         g.blit("minecraft:textures/misc/powder_snow_outline.png", 0, 0, w, h, 0, 1, 0, 1, fade(in.frozen));
@@ -481,6 +497,26 @@ void Hud::health(GuiGraphics& g, const HudInput& in) {
             g.sprite("hud/heart/vehicle_container", x, y, 9, 9);
             if (n > 0) g.sprite(n == 1 ? "hud/heart/vehicle_half" : "hud/heart/vehicle_full", x, y, 9, 9);
         }
+    if (custom && in.survival && !in.spectator) rows(g, in);
+}
+
+// 애드온이 하트와 허기 위에 쌓은 줄 (hud.bar). 아래에서부터 게임의 줄이 보이는 자리를 피해 쌓는다. 그래서 갑옷이나 공기가 나타나면 밀려 올라가고 사라지면 내려온다
+void Hud::rows(GuiGraphics& g, const HudInput& in) {
+    constexpr HudParts::Id game[] = {HudParts::Health, HudParts::Armor, HudParts::Food, HudParts::Air, HudParts::Mount};
+    for (int side : {0, 1}) {
+        int top = g.height() - 29;  // 앞줄의 위쪽. 줄 사이는 게임처럼 한 픽셀을 비운다
+        for (const auto& row : custom->rows[side]) {
+            GuiRect at{g.width() / 2 + (side ? 10 : -91), top - 1 - row.height, 81, row.height};
+            for (std::size_t i = 0; i < std::size(game);) {
+                const auto& p = custom->entries[game[i++]];
+                const auto& b = p.box;
+                if (p.drawn && at.x < b.right() && at.right() > b.x && at.y <= b.bottom() && at.bottom() >= b.y) at.y = b.y - 1 - at.h, i = 0;
+            }
+            top = at.y;
+            custom->lift = std::max(custom->lift, g.height() - 49 - top);
+            row.guest->part(row.id, g, in, at);
+        }
+    }
 }
 
 void Hud::loadWaypoints(const Resources& resources) {
@@ -538,7 +574,7 @@ void Hud::bars(GuiGraphics& g, const HudInput& in) {
         if (in.jumpCooldown > 0) g.sprite("hud/jump_bar_cooldown", x, y, 182, 5);
         else if (int w = progress(in.jump); w > 0) g.spritePart("hud/jump_bar_progress", 182, 5, 0, 0, x, y, w, 5);
     }
-    if (locator) if (auto part = custom ? layer(g, in, HudParts::Locator, bar) : Layer{}) {
+    if (locator) if (auto part = custom ? layer(g, in, HudParts::Locator, bar, First) : Layer{}) {
         g.sprite("hud/locator_bar_background", x, y, 182, 5);
     }
     if (canXp && in.needsExperience && ((!jumping && !locator) || ((in.jumpable || in.mountMaxHealth > 0) && shown(HudParts::Experience)))) {
@@ -559,7 +595,7 @@ void Hud::bars(GuiGraphics& g, const HudInput& in) {
         }
     }
     if (!locator) return;
-    auto part = custom ? layer(g, in, HudParts::Locator, bar, true) : Layer{};
+    auto part = custom ? layer(g, in, HudParts::Locator, bar, Last) : Layer{};
     if (!part) return;
     auto points = in.waypoints;
     std::stable_sort(points.begin(), points.end(), [](const auto& a, const auto& b) { return a.distanceSq > b.distanceSq; });
@@ -580,11 +616,15 @@ void Hud::bars(GuiGraphics& g, const HudInput& in) {
 }
 
 void Hud::draw(GuiGraphics& g, const HudInput& in, unsigned parts) {
+    struct Busy { bool& on; ~Busy() { on = false; } } busy{drawing = true};
     if (custom) custom->begin(parts);
 #if MC >= 260400
     scope = in.firstPerson && in.scoping ? mth::lerp(0.5f * in.deltaTicks, scope, 1.125f) : 0.5f;  // Hud.update
 #endif
     if (in.loading) return;
+    // 통째로 감추거나 비치게 한 것은 따로 그리는 자막과 채팅창의 채팅에도 걸린다. 맨 밑과 맨 위에 그리는 것은 본 그림에서 한 번만
+    const auto whole = custom ? layer(g, in, HudParts::Everything, {0, 0, g.width(), g.height()}, (parts & Camera) && !in.hidden ? Whole : Middle) : Layer{};
+    if (!whole) return;
     if (!in.hidden) {
         if (parts & Camera) camera(g, in);
         if (parts & Crosshair) crosshair(g, in);
@@ -601,7 +641,7 @@ void Hud::draw(GuiGraphics& g, const HudInput& in, unsigned parts) {
             if (in.spectator) spectatorMenu(g, in, true);
             else if (highlight > 0) {
                 const int w = widthOf(g, heldDisplay);
-                const int x = (g.width() - w) / 2, y = g.height() - (in.survival ? 59 : 45);
+                const int x = (g.width() - w) / 2, y = g.height() - (in.survival ? 59 : 45) - (custom ? custom->lift : 0);
                 if (auto part = custom ? layer(g, in, HudParts::HeldItem, {x, y, w, 9}) : Layer{})
                     backdrop(g, in, heldDisplay, x, y, w, alpha(std::min(highlight * 256 / 10, 255)) | 0xffffff);
             }

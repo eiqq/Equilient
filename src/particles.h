@@ -97,6 +97,12 @@ public:
         std::function<std::int64_t()> particleSeed;
         std::function<bool(const Particle&,Double3,Double3)> intercept;  // true 면 월드가 생성을 맡는다
     };
+    struct Tune {  // 애드온이 종류의 것 대신 정하는 것
+        std::optional<int> color, toColor;  // RGB. toColor: 사라지며 바뀌는 색
+        float alpha = 1, size = 1;
+        int life = 0;                       // 틱. 0 이면 종류대로
+        const Sprite* sprite = nullptr;     // picture 가 준 것
+    };
     struct Snapshot {
         std::string type;
         Double3 pos{}, prev{}, vel{};
@@ -115,6 +121,7 @@ public:
     void reload(const Resources&, const Atlas& particles);
     void sprites(std::string_view type, std::vector<const Sprite*> frames);
     const std::vector<const Sprite*>& sprites(std::string_view type) const;
+    const Sprite* picture(std::string_view id) const;  // 팩의 textures/particle 에 있는 그림. 없으면 자주·검정 바둑판
     void seed(std::int64_t engine, std::int64_t level, std::int64_t spell, std::int64_t packet);
     LegacyRandom& levelRandom();
     LegacyRandom& engineRandom();
@@ -127,6 +134,7 @@ public:
 
     bool create(const Particle&, Double3, Double3 = {});  // 엔진에 직접
     bool add(const Particle&, Double3, Double3 = {}, bool force = false, bool always = false);  // 거리와 설정 적용
+    bool add(const Particle&, Double3, Double3, bool force, const Tune&);
     bool addAlwaysVisible(const Particle&, Double3, Double3 = {});
     void track(int entity, const Particle&, int ticks = 3);
     void pickup(int item, int target);

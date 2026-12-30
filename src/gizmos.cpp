@@ -188,6 +188,8 @@ void Gizmos::begin(const Camera& camera, const Entity* watched, bool firstPerson
     eye = camera.position;
     rotation = camera.rotation;
     viewMatrix = camera.view;
+    sight = &camera, waiting = 0;
+    if (previews) beginBlocks();
     if (boxes || (dim && watched)) activate();
     if (dim && watched) borders(watched->pos, *dim);
 }
@@ -382,26 +384,29 @@ void Gizmos::entity(const Game& game, const Entity& e, float partial, const Enti
     pen.arrow(at, viewVector(yaw, pitch));
 }
 
-void Gizmos::prepare() {
+void Gizmos::prepare(RenderContext& gfx) {
+    if (previews) prepareBlocks(gfx);
     if (!active) return;
     if (lines.count()) lines.prepare();
     if (points.count()) points.prepare();
 }
 
 void Gizmos::draw(Features::Stage stage, gpu::RenderPass& pass, RenderContext& gfx) const {
+    if (waiting && (stage == Features::Opaque || stage == Features::Clear)) drawBlocks(pass, gfx, false, stage == Features::Clear);
     if (!active) return;
     if (!lines.empty(stage)) lines.draw(stage, pass, gfx, viewMatrix);
     if (!points.empty(stage)) points.draw(stage, pass, gfx, viewMatrix);
 }
 
-void Gizmos::drawTop(RenderContext& gfx, const gpu::Texture& color, const gpu::Texture& worldDepth, const gpu::Texture& lightmap, bool keepDepth) {
-    if (!active || (lines.empty(Features::OnTop) && points.empty(Features::OnTop))) return;
+void Gizmos::drawTop(RenderContext& gfx, const gpu::Texture& color, const gpu::Texture& worldDepth, const gpu::Texture& lightmap, const gpu::Texture& overlay, bool keepDepth) {
+    if (empty(Features::OnTop) && !(waiting >> 2)) return;
     // 후처리가 깊이를 읽을 때만 별도 그림에 그린 뒤 세계 깊이에 합친다.
     if (keepDepth && (!depth || depth->width != color.width || depth->height != color.height))
         depth = gfx.device.createTexture(VK_FORMAT_D32_SFLOAT, color.width, color.height, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
     {
         gpu::RenderPass pass(gfx.device, {{&color, {}}}, {keepDepth ? depth.get() : &worldDepth, 0.0f});
         pass.setTexture("Sampler2", lightmap, {true, true, false, false, 1, 0});  // 글자
+        if (waiting >> 2) drawAhead(pass, gfx, overlay);
         draw(Features::OnTop, pass, gfx);
     }
     if (keepDepth) {

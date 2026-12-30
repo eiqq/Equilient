@@ -114,6 +114,7 @@ struct Region {
     std::int64_t biomeSeed = 0;
 #endif
     bool netherShade = false;                                 // 면의 밝기를 네더 표로 (dimension_type 의 cardinal_light)
+    std::shared_ptr<const Dyes> dyes;                         // 애드온이 정한 블록의 색. 거의 늘 비어 있다
     std::vector<std::uint16_t> blockEntities;                 // 가운데 구역에서 블록 엔티티가 있는 칸, 오름차순
 };
 
@@ -195,6 +196,8 @@ public:
         dirty.clear();
     }
     std::shared_ptr<const Region> snapshot(SectionPos section) const;
+    std::shared_ptr<const Dyes> dyes;                   // 지금 지형에 바른 색 (world.tint)
+    void dye(std::shared_ptr<const Dyes> next);         // 색이 달라진 블록이 든 구역만 다시 만들게 한다
 
     static std::int64_t packed(BlockPos p);             // 바닐라 BlockPos.asLong
     static BlockPos unpacked(std::int64_t v);

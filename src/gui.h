@@ -49,6 +49,7 @@ public:
     void translate(float x, float y);
     void scale(float x, float y);
     void rotate(float radians);
+    void opacity(float amount);  // 이제부터 그리는 것을 비치게 한다 (0~1). push 와 pop 이 되돌린다
     Mat4 pose() const;
     void enableScissor(int x0, int y0, int x1, int y1);
     void disableScissor();
@@ -58,8 +59,8 @@ public:
     void blurBeforeThisStratum();
 
     void fill(int x0, int y0, int x1, int y1, Color color, std::string pipeline = "gui");
-    void fillGradient(int x0, int y0, int x1, int y1, Color top, Color bottom);
-    void outline(int x, int y, int w, int h, Color color);
+    void fillGradient(int x0, int y0, int x1, int y1, Color top, Color bottom, std::string pipeline = "gui");
+    void outline(int x, int y, int w, int h, Color color, const std::string& pipeline = "gui");
     void horizontalLine(int x0, int x1, int y, Color color);
     void verticalLine(int x, int y0, int y1, Color color);
     void blit(std::string texture, int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1,

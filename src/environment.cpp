@@ -149,7 +149,7 @@ Float4 Environment::apply(Kind kind, Op op, const Float4& s, const Float4& a) {
     return o;
 }
 
-Environment::Environment(const Registries& reg, int dimensionType, bool weatherHere, const Clocks& c, const Weather& w) : clocks(c), weather(w), canHaveWeather(weatherHere) {
+Environment::Environment(const Registries& reg, int dimensionType, bool weatherHere, const Clocks& c, const Weather& w, const ViewTweaks& shown) : clocks(c), weather(w), tweaks(shown), canHaveWeather(weatherHere) {
     auto readMap = [](const Nbt* attributes) {
         std::map<std::string, Modifier> out;
         if (attributes)
@@ -280,7 +280,7 @@ Float4 Environment::compute(const std::string& name, const Attribute& a) const {
         }
     }
     if (const auto t = timelines.find(name); t != timelines.end())
-        for (const Track& k : t->second) v = apply(a.kind, k.op, v, sample(k, a.kind, clocks.total(k.clock)));
+        for (const Track& k : t->second) v = apply(a.kind, k.op, v, sample(k, a.kind, clocks.seen(k.clock, tweaks)));
 
     if (canHaveWeather) {  // WeatherAttributes
         static const Float4 night{channel(0.48f), channel(0.48f), 1, 0};
@@ -297,7 +297,8 @@ Float4 Environment::compute(const std::string& name, const Attribute& a) const {
             if (name == "gameplay/sky_light_level") return Modifier{Op::AlphaBlend, {4, alpha}};
             return std::nullopt;
         };
-        const float thunder = weather.thunderLevel(), rain = weather.rainLevel() - thunder;
+        const Weather sky = weather.seen(tweaks);
+        const float thunder = sky.thunderLevel(), rain = sky.rainLevel() - thunder;
         if (const auto m = rule(false); m && rain > 0) v = mix(rain, v, apply(a.kind, m->op, v, m->argument));
         if (const auto m = rule(true); m && thunder > 0) v = mix(thunder, v, apply(a.kind, m->op, v, m->argument));
     }

@@ -47,9 +47,16 @@ void checkCount(lua_State* l, int n) { if (lua_gettop(l)!=n) luaL_error(l,"wrong
 bool textComponent(std::string_view id) {
     return id=="minecraft:custom_name" || id=="minecraft:item_name" || id=="minecraft:instrument_description" || id=="description";
 }
+std::string_view componentLike(std::string_view key) {  // 블록 엔티티의 칸을 모양이 같은 구성요소로 본다: 글, 글의 목록, 아이템, 아이템의 목록
+    if (key=="CustomName" || key=="custom_name") return "minecraft:custom_name";
+    if (key=="messages" || key=="filtered_messages") return "minecraft:lore";
+    if (key=="Items") return "minecraft:bundle_contents";
+    return key=="Book" || key=="RecordItem" ? "item" : key;
+}
 struct Values {
     lua_State* l;
     const Language* language;
+    bool block = false;  // 블록 엔티티의 내용이다 (world.data)
     int left = 32768;
     void value(const Nbt& n, std::string_view key, int depth=0) {
         if (--left<0 || depth>32 || !lua_checkstack(l,6)) luaL_error(l,"component too large");
@@ -60,7 +67,7 @@ struct Values {
         switch (n.type) {
         case Nbt::End: lua_pushnil(l); break;
         case Nbt::Byte:
-            if (n.integer==0 || n.integer==1) { lua_pushboolean(l,n.integer!=0); break; }
+            if ((n.integer==0 || n.integer==1) && !(block && (key=="Slot" || key=="hit_direction"))) { lua_pushboolean(l,n.integer!=0); break; }  // 그 둘은 바이트로 적은 수다
             [[fallthrough]];
         case Nbt::Short: case Nbt::Int: case Nbt::Long: lua_pushinteger(l,n.integer); break;
         case Nbt::Float: case Nbt::Double: lua_pushnumber(l,n.real); break;
@@ -69,7 +76,7 @@ struct Values {
             lua_createtable(l,0,int(n.fields.size()));
             if (key=="item" && n.find("id") && n.find("components")) remember(l,itemFromNbt(n));
             for (auto& [k,v] : n.fields) {
-                std::string_view child = k;
+                std::string_view child = block ? componentLike(k) : k;
                 if (key=="minecraft:written_book_content" && k=="pages") child="book_pages";
                 if (key=="page" && (k=="raw" || k=="filtered")) child="minecraft:custom_name";
                 put(l,k), value(v,child,depth+1), lua_rawset(l,-3);
@@ -127,6 +134,10 @@ int redraw(lua_State* l) {
 }
 }
 
+void pushData(lua_State* l, const Nbt& data, const Language* language) {
+    if (data.type==Nbt::Compound) Values{l,language,true}.value(data,"");
+    else lua_newtable(l);  // 서버가 내용을 보내지 않는 것 (상자, 화로)
+}
 // 스택 표가 사라지면 함께 사라지는 변경분. 스크립트에는 원본을 내주지 않는다.
 void remember(lua_State* l, const ItemStack& item) {
     const auto& defaults = itemInfo(item.item).components;
@@ -280,7 +291,7 @@ struct Edit {
                 lua_pop(l,1);
                 if (path.compare(0,9,"pictures/") && path.compare(0,9,"textures/")) luaL_error(l,"expected a package picture");
                 int w = number(l,table,"w",1,256,16), h = number(l,table,"h",1,256,16);
-                auto id = script(l).owner.view()->texture(path);
+                auto id = script(l).owner.view()->texture(script(l),path);
                 row.width=w,row.height=h;
                 row.image=[id,w,h](GuiGraphics& to, int x, int y, int, int) { to.blit(id,x,y,x+w,y+h,0,1,0,1); };
                 return row;

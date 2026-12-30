@@ -11,7 +11,9 @@ struct ItemLines {
 };
 void showItemLines(GuiGraphics&, const ItemStack&, const std::vector<StyledText>&, int x, int y, int gap,
                    const std::optional<GuiRect>& around = {}, int selected = -1, int slot = -1, bool advanced = false);
-Component itemName(const ItemStack&);
+std::optional<Component> givenItemName(const ItemStack&);  // ItemStack.getCustomName: 붙인 이름이나 쓰인 책의 제목. 없으면 비었다
+Component plainItemName(const ItemStack&);                 // getItemName: 아이템 본래의 이름
+Component itemName(const ItemStack&);                      // getHoverName: 앞의 것, 없으면 뒤의 것
 Component styledItemName(const ItemStack&);
 struct ItemTooltipContext {
     double attackDamage = 1, attackSpeed = 4;

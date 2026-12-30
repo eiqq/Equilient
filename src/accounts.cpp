@@ -99,8 +99,7 @@ login::Player* Accounts::active() {
 void Accounts::choose(std::size_t index) {
     if (index >= list.size() || list[index].id == current) return;
     chosen = current = list[index].id;
-    reread();
-    save();
+    if (reread() || !guest) save();  // 런처에서 지운 계정이면 되살리지 않는다 (remember)
 }
 
 void Accounts::remember(login::Player player) {

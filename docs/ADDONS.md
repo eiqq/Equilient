@@ -34,7 +34,7 @@ client.on("key", function(id, pressed)
   if id == "toggle" and pressed then shown = not shown end
 end)
 
-client.on("hud", function(g)
+client.on("draw_hud", function(g)
   if not shown then return end
   local text = client.date(setting("seconds") and "%H:%M:%S" or "%H:%M")
   g:fill(2, 2, g:width(text) + 4, 12, 0x80000000)
@@ -69,7 +69,7 @@ clock/                (or clock.eqa, a zip of the folder's contents)
   pictures/*.png      pictures for tooltips and g:image
   textures/*.png      pictures for g:image
   resources/assets/   optional resource pack
-  sounds/*.ogg        sounds for client.sound
+  sounds/*.ogg        sounds for sound.play
 ```
 
 Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 MB and 4096 files per add-on (unpacked), 256 KB for `addon.json`, 1 MB per `.lua` file, 16 MB and 2048 x 2048 pixels per picture, 4 MB, 10 minutes and 192 kHz per sound. Nothing from a package is ever written to disk.
@@ -78,7 +78,7 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `api` | yes | A number from `1` to `10`. Use `10` for `window`, `options`, `crypto`, `bytes`, `world.ray`, `net.can_send`, `net.channels`, the event `turn` and every camera function other than `view`, `zoom` and `fov`. Use `9` for `picture` in `video.play`. Use `8` for `video`. Use `7` for `w:image`, `client.now`, `client.focused` and the event `focus`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
+| `api` | yes | `1`. |
 | `id` | yes | 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. Must differ from every other add-on of the instance and from the built-in ones. It names the saved settings and the saved data, so do not change it later. |
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
@@ -138,9 +138,14 @@ General rules of the functions below:
 
 - A function returns `nil` where the answer is unknown: not in a world, empty slot, nothing targeted. Check before using the value.
 - Texts may contain the game's `§` formatting codes (`§a` green, `§l` bold, `§r` reset, ...).
+- Where the game shows styled text you get it twice: `text` has the letters you see, and `parts` is the same text as a list of styled parts. In the same way `title_parts` belongs to `title`, and so on. Parts go straight into `g:text`, `g:width` and `chat.show`. See "Styled text". A long text gives its first 128 parts and 64 KB.
 - Colours are numbers: `0xRRGGBB`, or `0xAARRGGBB` with transparency (`AA` from `01` almost invisible to `ff` solid). Values up to `0xffffff` are solid.
 - World positions are block coordinates. HUD positions are GUI pixels from the top left corner; the size of the screen in these pixels is `g:size()`.
 - Wrong arguments raise an error that names the argument.
+
+### Autocompletion
+
+[equilient.lua](equilient.lua) describes every function, event and field to an editor. In Visual Studio Code, install the extension **Lua** by sumneko, save that file into the `addons` folder of an instance and open the folder. Names, arguments and explanations then appear while you type. The game does not read the file.
 
 ### Events
 
@@ -148,20 +153,21 @@ General rules of the functions below:
 
 | Event | Arguments | When |
 | --- | --- | --- |
-| `"join"` | `returning` | The player entered a world or server. Also once after a reload inside a world. `returning` is `true` when the player only came back to an open tab. See “Tabs” below. |
+| `"join"` | `returning` | The player entered a world or server. Also once after a reload inside a world. `returning` is `true` when the player only came back to an open session. See “Sessions” below. |
 | `"leave"` | `info` | The player left, lost the connection or could not reconnect. Runs before `"stop"`. See “Leaving and reconnecting” below. |
 | `"dimension"` | `name` | The dimension changed, for example to `"minecraft:the_nether"`. |
 | `"tick"` | | 20 times per second while in a world. |
-| `"hud"` | `g` | The HUD is drawn. See "Drawing". |
-| `"world"` | `w` | The world is drawn. See "Drawing in the world". |
+| `"draw_hud"` | `g` | The HUD is drawn. See "Drawing". |
+| `"draw_world"` | `w` | The world is drawn. See "Drawing in the world". |
 | `"chat"` | `text`, `info` | A chat or system message arrived. Handlers receive plain text and its styled parts. Lines written by add-ons are skipped. See "Chat" below for the return value. |
 | `"title"` | `kind, text, info` | A title, subtitle, action bar, time change or clear. |
+| `"toast"` | `kind, title, text` | The game is about to show a toast. Return `false` to keep it away. See "Bars, F3 and toasts". |
 | `"tooltip"` | `stack, lines, info` | Change an item tooltip in place. |
-| `"item"` | `g, stack, where` | Draw over an item icon. The result is recorded. |
+| `"draw_item"` | `g, stack, where` | Draw over an item icon. The result is recorded. |
 | `"entities"`, `"block_entities"`, `"chunks"` | lists | Batched changes before `"tick"`. See "Changes in the world". |
 | `"wheel"` | `amount` | The wheel turned while playing with no screen open. The amount can be fractional. Return `true` to use it and keep the hotbar still. |
 | `"stop"` | | Save any remaining data here. Called on leaving a world, switching off, reloading or quitting. The usual time, memory and file limits apply. Joining again starts another session with the same script variables. |
-| `"focus"` | `focused` | The player switched to another window (`false`) or came back (`true`). Only while in a world. Needs `"api": 7`. |
+| `"focus"` | `focused` | The player switched to another window (`false`) or came back (`true`). Only while in a world. |
 | `"key"` | `id`, `pressed` | One of the add-on's keys was pressed (`true`) or released (`false`). Works in play, over the HUD and in containers. Chat, other screens and text fields keep their keys private. |
 
 ### Leaving and reconnecting
@@ -175,7 +181,7 @@ end)
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | `"left"` for leaving on purpose, `"kicked"` for a disconnect sent by the server, `"lost"` for a broken connection, `"transfer"` for a move to another server, `"failed"` for an unsuccessful reconnect, `"tab"` when another tab came to the front and this one stays connected. |
+| `kind` | `"left"` for leaving on purpose, `"kicked"` for a disconnect sent by the server, `"lost"` for a broken connection, `"transfer"` for a move to another server, `"failed"` for an unsuccessful reconnect, `"session"` when another session came to the front and this one stays connected. |
 | `reason` | The text shown to the player, in plain text. Empty when there is no message. |
 | `address` | The server the player left. |
 | `target` | Where a transfer goes, otherwise an empty string. |
@@ -185,45 +191,93 @@ Return `{reconnect = seconds}` to offer another try after a kick, loss or failed
 
 The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only the same server and account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
 
-### Tabs
+### Sessions
 
-The client can stay connected to several servers in one window, up to eight. One tab is in front. The others keep their connection, their world and their chat, without a picture or sound. An open chest, a death screen or a question from the server waits in its tab until the player comes back.
+With sessions, one window stays connected to several servers at once. A session is one connection with its own world, player, account and chat. There can be up to eight, and they share the settings, resource packs and add-ons of the instance. One is in front. The others keep their connection, their world and their chat, without a picture. An open chest, a death screen or a question from the server waits in its session until the player comes back.
 
 ```lua
 client.on("key", function(id, pressed)
   if id ~= "next" or not pressed then return end
-  local all = tabs.list()
-  for i, tab in ipairs(all) do
-    if tab.front then return tabs.show(all[i % #all + 1].id) end
+  local all = sessions.list()
+  for i, session in ipairs(all) do
+    if session.front then return all[i % #all + 1]:show() end
   end
 end)
 
-client.on("tab_chat", function(id, text, info)
-  if info.sender and text:find(player.name(), 1, true) then client.sound("minecraft:entity.experience_orb.pickup") end
+client.on("session_chat", function(session, text, info)
+  if info.sender and text:find("Alex", 1, true) then
+    sound.play("minecraft:entity.experience_orb.pickup")
+    session:chat("One moment, please")
+  end
 end)
 ```
 
-| Function | What it does |
+| Function | Result | What it does |
+| --- | --- | --- |
+| `sessions.open(address)` | session or nil | Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, like `file.show_folder()`. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now. |
+| `sessions.list()` | list | The open sessions from left to right. |
+| `sessions.current()` | session or nil | The one in front. |
+| `sessions.get(id)` | session or nil | The one with this number. |
+| `sessions.bar(on)` | | `false` hides the bar at the top of the window, for an add-on that draws its own. One add-on is enough to hide it. |
+
+A session is a table that says how things were when you got it. It has `id`, `name`, `address`, `state` (`"connecting"`, `"playing"` or `"lost"`), `front`, `unread` and, after a lost connection, `reason`. Ask again for new values. These functions work on it at any time:
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `session:show()` | boolean | Brings it to the front. `false` when it is gone. |
+| `session:close()` | boolean | Leaves that server. Closing the one in front shows the one seen last. |
+| `session:chat(text)` | boolean | Sends chat or, with a leading `/`, a command to that server without changing sessions. The rules and limits of `chat.send` apply. `false` while it is not in a world. |
+| `session:volume(v)` | boolean | How loud the sounds sent by that server are while the session is behind the screen, from 0 to 1. They come from the direction they have around the player there and use that server's resource pack. Steps and other sounds the client makes on its own stay silent. The default is 0. |
+| `session:volume()` | number | The present value. |
+| `session:picture(options)` | string or nil | What the session looks like, for `g:image` and `w:image`. Call it each time you draw. Without options it is the last screen before the session went behind, up to 512 pixels wide. With `{live = true}` it is the world there as it is now. `nil` for the session in front and while there is nothing to show. |
+| `session:rename(name)` | boolean | Another name for the bar and for `name`, up to 64 bytes. Leave it out to go back to the server's. |
+| `session:move(place)` | boolean | Moves it to this place in the list, counted from 1. |
+| `session:reconnect()` | boolean | Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. |
+
+`sessions.show(id)` is the same as `session:show()`, and so on for the others.
+
+A live picture shows the world and the hand, without the HUD, particles, shader packs and screen effects. It moves for as long as you keep asking for it. This puts the servers behind the screen into the corner:
+
+```lua
+client.on("draw_hud", function(g)
+  local x, y = g:size() - 164, 20
+  for _, session in ipairs(sessions.list()) do
+    local picture = session:picture{live = true}
+    if picture then
+      g:image(picture, x, y, 160, 90)
+      g:text(session.name, x + 3, y + 3)
+      y = y + 94
+    end
+  end
+end)
+```
+
+| Option | Meaning |
 | --- | --- |
-| `tabs.open(address)` | Connects to a server in a new tab and returns the number of the tab. Without an address the player picks one from the server list. Works only while handling a key or a click, like `file.open()`. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose which one to use. Returns `nil` when a tab cannot be opened now. |
-| `tabs.list()` | The open tabs from left to right. Each has `id`, `name`, `address`, `state` (`"connecting"`, `"playing"` or `"lost"`), `front`, `unread` and, after a lost connection, `reason`. |
-| `tabs.show(id)` | Brings a tab to the front. Returns `false` when there is no such tab. |
-| `tabs.close(id)` | Leaves that server and removes the tab. Closing the front tab shows the one seen last. |
+| `live` | `true` for the world as it is now. Until its first picture is ready you get the last screen. |
+| `width`, `height` | The size in pixels, 16 to 1280 and 16 to 720. Default 480 and 270. |
+| `distance` | How many chunks far it shows, 2 to 16. Default 6. |
+| `fps` | How often it is drawn, 1 to 60 times a second. Default 30. Several pictures take turns, one per frame of the game. |
+
+Add-ons that ask for the same session share one picture. It has the largest size, distance and rate that any of them wants.
+
+The first picture of a session makes the game stop for a moment, as changing sessions does. Each live picture needs graphics memory for the world it shows. The memory is given back ten seconds after you stop asking.
 
 | Event | Arguments | When it runs |
 | --- | --- | --- |
-| `"tab"` | `tab` | A tab changed. `tab` has the fields of `tabs.list()` and `kind`: `"opened"`, `"playing"`, `"shown"`, `"lost"` or `"closed"`. A tab that loses its connection behind the screen stays in the list. One in front makes way for the disconnect screen. |
-| `"tab_chat"` | `id`, `text`, `info` | A line of chat arrived in a tab behind the screen. `text` and `info` are the same as in `"chat"`. |
+| `"session"` | `session` | A session changed. `session.kind` is `"opened"`, `"playing"`, `"shown"`, `"lost"` or `"closed"`. A session that loses its connection behind the screen stays in the list. One in front closes and makes way for the disconnect screen. `"closed"` is always the last event of a session. |
+| `"session_chat"` | `session, text, info` | A line of chat arrived behind the screen. `text` and `info` are the same as in `"chat"`. |
+| `"session_title"` | `session, kind, text` | A `"title"`, `"subtitle"` or `"actionbar"` arrived behind the screen, for example the place in a queue. |
 
-Everything else, such as `player`, `world`, `server`, `input`, `client.chat` and all other events, is about the tab in front. When the player changes tabs, a script gets `"leave"` with `kind == "tab"` and `"stop"` for the old one, then `"join"` for the new one. Check the argument before sending a command on joining, or it will be sent again on every change:
+Everything else, such as `player`, `world`, `server`, `input`, `chat.send` and all other events, is about the session in front. When the player changes sessions, a script gets `"leave"` with `kind == "session"` and `"stop"` for the old one, then `"join"` for the new one. Check the argument before sending a command on joining, or it will be sent again on every change:
 
 ```lua
 client.on("join", function(returning)
-  if not returning then client.chat("/lobby") end
+  if not returning then chat.send("/lobby") end
 end)
 ```
 
-The first call of any of these functions turns on the tab bar at the top of the window. It shows in play when there are two or more tabs, and also over chat, containers, the pause menu, the death screen, the disconnect screen and the server list. Click a tab to show it. Click its cross or press the wheel to close it. The plus opens the server list in a new tab.
+The first call of any of these functions turns on the bar at the top of the window. It shows in play when there are two or more sessions, and also over chat, containers, the pause menu, the death screen, the disconnect screen and the server list. Click a session to show it. Click its cross or press the wheel to close it. The plus opens the server list in a new session.
 
 ### Before the game acts
 
@@ -231,30 +285,31 @@ The new events below work while in a world. The client asks add-ons in order of 
 
 | Event | Arguments | What can change |
 | --- | --- | --- |
-| `"press"` | `id, pressed` | A control in play, with no screen open. The id is the one in Controls, for example `"key.attack"`, `"key.use"`, `"key.drop"`, `"key.hotbar.3"` or `"key.togglePerspective"`. Return `false` on a press to swallow the press, its repeats and its release. Escape and unbound buttons are private. Use `"key"` for your own bindings. |
+| `"control"` | `id, pressed` | A control in play, with no screen open. The id is the one in Controls, for example `"key.attack"`, `"key.use"`, `"key.drop"`, `"key.hotbar.3"` or `"key.togglePerspective"`. Return `false` on a press to swallow the press, its repeats and its release. Escape and unbound buttons are private. Use `"key"` for your own bindings. |
 | `"slot"` | `slot, button, action` | A player action in an open inventory or container, before the items change or a packet goes out. Return `false` to cancel. Slots start at 1 as in `screen.slots()`. A click outside gives `nil`. |
 | `"turn"` | `yaw, pitch` | The player turns the view with the mouse. The arguments are the degrees to turn, after sensitivity. Return `false` to keep the player's head still. Runs up to once per frame, so keep it short. |
-| `"screen"` | `info, s` | A game screen has been laid out, including a resize or reload. Add widgets now. On the first layout only, return `false` to refuse opening it. A refused server container is closed with the server too. |
-| `"closed"` | `info` | The screen went away. Laying it out again and refusing the first layout do not count as closing it. |
+| `"screen"` | `info, s` | A game screen has been laid out, also after a resize or a reload, or when the game builds its buttons again. Add widgets now. On the first layout only, return `false` to refuse opening it. A refused server container is closed with the server too. |
+| `"screen_closed"` | `info` | The screen went away. Laying it out again and refusing the first layout do not count as closing it. |
+| `"screen_key"`, `"screen_click"`, `"screen_drag"`, `"screen_wheel"` | | Keys and the mouse on a game screen. See "Keys and the mouse on game screens". |
 | `"attack"` | `target, item` | Before a hit, swing or start of mining. Return `false` to cancel it. Holding the button on one block asks once. |
 | `"use"` | `target, item, hand` | Called in the order the game tries `"main"` and `"off"`. Return `false` to skip this hand and let the game try the next. |
 | `"break"` | `block` | After a local break. `block` holds `id, x, y, z` from before the change. This is a notification. |
 | `"sound"` | `info` | A sound is starting. `info` holds `id, category, x, y, z, volume, pitch, relative`. Loops get one call. Return `false` to skip the sound and subtitle, or a table such as `{volume = 0.3, pitch = 1, id = "minecraft:block.note_block.pling"}`. Each field is optional. Volume ranges from 0 to 1024 and pitch from 0.5 to 2. |
-| `"send"` | `text, command` | The player sends chat. A command has `command == true` and comes without its leading slash. Return `false` to cancel, or a replacement string. The same character filter, length, permissions and signing apply. A command stays a command. |
+| `"chat_send"` | `text, command` | The player sends chat. A command has `command == true` and comes without its leading slash. Return `false` to cancel, or a replacement string. The same character filter, length, permissions and signing apply. A command stays a command. |
 
 The slot actions are `"click"`, `"shift"`, `"clone"`, `"drag"`, `"collect"`, `"drop"` and `"swap"`. Mouse buttons are 1 left, 2 middle and 3 right. Drop uses 0 for one and 1 for the stack. Swap gives the hotbar number 1 to 9, or 0 for the offhand. A drag checks the destinations before it sends anything.
 
-Calls to `input`, `screen.click`, `client.sound`, `client.chat` and `particle` skip their corresponding filters. A sign-in command skips add-ons altogether. The client checks the first word, ignoring case and any namespace. The reserved names are `login l log register reg changepassword changepass cp unregister unreg auth authme 2fa totp email recovery captcha pin premium password`.
+Calls to `input`, `screen.click`, `sound.play`, `chat.send` and `particles.spawn` skip their corresponding filters. A sign-in command skips add-ons altogether. The client checks the first word, ignoring case and any namespace. The reserved names are `login l log register reg changepassword changepass cp unregister unreg auth authme 2fa totp email recovery captcha pin premium password`.
 
 In `"attack"` and `"use"`, `target` is like `player.target()` or `nil` for air. `item` is the stack in that hand or `nil` for an empty hand. These checks run before the action is predicted or sent. Actions from `input` skip all three events.
 
 ### Adding to game screens
 
-`info.name` is one of `inventory`, `creative`, `container`, `chat`, `sign`, `book`, `block` (block editors), `dialog`, `advancements`, `statistics`, `social`, `options`, `pause`, `death`, `disconnect`, `loading`, `confirm`, `message`, `credits`, `conduct`, `demo` or `restrictions`. `info.type` gives the menu id, for example `"minecraft:generic_9x3"`. `info.title` gives its public heading. Both are empty strings when unavailable. A panel can also give its rectangle in `info.x, info.y, info.w, info.h`.
+`info.name` is one of `inventory`, `creative`, `container`, `chat`, `sign`, `book`, `block` (block editors), `dialog`, `advancements`, `statistics`, `social`, `options`, `pause`, `death`, `disconnect`, `loading`, `confirm`, `message`, `credits`, `conduct`, `demo` or `restrictions`. `info.type` gives the menu id of a container, for example `"minecraft:generic_9x3"`, and the page of the options: `main`, `video`, `sound`, `controls`, `mouse`, `keys`, `chat`, `skin`, `language`, `accessibility`, `online`, `packs`, `font`, `equilient`, `world` or `rules`. `info.title` gives its public heading. Both are empty strings when unavailable. A panel can also give its rectangle in `info.x, info.y, info.w, info.h`.
 
-Use the eight widget methods and `widget:set` from “Screens” below. Use `s:draw(function(g, mouseX, mouseY) ... end)` for a drawing each frame above the game screen and below your widgets. Only your widgets take clicks. Click a field to type in it. Escape goes to the game except while the player is choosing a binding. The contents of game fields stay private. The next layout replaces your widgets and drawing functions. You cannot call `s:close()` or `s:layout()` on a game screen. Use `screen.close()` from a button to close a menu that the player could dismiss.
+Use the eight widget methods, `widget:set` and `widget:get` from “Screens” below. Use `s:draw(function(g, mouseX, mouseY) ... end)` for a drawing each frame above the game screen and below your widgets. Click a field to type in it. Escape goes to the game except while the player is choosing a binding. The next layout replaces your widgets and drawing functions. You cannot call `s:close()` or `s:layout()` on a game screen. Use `screen.close()` from a button to close a menu that the player could dismiss.
 
-The pause menu, death, loading, disconnecting, confirmations, required dialogs and other screens needed to leave or keep the connection ignore vetoes. On these screens the left margin is available for drawing and controls. Screens dealing with addresses, accounts or passwords are private.
+The pause menu, death, loading, disconnecting, confirmations, required dialogs and other screens needed to leave or keep the connection ignore vetoes. On these screens the left margin is available for drawing and controls, and the game's widgets can only be read. Screens dealing with addresses, accounts or passwords are private.
 
 A complete `main.lua` for a button on the inventory follows.
 
@@ -267,8 +322,68 @@ client.on("screen", function(info, s)
              for _, item in ipairs(screen.slots()) do
                if item then n = n + item.count end
              end
-             client.message(tostring(n) .. " items")
+             chat.show(tostring(n) .. " items")
            end}
+end)
+```
+
+### The game's own widgets
+
+`s` also finds the buttons, sliders and fields that the game put on the screen, so that you can move them, hide them or put your own in their place.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `s:find(id)` | widget or nil | The first of the game's widgets with this id. |
+| `s:widgets()` | list | All of them, in the game's order. |
+| `widget:get()` | table | `id`, `kind`, `text`, `x`, `y`, `w`, `h`, `active` and `visible`. `kind` is `"button"`, `"toggle"`, `"choice"`, `"slider"`, `"field"`, `"list"`, `"label"`, `"tabs"` or `"other"`. The contents of a field stay private, so a field has no `text`. |
+| `widget:set{...}` | | Changes `x`, `y`, `w`, `h`, `text`, `tooltip`, `active` or `visible`. The game writes its own text and tooltip again when the value changes. |
+| `widget:press()` | boolean | Presses a button, toggle or choice as soon as your function has returned. Counts towards the 16 actions per tick of “Input and screens”. `false` when it cannot be pressed now, also during the `"screen"` event. The two full screen options and the button for the folder of resource packs need a key, a click or a command, like `window.mode`, and give `false` otherwise. |
+| `widget:room(height)` | boolean | In a list of options: moves this row and the ones below it down, so that something of yours fits above it. `false` outside a list. |
+
+The id of an option is its name in `options.txt`, for example `"fullscreen"` or `"gamma"`. In Controls it is the name of the control, for example `"key.jump"`. Any other widget has the translation key of its text, for example `"gui.done"`, `"options.video"` or `"menu.returnToGame"`. What the game draws without a widget, such as the slots, the recipe book and the creative tabs, is not in the list.
+
+Give your widget `at = widget` to place it on one of the game's. Then `x` and `y` count from that widget's corner, and `w` and `h` start out as its size. It moves along when the player scrolls the list and is cut off where the list ends.
+
+This puts one button in the place of the two full screen options:
+
+```lua
+local modes = {"windowed", "borderless", "exclusive"}
+
+client.on("screen", function(info, s)
+  if info.name ~= "options" or info.type ~= "video" then return end
+  local full, exclusive = s:find("fullscreen"), s:find("exclusiveFullscreen")
+  full:set{visible = false}
+  exclusive:set{visible = false}
+  local now = 1
+  for i, mode in ipairs(modes) do if mode == window.mode() then now = i end end
+  s:choice{at = full, w = 310, text = "Window", options = {"Window", "Borderless", "Exclusive"}, value = now,
+           on = function(i) window.mode(modes[i]) end}
+end)
+```
+
+### Keys and the mouse on game screens
+
+These run before the game's screen gets the input, and after the widgets of add-ons, which keep what they use. Return `false` to keep it from the game. The last argument is the `info` of the `"screen"` event.
+
+| Event | Arguments | When it runs |
+| --- | --- | --- |
+| `"screen_key"` | `name, pressed, info` | A key such as `"a"`, `"left.shift"` or `"f5"` was pressed or released. |
+| `"screen_click"` | `x, y, button, pressed, info` | A mouse button was pressed or released. Left is 1, middle 2 and right 3. Positions are in GUI pixels. |
+| `"screen_drag"` | `x, y, button, dx, dy, info` | The mouse moved with a button held. |
+| `"screen_wheel"` | `x, y, amount, info` | The wheel turned, up or down or sideways. |
+
+Refusing a press also takes its repeats and its release away from the game. You hear of a release only when you heard of the press, and refusing the release alone has no effect.
+
+Keys typed into a text field are private, and so are Escape and the game's own shortcuts such as F2 and F11. Screens that ignore vetoes ignore them here too. A press counts as a click or a key of the player for `client.copy` and `window.mode`.
+
+```lua
+client.on("screen_key", function(name, pressed, info)
+  if name == "r" and pressed and info.name == "container" then
+    for slot, item in ipairs(screen.slots()) do
+      if item and item.id == "minecraft:rotten_flesh" then screen.click(slot, "left", true) end
+    end
+    return false
+  end
 end)
 ```
 
@@ -285,7 +400,7 @@ client.command("greet", {
     return {}
   end,
   run = function(words, text)
-    client.message("Hello, " .. (words[1] or "everyone") .. "!")
+    chat.show("Hello, " .. (words[1] or "everyone") .. "!")
   end
 })
 ```
@@ -297,7 +412,7 @@ client.command("greet", {
 | `run(words, text)` | Required. Gets the words after the name, starting at 1, and that whole part as one string. An error puts a red line in chat. |
 | `complete(words, i)` | Optional. Gets the words up to the cursor and the number of the word being completed. Runs when the text or cursor changes. Return a list of up to 100 strings of up to 64 characters. Tab uses the same popup as server commands. |
 
-With add-on id `hello`, the command is always available as `/hello:greet`. The short name wins over the server. If the client or an earlier registration owns it, the log tells you to use the long name. Typed commands go into history and stay local. `client.chat("/greet")` also runs the command. A server's clickable `run_command` cannot run it.
+With add-on id `hello`, the command is always available as `/hello:greet`. The short name wins over the server. If the client or an earlier registration owns it, the log tells you to use the long name. Typed commands go into history and stay local. `chat.send("/greet")` also runs the command. A server's clickable `run_command` cannot run it.
 
 ### Libraries and shared functions
 
@@ -305,7 +420,7 @@ A library is an ordinary add-on. Here are all three files of one.
 
 `labels/addon.json`
 ```json
-{"api": 3, "id": "labels", "name": "Labels"}
+{"api": 1, "id": "labels", "name": "Labels"}
 ```
 
 `labels/main.lua`
@@ -318,13 +433,13 @@ share.offer("count", function(items) return #items end)
 return function(n) return tostring(n) .. " slots" end
 ```
 
-A second add-on can use both. Put `{"api":3,"id":"bag","name":"Bag","needs":["labels"]}` in its `addon.json` and this in its `main.lua`.
+A second add-on can use both. Put `{"api":1,"id":"bag","name":"Bag","needs":["labels"]}` in its `addon.json` and this in its `main.lua`.
 
 ```lua
 local label = require "labels:sub.file"
 client.on("screen", function(info)
   if info.name == "inventory" then
-    client.message(label(share.call("labels", "count", screen.slots())))
+    chat.show(label(share.call("labels", "count", screen.slots())))
   end
 end)
 ```
@@ -340,28 +455,20 @@ end)
 | Function | Result | What it does |
 | --- | --- | --- |
 | `client.on(event, fn)` | | See above. |
-| `client.open{...}` | screen or nil | Opens a screen of this add-on. See "Screens". |
-| `client.text(key, ...)` | string | Looks up game or resource pack text in the player's language. For example, `client.text("chat.type.text", "Steve", "Hi")` gives `"<Steve> Hi"` in English. Up to 32 arguments, each a styled text, a number or a boolean. The result is plain text. |
-| `client.message(text)` | | Adds a line to the chat that only this player sees. It is not sent to the server. |
-| `client.chat(text)` | boolean | Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending. |
+| `client.translate(key, ...)` | string | Looks up game or resource pack text in the player's language. For example, `client.translate("chat.type.text", "Steve", "Hi")` gives `"<Steve> Hi"` in English. Up to 32 arguments, each a styled text, a number or a boolean. The result is plain text. |
 | `client.picture(w, h)` | picture | Makes a transparent picture to draw on the HUD. See "Pictures". |
-| `client.actionbar(text)` | | Shows text above the hotbar for a moment. |
-| `client.title(title, subtitle, fadeIn, stay, fadeOut)` | | Shows a title in the middle of the screen. `subtitle` is optional. Times are in ticks, default 10, 70, 20. |
-| `client.sound(name, volume, pitch)` | | Plays a sound of the game (`"minecraft:block.note_block.pling"`) or of the add-on (`"sounds/ding.ogg"`). `volume` 0 to 1, `pitch` 0.5 to 2, both default 1. At most 16 sounds per second. |
-| `client.screen()` | boolean | `true` while chat, an inventory or a menu is open. |
+| `client.blocks()` | blocks | Makes an empty group of blocks to draw in the world. See "Groups of blocks". |
 | `client.time()` | integer | Milliseconds from a steady clock. Only differences between two calls mean something. |
-| `client.now()` | number | Seconds since 1970, with milliseconds after the point. Use it to compare with a time sent by the server. Needs `"api": 7`. |
-| `client.focused()` | boolean | `true` while the game window is in front. Needs `"api": 7`. |
+| `client.now()` | number | Seconds since 1970, with milliseconds after the point. Use it to compare with a time sent by the server. |
 | `client.date(format)` | string | The local date and time. `format` uses `%Y %y %m %d %H %I %M %S %p %a %A %b %B %j %U %w %W %%`; default `"%Y-%m-%d %H:%M:%S"`. |
 | `client.fps()` | integer | Frames drawn in the last second. |
 | `client.language()` | string | The game's language, for example `"en_us"` or `"ko_kr"`. |
 | `client.version()` | string, string | The version of Equilient and of Minecraft, for example `"0.1.0"`, `"26.4.1"`. |
 | `client.copy(text)` | | Puts text on the clipboard. Use it inside the add-on's `key` event, a player `click` or `key` in its own screen, or a widget callback triggered by a click or key, including buttons and list rows on game screens. Other calls raise an error. There is no function to read the clipboard. |
-| `client.log(...)` | | Same as `print`. |
 
 ### Items and tooltips
 
-An item table has `id`, `name`, `count` and, for items that wear out, `damage` and `maxDamage`. Keep the table you received to read its components later. A string such as `"minecraft:apple"` gives the default stack.
+An item table has `id`, `name`, `count` and, for items that wear out, `damage` and `max_damage`. Keep the table you received to read its components later. A string such as `"minecraft:apple"` gives the default stack.
 
 | Function | Result | What it does |
 | --- | --- | --- |
@@ -387,13 +494,13 @@ A tooltip has room for 256 lines and 256 item cells. One new line of text can us
 ```lua
 client.on("tooltip", function(stack, lines, info)
   if info.shift then table.insert(lines, stack.id) end
-  if stack.maxDamage then
-    table.insert(lines, {bar = 1 - stack.damage / stack.maxDamage})
+  if stack.max_damage then
+    table.insert(lines, {bar = 1 - stack.damage / stack.max_damage})
   end
 end)
 ```
 
-`client.on("item", function(g, stack, where) ... end)` draws after the count and durability bar. `where` is `"hotbar"` (including the offhand), `"slot"` or `"cursor"`. The top left of the 16 by 16 icon is (0, 0). Drawing is clipped to four extra pixels on each side. There are 64 drawing calls and 1024 bytes of text per recording. The game replays the result for the same stack and place until it changes, you call `item.redraw()` or the script reloads. It keeps up to 512 recordings per add-on, discarding the oldest first. `g:smooth()` does not request new item drawings.
+`client.on("draw_item", function(g, stack, where) ... end)` draws after the count and durability bar. `where` is `"hotbar"` (including the offhand), `"slot"` or `"cursor"`. The top left of the 16 by 16 icon is (0, 0). Drawing is clipped to four extra pixels on each side. There are 64 drawing calls and 1024 bytes of text per recording. The game replays the result for the same stack and place until it changes, you call `item.redraw()` or the script reloads. It keeps up to 512 recordings per add-on, discarding the oldest first. `g:smooth()` does not request new item drawings.
 
 ### player
 
@@ -402,24 +509,30 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | Function | Result | Meaning |
 | --- | --- | --- |
 | `player.name()` | string | The player's name. |
+| `player.uuid()` | string | The player's UUID with hyphens. |
+| `player.team()` | string or nil | The name of the player's team. `server.team` tells more about it. |
 | `player.pos()` | x, y, z | Position of the feet. |
 | `player.rotation()` | yaw, pitch | `yaw` from -180 to 180: 0 south, 90 west, 180 north, -90 east. `pitch` from -90 (up) to 90 (down). |
 | `player.velocity()` | x, y, z | Movement in the last tick, in blocks per tick. |
 | `player.health()` | health, max, absorption | 20 is ten hearts. |
-| `player.vehicle()` | table or nil | What the player rides, with `number`, `id`, `name`, `health`, `maxHealth`, `jump` and `canJump`. The jump charge goes from 0 to 1. A vehicle without hearts has zero health. On foot this gives `nil`. |
-| `player.attack()` | charge, ticks | The crosshair attack charge from 0 to 1 and the time in ticks for a full charge at the current server-set attack speed. Gives `nil` outside play, while dead or spectating, or without a usable attack speed. |
+| `player.vehicle()` | table or nil | What the player rides, with `number`, `id`, `name`, `health`, `max_health`, `jump` and `can_jump`. The jump charge goes from 0 to 1. A vehicle without hearts has zero health. On foot this gives `nil`. |
+| `player.attack_charge()` | charge, ticks | The crosshair attack charge from 0 to 1 and the time in ticks for a full charge at the current server-set attack speed. Gives `nil` outside play, while dead or spectating, or without a usable attack speed. |
 | `player.using()` | item, ticks | The item in use, in the same form as `player.item`, and how many ticks it has been in use. Gives `nil` with nothing in use. |
+| `player.cooldown(item)` | left, total | The ticks until this item can be used again and the length of the whole wait, for example after throwing an ender pearl. Both are 0 when it is ready. `item` is an item table or an id. `nil` gives `nil`, so you can pass an empty hand. |
 | `player.food()` | food, saturation | `food` from 0 to 20. |
 | `player.xp()` | level, progress | `progress` from 0 to 1 towards the next level. |
 | `player.armor()` | integer | Armor points, 0 to 20. |
 | `player.air()` | air, max | In ticks; equal when not under water. |
 | `player.gamemode()` | string | `"survival"`, `"creative"`, `"adventure"` or `"spectator"`. |
-| `player.sneaking()`, `player.sprinting()`, `player.grounded()` | boolean | |
+| `player.sneaking()`, `player.sprinting()`, `player.on_ground()` | boolean | |
+| `player.flying()`, `player.can_fly()` | boolean | Flying as in creative mode, and whether double jumping would start it. |
+| `player.swimming()`, `player.gliding()` | boolean | Swimming flat in the water, and gliding with an elytra. |
 | `player.selected()` | 1..9 | The selected hotbar slot. |
 | `player.select(slot)` | boolean | Presses the hotbar key for slot 1 to 9. The game handles the key on its next pass through the controls. |
 | `player.look(yaw, pitch)` | boolean | Turns to these angles in degrees, using the same controls as the mouse. Yaw wraps around and must be between -1000000 and 1000000. Pitch must be between -90 and 90. |
-| `player.item(slot)` | table or nil | The item in a slot: `{id = "minecraft:diamond_sword", name = "Diamond Sword", count = 1, damage = 5, maxDamage = 1561}`. `damage` and `maxDamage` exist only for items that wear out; the uses left are `maxDamage - damage`. `slot` is `"mainhand"`, `"offhand"`, `"head"`, `"chest"`, `"legs"`, `"feet"` or a number from 1 to 36 (1 to 9 is the hotbar). `nil` for an empty slot. |
+| `player.item(slot)` | table or nil | The item in a slot: `{id = "minecraft:diamond_sword", name = "Diamond Sword", count = 1, damage = 5, max_damage = 1561}`. `damage` and `max_damage` exist only for items that wear out; the uses left are `max_damage - damage`. `slot` is `"mainhand"`, `"offhand"`, `"head"`, `"chest"`, `"legs"`, `"feet"` or a number from 1 to 36 (1 to 9 is the hotbar). `nil` for an empty slot. |
 | `player.effects()` | list | `{{id = "minecraft:speed", duration = 600, beneficial = true}, ...}`. `duration` in ticks, -1 for no end. |
+| `player.last_death()` | x, y, z, dimension | Where the player last died, as a recovery compass shows it. The server tells it on joining and on respawning. `nil` when it has not. |
 | `player.target()` | table or nil | A block has `type = "block"`, `id`, `x, y, z` and `side` (`"down"`, `"up"`, `"north"`, `"south"`, `"west"` or `"east"`). An entity has `type = "entity"`, `id`, `name`, `number` and `named` (a custom name). Air gives `nil`. |
 
 ### world and server
@@ -429,25 +542,92 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `world.time()` | time, day | Time of day from 0 to 23999 (0 is sunrise, 6000 noon, 18000 midnight) and the number of the day. |
 | `world.weather()` | string | `"clear"`, `"rain"` or `"thunder"`. |
 | `world.dimension()` | string | For example `"minecraft:overworld"`. |
+| `world.difficulty()` | string | `"peaceful"`, `"easy"`, `"normal"` or `"hard"`. |
+| `world.hardcore()` | boolean | Whether the server is in hardcore mode. |
+| `world.border()` | table | The world border. `x` and `z` are its centre and `size` is the length of a side. While it moves, `target` is the size it is going to and `ticks` is the time left. Otherwise `target` equals `size` and `ticks` is 0. |
+| `world.spawn()` | x, y, z, dimension | The place a compass points to. |
 | `world.biome(x, y, z)` | string | The biome, for example `"minecraft:plains"`. Leave out all three numbers to use the player's position. |
 | `world.block(x, y, z)` | string | The block id, for example `"minecraft:oak_log"`. Air in a loaded chunk is a block too. |
 | `world.state(x, y, z)` | table | The block's properties as strings, for example `{axis = "y"}` or `{waterlogged = "false", ...}`. A stone has an empty table. |
+| `world.data(x, y, z)` | table | What the server has told about a sign, head, banner, campfire, shelf or other block entity. `nil` where there is none. See below the table. |
 | `world.top(x, z)` | y, id | The highest block other than air, using the surface heightmap. An empty column gives `nil`. |
 | `world.color(x, y, z)` | integer | The colour from above as `0xRRGGBB`. Uses the top texture and terrain biome colours, including water. Air gives `nil`. |
+| `world.tint(block, color)` | | Gives a block this colour in every biome. `nil` takes it back. See "Colours of blocks". |
 | `world.light(x, y, z)` | block, sky | Block light and sky light, each 0 to 15. |
 | `world.scan(x1, y1, z1, x2, y2, z2, ids, limit)` | list | Matching blocks such as `{x = 1, y = 64, z = -3, id = "minecraft:chest"}`. Both corners are included, in either order. Up to 128 blocks along each axis, 1 to 64 full ids and 1 to 4096 results (default 4096). Unloaded sections and unknown ids are skipped. |
+| `world.tagged(kind, id, tag)` | boolean | Whether the server has put this in a tag, for example `world.tagged("block", "minecraft:oak_log", "minecraft:logs")`. `kind` is `"block"`, `"item"`, `"entity"`, `"fluid"`, `"biome"` or `"enchantment"`. A tag the server does not have gives `false`, an id it does not have gives `nil`. |
+| `world.tags(kind, id)` | list | The names of all tags this is in. |
 | `world.entities()` | list | All entities the client knows except this player. Each entry has `number`, `id`, `name`, `x`, `y`, `z`, `yaw`, `pitch`, `invisible`, `sneaking` and, for living entities, `health`. |
-| `world.entity(number)` | table or nil | One of those entities, with `maxHealth` when known and `mainhand`, `offhand`, `head`, `chest`, `legs`, `feet` and other equipment slots when occupied. Each item has the same fields as `player.item`. The number is only good while that entity is present. |
+| `world.entity(number)` | table or nil | Everything the client knows about one of those entities. The fields are below the table. The number is only good while that entity is present. |
 | `world.ray(x, y, z, dx, dy, dz, distance, options)` | target, x, y, z | The first block along a line from a point in a direction, up to 256 blocks away, and the exact point where the line stops. `target` is like `player.target()` or `nil`. `options` can hold `fluids = true` to stop at water and lava, and `collision = true` to test the shape you bump into instead of the one you point at. Entities do not stop it. |
 | `server.address()` | string | The address the player connected to, as typed. |
 | `server.language(code)` | | Changes the language reported to the server, for example `"ko_kr"`. Use up to 16 ASCII letters, digits, underscores or hyphens. Start with a letter and end with a letter or digit. A change in a world is sent at once, with up to 16 calls per second. The screen language stays the same. Pass `nil` to give it back. |
 | `server.brand(text)` | | Sets the brand sent on the next connection. Use 1 to 64 printable characters or `nil` to give it back. F3 shows what was sent on the current connection. |
 | `server.ping()` | integer | The player's own latency in milliseconds, as the server reports it. |
-| `server.players()` | list | The players in the tab list: `{{name = "Steve", ping = 42}, ...}`. |
+| `server.view_distance()` | integer | How many chunks away the server still sends, whatever the player has set. |
+| `server.simulation_distance()` | integer | How many chunks away from the player things still move and grow. |
 
 Block coordinates round down. For example, -0.2 is in block -1. Single-block queries give `nil` in an unloaded chunk or outside the dimension's height. Numbers must be finite, with coordinates between -32000000 and 32000000. A scan visits only loaded sections and skips whole palettes with no matching block. The result order does not indicate distance.
 
+`world.entities()` stays small because it is made for many. `world.entity(number)` adds these fields. A field is `nil` where it does not apply or the server has not told it.
+
+| Field | Meaning |
+| --- | --- |
+| `uuid` | The UUID with hyphens. |
+| `vx`, `vy`, `vz` | Movement in the last tick, in blocks per tick. |
+| `width`, `height` | The size of the hitbox in blocks. |
+| `on_ground`, `glowing` | Booleans. |
+| `baby` | A boolean for kinds that have young ones. |
+| `team` | The name of its team. A tamed animal is in the team of its owner. |
+| `vehicle`, `passengers` | The number of the entity it rides and a list of the numbers riding it. The player has a number too, which `world.entity` does not answer. |
+| `name_parts` | Its custom name as styled parts. |
+| `text`, `parts` | What a text display says. |
+| `item` | The item of a dropped item, an item display, an item frame or something thrown. |
+| `block`, `state` | The block of a block display, falling block, lit TNT, or one carried by an enderman or a minecart. They look like the results of `world.block` and `world.state`. |
+| `mainhand`, `offhand`, `head`, `chest`, `legs`, `feet` | What it holds and wears, and `body` and `saddle` for animals. |
+
+The table from `world.data` uses the game's own names, for example `front_text.messages` for the four lines of a sign, `profile.name` for a player's head and `SpawnData.entity.id` for a spawner. Texts in it are plain strings, and yes or no is a boolean. Items in it can go to `item.component` and `g:item`. `Slot` counts from 0 there. Servers never tell the contents of chests, furnaces and the like, so those give an empty table. Use `screen.slots()` while such a container is open. More than 32768 values or 32 levels raise an error.
+
+```lua
+local target = player.target()
+local data = target and target.type == "block" and world.data(target.x, target.y, target.z)
+if data and data.front_text then
+  chat.show(table.concat(data.front_text.messages, " "))
+end
+```
+
 The last add-on to set a language or brand wins. Giving it back restores the previous choice or the client's own value. An add-on can set these in `main.lua` before the first connection.
+
+### What the server shows
+
+These read what is on the screen now. Texts come plain and as styled parts.
+
+| Function | Result | What it gives |
+| --- | --- | --- |
+| `server.scoreboard(place)` | table or nil | The scoreboard in one place: `"sidebar"` at the side of the screen (default), `"list"` in the player list or `"below_name"` under name tags. `nil` when there is none. |
+| `server.bossbars()` | list | The bars at the top of the screen in their order. Each has `text`, `parts`, `progress` from 0 to 1, `color` (`"pink"`, `"blue"`, `"red"`, `"green"`, `"yellow"`, `"purple"` or `"white"`) and `notches` (0, 6, 10, 12 or 20). |
+| `server.players(options)` | list | The players in the player list (Tab) in the order of the list. Each has `name`, `uuid`, `ping`, `gamemode`, and `team` and `score` when there is one. `server.players{text = true}` adds `text` and `parts`, what the list shows for the player. Leave it out when you only need the names. |
+| `server.tab_list()` | table | The texts above and below that list: `header` and `footer`, `header_parts` and `footer_parts`. |
+| `server.team(name)` | table or nil | A team by its name: `text` and `parts` for its title, `prefix` and `suffix` with `prefix_parts` and `suffix_parts`, `color`, and `members`, a list of player names and of UUIDs for other entities. |
+
+A scoreboard has a `name`, a `title` with `title_parts`, and `lines` from the highest score down, in the sidebar just as on the screen. The sidebar has at most 15 lines. For the order of the player list use `server.players()`. The other lists of this section end after 4096 entries.
+
+| Field of a line | Meaning |
+| --- | --- |
+| `text`, `parts` | What stands on the left, with the prefix and suffix of the team. Many servers write their whole text this way. |
+| `score` | The number the server keeps, for example 7. |
+| `value`, `value_parts` | What stands on the right. This is the number unless the server hides it or writes something else there. |
+| `owner` | The name the score belongs to, often a player. |
+
+```lua
+local coins
+client.on("tick", function()
+  local board = server.scoreboard()
+  for _, line in ipairs(board and board.lines or {}) do
+    coins = line.text:match("Coins: ([%d,]+)") or coins
+  end
+end)
+```
 
 ### Changes in the world
 
@@ -461,12 +641,96 @@ Each of these events runs at most once per tick, when there is news. Each list h
 
 A chunk starts at `x * 16, z * 16` in block coordinates. The `minimap` example uses these events to update the parts of the picture in view.
 
+### Colours of blocks
+
+```lua
+client.on("join", function()
+  world.tint("grass_block", 0x5fb04a)
+  world.tint("water", 0x2060ff)
+  world.tint("redstone_wire[power=0]", 0x402020)
+end)
+```
+
+`world.tint(block, color)` sets the colour that the game multiplies with the texture. The parts that the game colours itself change, such as the top of a grass block, leaves, water or redstone wire. A block without such parts, for example `"stone"` or `"lava"`, is coloured as a whole. White (`0xffffff`) shows the texture as it is. Transparency is ignored. Chests, beds, signs and other things that the game does not draw from a block model keep their colours.
+
+Write a block as in a command. `"redstone_wire"` means all its states, `"redstone_wire[power=15]"` only the ones that match. `"water"` means still and flowing water. The water in seagrass, kelp and waterlogged blocks has the colour of `"water[level=0]"`. Tall grass, ferns and the other plants are blocks of their own.
+
+The colour also shows on falling blocks, on blocks moved by a piston, on particles, in `w:block` and `w:blocks`, and in `world.color`. Items and block displays keep the game's colours, and the fog under water has its own (`camera.fog`).
+
+The client builds the parts of the world again that contain the block. That runs in the background, near parts first, and takes a moment. When a script changes colours all the time, the next change waits until the last one is done or for up to three seconds.
+
+Colours need a world, so set them in `"join"`. They end on leaving it, on reload and when the add-on stops. If several add-ons colour the same block, the last call counts, and `nil` brings back the one before.
+
+### How entities look
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `entity.look(target, options)` | boolean | Changes how entities are drawn for this player. `nil` takes it back. |
+
+Only the picture changes. An entity you hide is still there. It makes its sounds and particles, and you can hit it or bump into it.
+
+```lua
+client.on("join", function()
+  entity.look("minecraft:creeper", {outline = 0x55ff55})
+  entity.look("minecraft:item", {name_always = true})
+  entity.look("Alex", {name = {{text = "Alex", color = 0x99ddff}, " (healer)"}, cape = false})
+end)
+```
+
+| Target | Which entities |
+| --- | --- |
+| a number | The entity with this `number` in `world.entities()`, `player.target()` or `player.vehicle()`. Ends when that entity goes away. |
+| `"Alex"` | The player with this name. Upper and lower case do not matter. |
+| `"minecraft:zombie"` | All entities of this type. Always write the part before the colon. A word without a colon is the name of a player. |
+| `"*"` | All entities. |
+
+| Field | What it does |
+| --- | --- |
+| `hidden` | `true` draws nothing of the entity, also no shadow, flames, name tag or held items. |
+| `outline` | A colour draws the glowing outline in that colour. As in the game, it shows through walls. `true` uses the colour the game would use: that of the entity's team, or white. A display keeps the glow colour the server gave it. `false` takes away the glow the server gave it. |
+| `name` | Styled text for the name tag, up to 256 bytes. `false` hides the tag and the score below it. `true` is the game's own name. Chat and the player list stay as they are. |
+| `name_always` | `true` shows the tag all the time, as far away as the entity itself is drawn, and also when it sneaks, is invisible or is in a team that hides names. Without this the game's rules apply, and the tag of a mob shows only while you look at it. An entity without a name of its own shows its type, and a dropped item the name of the item. With F1 the game's rules apply again. |
+| `name_through` | `true` shows the tag through walls, also of a sneaking player. `false` lets walls hide it and draws it a little dimmer, like that of a sneaking player. |
+| `name_scale` | The size of the tag, 0.1 to 16. |
+| `cape`, `elytra`, `armor`, `held_items`, `arrows`, `shadow`, `fire` | `false` leaves that part out. `armor` is everything worn on the head, body, legs and feet except an elytra, and also the armor of a horse or wolf. `arrows` are the arrows and stingers stuck in a player. |
+| `scale` | The size of a living entity, 0.1 to 16. The box you hit keeps its size, and a small one is still drawn as far away as before. |
+| `color`, `opacity` | Tints the body and the armor with a colour, or makes them see-through, from 0 to 1. Held items, dropped items and blocks keep their look. |
+
+All fields are optional. Each field comes from the narrowest target that sets it. A number comes before a player, a player before a type, and a type before `"*"`. This leaves only Alex on the screen:
+
+```lua
+entity.look("minecraft:player", {hidden = true})
+entity.look("Alex", {hidden = false})
+```
+
+Calling the function again for the same target replaces its options. `nil` takes them back, also outside a world. The result is `false` when you give options to a number that no other entity has, otherwise `true`. An add-on can have up to 4096 targets.
+
+- Call it from an event such as `"join"`. Giving options raises an error while `main.lua` is loading and outside a world. Everything goes back to the game's look when the player leaves the world and when the add-on stops or is loaded again.
+- Types and `"*"` leave your own body alone. Use `player.name()` to change it. You see that from behind, from the front and with `camera.place`. The hand in first person and the picture in the inventory always stay as they are.
+- What you ride is an entity like any other.
+- Item, block and text displays know only `hidden`, `outline` and `shadow`. As in the game, text displays, paintings and experience orbs have no outline.
+- When several add-ons change the same entity, a part hidden by one of them stays hidden and `true` wins for `name_always` and `name_through`. Sizes, colours and opacity multiply, and a size stays between 0.1 and 16. For `outline` and the text of `name` the add-on whose id comes last wins.
+
+This marks the entity you look at:
+
+```lua
+local marked
+client.on("join", function() marked = nil end)  -- the marks ended when the player left
+client.on("tick", function()
+  local target = player.target()
+  local number = target and target.number
+  if number == marked then return end
+  if marked then entity.look(marked, nil) end
+  marked = number and entity.look(number, {outline = 0xffcc55}) and number or nil
+end)
+```
+
 ### Styled text
 
 Where you write a message, title, item tooltip, label, widget hint or drawing, you can give a string or a list of parts. Editable field contents become plain text. Use plain strings for data such as outgoing chat, command names, ids and file names.
 
 ```lua
-client.message({
+chat.show({
   "Found ",
   {key = "block.minecraft.stone", color = 0x99ddff},
   {text = "  [copy]", underlined = true, copy = "minecraft:stone",
@@ -488,7 +752,148 @@ Click actions work where the game handles clicks on text. Links go through the u
 
 ### Titles and the action bar
 
-`client.on("title", function(kind, text, info) ... end)` receives `"title"`, `"subtitle"`, `"actionbar"`, `"times"` or `"clear"`. Return `false` to hide the change, including a clear. For the first three, `text` is plain and `info.parts` has the styled parts. Return styled text to replace it. For the other two `text` is `nil`. On `"times"`, read `info.fadeIn`, `info.stay` and `info.fadeOut` and return any of them in a table, for example `{stay = 80}`. Each time is 0 to 1200 ticks. Later handlers see replacements. Titles sent with `client.title` and `client.actionbar` skip the event.
+| Function | What it does |
+| --- | --- |
+| `hud.title(text, options)` | Shows a title in the middle of the screen. `options` can hold `subtitle` and the times `fade_in`, `stay` and `fade_out` in ticks, by default 10, 70 and 20. |
+| `hud.actionbar(text)` | Shows text above the hotbar for a moment. |
+
+`client.on("title", function(kind, text, info) ... end)` receives `"title"`, `"subtitle"`, `"actionbar"`, `"times"` or `"clear"` from the server. Return `false` to hide the change, including a clear. For the first three, `text` is plain and `info.parts` has the styled parts. Return styled text to replace it. For the other two `text` is `nil`. On `"times"`, read `info.fade_in`, `info.stay` and `info.fade_out` and return any of them in a table, for example `{stay = 80}`. Each time is 0 to 1200 ticks. Later handlers see replacements. Your own `hud.title` and `hud.actionbar` skip the event.
+
+### Sounds
+
+`sound.play` gives you the sound, so that you can change it and end it later. This alarm repeats while the player has three hearts or less:
+
+```lua
+local alarm
+
+client.on("tick", function()
+  local health = player.health()
+  if health and health > 0 and health <= 6 then
+    if not (alarm and alarm:playing()) then
+      alarm = sound.play("sounds/alarm.ogg", {loop = true, volume = 0.6})
+    end
+  elseif alarm then
+    alarm:stop{fade = 1}
+    alarm = nil
+  end
+end)
+```
+
+This plays two songs in turn, instead of the game's music:
+
+```lua
+local songs, song, n = {"sounds/morning.ogg", "sounds/evening.ogg"}, nil, 0
+
+client.on("join", function() sound.volume("music", 0) end)
+
+client.on("tick", function()
+  if song and song:playing() then return end
+  n = n % #songs + 1
+  song = sound.play(songs[n], {category = "music", volume = 0.5, fade = 3})
+end)
+```
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `sound.play(name, options)` | sound or nil | Plays a sound of the game or of a resource pack (`"minecraft:block.note_block.pling"`) or a file of the add-on (`"sounds/ding.ogg"`). `nil` when the game and its packs have no such sound, when the PC has no sound device, and above the limits below. A file that is not in the add-on raises an error. |
+
+All options can be left out:
+
+| Option | Meaning |
+| --- | --- |
+| `volume` | 0 to 1, default 1. |
+| `pitch` | 0.5 to 2, default 1. It also changes the speed. |
+| `x`, `y`, `z` | Where the sound comes from. Without a position it is equally loud everywhere. |
+| `entity` | Instead of a position: the number of an entity from `world.entities()`. The sound moves along and ends when the entity is gone. |
+| `distance` | How many blocks away a sound with a position can still be heard, 1 to 1024. Usually 16. |
+| `loop` | `true` repeats the sound until you stop it. |
+| `category` | The volume setting it follows: `"master"`, `"music"`, `"records"`, `"weather"`, `"blocks"`, `"hostile"`, `"neutral"`, `"players"`, `"ambient"`, `"voice"` or `"ui"`. Default `"ui"`. |
+| `fade` | Seconds from silence to full volume, 0 to 60. |
+| `subtitle` | What players with subtitles read. The game's sounds have their own. |
+
+In this table `sound` stands for what `sound.play` gave you. Give it another name in your script, like `alarm` above, or you can no longer reach the library `sound`.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `sound:playing()` | boolean | `true` until the sound has ended. |
+| `sound:stop(options)` | | Ends the sound. `alarm:stop{fade = 2}` lets it fade out for two seconds first. |
+| `sound:volume(v, options)` | | Changes the volume. `alarm:volume(0.2, {fade = 1})` takes a second for it. |
+| `sound:volume()` | number | The present volume. |
+| `sound:pitch(v)` | | Changes the pitch. |
+| `sound:pitch()` | number | The present pitch. |
+| `sound:pause(on)` | | `true` holds the sound, `false` lets it go on. |
+| `sound:place(x, y, z)` | | Moves a sound that was started with a position or an entity. |
+| `sound:follow(number)` | boolean | Makes such a sound follow an entity. `false` when it is not there. With `nil` the sound stays where it is. |
+
+You can still call these functions when the sound has ended. They do nothing then.
+
+- Use a mono file for a sound with a position. The game plays stereo files at full volume from everywhere.
+- All sounds of an add-on end when the player leaves the world and when the add-on is loaded again or switched off. A sound with a position also ends when the dimension changes. Your variables keep the ended sound, so ask `sound:playing()` as both examples do.
+- Loading the resource packs again, for example those of a server, ends the sounds too. A loop then starts again by itself.
+- What you play in `main.lua` or `"join"` begins when the world is there. Until then it counts as playing, even if it turns out that there is no such sound.
+- An add-on can have 64 sounds at a time, start 64 per second and use 64 different files. All add-ons together get a third of the sounds the PC can play at once, so that those of the game always find room.
+- The server cannot stop these sounds, and the `"sound"` event does not report them.
+
+The next functions are about the sounds of the game and the server. They leave those of add-ons alone.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `sound.list()` | list | The sounds playing now, in tables like the one of the `"sound"` event. |
+| `sound.stop(id, category)` | integer | Stops sounds and says how many. Takes an id, a category as in `sound.stop("music")`, or both. Without arguments it stops all of them. |
+| `sound.volume(category, factor, options)` | | Turns a category down, 0 to 1, without touching the player's setting. `"master"` is all of them. Takes `fade`. The factors of several add-ons multiply. It ends like the sounds of the add-on. |
+| `sound.volume(category)` | number | This add-on's present factor. |
+| `sound.names()` | list | The ids of all sounds of the game and the resource packs, in alphabetical order. |
+
+### Particles
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `particles.spawn(name, options)` | integer | Shows particles, for example `particles.spawn("heart", {x = 0.5, y = 70, z = 0.5})`. An add-on can show 4096 per tick, and the rest are left out. The result says how many were within that limit, not how many the player can see. |
+| `particles.show(id, on)` | | `false` hides new particles of this type. Use a Minecraft id such as `"minecraft:smoke"` or `"*"` for all. Any add-on hiding one wins. |
+| `particles.scale(id, factor)` | | Multiply the stored size of new particles by 0.1 to 4. All matching factors multiply, including `"*"`. The combined factor stays between 0.000001 and 1000000. Effects that draw at a fixed size can ignore the stored size. |
+| `particles.names()` | list | The ids of all particles of this Minecraft version, in alphabetical order. |
+
+The rules of `particles.show` and `particles.scale` last until you change them or the script ends or reloads, also in the next world. Pass `nil` to withdraw one. Up to 1024 ids per add-on. They do not apply to `particles.spawn`.
+
+Give `particles.spawn` a position or `points`. Everything else can be left out:
+
+| Option | Meaning |
+| --- | --- |
+| `x`, `y`, `z` | The position. |
+| `points` | Many positions, up to 4096, in one flat list: `{x1, y1, z1, x2, y2, z2, ...}`. Together with `x`, `y` and `z` they count from there. |
+| `colors` | A list with one colour for each of the points. |
+| `count` | How many at each position, 1 to 4096. Default 1. |
+| `spread` | How far they scatter around the position in blocks, as in the `/particle` command. A number or `{x, y, z}`. |
+| `vx`, `vy`, `vz` | The velocity in blocks per tick. What a particle makes of it depends on its kind. |
+| `speed` | Adds a random velocity in all directions. |
+| `color` | A colour for any kind of particle. `0x80ff0000` is half transparent. |
+| `to_color` | The colour it turns into, for `dust_color_transition` and particles that fade out, such as `end_rod`. |
+| `size` | Multiplies the size, 0.01 to 16. |
+| `life` | How long it lasts in ticks, 1 to 1200. |
+| `sprite` | Another picture for the particle: the name of a file in `textures/particle/` of the game or of a resource pack, also the one in the add-on. `"clock:spark"` is `resources/assets/clock/textures/particle/spark.png`. |
+| `block` | The id of a block. Needed for `block`, `block_marker`, `falling_dust`, `dust_pillar` and `block_crumble`. |
+| `item` | An item table or an id. Needed for `item`. |
+| `target` | `{x, y, z}`, where `trail` and `vibration` fly to. They take `life` ticks for the way, by default 20. |
+| `force` | `true` shows them from more than 32 blocks away and whatever the player chose under Particles in the video settings. |
+
+To draw a shape, make the list of points once and use it with a position:
+
+```lua
+local ring = {}
+for i = 1, 32 do
+  local angle = i / 32 * 2 * math.pi
+  ring[#ring + 1] = math.cos(angle)
+  ring[#ring + 1] = 0.1
+  ring[#ring + 1] = math.sin(angle)
+end
+
+client.on("tick", function()
+  local x, y, z = player.pos()
+  if x then particles.spawn("dust", {x = x, y = y, z = z, points = ring, color = 0x55ddff, size = 0.5}) end
+end)
+```
+
+`dust` is as dark as the place it is in. `end_rod` always shines, for example with `life = 8`.
 
 ### Chat
 
@@ -508,6 +913,8 @@ Return `false` to hide a message or `{before = "[", after = "]"}` to add text ar
 
 | Function | Result | What it does |
 | --- | --- | --- |
+| `chat.show(text)` | | Adds a line to the chat that only this player sees. It is not sent to the server. |
+| `chat.send(text)` | boolean | Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending. |
 | `chat.limit(n)` | | Keeps 100 to 16384 chat lines. |
 | `chat.sent_limit(n)` | | Remembers 100 to 1000 sent messages for the up and down keys. |
 | `chat.sign(on)` | | With `false`, the client does not announce a chat key and sends messages and commands unsigned, from the next connection on. A connection that has announced its key keeps signing. `true` or `nil` gives signing back. One add-on asking for unsigned chat is enough. Servers with `enforce-secure-profile=true` refuse unsigned messages, and signed chat is what lets players report messages, so tell the people who use your add-on. |
@@ -520,6 +927,8 @@ The largest request wins, including the player's setting. Pass `nil` to withdraw
 | --- | --- | --- |
 | `input.hold(key, on)` | boolean | Holds or releases `"forward"`, `"back"`, `"left"`, `"right"`, `"jump"`, `"sneak"`, `"sprint"`, `"attack"` or `"use"`. Holds end when a screen opens, on reload, on leaving the server and when the add-on stops. Releasing a key leaves the player's own press and other add-ons' holds alone. |
 | `input.press(key)` | boolean | Presses one of those keys once. Also accepts `"drop"`, `"swap"`, `"pick"`, `"inventory"` and hotbar numbers `1` to `9`. A movement key lasts for one movement update. |
+| `screen.open{...}` | screen or nil | Opens a screen of this add-on. See “Screens”. |
+| `screen.is_open()` | boolean | `true` while chat, an inventory or a menu is open. |
 | `screen.title()` | string or nil | The displayed heading of a container or a titled game screen while in a world. Gives `nil` with no screen or no public heading. |
 | `screen.close()` | boolean | Tries Escape on the current game menu or container, including its usual packets. Gives `true` if the screen changed or closed. Gives `false` for the pause menu, death screen, private or protected screens, required dialogs, choosing a key, add-on screens and calls during layout, drawing, filtering or closing. |
 | `screen.slots()` | list or nil | The open container's slots in menu order, including the player slots it shows. Each is an item like `player.item` or `false` for empty. Gives `nil` outside a container. |
@@ -530,9 +939,27 @@ The largest request wins, including the player's setting. Pass `nil` to withdraw
 
 Movement, hotbar keys and turning work while playing with no screen open. Up to 16 key presses, new holds and slot clicks together per tick. A return value of `false` means the action could not be taken. Use `key.down` for the add-on's own controls.
 
+### Numbers in a container
+
+These read the open container. Each one gives `nil` while something else is open.
+
+| Function | Result | What it gives |
+| --- | --- | --- |
+| `screen.progress()` | table or nil | For a furnace, blast furnace, smoker or brewing stand. `done` goes from 0 to 1 and `left` is the ticks until it is ready, or 0 while nothing is cooking. `fuel` is the share of the fuel that is left, from 0 to 1. `fuel_left` is the same in ticks, and for a brewing stand the number of brews. |
+| `screen.enchantments()` | list or nil | The three offers of an enchanting table from top to bottom, with `false` for an empty one. `needs` is the level the player must have, `cost` the levels and the lapis lazuli it takes. `id`, `level` and `name` are the one enchantment the game reveals. They are missing when it reveals none. |
+| `screen.anvil_cost()` | cost, too_expensive | The levels an anvil asks for, or 0 while there is nothing to pay for. The second value is `true` when the anvil refuses with "Too Expensive!". |
+| `screen.trades()` | list or nil | The offers of a villager or a wandering trader. `price` is a list of one or two items with discounts included and `result` is the item for sale. `uses`, `max_uses` and `sold_out` tell how often it can still be used, and `xp` is what the villager learns from it. |
+
+```lua
+client.on("draw_hud", function(g)
+  local oven = screen.progress()
+  if oven and oven.left > 0 then g:text(("%.1f s"):format(oven.left / 20), 4, 4) end
+end)
+```
+
 ### Screens
 
-Use `client.open{...}` in a world. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. A local command typed in normal chat can replace the chat screen too. After Escape closes an add-on screen or inventory, automatic opening and `input.press("inventory")` wait for another key press in play. The game keeps running behind the screen. Changes of screen and requests to lay out again take effect after the callback returns.
+Use `screen.open{...}` in a world. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. A local command typed in normal chat can replace the chat screen too. After Escape closes an add-on screen or inventory, automatic opening and `input.press("inventory")` wait for another key press in play. The game keeps running behind the screen. Changes of screen and requests to lay out again take effect after the callback returns.
 
 Here is a complete `main.lua` for an add-on with a key called `"notes"` in `addon.json`.
 
@@ -540,19 +967,19 @@ Here is a complete `main.lua` for an add-on with a key called `"notes"` in `addo
 local note = ""
 client.on("key", function(id, pressed)
   if id ~= "notes" or not pressed then return end
-  client.open{
+  screen.open{
     title = "Notes",
     layout = function(s, w, h)
       s:field{x = w//2 - 100, y = 40, w = 200, text = note,
               hint = "Write here", on = function(text) note = text end}
-      s:button{x = w//2 - 50, y = h - 30, text = client.text("gui.done"),
+      s:button{x = w//2 - 50, y = h - 30, text = client.translate("gui.done"),
                on = function() s:close() end}
     end
   }
 end)
 ```
 
-| Field of `client.open` | What it does |
+| Field of `screen.open` | What it does |
 | --- | --- |
 | `title`, `background` | Optional heading and the game's menu background. Use `background = false` to leave the world visible without the menu background. |
 | `layout = function(s, w, h)` | Make widgets here. Called when opening and when window size or GUI scale changes. `w` and `h` are in GUI pixels. Old widgets are gone. Keep the values you need in variables. |
@@ -563,7 +990,13 @@ end)
 | `key = function(name, pressed)` | Handles keys left over by the widgets. The name is a key such as `"a"`. Focused text fields keep their keys. |
 | `close = function()` | Runs once when closed, including by Escape, another screen, leaving the world or a script error. Opening from inside `close` returns `nil`. |
 
-Call `s:close()` to close or `s:layout()` to rebuild the widgets. The mouse callbacks above receive events left over by the widgets. Use Tab to move between widgets. Text fields accept the game's usual text input, including Korean, and pasting.
+| Function | Result | What it does |
+| --- | --- | --- |
+| `s:close()` | | Closes the screen. |
+| `s:layout()` | | Calls `layout` again to make the widgets anew. |
+| `s:draw(fn)` | | On a game screen: draws with `fn(g, mouseX, mouseY)` on each frame, above the game and below your widgets. |
+
+The mouse callbacks above receive events left over by the widgets. Use Tab to move between widgets. Text fields accept the game's usual text input, including Korean, and pasting.
 
 Each call below gives you a widget. Use `x`, `y`, `w`, `h` for its rectangle (default 0, 0, 100, 20), `text` for a label or field contents and `tooltip` for a hint on hover. `active` and `visible` default to `true`. The callbacks are optional.
 
@@ -571,14 +1004,14 @@ Each call below gives you a widget. Use `x`, `y`, `w`, `h` for its rectangle (de
 | --- | --- |
 | `s:button{...}` | `on = function()` |
 | `s:field{...}` | `hint`, `max` (1 to 4096, default 256), `on = function(text)` |
-| `s:text{...}` | Multi-line editor with scrolling, selection, Korean input and the usual clipboard keys. Takes `text`, `hint`, `max` (1 to 16384 UTF-16 units, default 4096), optional `lines` (1 to 1024 wrapped lines) and `on = function(text)`. Default size 100 by 60, minimum 16 by 17. |
-| `s:key{...}` | `key = "toggle"` names a key from your own `addon.json`. Shows its button and conflicts as in Controls. Click and press a key or mouse button, or use Escape to unbind. The choice is saved in Controls. `on = function(name)` receives a name such as `"k"`, `"mouse.left"` or `"unknown"` for unbound. |
+| `s:textarea{...}` | Multi-line editor with scrolling, selection, Korean input and the usual clipboard keys. Takes `text`, `hint`, `max` (1 to 16384 UTF-16 units, default 4096), optional `lines` (1 to 1024 wrapped lines) and `on = function(text)`. Default size 100 by 60, minimum 16 by 17. |
+| `s:keybind{...}` | `key = "toggle"` names a key from your own `addon.json`. Shows its button and conflicts as in Controls. Click and press a key or mouse button, or use Escape to unbind. The choice is saved in Controls. `on = function(name)` receives a name such as `"k"`, `"mouse.left"` or `"unknown"` for unbound. |
 | `s:toggle{...}` | `value` (boolean), `on = function(value)` |
 | `s:choice{...}` | `options = {"A", "B"}` (2 to 128 strings), `value` (index starting at 1), `on = function(index)` |
 | `s:slider{...}` | `min`, `max`, `step`, `value`, `unit`, `on = function(value)`. The default range is 0 to 100 in steps of 1. |
 | `s:list{...}` | `row` (height in pixels, 4 to 1024), `count` (up to 1000000), `draw = function(g, i, x, y, w, h, hovered)`, `on = function(i, button)`. Only visible rows are drawn. Row numbers start at 1. |
 
-Change a widget with `widget:set{text = "Saved", active = false}`. You can change `text`, `value`, `tooltip`, `active` and `visible` as applicable. A key button gets its label from Controls. For lists you can also set `count`, `scroll` in pixels and `selected` (0 clears the selection). Updating values this way does not call `on`. A widget is valid until the next layout or close.
+Change a widget with `widget:set{text = "Saved", active = false}`. You can change `x`, `y`, `w`, `h`, `text`, `value`, `tooltip`, `active` and `visible` as applicable. A key button gets its label from Controls. For lists you can also set `count`, `scroll` in pixels and `selected` (0 clears the selection). Updating values this way does not call `on`. `widget:get()` gives the same fields back except the tooltip, with `kind` for the kind of widget and, in a field, what the player has written. A widget is valid until the next layout or close.
 
 Each layout allows 2048 widgets, 64 KB of labels and hints, 32 million square pixels of widget area and 4096 visible list rows in total. Drawing the screen and its visible rows shares one time and drawing allowance per frame. Use a list for a large collection, so that scrolling can skip rows outside the window.
 
@@ -604,7 +1037,7 @@ Plugin messages are strings of bytes. These functions read and write them the wa
 | `bytes.pack(types, ...)` | string | Writes values one after another. `types` is a list of words separated by spaces. |
 | `bytes.unpack(types, data, start)` | values, next | Reads them back. Positions count from 1, as in `string.sub`. The last result is the position after what was read, which can be the next `start`. Raises an error when the data ends too early. |
 | `bytes.compress(data, kind)` | string | Compresses with `"zlib"` (default), `"gzip"` or `"raw"` deflate. |
-| `bytes.decompress(data, kind, limit)` | string or nil | The reverse. `nil` when the data is damaged or larger than `limit` bytes, by default 1 MB and at most 16 MB. |
+| `bytes.decompress(data, kind, limit)` | string or nil | The reverse, for up to 16 MB of `data`. `nil` when the data is damaged or larger than `limit` bytes, by default 1 MB and at most 16 MB. |
 | `bytes.base64(data, url)` | string | Base64. With `url = true` it uses `-` and `_` and no `=`. |
 | `bytes.unbase64(text)` | string or nil | Reads both kinds. |
 | `bytes.hex(data)`, `bytes.unhex(text)` | string, string or nil | Two hexadecimal digits for each byte. |
@@ -625,10 +1058,20 @@ Plugin messages are strings of bytes. These functions read and write them the wa
 ```lua
 net.on("myserver:quest", function(data)
   local id, title, x, y, z = bytes.unpack("varint text pos", data)
-  client.message(title .. " at " .. x .. " " .. y .. " " .. z)
+  chat.show(title .. " at " .. x .. " " .. y .. " " .. z)
   net.send("myserver:quest", bytes.pack("varint bool", id, true))
 end)
 ```
+
+`bytes.unpack` takes up to 16 MB. Files such as `.nbt` and `.dat` give their outermost tag a name, which packets leave out. Skip it like this:
+
+```lua
+local data = bytes.decompress(file.read("house.nbt"), "gzip", 16 * 1024 * 1024)
+local name = bytes.unpack("ushort", data, 2)  -- the length of the name
+local house = bytes.unpack("nbt", "\10" .. data:sub(4 + name))
+```
+
+Everything has to fit into the 100 ms of one call from the client. Arrays are quick, a few hundred thousand numbers are fine. A list of compounds takes longer, so expect about 20000 of them to be the most.
 
 ### Encryption
 
@@ -656,9 +1099,6 @@ An RSA public key is what Java's `PublicKey.getEncoded()` returns. For an X25519
 | `key.down(id)` | boolean | For an add-on key, follows the same rules as the `key` event. For a game control such as `"key.forward"`, gives `true` only for a player's own press while playing with no screen open. Holds from `input` and latched toggles do not count. |
 | `key.reset(id)` | | Restores the default binding of a key declared by this add-on and saves it in Controls. Game controls and other add-ons' keys cannot be changed. |
 | `key.name(id)` | string | The button name from Controls for a key of this add-on or a game key such as `"key.jump"`. |
-| `particles.hide(id, on)` | | Hide new particles of this type. Use a Minecraft id such as `"minecraft:smoke"` or `"*"` for all. Any add-on hiding one wins. |
-| `particles.scale(id, factor)` | | Multiply the stored size of new particles by 0.1 to 4. All matching factors multiply, including `"*"`. The combined factor stays between 0.000001 and 1000000. Effects that draw at a fixed size can ignore the stored size. Both kinds of rule last until changed, stopped or reloaded. Pass `nil` to withdraw one. Up to 1024 ids per add-on. |
-| `particle(name, x, y, z, vx, vy, vz)` | | Shows one particle at a position with a velocity (default 0). Only simple particles work, for example `"minecraft:flame"`, `"minecraft:heart"`, `"minecraft:happy_villager"`; ones that need extra data (dust colours, block particles) do nothing. At most 256 per tick. |
 | `setting(id)` | boolean or number | The value of one of the add-on's settings: boolean for a toggle, number for a slider, number of the option (from 1) for a choice. |
 | `save.get()` | table | What was stored with `save.set`; an empty table at first. |
 | `save.set(table)` | | Stores a table for the next sessions, in `addons-data/<id>.json` of the instance. At most 1 MB. The table must be something `json.encode` accepts. The file is written at most once per second; a later call within that second is remembered and written a moment later or when the script stops. |
@@ -679,19 +1119,43 @@ An RSA public key is what Java's `PublicKey.getEncoded()` returns. For an X25519
 | `camera.light()` | number | This add-on's present amount. |
 | `camera.fog(factor, options)` | | Multiplies the distance to the fog by 0.01 to 1000, also in water, lava and powder snow. `1` is normal. `options` can also hold `color = 0xRRGGBB`. Fog from Blindness and Darkness stays as it is. |
 | `camera.fog()` | number | This add-on's present factor. |
+| `camera.time(ticks)` | | The time that the sky shows: 0 is sunrise, 6000 noon, 12000 sunset and 18000 midnight. It stands still there. The sun, the moon, the stars, the light, the fog and shader packs follow. Add 24000 for every later day to choose the phase of the moon: 0 is a full moon, 96000 a new one. `camera.time(nil)` goes back to the real time. |
+| `camera.time()` | integer or nil | What this add-on has set. |
+| `camera.weather(name)` | | The weather that shows, `"clear"`, `"rain"` or `"thunder"`. The sky, the light, the fog, falling rain and snow, its splashes and its sound follow. Places where it never rains stay dry. `camera.weather(nil)` goes back to the real weather. |
+| `camera.weather()` | string or nil | What this add-on has set. |
+| `camera.hand{...}` | | Moves, turns and scales the hands and what they hold in first person. See below. `camera.hand(nil)` puts them back. |
 | `camera.place(x, y, z, yaw, pitch, roll)` | | Takes the camera off the player and puts it there. Without `yaw` and `pitch` it keeps looking the same way. `roll` is optional, from -180 to 180. `camera.place(nil)` puts it back. |
 | `camera.turn(yaw, pitch)` | | Turns a placed camera by these degrees at once. Made for the `"turn"` event. |
 | `camera.follow(number)` | boolean | Looks through the eyes of an entity from `world.entities()`. `false` when it is not there. `camera.follow(nil)` puts the camera back. |
 | `camera.placed()` | boolean | `true` while this add-on has the camera off the player. Death, a change of dimension and the loss of a followed entity end that. |
 | `camera.pos()` | x, y, z, yaw, pitch | Where the camera is now, in every view. |
-| `camera.show(part, on)` | | Hides or shows `"hand"`, `"outline"` (the lines around the block you point at), `"clouds"`, `"weather"` (falling rain and snow) or `"sky"`. |
+| `camera.show(part, on)` | | Hides or shows `"hand"`, `"outline"` (the lines around the block you point at), `"clouds"`, `"weather"` (falling rain and snow), `"sky"` or `"fire"` (the flames in front of your eyes while you burn). |
 | `camera.outline(color, width)` | | The colour of those lines, `0xRRGGBB` or `0xAARRGGBB`, and a factor for their width from 0.1 to 16. `camera.outline(nil)` gives them back. |
 
 `camera.zoom`, `camera.fov`, `camera.light` and `camera.fog` take `time` in seconds from 0 to 60 and `ease`, `"smooth"` or `"linear"`, in `options`. The client handles each frame. With `sensitivity = true`, zooming in divides mouse movement by the zoom. Use `false` for no change or a number from 0.001 to 10 as a multiplier.
 
-While the camera is away, the player's body is visible, and the hand and the crosshair are not. The server is told nothing: the player stands where they stood, still walks with the movement keys, and `player.target()` is what the player points at. Place the camera on every `"tick"` for a smooth flight; the client fills in the frames between. From a `"hud"` or `"world"` handler it goes there at once. Death and a change of dimension put it back.
+While the camera is away, the player's body is visible, and the hand and the crosshair are not. The server is told nothing: the player stands where they stood, still walks with the movement keys, and `player.target()` is what the player points at. Place the camera on every `"tick"` for a smooth flight; the client fills in the frames between. From a `"draw_hud"` or `"draw_world"` handler it goes there at once. Death and a change of dimension put it back.
 
-All of this ends on leaving the world or stopping the add-on. Between add-ons, the zooms, fields of view and fog factors multiply, the brightest light wins, one add-on is enough to hide a part, and the camera is where the last call put it. Zoom also combines with the built-in zoom and a spyglass.
+`camera.time` and `camera.weather` change the picture only. The server and the rules of the game keep the real ones, and so do `world.time()` and `world.weather()`. A clock shows what the sky shows. Lightning comes from the server and still strikes. Call `camera.time` on every `"tick"` for a day that runs faster or slower; the client fills in the frames between.
+
+```lua
+camera.hand{scale = 0.8, y = -0.05}                  -- both hands
+camera.hand{off = {y = -0.3}}                        -- a lower shield
+camera.hand{swing = 0.5, main = {x = 0.1, roll = 10}, off = {scale = 0.7}}
+```
+
+| Field of `camera.hand` | Meaning |
+| --- | --- |
+| `x`, `y`, `z` | How far the hand moves outwards, up and towards you, in blocks from -8 to 8. |
+| `pitch`, `yaw`, `roll` | Degrees that the item turns in the hand. `pitch` lifts its far end, `yaw` turns that end outwards and `roll` leans the top outwards. |
+| `scale` | Size from 0.01 to 16. |
+| `swing` | How far the hand swings when you hit or mine, from 0 to 4. |
+| `dip` | How far the hand drops while the item changes or an attack recharges, from 0 (not at all) to 1. |
+| `main`, `off` | A table with the same fields for one hand. It starts from the fields outside of it. |
+
+Each call replaces the last one, so a field that is missing goes back to normal. The two hands mirror each other, also for left-handed players.
+
+All of this ends on leaving the world or stopping the add-on. Between add-ons, the zooms, fields of view and fog factors multiply, the brightest light wins, one add-on is enough to hide a part, and the camera is where the last call put it. Zoom also combines with the built-in zoom and a spyglass. The last call also decides the time and the weather. Hands add up their movements and turns and multiply the rest.
 
 This add-on flies the camera around while the player stands still. It needs a key with the id `fly`.
 
@@ -705,7 +1169,7 @@ client.on("key", function(id, pressed)
   if flying then camera.place(camera.pos()) else camera.place(nil) end
 end)
 
-client.on("press", function(id) if flying and moves[id] then return false end end)
+client.on("control", function(id) if flying and moves[id] then return false end end)
 client.on("turn", function(yaw, pitch)
   if not flying then return end
   camera.turn(yaw, pitch)
@@ -739,8 +1203,9 @@ client.on("leave", function() flying = false end)
 | `window.title(text)` | | The title of the window. `nil` gives it back. |
 | `window.size()` | width, height | The inside of the window in pixels. |
 | `window.flash()` | | Flashes the game in the taskbar until the player comes back. Does nothing while the window is in front. |
+| `window.focused()` | boolean | `true` while the game window is in front. The event `"focus"` tells when that changes. |
 
-`window.mode(name)` and `window.monitor(id)` need the player to have asked for it: call them while handling a key, a click in your own screen or your own command. The window changes with the next frame. `grab`, `minimize` and `title` last until the add-on stops or is loaded again. When add-ons disagree, `true` wins.
+`window.mode(name)` and `window.monitor(id)` need the player to have asked for it: call them while handling a key, a click on one of your widgets, also on a game screen, or your own command. The window changes with the next frame. `grab`, `minimize` and `title` last until the add-on stops or is loaded again. When add-ons disagree, `true` wins.
 
 ```lua
 client.command("borderless", {run = function()
@@ -770,7 +1235,7 @@ Each add-on has its own folder `addons-data/<id>/` inside the instance. Paths ar
 | `file.append(path, text)` | true | Adds to the end, creating the file if needed. |
 | `file.list(path)` | list or nil | Lists the names immediately inside a folder in sorted order. Folder names end in `/`. Use `file.list("")` for the top folder. A missing subfolder gives `nil`. |
 | `file.remove(path)` | boolean | Removes one file or empty folder. Returns `false` if it was missing. |
-| `file.open()` | boolean | Opens this add-on's storage folder in Explorer. Only from a `"key"` handler or a mouse click in this add-on's own screen. A second request within a second returns `false`. Takes no path. |
+| `file.show_folder()` | boolean | Shows this add-on's storage folder in Explorer. Only from a `"key"` handler or a mouse click in this add-on's own screen. A second request within a second returns `false`. Takes no path. |
 
 Names given to `file.write` and `file.append` end in `.txt`, `.log`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.md`, `.yml`, `.yaml`, `.toml`, `.cfg`, `.conf`, `.properties`, `.dat`, `.bin` or `.nbt`, or have no ending. Programs, shortcuts and the like cannot be written. Files the player puts into the folder can be read whatever they are called.
 
@@ -782,22 +1247,88 @@ The folder holds up to 64 MB and 1024 entries, including subfolders. Together, w
 | --- | --- | --- |
 | `hud.move(name, dx, dy)` | | Sets this add-on's offset from the usual position, in whole GUI pixels from -100000 to 100000. Right and down are positive. |
 | `hud.scale(name, factor)` | | Scales from the top left of the part. Use 0.05 to 16, or 1 to restore the size. |
+| `hud.opacity(name, amount)` | | Makes a part see-through, from 0 for invisible to 1 for normal. This includes whatever add-ons draw before, after or instead of it. |
 | `hud.show(name, on)` | | `false` hides a part. `true` lets it appear and can keep food or experience visible while riding. The game still needs something to draw. |
 | `hud.box(name)` | x, y, w, h or nil | The last drawn rectangle after moving and scaling. Gives `nil` while hidden or before the client has measured it. Ask once to start tracking. |
 | `hud.replace(name, fn)` | | Uses `fn(g, x, y, w, h)` at that place in the drawing order. The rectangle includes moves and scaling. Draw in screen coordinates. Pass `nil` to give the part back. |
+| `hud.before(name, fn)`, `hud.after(name, fn)` | | Uses `fn(g, x, y, w, h)` right before or right after the game draws that part, in the same layer. The rectangle is the one `hud.replace` gets. One function each per add-on and part. Pass `nil` to withdraw it. |
 
 | Area | Names |
 | --- | --- |
+| Everything | `hud` |
 | Items and aiming | `hotbar`, `offhand`, `held_item`, `crosshair`, `attack` |
 | Health and bars | `health`, `armor`, `food`, `air`, `mount`, `experience`, `level`, `jump`, `locator` |
 | Information | `effects`, `bosses`, `scoreboard`, `chat`, `title`, `actionbar`, `tab_list`, `subtitles` |
 | Camera and spectator | `vignette`, `scope`, `equipment`, `frozen`, `portal`, `nausea`, `sleep`, `spectator`, `spectator_label` |
 
-Each change lasts until you change it again or the script ends or reloads. Offsets from different add-ons add up and scales multiply. A hide by any add-on wins. The latest replacement wins until withdrawn. Chat clicks follow the moved and scaled chat. Hiding or replacing it also turns off its original click areas. Replacements use the same tick and `g:smooth()` rules as `"hud"`.
+The name `hud` stands for the whole HUD. `hud.before("hud", fn)` draws below all of it, which is the place for a tint over the world, and `hud.after("hud", fn)` on top of it. `hud.show("hud", false)` hides all of it, including the darkness while sleeping, subtitles, the lines of the open chat and what add-ons draw in `"draw_hud"`. Toasts, F3 and the player's hand stay. The game draws subtitles and the open chat later than the rest, above `hud.after("hud", fn)`. Move and scale the parts one by one.
+
+From the bottom to the top the game draws `vignette`, `scope`, `equipment`, `frozen`, `portal`, `nausea`, `crosshair`, `hotbar`, `offhand`, `armor`, `health`, `food`, `air`, `mount`, `jump`, `locator`, `experience`, `level`, `held_item`, `effects`, `bosses`, `sleep`, `scoreboard`, `actionbar`, `title`, `chat`, `tab_list` and `subtitles`. `attack` goes with the crosshair or the hotbar, depending on the player's setting. Since 26.4 `hotbar` and `offhand` come after `level`. Two steps are split. The items of `hotbar` and `offhand` come after the backgrounds of both, and the marks of `locator` after `level`. `hud.before` draws below the first half of such a part and `hud.after` above the second. Drawings from `"draw_hud"` lie between `chat` and `tab_list`.
+
+F3 can show axes in place of the crosshair. `hud.before` and `hud.after` of `crosshair` rest then. Hiding or replacing `crosshair` takes the axes away too, and the replacement runs with F3 open.
+
+Each change lasts until you change it again or the script ends or reloads. Offsets from different add-ons add up, scales and opacities multiply. The product of the scales stays between 0.05 and 16. A hide by any add-on wins. The latest replacement wins until withdrawn. What several add-ons draw before or after a part all appears, in order of id. It comes and goes with the part, also when an add-on hides it. Chat clicks follow the moved and scaled chat. Hiding or replacing it also turns off its original click areas. Replacements, bars and drawings before or after a part use the same tick and `g:smooth()` rules as `"draw_hud"`. They also run again when their rectangle changes. What a script changes here while the HUD is being drawn starts with the next frame.
+
+This adds a red edge below the HUD while the player is almost dead, and a number to the hearts:
+
+```lua
+hud.before("hud", function(g, x, y, w, h)
+  if player.health() <= 4 then g:gradient(x, y + h - 60, w, 60, 0x01ff0000, 0x80ff0000) end
+end)
+
+hud.after("health", function(g, x, y, w, h)
+  local n = tostring(math.ceil(player.health()))
+  g:text(n, x - g:width(n) - 2, y, 0xff5555)
+end)
+```
+
+### Bars, F3 and toasts
+
+```lua
+local mana = 100
+
+local bar = hud.bar("right", 5, function(g, x, y, w, h)
+  g:fill(x, y, w, h, 0x90000000)
+  g:fill(x, y, w * mana // 100, h, 0x3f76e4)
+end)
+
+net.on("myserver:mana", function(data)
+  mana = bytes.unpack("ubyte", data)
+  bar:show(mana < 100)
+  if mana == 0 then hud.toast{title = "Out of mana", text = "Rest for a moment", icon = "minecraft:lapis_lazuli"} end
+end)
+
+hud.debug(function() return {"Mana: " .. mana} end)
+```
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `hud.bar(side, height, fn)` | bar | Stacks a row above the hearts (`"left"`) or above the hunger (`"right"`) and draws it with `fn(g, x, y, w, h)`. The height is 1 to 64 pixels. The game's own rows have 9. |
+| `bar:show(on)` | | `false` hides the row. The rows above it come down. |
+| `bar:height(n)` | | Gives it another height. |
+| `bar:remove()` | | Takes it away for good. |
+| `hud.debug(fn)` | | Adds lines to F3. `fn` returns a list of lines for the left side and one for the right side, or `nil` for a side without any. It runs when F3 is drawn, at most once per tick. The name of the add-on stands above its lines. Pass `nil` to withdraw it. |
+| `hud.toast{title = , text = , icon = , time = }` | boolean | Shows a toast in the corner, like the one for an advancement. Give it a `title`, a `text` or both. `icon` is an item as in `g:item` or a picture as in `g:image`. `time` is 1 to 60 seconds, by default 5, and follows the player's notification time setting. `false` while eight toasts of this add-on are waiting for a free place. |
+| `hud.is_hidden()` | boolean | `true` while the player hides the HUD with F1. Drawings in the world stay visible then unless you check this. |
+| `hud.is_debug_open()` | boolean | `true` while F3 is open, for an add-on that wants to get out of its way. |
+
+A bar is 81 pixels wide, like a row of hearts. Bars stand above the rows of the game, with one pixel between them. They move up when armor, air, more hearts or the health of a mount appear, and come down again. The bars of all add-ons share the two stacks, the first one made at the bottom. The name of the held item and the action bar make room when a stack reaches them. Bars show when hearts do, so not in creative or spectator mode. An add-on can have 16 of them, and they last like the changes to the parts above.
+
+F3 takes 32 lines a side from each add-on, up to 256 bytes each. They can contain `§` codes.
+
+The title of a toast can have 256 bytes and the text 1024. Both can be styled. Long text is broken into lines, up to ten in a toast. Toasts lie on top of every screen, also the title screen, and can be shown before joining a server. They go away when the add-on is reloaded or switched off.
+
+`client.on("toast", function(kind, title, text) ... end)` runs before the game shows a new toast of its own. `kind` is `"advancement"`, `"recipe"`, `"tutorial"` or `"system"`. `title` and `text` are plain, and `text` can be `nil`. Return `false` to keep the toast away, together with its sound. The event also runs while the player is joining, before `"join"`. Recipes that arrive together ask once, and so does a download with all its progress. Your own `hud.toast` skips it. This one leaves out the warning about chat that cannot be verified, and the recipes:
+
+```lua
+client.on("toast", function(kind, title)
+  if kind == "recipe" or title == client.translate("multiplayer.unsecureserver.toast.title") then return false end
+end)
+```
 
 ### Drawing
 
-A `hud` handler receives `g` and draws with it. It runs together with the chat layer, so what it draws is on top of the hotbar and below open screens. It does not run while the HUD is hidden with F1. HUD replacements, screens and list rows also get `g`. Use it only during the drawing callback.
+A `draw_hud` handler receives `g` and draws with it. It runs together with the chat layer, so what it draws is on top of the hotbar and below open screens. It does not run while the HUD is hidden with F1. HUD replacements, screens and list rows also get `g`. Use it only during the drawing callback.
 
 The handler runs once per tick (20 times per second), not once per frame; between ticks the client repeats what was drawn. Call `g:smooth()` inside the handler if the drawing must change every frame (an animation); the next frames then call the handler each time, which costs more.
 
@@ -813,18 +1344,26 @@ The handler runs once per tick (20 times per second), not once per frame; betwee
 | `g:image(file, x, y, w, h, u0, v0, u1, v1)` | | A picture stretched into the rectangle. Use a picture from `client.picture`, a PNG of the add-on (`"textures/a.png"`) or a texture of the game or resource pack (`"minecraft:textures/gui/title/minecraft.png"`). `u0, v0, u1, v1` select a part of the picture as fractions from 0 to 1. The default is the whole picture. |
 | `g:sprite(name, x, y, w, h)` | | A GUI sprite of the game, for example `"hud/heart/full"`. |
 | `g:item(item, x, y, decorations)` | | An item, 16 x 16 pixels. `item` is a table from `player.item` or an id such as `"minecraft:diamond"`. With `decorations` `true` the count and the durability bar are drawn too. |
-| `g:push()`, `g:pop()` | | Remember and restore the transformation set by the next three. |
+| `g:push()`, `g:pop()` | | Remember and restore what the next five set. |
 | `g:move(x, y)` | | Shifts everything drawn afterwards. |
 | `g:scale(x, y)` | | Scales everything drawn afterwards; `y` defaults to `x`. |
 | `g:rotate(degrees)` | | Rotates everything drawn afterwards around the current origin. |
+| `g:opacity(amount)` | | Makes everything drawn afterwards see-through, from 0 to 1. Works on items, pictures, sprites and faces too. Several multiply. |
+| `g:invert(on)` | | With `true`, `g:fill`, `g:gradient`, `g:outline`, `g:image` and `g:sprite` invert the colours behind them, like the game's crosshair. White inverts fully, darker and see-through colours less. Where two of them overlap, the second undoes the first. Text, items and faces stay as they are. |
 | `g:clip(x, y, w, h)`, `g:unclip()` | | Draw only inside a rectangle, and end that. |
 | `g:smooth()` | | Redraw every frame instead of every tick. |
 
 `g:push` and `g:clip` that are still open when the handler returns are closed for you, and moving or scaling never affects other add-ons or the game. At most 4096 drawing calls per frame, 65536 characters of text per frame, `g:push` 8 deep, and 32 million pixels of `g:sprite` area per frame.
 
+For lines thinner than a GUI pixel, draw in pixels of the window. This makes one unit one pixel for everything after it:
+
+```lua
+g:scale(1 / math.floor(window.size() / g:size() + 0.5))
+```
+
 ### Pictures
 
-Make the picture once with `local p = client.picture(128, 128)`. Change pixels in a `tick` handler and draw it with `g:image(p, 4, 4, 128, 128)` in a `hud` handler. The client uploads the picture on first use in a scene and then only when it has changed, at most once per tick.
+Make the picture once with `local p = client.picture(128, 128)`. Change pixels in a `tick` handler and draw it with `g:image(p, 4, 4, 128, 128)` in a `draw_hud` handler. The client uploads the picture on first use in a scene and then only when it has changed, at most once per tick.
 
 | Function | Result | What it does |
 | --- | --- | --- |
@@ -835,22 +1374,60 @@ Make the picture once with `local p = client.picture(128, 128)`. Change pixels i
 
 ### Drawing in the world
 
-Register `client.on("world", function(w) ... end)` to draw at world positions. The client keeps the drawing until the next tick and moves the camera each frame. Use `w:smooth()` for a moving target. Inside the handler, `player.pos()`, `player.rotation()` and entity positions and rotations use the frame's interpolation.
+Register `client.on("draw_world", function(w) ... end)` to draw at world positions. The client keeps the drawing until the next tick and moves the camera each frame. Use `w:smooth()` for a moving target. Inside the handler, `player.pos()`, `player.rotation()` and entity positions and rotations use the frame's interpolation.
 
 | Function | What it draws |
 | --- | --- |
 | `w:line(x1, y1, z1, x2, y2, z2, color, width)` | A line between two points. Default width 3. |
 | `w:box(x1, y1, z1, x2, y2, z2, color, fill)` | An outline between opposite corners. Give a second colour to fill the box. To mark one block, use its position and add 1 to each coordinate for the other corner. |
 | `w:text(text, x, y, z, color, scale)` | A label centred at that position and facing the camera. Default scale 1. |
-| `w:image(file, x, y, z, facing, width, height, u0, v0, u1, v1)` | A picture with its centre at that position, `width` x `height` blocks (0.01 to 256). `file` is the same as in `g:image`. `facing` is the side it looks at: `"north"`, `"south"`, `"west"`, `"east"`, `"up"` or `"down"`. Without it the picture always faces the camera. A picture that faces up or down has its top to the north. It is visible from the front only and is always bright. Keep it 0.01 blocks away from a wall. Needs `"api": 7`. |
+| `w:image(file, x, y, z, facing, width, height, u0, v0, u1, v1)` | A picture with its centre at that position, `width` x `height` blocks (0.01 to 256). `file` is the same as in `g:image`. `facing` is the side it looks at: `"north"`, `"south"`, `"west"`, `"east"`, `"up"` or `"down"`. Without it the picture always faces the camera. A picture that faces up or down has its top to the north. It is visible from the front only and is always bright. Keep it 0.01 blocks away from a wall. |
+| `w:block(block, x, y, z, options)` | A block with its corner at that position, as in `world.block`. `block` is an id or an id with states as in a command, for example `"oak_stairs[facing=east,half=top]"`. States you leave out are the usual ones. `options` can hold `alpha` from 0 to 1 (below 0.1 nothing shows), a `color` to multiply with the texture, `scale` around the middle of the block, and `light` from 0 to 15 instead of the light at that place. |
+| `w:blocks(blocks, x, y, z, options)` | A whole group from `client.blocks`, with its position (0, 0, 0) there. See "Groups of blocks". |
+| `w:item(item, x, y, z, options)` | An item with its centre at that position, lit like an item in the world. `item` is the same as in `g:item`. It shows its inventory picture, faces the camera and is one block wide. `options` can hold `scale`, `light`, and `yaw`, `pitch` and `roll` to make it look in a fixed direction instead, as an item display does. Clocks and compasses show what they would show at that place. |
 | `w:through(on)` | With `true`, the following drawings show through walls. Each handler starts with `false`. |
 | `w:smooth()` | Calls the handler again on the next frame. |
 
-Use `w` only during the handler. Up to 1024 shapes and labels together and 8192 bytes of text per drawing, with at most 1024 bytes per label. Width and scale range from 0.01 to 32. Colours default to white.
+Use `w` only during the handler. Up to 8192 blocks from `w:block` and 1024 other drawings per add-on, and 8192 bytes of text with at most 1024 bytes per label. Of blocks with very detailed models fewer fit, as only 262144 faces are shown. Width and scale range from 0.01 to 32. Colours default to white.
+
+Blocks at whole coordinates that touch each other hide the faces between them, and of several faces behind each other only the nearest one shows through. A block that covers a real one is drawn over it. Air draws nothing, water and lava are drawn standing still, and chests, beds and signs look as they do when they are new. Shader packs light items, but not these blocks.
+
+As long as a handler places the same blocks as in the last tick, the client keeps them on the graphics card. The calls themselves take about a millisecond for every 3000 blocks and tick. For more blocks, or for blocks that seldom change, make a group.
+
+### Groups of blocks
+
+Make a group once, change it only where something changes and draw it with one call. That suits the plan of a whole building.
+
+```lua
+local plan = client.blocks()
+
+client.on("join", function()
+  for x = 0, 9 do
+    for z = 0, 9 do plan:set(x, 0, z, "oak_planks") end
+  end
+  plan:set(4, 1, 4, "oak_stairs[facing=west]")
+end)
+
+client.on("draw_world", function(w)
+  w:blocks(plan, 100, 64, 200, {alpha = 0.5})
+end)
+```
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `client.blocks()` | blocks | Makes an empty group. Up to 64 per add-on. |
+| `b:set(x, y, z, block)` | | Puts a block at a position of the group. Positions are whole numbers from -4096 to 4095. `block` is the same as in `w:block`; `nil` takes the block away. Needs a world, so fill the group in `"join"` or later. |
+| `b:clear()` | | Takes all blocks away. |
+
+The options of `w:blocks` are `alpha` and `color` as in `w:block`, and `bottom` and `top`, the lowest and the highest layer (`y` in the group) to show. The options, the position and `w:through` can change all the time at next to no cost, and one group can be drawn at several places. Blocks in a group are always at full brightness, so that a plan can be read at night. Grass, leaves and water have the colour of the biome at the first place where the group is drawn.
+
+The client builds a group in pieces of 16 x 16 x 16 blocks between the frames, near ones first, and shows each piece as soon as it is ready. A change builds only the piece around it again. Afterwards the script has nothing to do, and drawing costs about as much as real blocks do.
+
+All groups of an add-on together hold up to 1048576 blocks in up to 4096 of these pieces. An error names the limit that was reached. They do not count towards the 64 MB of the script. On the graphics card every face that no other block hides takes 112 bytes, so a building of 200000 blocks with rooms takes about 56 MB. Two million faces fit for all add-ons together, and what is beyond that is not shown. One call of the client may run for 100 ms, which is enough for about 200000 blocks, so fill a larger group over several ticks. A group that has not been drawn for ten seconds leaves the graphics card and is built again when needed. A group ends when the script no longer holds it, on reload and when the add-on stops.
 
 ### Videos
 
-Needs `"api": 8`. A YouTube video runs in YouTube's own embedded player. The player lies on top of the game window, or it becomes a picture that you draw in the world (`"api": 9`).
+A YouTube video runs in YouTube's own embedded player. The player lies on top of the game window, or it becomes a picture that you draw in the world.
 
 | Function | Result | What it does |
 | --- | --- | --- |
@@ -865,7 +1442,7 @@ Needs `"api": 8`. A YouTube video runs in YouTube's own embedded player. The pla
 - The first `video.play` of an add-on asks the player. The answer "yes" is kept for that instance, "no" until the game is closed.
 - A player on the window is visible while playing, in chat, in containers and in add-on screens. Behind other menus and with F1 it is hidden and pauses. Any video pauses in a minimized window. Afterwards it goes on where it stopped, so a video that is watched together needs a `v:seek`.
 - A picture of 720 is enough for most screens. Larger ones cost more on every frame of the video. Pictures need Windows 10 version 1903 or later, otherwise the state is `"failed"`.
-- It ends when the player leaves the server or goes to another tab, and when the add-on is reloaded.
+- It ends when the player leaves the server or goes to another session, and when the add-on is reloaded.
 
 A server sends the id and the time at which the video began:
 
@@ -887,7 +1464,7 @@ end)
 To show it on a screen in the world, add `picture = 720` to `video.play`, leave out `v:place` and draw it:
 
 ```lua
-client.on("world", function(w)
+client.on("draw_world", function(w)
   if v then w:image(v, 0.5, 70, 0.01, "south", 16, 9) end
 end)
 ```
@@ -899,52 +1476,98 @@ Java mods do not run in Equilient. Write the client part of the mod in Lua. Thes
 | Fabric API | Equilient |
 | --- | --- |
 | ClientTickEvents | `"tick"` |
-| ClientPlayConnectionEvents | `"join"`, `"leave"`, `"tab"` |
+| ClientPlayConnectionEvents | `"join"`, `"leave"`, `"session"` |
 | ClientPlayNetworking | `net.on`, `net.send` |
 | ClientReceiveMessageEvents | `"chat"`, `info.parts`, `before`, `text`, `after` |
-| ClientSendMessageEvents | `"send"` |
+| ClientSendMessageEvents | `"chat_send"` |
 | ClientCommands | `client.command` |
-| KeyMappingHelper | `keys` in `addon.json`, `"key"`, `key.down`, `s:key` |
-| ScreenEvents | `"screen"`, `"closed"`, `client.open` |
-| HudElementRegistry | `"hud"`, `hud.replace` |
-| LevelRenderEvents | `"world"` |
+| KeyMappingHelper | `keys` in `addon.json`, `"key"`, `key.down`, `s:keybind` |
+| ScreenEvents | `"screen"`, `"screen_closed"`, `screen.open` |
+| Screens.getWidgets | `s:find`, `s:widgets` |
+| ScreenKeyboardEvents, ScreenMouseEvents | `"screen_key"`, `"screen_click"`, `"screen_drag"`, `"screen_wheel"` |
+| HudElementRegistry | `"draw_hud"`, `hud.before`, `hud.after`, `hud.replace`, `hud.show` |
+| HudStatusBarHeightRegistry | `hud.bar` |
+| DebugScreenEntries | `hud.debug` |
+| ToastManager | `hud.toast`, `"toast"` |
+| RenderPipelines.CROSSHAIR | `g:invert` |
+| LevelRenderEvents | `"draw_world"` |
+| SoundManager.play, SoundInstance, FabricSoundInstance | `sound.play` with a sound of the game or your own `.ogg` |
+| SoundManager.stop, updateCategoryVolume | `sound.stop`, `sound.volume` |
+| ClientLevel.addParticle, ParticleEngine.createParticle | `particles.spawn` |
 | ItemTooltipCallback | `"tooltip"` |
-| ExtractItemDecorationsCallback | `"item"`, `item.redraw` |
+| ExtractItemDecorationsCallback | `"draw_item"`, `item.redraw` |
 | AttackEntityCallback, AttackBlockCallback | `"attack"` with `target.type` |
 | UseEntityCallback, UseBlockCallback, UseItemCallback | `"use"` with `target` and `hand` |
 | ClientPlayerBlockBreakEvents | `"break"` after a local break |
 | ClientEntityEvents | `"entities"` |
 | ClientChunkEvents | `"chunks"` |
 | ClientBlockEntityEvents | `"block_entities"` |
+| ClientTags | `world.tagged`, `world.tags`, `item.tagged` |
+| Level.getScoreboard, BossHealthOverlay, PlayerTabOverlay | `server.scoreboard`, `server.bossbars`, `server.players`, `server.tab_list` |
+| Level.getBlockEntity | `world.data` |
+| AbstractContainerMenu | `screen.slots`, `screen.progress`, `screen.enchantments`, `screen.trades` |
+| LivingEntityFeatureRenderEvents | `entity.look` with `cape = false` |
+| Mixins on EntityRenderer and Minecraft.shouldEntityAppearGlowing | `entity.look` |
 | ResourceLoader | `resources/` and F3+T |
 | ClientPlayNetworking.canSend, getSendable | `net.can_send`, `net.channels` |
 | ClientConfigurationNetworking | `net.on` with `phase == "configuration"` |
 | FriendlyByteBuf | `bytes.pack`, `bytes.unpack` |
 | javax.crypto, MessageDigest, Base64, Inflater | `crypto`, `bytes` |
 | LevelRenderEvents.BEFORE_BLOCK_OUTLINE | `camera.outline`, `camera.show("outline", false)` |
+| BlockColorRegistry | `world.tint` |
+| LevelRenderEvents with block or item models | `w:block`, `w:item`, `client.blocks` |
+| Mixins on ItemInHandRenderer | `camera.hand` |
+| Mixins that change the time or weather of the client level | `camera.time`, `camera.weather` |
 | Minecraft.options | `options` |
 | Window | `window` |
 | Mixins on Camera, LightTexture and FogRenderer | `camera.place`, `camera.light`, `camera.fog` |
 
-There is no counterpart to mixins, registering new blocks or items, or installing a custom renderer. Use the events to change a supported decision, a resource pack to change existing models and textures, and `"world"`, `"hud"` and `"item"` to draw extra information.
+There is no counterpart to mixins, registering new blocks or items, or installing a custom renderer. Use the events to change a supported decision, a resource pack to change existing models and textures, and `"draw_world"`, `"draw_hud"` and `"draw_item"` to draw extra information.
 
 ## What is not possible
 
 - Scripts can edit the local appearance of chat and titles, cancel a hit or skip a hand. They cannot undo a completed break, change the server's world or forge another player's chat. A bundled pack can change the look and sound of existing content while the add-on is enabled.
 
-- A script can read its package, require modules of enabled add-ons and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.open()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, connect to an address without the player's consent (only `video.thumbnail` loads small pictures from YouTube without asking), choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
+- A script can read its package, require modules of enabled add-ons and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.show_folder()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, connect to an address without the player's consent (only `video.thumbnail` loads small pictures from YouTube without asking), choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
 - It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
-- `tostring` of a table or function does not show its memory address. A script can add its own controls to some game screens and refuse some of them. It can close a dismissible game menu. It cannot inspect game widgets or drafts, prevent pausing, disconnecting or quitting. Only the built-in key picker uses Escape to clear a binding. The `send` event gets submitted messages and commands except the sign-in commands above. A player can paste into a field on an add-on screen or a multi-line field over a game screen. A single-line field over a game screen still blocks paste.
+- `tostring` of a table or function does not show its memory address. A script can add its own controls to some game screens and refuse some of them. It can close a dismissible game menu. It cannot read what is written in the game's fields, or prevent pausing, disconnecting or quitting. Only the built-in key picker uses Escape to clear a binding. The `chat_send` event gets submitted messages and commands except the sign-in commands above. A player can paste into a field on an add-on screen or a multi-line field over a game screen. A single-line field over a game screen still blocks paste.
 
 Servers have their own rules about what a client may show or do. Keeping to them is up to the author of an add-on and the player who installs it.
 
-Install only add-ons you trust. An add-on can read incoming chat, the address of the server, the tab list and your surroundings. It can store that information and send it to the server you are on. It can also move, click, drop items, and send chat or commands as you. Remember that scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
+Install only add-ons you trust. An add-on can read incoming chat, the address of the server, the player list and your surroundings. It can store that information and send it to the server you are on. It can also move, click, drop items, and send chat or commands as you. Remember that scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
+
+## Changes
+
+**31 December 2026.** Many names have changed so that each function sits where you would look for it. The old names are gone, and an add-on made before that day has to be updated. Set `"api"` to `1`.
+
+| Before | Now |
+| --- | --- |
+| `client.message(text)` | `chat.show(text)` |
+| `client.chat(text)` | `chat.send(text)` |
+| `client.title(title, subtitle, fadeIn, stay, fadeOut)` | `hud.title(text, {subtitle =, fade_in =, stay =, fade_out =})` |
+| `client.actionbar(text)` | `hud.actionbar(text)` |
+| `client.sound(name, volume, pitch)` | `sound.play(name, {volume =, pitch =})` |
+| `client.open{...}`, `client.screen()` | `screen.open{...}`, `screen.is_open()` |
+| `client.text(key, ...)` | `client.translate(key, ...)` |
+| `client.focused()` | `window.focused()` |
+| `client.log(...)` | `print(...)` |
+| `particle(name, x, y, z, vx, vy, vz)` | `particles.spawn(name, {x =, y =, z =, vx =, vy =, vz =})` |
+| `particles.hide(id, true)` | `particles.show(id, false)` |
+| `player.attack()`, `player.grounded()` | `player.attack_charge()`, `player.on_ground()` |
+| `file.open()` | `file.show_folder()` |
+| `s:text{...}`, `s:key{...}` | `s:textarea{...}`, `s:keybind{...}` |
+| `tabs.open`, `list`, `show`, `close` | `sessions.open`, `list`, `show`, `close`. `sessions.open` gives a session instead of a number |
+| Events `hud`, `world`, `item` | `draw_hud`, `draw_world`, `draw_item` |
+| Events `send`, `press`, `closed` | `chat_send`, `control`, `screen_closed` |
+| Events `tab`, `tab_chat` | `session`, `session_chat`. The first argument is a session |
+| `info.kind == "tab"` in `leave` | `info.kind == "session"` |
+| Fields `maxDamage`, `maxHealth`, `canJump`, `fadeIn`, `fadeOut` | `max_damage`, `max_health`, `can_jump`, `fade_in`, `fade_out` |
 
 ## Sharing
 
 Zip the contents of the add-on's folder, so that `addon.json` is at the top of the zip and not inside another folder, and rename the file to `name.eqa`. Others choose it with `Add add-on...` on the launcher's `Edit` screen, drag it onto that screen, or put it into their instance's `addons` folder. A `.eqa` file and a folder work the same way; a folder is easier to edit.
 
-Fourteen complete add-ons are in [`examples/addons`](../examples/addons).
+Twenty-one complete add-ons are in [`examples/addons`](../examples/addons).
 
 <table>
   <tr>
@@ -956,3 +1579,5 @@ Fourteen complete add-ons are in [`examples/addons`](../examples/addons).
 `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates changed chunks and newly visible edges and shows entities as dots (M). `mount_hud` moves the mount's health and keeps food and experience visible. `zoom` uses C and the wheel. `chat_log` saves daily files and opens a searchable list with H. `sorter` sorts with R, a button or `/sort name`, `/sort count` or `/sort type`. `locks` uses K over a slot and shares its locks with `sorter`. It groups storage locks by container type. It blocks picking items while backpack or hotbar slots are locked, and loading a saved toolbar while hotbar slots are locked. `quiet` lists recent sounds and particle filters with `/quiet`. `reconnect` increases the wait after each failure. Adjust the first wait, extra wait and attempt limit in its settings. Use `/reconnect` to edit words that stop retries, one per line.
 
 `tooltips` adds food values, durability, contents and ids. `durability` marks worn items with a number or color. `gentle` protects villagers, named pets, item frames, paintings and armor stands until you sneak. `crosshair` is a resource pack alone.
+
+`sessions` shows the servers behind the screen in a corner, live and with their last chat. `sidebar` puts the scoreboard on the side you choose and hides the red numbers. `vitals` shows saturation under the hunger and the wear of an elytra above the hearts, and warns with a toast before something breaks. `aim` replaces the crosshair with a cross, a dot, a circle or your own drawing from its editor (U). It can invert what is behind it, spread until the next blow or shot is ready, change colour with the target and mark a hit. `death_mark` marks the place where you died with a ring of particles and a hum until you are back there. N removes the mark. `friends` outlines the players you add with `/friend` and always shows their names. J hides everyone else. `blueprint` copies the building between two corners you point at (`/blueprint a`, `/blueprint b`), up to 64 blocks along each side, and shows it as a see-through plan on another spot (`/blueprint place`). Blocks you have built disappear from the plan and wrong ones turn red. `/blueprint clear` hides it. A plan of up to 5000 blocks is kept for the next time.

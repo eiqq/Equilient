@@ -688,6 +688,7 @@ public:
         return GuiRect{menu.left+b.x,menu.top+b.y,16,16};
     }
     const Component* screenTitle() const override { return &title; }
+    std::vector<Widget*> widgets() override { return menu.controls ? menu.controls->widgets() : std::vector<Widget*>(); }
     const ItemStack* slotItem(int i) const override { return valid() && i>=0 && i<inv.size() ? &inv.slot(i) : nullptr; }
     bool slot(int i,int b,bool quick) override {
         if (!slotItem(i) || drag>=0 || (b!=1 && b!=3)) return false;

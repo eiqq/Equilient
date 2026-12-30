@@ -13,6 +13,9 @@ public:
     void tick();
     float warning(double x, double z) const;
     std::array<double, 4> edges(float partial) const;  // 서, 동, 북, 남
+    double width() const { return size; }
+    double nextWidth() const { return to; }             // 움직이는 중이면 닿을 크기, 아니면 지금 크기
+    std::int64_t ticksLeft() const { return left; }
     int color() const { return duration == 0 ? 2138367 : to < from ? 16724016 : 4259712; }  // 멈춤, 줄어듦, 커짐
 
 private:

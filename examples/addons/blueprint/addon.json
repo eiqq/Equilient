@@ -1,0 +1,8 @@
+{
+  "api": 1,
+  "id": "blueprint",
+  "name": {"en": "Blueprint", "ko": "도면"},
+  "description": {"en": "Copies a building with /blueprint and shows it as a see-through plan elsewhere.", "ko": "/blueprint으로 건물을 베껴 다른 곳에 비치는 도면으로 보여 줍니다."},
+  "version": "1.0",
+  "author": "Equilient"
+}

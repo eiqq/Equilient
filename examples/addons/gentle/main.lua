@@ -9,7 +9,7 @@ client.on("attack", function(target)
   local name = target.id:match("^minecraft:(.+)$")
   if protect[name] or (target.named and pets[name]) then
     if not warned then
-      client.actionbar("Sneak to hit protected entities")
+      hud.actionbar("Sneak to hit protected entities")
       warned = true
     end
     return false

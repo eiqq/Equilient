@@ -67,6 +67,12 @@ int tintOf(const std::vector<TintSource>& tints, int index, const BiomeTint* bio
     return biome->grass;
 }
 
+int hueOf(const World& world, const Blocks& blocks, int state, int index, const BiomeTint* biome, BlockPos p) {
+    const auto& f = blocks[state];
+    if (const BlockDye dye = world.dyes ? (*world.dyes)[std::size_t(state)] : BlockDye{}; dye.color) return dye.whole || blocks.tinted(f,index) ? int(dye.color) : -1;
+    return tintOf(blocks.tints(f.tint),index,biome,p);
+}
+
 int blend(int a, int b, int c, int center) {
     if ((center >> 20 & 15) > 2 || (center >> 4 & 15) > 2) {
         for (int* n : {&a,&b,&c}) {
@@ -142,7 +148,8 @@ void TransientBlocks::bake(Tile& t, const World& world, const Blocks& blocks, co
                            ModelDrawer& drawer, const std::vector<BiomeTint>& tints, bool ao, bool cutoutLeaves, std::vector<const ModelPart*>& parts) {
     const auto p = t.pos;
     const int options = int(ao) | int(cutoutLeaves)<<1;
-    bool changed = t.models != &models || t.options != options;
+    const auto dye = world.dyes ? (*world.dyes)[std::size_t(t.state)].color : 0;
+    bool changed = t.models != &models || t.options != options || t.dye != dye;
     if (changed) t.translucent = drawer.translucent(t.state);
     int i = 0;
     for (int z = p.z-1; z <= p.z+1; z++) for (int y = p.y-1; y <= p.y+1; y++) for (int x = p.x-1; x <= p.x+1; x++) {
@@ -153,6 +160,7 @@ void TransientBlocks::bake(Tile& t, const World& world, const Blocks& blocks, co
     if (!changed) return;
     t.models = &models;
     t.options = options;
+    t.dye = dye;
     for (auto& layer : t.mesh) layer.clear();
     const auto& f = blocks[t.state];
     const auto shift = blockOffset(f,p.x,p.y,p.z);
@@ -167,7 +175,7 @@ void TransientBlocks::bake(Tile& t, const World& world, const Blocks& blocks, co
     for (const auto* part : parts) for (int face = 0; face < 7; ++face) for (const auto& q : part->faces[face]) {
         auto& verts = t.mesh[t.translucent ? 2 : opaque ? 0 : int(q.layer)];
         verts.resize(verts.size()+4);
-        lighting.quad(&verts[verts.size()-4],q,face,tintOf(blocks.tints(f.tint),q.tintIndex,biome,p));
+        lighting.quad(&verts[verts.size()-4],q,face,dye ? hueOf(world,blocks,t.state,q.tintIndex,biome,p) : tintOf(blocks.tints(f.tint),q.tintIndex,biome,p));
     }
 }
 
@@ -247,6 +255,15 @@ void TransientBlocks::submit(Features& out, const Camera& camera, const World& w
     }
 }
 
+int MovingBlocks::hue(int state, int index, BlockPos at) const {
+    if (index < 0 && !now.world->dyes) return -1;
+    const auto id = std::size_t(now.world->biome(at.x,at.y,at.z));
+    const BiomeTint* biome = id < now.tints->size() ? &(*now.tints)[id] : nullptr;
+    const auto& f = (*now.blocks)[state];
+    if (const bool dyed = now.world->dyes && (*now.world->dyes)[std::size_t(state)].color; !dyed && f.fluid == Fluid::Water && !f.is(BlockFacts::HasModel)) return biome ? biome->water : -1;
+    return hueOf(*now.world,*now.blocks,state,index,biome,at);
+}
+
 void MovingBlocks::submit(Features& out, ModelDrawer& drawer, int state, BlockPos at, BlockPos seed, const Mat4& pose) {
     if (!now.world || unsigned(state) >= unsigned(now.blocks->size())) return;
     if (taken == tiles.size()) tiles.push_back({at, -1});
@@ -270,6 +287,16 @@ void MovingBlocks::submit(Features& out, ModelDrawer& drawer, int state, BlockPo
             std::memcpy(dest,&v,sizeof v);
             dest += sizeof v;
         }
+    }
+    if (!drawer.edge) return;
+    RenderType around;  // 발광: 같은 면을 색 하나로 (MovingBlockFeatureRenderer.putBakedQuad)
+    around.pipeline = "outline_cull", around.texture = now.atlas, around.vertexSize = 24;
+    auto& edges = out.submit(Features::Outline,Features::MovingBlock).vertices(around);
+    const auto put = [&](const void* from, std::size_t n) { edges.insert(edges.end(),static_cast<const std::uint8_t*>(from),static_cast<const std::uint8_t*>(from)+n); };
+    const std::uint32_t rgba = (drawer.edge & 0xff00ff00) | (drawer.edge >> 16 & 255) | (drawer.edge & 255) << 16;
+    for (const auto& layer : t.mesh) for (const auto& v : layer) {
+        const Float3 p = pose.point({v.x+t.shift[0],v.y+t.shift[1],v.z+t.shift[2]});
+        put(p.data(),12), put(&v.u,8), put(&rgba,4);
     }
 }
 

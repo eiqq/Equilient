@@ -1253,9 +1253,29 @@ bool World::readyToMesh(int cx, int cz) const {
     return true;
 }
 
+void World::dye(std::shared_ptr<const Dyes> next) {
+    const auto old = std::exchange(dyes, std::move(next));
+    const auto differs = [&](int state) {
+        const BlockDye a = old ? (*old)[std::size_t(state)] : BlockDye{}, b = dyes ? (*dyes)[std::size_t(state)] : BlockDye{};
+        return a.color != b.color;
+    };
+    std::vector<std::uint8_t> changed(std::size_t(blocks.size()));
+    for (int i = 0; i < blocks.size(); i++) changed[std::size_t(i)] = (blocks[i].is(BlockFacts::HasModel) && differs(i)) || (blocks[i].fluid != Fluid::None && differs(blocks.fluidBlock(i)));
+    for (const auto& c : chunks) if (c)
+        for (int y = 0; y < sectionCount(); y++) {
+            const Section& s = *c->sections[std::size_t(y)];
+            if (s.onlyAir()) continue;
+            const auto& palette = s.blocks.states();
+            bool any = std::any_of(palette.begin(), palette.end(), [&](std::uint16_t state) { return changed[state] != 0; });
+            for (int i = 0; palette.empty() && !any && i < 4096; i++) any = changed[std::size_t(s.blocks.get(i))] != 0;  // 종류가 아주 많은 구역은 칸을 직접 본다
+            if (any) markDirty(c->x, minSection() + y, c->z);
+        }
+}
+
 std::shared_ptr<const Region> World::snapshot(SectionPos at) const {
     auto out = std::make_shared<Region>();
     out->at = at;
+    out->dyes = dyes;
 #if MC >= 260400
     out->plains = plains;
 #else

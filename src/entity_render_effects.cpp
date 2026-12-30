@@ -1,3 +1,4 @@
+#include "entity_look.h"
 #include "entity_render.h"
 
 #include <algorithm>
@@ -44,13 +45,25 @@ void leash(const Render& r, EntityPose p, const EntityLeash& line) {
     r.submit(Features::Solid, Features::Leash, type, "", std::move(bytes));
 }
 
+bool framed(const EntityView& v) { return v.type == "item_frame" || v.type == "glow_item_frame"; }
+
+// ItemFrameRenderer.getRenderOffset: 액자의 이름과 불꽃은 벽이 아니라 그 앞에서 시작한다
+EntityPose outside(const EntityView& v, EntityPose p) {
+    if (!framed(v)) return p;
+    static constexpr float stepX[] = {0, 0, 0, 0, -0.3f, 0.3f}, stepZ[] = {0, 0, -0.3f, 0.3f, 0, 0};
+    const int dir = std::clamp(v.i("direction", v.i("spawnData", int(Direction::South))), 0, 5);
+    const auto at = [&](int i, double by) { return float(mth::lerp(double(v.partialTick), v.prevPos[i], v.pos[i]) - v.camera[i] + by); };
+    return p = {}, p.translate(at(0, stepX[dir]), at(1, -0.25), at(2, stepZ[dir]));
+}
+
 void flames(const Render& r, EntityPose p) {
     const auto& v = r.v;
     const bool fire = (v.i("DATA_SHARED_FLAGS_ID") & 1) && !v.i("isSpectator") && v.type != "falling_block";
-    if (!r.cb.sprite || !v.i("displayFireAnimation", fire) || !(v.width > 0 && v.height > 0)) return;
+    if (!r.cb.sprite || !v.i("displayFireAnimation", fire) || !(v.width > 0 && v.height > 0) || (v.look && v.look->has(EntityLook::NoFire))) return;
     const float scale = v.width*1.4f;
     float h = v.height/scale;
     if (!std::isfinite(h) || h > 1000000) return;
+    p = outside(v, p);
     const auto& q = v.cameraRotation;
     const float inv = 1/std::sqrt(q.y*q.y + q.w*q.w);
     // 시점의 위아래 기울기를 버리고 수직축 회전만 쓴다.
@@ -182,12 +195,15 @@ const std::string& label(const EntityView& v, std::string_view key, const std::s
 }
 
 bool visibleName(const EntityView& v, bool discrete, double distSq) {
-    if (v.type == "armor_stand") return v.i("DATA_CUSTOM_NAME_VISIBLE") != 0;
+    const bool shown = v.i("DATA_CUSTOM_NAME_VISIBLE") != 0;
+    if (v.type == "armor_stand") return shown;
     const bool picked = v.i("crosshairPick") != 0;
     const bool hud = !v.i("hideHud");
-    if (v.type == "item_frame" || v.type == "glow_item_frame") return hud && picked;
+    if (framed(v)) return hud && picked;
+    if (v.type != "player" && !picked && !shown) return false;
+    if (v.type != "player" && !v.data.count("DATA_HEALTH_ID"))  // 살아 있지 않은 것은 F1 도 팀도 보지 않는다 (EntityRenderer.shouldShowName). 아래 둘의 렌더러는 이름표를 부르지 않는다
+        return v.type != "lightning_bolt" && v.type != "ominous_item_spawner";
     if (discrete && distSq >= 1024) return false;
-    if (v.type != "player" && !picked && !v.i("DATA_CUSTOM_NAME_VISIBLE")) return false;
     static const std::string empty;
     const auto& team = label(v, "teamVisibility", empty);
     const bool visible = !v.invisible || v.seeInvisible;
@@ -200,29 +216,34 @@ bool visibleName(const EntityView& v, bool discrete, double distSq) {
     return visible;
 }
 
-void names(const Render& r, EntityPose p, double distSq, bool isAvatar) {
+template <bool Styled> void names(const Render& r, EntityPose p, double distSq, bool isAvatar) {
     const auto& v = r.v;
-    if (!r.cb.nameTag) return;
+    const EntityLook* look = Styled ? v.look : nullptr;  // 애드온이 정한 것이 없으면 그것을 보는 일까지 컴파일할 때 빠진다
+    if (!r.cb.nameTag || (look && look->has(EntityLook::NoName))) return;
+    const bool always = look && look->has(EntityLook::NameAlways) && !v.i("hideHud");  // F1 은 플레이어가 고른 것이라 그대로 따른다
     const double range = v.f("minecraft:name_tag_distance", v.f("nameTagDistance", 64));
     const double below = v.f("minecraft:below_name_distance", v.f("belowNameDistance", 10));
     const bool discrete = v.i("isDiscrete", v.i("DATA_SHARED_FLAGS_ID") & 2) != 0;
     // 26.3 은 점수도 이름표의 부착 위치가 있어야 보이고, 26.4 는 두 거리를 따로 본다. (EntityRenderer.extractNameTags)
-    const bool near = distSq < range*range;
+    const bool near = always || distSq < range*range;
     if (!near && (MC < 260400 || distSq >= below*below)) return;
-    if (!v.i("showName", visibleName(v, discrete, distSq))) return;
+    if (!always && !v.i("showName", visibleName(v, discrete, distSq))) return;
+    p = outside(v, p);
+    const bool through = look && look->knows(EntityLook::NameThrough) ? look->has(EntityLook::NameThrough) : !discrete;
+    const float size = look ? look->nameScale : 1;
     const int offset = isAvatar && v.i("showExtraEars", v.type == "player" && v.name == "deadmau5") ? -10 : 0;
     auto tag = [&](const std::string& name) {
         auto q = p;
         const float h = v.f("nameTagY", v.type == "sniffer" ? 2.05f*v.scale : v.height);
-        q.translate(v.f("nameTagX"), h+0.5f, v.f("nameTagZ")).rotate(v.cameraRotation).scale(0.025f, -0.025f, 0.025f);
-        r.cb.nameTag(name, q, v.light, !discrete, offset);
+        q.translate(v.f("nameTagX"), h+0.5f + 9*0.025f*(size-1), v.f("nameTagZ")).rotate(v.cameraRotation).scale(0.025f*size, -0.025f*size, 0.025f*size);  // 커져도 머리를 덮지 않게 위로 자란다
+        r.cb.nameTag(name, q, v.light, through, offset);
     };
     if (distSq < below*below) {
         static const std::string empty;
         const auto& score = label(v, "scoreText", v.type == "mannequin" ? label(v, "DATA_DESCRIPTION", empty) : empty);
         if (!score.empty()) {
             tag(score);
-            p.translate(0, 9*1.15f*0.025f, 0);
+            p.translate(0, 9*1.15f*0.025f*size, 0);
         }
     }
     const auto& text = label(v, "nameTag", v.name);
@@ -239,9 +260,9 @@ void effects(const Render& r) {
     const double x = v.pos[0]-v.camera[0], y = v.pos[1]-v.camera[1], z = v.pos[2]-v.camera[2];
     const double distSq = x*x+y*y+z*z;
     for (const auto& line : v.leashes) leash(r, p, line);
-    names(r, p, distSq, isAvatar);
+    v.look ? names<true>(r, p, distSq, isAvatar) : names<false>(r, p, distSq, isAvatar);
     flames(r, p);
-    if (v.invisible || !r.cb.shadowBlock || distSq >= 256) return;
+    if (v.invisible || !r.cb.shadowBlock || distSq >= 256 || (v.look && v.look->has(EntityLook::NoShadow))) return;
     if (offset) p.translate(0, -offset, 0);
     const float radius = v.f("shadowRadius", defaultShadow(v));
     const float strength = v.f("shadowStrength", v.type == "item" || v.type == "experience_orb" ? 0.75f : 1.0f);

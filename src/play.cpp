@@ -111,6 +111,12 @@ public:
     bool lobbyChanged = false;
 };
 
+Play::Target Play::Target::moved(const ServerTarget& to) const {
+    Target t = *this;
+    t.host = asciiHost(to.host), t.port = to.port, t.properties = to.properties, t.transferred = true;
+    return t;
+}
+
 Play::Play(Shell& shell, Target to)
     : target(std::move(to)), view(shell), control(view.game, "data"), chat(view.ui.host), menus(menus::makeSession()), dialogs(std::make_shared<DialogOptions>()) {
     logFile("Connecting to %s, %d", target.host.c_str(), int(target.port));
@@ -302,6 +308,7 @@ void Play::receive(double seconds) try {
                 if (first != (view.eyes.type == CameraType::FirstPerson)) spectate(first ? nullptr : view.game.cameraEntity());
             },
             [this] { return view.scene && view.scene->effects ? &view.scene->particles : nullptr; }});
+        if (behind) extensions->away(true);  // 뒤에 있는 동안 다른 서버로 넘어갔거나 다시 이었다
         const Account& who = view.shell.account;
         secure = std::make_unique<signing::Chat>(view.game.registries, mojangKeys(!who.token.empty()));
         view.hud.queued = [this] { return int(secure->queued()); };
@@ -459,6 +466,7 @@ void Play::packet(State state, const Packet& p) {
         // 채팅 확인을 보낸 뒤부터는 이전 화면의 종료 콜백도 플레이 패킷을 보낼 수 없다.
         game.handle(state, p);
         if (view.scene) view.scene->sound.stop();
+        view.quiet.reset();
         loading.reset();
         sleeping = nullptr;
         registries = -1;
@@ -479,6 +487,9 @@ void Play::packet(State state, const Packet& p) {
         view.scene->renderer.transient.handle(p.id, Reader(p.body), std::chrono::steady_clock::now().time_since_epoch().count());
         view.scene->sounds.handle(p.id, Reader(p.body));
         if (!pickup && view.scene->effects) view.scene->effects->handle(p.id, Reader(p.body));
+    } else if (view.quiet) {
+        if (p.id == in_::RESPAWN && before != game.world.dimension().name) view.quiet->sound.stop();
+        view.quiet->sounds.handle(p.id, Reader(p.body));
     }
     view.maps.handle(p);
     view.toasts.handle(p, secure->enforced(), !target.warned), view.debug.handle(p, view.shell.millis()), view.apply(view.debugKeys.handle(view.ui.host, p));
@@ -940,6 +951,7 @@ void Play::away(std::shared_ptr<Baked> words) {
 #endif
     if (extensions) extensions->away(true);
     behind = true;
+    view.game.zoom = 1, view.game.tweaks = {};  // 앞에 있을 때 애드온이 옮긴 카메라
     view.rest(std::move(words));
 }
 
@@ -947,10 +959,9 @@ void Play::back() try {
     behind = false;
     if (view.game.environment) {
         try { view.ui.applyPacks(packs->list()); }  // 뒤에 있는 동안 온 팩은 여기서 처음 읽는다
-        catch (const std::exception& e) { logWarn("The server resource pack could not be used: %s", e.what()), packs->pop({}), view.load(); }
+        catch (const std::exception& e) { logWarn("The server resource pack could not be used: %s", e.what()), packs->pop({}), view.load(), view.ui.refresh(); }
         registries = view.game.registryEpoch;
         spectate(view.game.cameraEntity());
-        view.ui.refresh();
     }
     unfocused = view.shell.millis(), lastTurn = std::chrono::steady_clock::now(), turnX = {}, turnY = {};
     if (extensions) extensions->away(false);

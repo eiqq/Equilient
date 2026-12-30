@@ -189,7 +189,7 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
 bool Hud::chatPoint(float& x, float& y) const {
     if (!custom) return true;
     const auto& p = custom->entries[HudParts::Chat];
-    if (p.hidden || p.replacement || !p.drawn) return false;
+    if (custom->taken(HudParts::Chat) || !p.drawn) return false;
     x = (x - float(p.box.x)) / p.scale + float(p.box.x - p.dx);
     y = (y - float(p.box.y)) / p.scale + float(p.box.y - p.dy);
     return true;

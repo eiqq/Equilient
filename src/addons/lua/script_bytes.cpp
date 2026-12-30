@@ -54,7 +54,7 @@ int squeeze(lua_State* l) {
     return give(l, compress(packing(l), d.at, d.size));
 }
 int expand(lua_State* l) {
-    const Data d = data(l, 1);
+    const Data d = data(l, 1, kUnpackedMost);
     const int most = lua_isnoneornil(l, 3) ? kUnpacked : integer(l, 3, 1, kUnpackedMost);
     script(l).check(l);
     return give(l, decompress(packing(l), d.at, d.size, std::size_t(most)));
@@ -175,7 +175,7 @@ int pack(lua_State* l) {
     return give(l, p.out.data);
 }
 int unpack(lua_State* l) {
-    const Data d = data(l, 2);
+    const Data d = data(l, 2, kUnpackedMost);  // 푼 것(decompress)을 그대로 받을 수 있게
     const std::size_t start = lua_isnoneornil(l, 3) ? 0 : std::size_t(integer(l, 3, 1, int(d.size) + 1)) - 1;
     const int before = lua_gettop(l);
     Unpack u{l, Reader(d.at + start, d.size - start)};
@@ -189,11 +189,11 @@ int unpack(lua_State* l) {
 
 }  // namespace
 
-Data data(lua_State* l, int index) {
+Data data(lua_State* l, int index, std::size_t most) {
     luaL_checktype(l, index, LUA_TSTRING);
     Data d;
     d.at = reinterpret_cast<const std::uint8_t*>(lua_tolstring(l, index, &d.size));
-    if (d.size > kData) luaL_argerror(l, index, "more than 1 MB");
+    if (d.size > most) luaL_argerror(l, index, lua_pushfstring(l, "more than %d MB", int(most >> 20)));
     return d;
 }
 

@@ -1,0 +1,136 @@
+// Lua 의 sessions: 한 창에서 서버 여럿 (docs/ADDONS.md 의 Sessions). 접속과 화면은 본체(src/tabs.cpp)가 맡고 여기서는 시키고 듣기만 한다
+#include "script.h"
+
+#include <climits>
+
+namespace mc::addons::lua {
+namespace {
+
+constexpr const char* kSession = "equilient.session";
+
+// 세션 하나: 지금의 모습을 적은 표. 함수는 sessions.show(s) 로도 s:show() 로도 부른다
+int push(lua_State* l, const Tab& t) {
+    const auto text = [&](const char* key, const std::string& value) { lua_pushlstring(l, value.data(), value.size()), lua_setfield(l, -2, key); };
+    lua_createtable(l, 0, 9);
+    lua_pushinteger(l, t.id), lua_setfield(l, -2, "id");
+    text("name", t.name), text("address", t.address), text("state", t.state);
+    lua_pushboolean(l, t.front), lua_setfield(l, -2, "front");
+    lua_pushinteger(l, t.unread), lua_setfield(l, -2, "unread");
+    if (!t.reason.empty()) text("reason", t.reason);
+    luaL_setmetatable(l, kSession);
+    return 1;
+}
+int which(lua_State* l) {  // 번호나 세션
+    if (lua_istable(l, 1)) {
+        if (!option(l, 1, "id")) luaL_argerror(l, 1, "expected a session");
+        lua_replace(l, 1);
+    }
+    return int(std::clamp<lua_Integer>(luaL_checkinteger(l, 1), 0, INT_MAX));  // 없는 번호는 없는 세션일 뿐이다
+}
+template <class Test> int found(lua_State* l, Test test) {
+    if (TabHost::now) for (const Tab& t : TabHost::now->list()) if (test(t)) return push(l, t);
+    return lua_pushnil(l), 1;
+}
+std::optional<Tab> find(int id) {
+    if (TabHost::now) for (Tab& t : TabHost::now->list()) if (t.id == id) return std::move(t);
+    return std::nullopt;
+}
+int answer(lua_State* l, bool ok) { return lua_pushboolean(l, ok), 1; }
+
+int open(lua_State* l) {
+    Script& s = script(l);
+    const std::string address = lua_isnoneornil(l, 1) ? std::string() : str(l, 1, 255);
+    if (!lua_isnoneornil(l, 1) && address.find_first_not_of(" \t") == address.npos) return luaL_argerror(l, 1, "an address is expected");
+    if (!s.inKey && !s.inClick) return luaL_error(l, "sessions.open requires a key or click");
+    Tab t;
+    t.id = TabHost::now ? TabHost::now->open(address) : 0;
+    t.name = t.address = address, t.state = "connecting";
+    return t.id ? push(l, t) : (lua_pushnil(l), 1);
+}
+int list(lua_State* l) {
+    lua_newtable(l);
+    if (!TabHost::now) return 1;
+    int n = 0;
+    for (const Tab& t : TabHost::now->list()) push(l, t), lua_rawseti(l, -2, ++n);
+    return 1;
+}
+int get(lua_State* l) { return found(l, [id = which(l)](const Tab& t) { return t.id == id; }); }
+int current(lua_State* l) { return found(l, [](const Tab& t) { return t.front; }); }
+int show(lua_State* l) { const int id = which(l); return answer(l, TabHost::now && TabHost::now->show(id)); }
+int close(lua_State* l) { const int id = which(l); return answer(l, TabHost::now && TabHost::now->close(id)); }
+int reconnect(lua_State* l) { const int id = which(l); return answer(l, TabHost::now && TabHost::now->reconnect(id)); }
+
+int chat(lua_State* l) {  // 앞에 있는 것이면 chat.send 와 같다. 세는 것도 함께 센다
+    Running& on = script(l).owner;
+    const auto t = find(which(l));
+    std::string text = str(l, 2, 4096);
+    if (!t || text.empty() || on.says.size() >= kSaid) return answer(l, false);
+    if (const auto now = Clock::now(); now - on.saidAt >= std::chrono::seconds(1)) on.saidAt = now, on.said = 0;
+    if (on.said >= kSaid) return answer(l, false);
+    if (!t->front) return answer(l, TabHost::now->say(t->id, text) && ++on.said);
+    if (!on.joined) return answer(l, false);
+    return on.said++, on.says.push_back(std::move(text)), answer(l, true);
+}
+int volume(lua_State* l) {
+    const auto t = find(which(l));
+    if (lua_isnoneornil(l, 2)) return t ? lua_pushnumber(l, t->volume) : lua_pushnil(l), 1;
+    const double value = range(l, 2, 0, 1);
+    return answer(l, t && TabHost::now->volume(t->id, value));
+}
+int rename(lua_State* l) {
+    const int id = which(l);
+    const std::string name = lua_isnoneornil(l, 2) ? std::string() : str(l, 2, 64);
+    return answer(l, TabHost::now && TabHost::now->rename(id, name));
+}
+int move(lua_State* l) {
+    const int id = which(l), place = integer(l, 2, 1, 64);
+    return answer(l, TabHost::now && TabHost::now->move(id, place - 1));
+}
+int bar(lua_State* l) {
+    luaL_checktype(l, 1, LUA_TBOOLEAN);
+    script(l).owner.changes.bar = lua_toboolean(l, 1) != 0;
+    return script(l).owner.refresh(false), 0;
+}
+int picture(lua_State* l) {
+    const int id = which(l);
+    TabPicture how;
+    if (!lua_isnoneornil(l, 2)) {
+        luaL_checktype(l, 2, LUA_TTABLE);
+        const auto number = [&](const char* key, int& value, int least, int most) { if (option(l, 2, key)) value = whole(l, -1, least, most), lua_pop(l, 1); };
+        if (option(l, 2, "live")) how.live = lua_toboolean(l, -1), lua_pop(l, 1);
+        number("width", how.width, 16, 1280), number("height", how.height, 16, 720), number("distance", how.distance, 2, 16), number("fps", how.fps, 1, 60);
+    }
+    const std::string name = TabHost::now ? TabHost::now->picture(id, how) : std::string();
+    return name.empty() ? lua_pushnil(l) : (void)lua_pushlstring(l, name.data(), name.size()), 1;
+}
+
+template <class Push> void tell(Script::Event what, Push&& arguments) {
+    for (Running* r = runningHead; r; r = r->next)
+        if (Script* s = r->script.get(); s && !r->stale && r->view() && s->wants(what)) s->fire(what, arguments);
+}
+
+}  // namespace
+
+void sessionEvent(const char* kind, const Tab& tab) {
+    tell(Script::Session, [&](lua_State* l) { return push(l, tab), lua_pushstring(l, kind), lua_setfield(l, -2, "kind"), 1; });
+}
+void sessionChat(const Tab& tab, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language) {
+    tell(Script::SessionChat, [&](lua_State* l) { return push(l, tab), pushChat(l, text, info, sender, language), 3; });
+}
+void sessionTitle(const Tab& tab, const char* kind, const Component& text, const Language* language) {
+    tell(Script::SessionTitle, [&](lua_State* l) {
+        const std::string shown = plain(text, language);
+        return push(l, tab), lua_pushstring(l, kind), lua_pushlstring(l, shown.data(), shown.size()), 3;
+    });
+}
+
+void openSessions(lua_State* l) {
+    library(l, "sessions", {{"open", safe<open>}, {"list", safe<list>}, {"get", safe<get>}, {"current", safe<current>}, {"show", safe<show>}, {"close", safe<close>}, {"chat", safe<chat>},
+                            {"volume", safe<volume>}, {"picture", safe<picture>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}});
+    luaL_newmetatable(l, kSession);
+    lua_getglobal(l, "sessions"), lua_setfield(l, -2, "__index");
+    lua_pushboolean(l, 0), lua_setfield(l, -2, "__metatable");
+    lua_pop(l, 1);
+}
+
+}  // namespace mc::addons::lua

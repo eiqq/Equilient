@@ -12,14 +12,14 @@ void GuiGraphics::fill(int x0, int y0, int x1, int y1, Color color, std::string 
     if (y0 < y1) std::swap(y0, y1);
     rect({x0, y0, x1 - x0, y1 - y0}, color, color, std::move(pipeline));
 }
-void GuiGraphics::fillGradient(int x0, int y0, int x1, int y1, Color top, Color bottom) {
-    rect({x0, y0, x1 - x0, y1 - y0}, top, bottom, "gui");
+void GuiGraphics::fillGradient(int x0, int y0, int x1, int y1, Color top, Color bottom, std::string pipeline) {
+    rect({x0, y0, x1 - x0, y1 - y0}, top, bottom, std::move(pipeline));
 }
-void GuiGraphics::outline(int x, int y, int w, int h, Color color) {
-    fill(x, y, x + w, y + 1, color);
-    fill(x, y + h - 1, x + w, y + h, color);
-    fill(x, y + 1, x + 1, y + h - 1, color);
-    fill(x + w - 1, y + 1, x + w, y + h - 1, color);
+void GuiGraphics::outline(int x, int y, int w, int h, Color color, const std::string& pipeline) {
+    fill(x, y, x + w, y + 1, color, pipeline);
+    fill(x, y + h - 1, x + w, y + h, color, pipeline);
+    fill(x, y + 1, x + 1, y + h - 1, color, pipeline);
+    fill(x + w - 1, y + 1, x + w, y + h - 1, color, pipeline);
 }
 void GuiGraphics::horizontalLine(int x0, int x1, int y, Color color) {
     fill(std::min(x0, x1), y, std::max(x0, x1) + 1, y + 1, color);

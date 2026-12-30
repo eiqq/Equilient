@@ -1,6 +1,6 @@
 #pragma once
 // 한 창에서 서버 여럿: 탭 (docs/ADDONS.md 의 Tabs). 애드온이 열 때만 생긴다. 열지 않으면 자리가 비어 있고 여기 있는 것은 하나도 돌지 않는다
-//   접속 한 벌(로비, 하는 중, 들어가는 중, 계정)을 통째로 앞의 것과 바꿔 끼운다. 뒤에 있는 것은 그림과 소리 없이 틱과 통신만 이어 간다 (Play::away)
+//   접속 한 벌(로비, 하는 중, 들어가는 중, 계정)을 통째로 앞의 것과 바꿔 끼운다. 뒤에 있는 것은 틱과 통신만 이어 간다 (Play::away). 소리와 작은 그림은 애드온이 시킬 때만 (WorldView::Quiet, Peek)
 //   뒤에 있는 것이 도는 동안에는 창도 키도 애드온도 없는 것처럼 답하게 해 두어서, 접속 쪽 코드는 자기가 뒤에 있는지 몰라도 된다
 #include "play.h"
 
@@ -17,7 +17,7 @@ public:
         std::function<void()> lobby, browse;           // 로비를 새로 연다. 거기에 서버 목록을 띄운다
         std::function<void(const std::string&)> join;  // 로비에서 이 주소로 들어간다
         std::function<void()> arrived;                 // next 가 월드에 들어갔다: play 로 옮긴다
-        std::function<void()> follow;                  // play 의 서버가 다른 서버로 넘겼다: next 로 들어간다
+        std::function<void(Play::Target, std::shared_ptr<Baked>)> enter;  // 뒤에 있는 것이 이 서버에 들어간다: 하던 것을 버리고, 앞에서처럼 로비를 두고 next 로. 로비는 그림 없이 이 팩의 글꼴과 말로
         std::function<std::vector<std::string>(int& current)> accounts;  // 고를 수 있는 계정의 이름. 하나뿐이거나 고를 수 없으면 빈 것
         std::function<void(int)> choose;               // 이제부터 들어가는 곳에는 이 계정으로
         std::function<void()> became;                  // 앞의 것이 바뀌어 shell.account 도 바뀌었다
@@ -26,7 +26,7 @@ public:
     ~Tabs() override;
 
     bool any() const { return !seats.empty(); }
-    bool busy() const { return any() || !wanted.empty() || !news.empty(); }
+    bool busy() const { return any() || !wanted.empty() || !news.empty() || !lent.empty(); }
     void run();                                          // 프레임마다 한 번, 앞의 것을 바꿔도 되는 자리에서: 시킨 일을 하고 뒤의 것들을 돌린다
     void input(std::vector<WindowEvent>& events);        // 탭 줄을 누른 것은 빼낸다
     void entering(const Play::Target& to);               // 앞에서 이 서버로 들어가기 시작했다
@@ -38,12 +38,18 @@ public:
     int open(const std::string& address) override;
     bool show(int id) override;
     bool close(int id) override;
+    bool say(int id, const std::string& text) override;
+    bool volume(int id, double value) override;
+    bool rename(int id, const std::string& name) override;
+    bool move(int id, int place) override;
+    bool reconnect(int id) override;
+    std::string picture(int id, const addons::TabPicture& how) override;
+    void bar(bool on) override { hidden = !on; }
 
     static constexpr int kMost = 8;
 
 private:
     struct Seat;
-    struct Heard;
     class Ear;
     class Ask;
     struct Backstage;
@@ -58,13 +64,15 @@ private:
     std::vector<std::function<void()>> wanted, news;
     std::vector<Box> boxes;                              // 지난번에 그린 줄
     std::set<std::string> trusted;
+    std::map<std::string, std::int64_t> lent;            // 앞의 장면에 빌려준 그림의 이름과 마지막으로 찾은 때
     int made = 0, opening = 0, swallowed = 0;            // 마지막 번호 · 묻거나 고르는 중인 새 탭의 번호 · 눌림을 먹은 단추
     std::uint64_t looks = 0;
-    bool closing = false;
+    bool closing = false, hidden = false, pictured = false;  // pictured: 새 탭을 묻는 창이 뜨기 앞의 화면을 이미 남겼다
 
     Seat* find(int id) const;
     addons::Tab describe(const Seat& s) const;
     const std::unique_ptr<Play>& playing(const Seat& s) const;
+    WorldView& view() const { return set.play ? set.play->view : *set.lobby; }
     void tell(const char* kind, const Seat& s);
     void claim();                                        // 탭을 처음 쓴다: 지금 하고 있는 것이 첫 탭이 된다
     void ask(int id, const std::string& address);
@@ -74,7 +82,11 @@ private:
     void park();
     void bring(Seat& s);
     void drop(Seat& s);
+    void keep(Seat& s);
+    void title(const char* kind, const Component* text);
     void turn(Seat& s);
+    void enter(Seat& s, Play::Target to);
+    void watch();
     bool shown(const WorldView& v) const;
     void draw(GuiGraphics& g, const WorldView& v);
 };

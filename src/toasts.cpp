@@ -64,7 +64,7 @@ struct TextCache {
     }
 };
 
-enum class Kind { Message, Tutorial, Recipe, Advancement };
+enum class Kind { Message, Tutorial, Recipe, Advancement, Guest };
 struct Toast {
     struct PendingText { Component title; std::optional<Component> body; };
     Kind kind;
@@ -79,6 +79,8 @@ struct Toast {
     std::vector<std::pair<ItemStack, ItemStack>> recipes;
     std::size_t index = 0;
     std::shared_ptr<const Award> award;
+    struct Extra { std::weak_ptr<const void> owner; ItemStack item; std::string picture; int left; };  // left: 글이 시작하는 곳
+    std::unique_ptr<Extra> guest;  // 애드온의 것 (Kind::Guest)
     std::unique_ptr<PendingText> pending;
     TextCache text;
 
@@ -95,6 +97,10 @@ struct Toast {
         }
         if (tutorial) {
             height = 10 + std::max(int(lines.size()), 2) * 11;
+        } else if (kind == Kind::Guest) {
+            if (lines.size() > 10) lines.resize(10);  // 다섯 칸보다 높은 것은 영영 자리를 얻지 못한다 (promote)
+            height = 10 + std::max(int(lines.size()), 2) * 11;
+            for (const auto& line : lines) width = std::max(width, guest->left + host.font->width(line) + 8);
         } else {
             height = 20 + (titles - 1 + std::max(1, int(lines.size()) - titles)) * 12;
             width = lines.empty() ? 200 : 160;
@@ -103,6 +109,8 @@ struct Toast {
         }
     }
     int bar() const { return int(3.f + 154.f * smooth); }
+    int top(int slot) const { return slot * (guest ? 32 : height); }  // 바닐라는 제 높이를 곱해서, 큰 것은 다음 것과 겹친다
+    bool gone() const { return guest && guest->owner.expired(); }
     bool update(Time now, double multiplier, std::uint64_t& revision) {
         const Time before = slide.age;
         const float old = slide.portion;
@@ -157,11 +165,11 @@ struct Toast {
         g.item(award->item, 8, 8, level);
     }
     void draw(GuiGraphics& g, const ItemContext& level) {
-        static const std::string systemBg = "toast/system", tutorialBg = "toast/tutorial", recipeBg = "toast/recipe";
+        static const std::string systemBg = "toast/system", tutorialBg = "toast/tutorial", recipeBg = "toast/recipe", guestBg = "toast/now_playing";
         static const std::string icons[] = {"toast/movement_keys", "toast/mouse", "toast/tree", "toast/recipe_book",
             "toast/wooden_planks", MC >= 260400 ? "pause_menu/other_players" : "toast/social_interactions", "toast/right_click"};
         g.push();
-        g.translate(float(g.width()) - float(width) * slide.portion, float(first * height));
+        g.translate(float(g.width()) - float(width) * slide.portion, float(top(first)));
         if (award) drawAward(g, level);
         else if (kind == Kind::Recipe) {
             g.sprite(recipeBg, 0, 0, width, height);
@@ -185,6 +193,12 @@ struct Toast {
                 g.fill(3, height - 4, 157, height - 3, white);
                 g.fill(3, height - 4, bar(), height - 3, target >= smooth ? 0xff005500 : 0xff550000);
             }
+        } else if (kind == Kind::Guest) {  // 발전 과제의 알림과 같은 모양인데 글에 맞춰 커진다
+            g.sprite(guestBg, 0, 0, width, height);
+            const int y = 7 + (height - 10 - int(lines.size()) * 11) / 2, middle = height / 2 - 8;
+            for (int i = 0; i < int(lines.size()); ++i) g.text(lines[i], guest->left, y + 11 * i, white, false);
+            if (!guest->picture.empty()) g.blit(guest->picture, 8, middle, 24, middle + 16, 0, 1, 0, 1);
+            else g.item(guest->item, 8, middle, level);
         } else {
             g.sprite(systemBg, 0, 0, width, height);
             const int y = titles == int(lines.size()) ? 12 : 7;
@@ -266,9 +280,11 @@ struct ToastManager::Impl {
     std::vector<Toast> active, waiting;
     unsigned occupied = 0;
     bool dirty = false, warned = false, needsFont = false;
+    bool refused = false;  // 조합법은 한 번에 수백 개가 온다. 싫다고 했으면 같은 패킷의 나머지는 묻지 않는다
     std::uint64_t revision = 0, nextId = std::uint64_t(System::PackDownload);
     Tree tree;
-    std::unordered_map<System, std::pair<Time, Time>> downloads;
+    struct Download { Time bytes = -1, total = -1; bool refused = false; };
+    std::unordered_map<System, Download> downloads;
     Music music;
 
     explicit Impl(ScreenHost& h) : host(h) { music.mode = Music::setting(h.options); }
@@ -300,19 +316,29 @@ struct ToastManager::Impl {
         needsFont = false;
         return true;
     }
+    // 새로 띄울 때 애드온에 묻는다. 이미 떠 있는 것이 바뀔 때는 묻지 않는다
+    static bool allowed(const char* kind, const Component& title, const Component* text = nullptr) { return !addons::Controls::toast || addons::Controls::toast(kind, title, text); }
     void recipe(const ItemStack& station, const ItemStack& result) {
+        if (refused) return;
         auto* t = find(Kind::Recipe);
+        if (!t && addons::Controls::toast) {
+            const auto text = Component::translatable("recipe.toast.description");
+            if (!allowed("recipe", Component::translatable("recipe.toast.title"), &text)) return void(refused = true);
+        }
         if (!t) t = &add(Kind::Recipe);
         t->recipes.emplace_back(station, result);
         t->changed = true;
     }
-    void award(std::shared_ptr<const Award> a) { add(Kind::Advancement).award = std::move(a); }
+    void award(std::shared_ptr<const Award> a) { if (allowed("advancement", a->title)) add(Kind::Advancement).award = std::move(a); }
     bool promote(Toast& t) {
         int n = (t.height + 31) / 32;
         if (n > 5 || occupied == allSlots) return false;
         const auto bits = (1u << n) - 1;
         for (int j = 0; j <= 5 - n; ++j) {
             if (occupied & (bits << j)) continue;
+            // 게임의 큰 알림은 제 칸보다 아래에 그려진다. 애드온의 것과는 겹치지 않게 한다
+            const auto covers = [&, y = t.top(j)](const Toast& a) { return (a.guest || t.guest) && y < a.top(a.first) + a.height && a.top(a.first) < y + t.height; };
+            if (std::any_of(active.begin(), active.end(), covers)) continue;
             t.first = j;
             occupied |= (t.mask = bits << j);
             active.push_back(std::move(t));
@@ -353,7 +379,7 @@ void ToastManager::update(Time now) {
     const char* sound = nullptr;
     auto finished = [&](Toast& t) {
         const bool old = t.slide.show;
-        const bool done = t.update(now, multiplier, m.revision);
+        const bool done = t.gone() || t.update(now, multiplier, m.revision);
         if (!sound && old != t.slide.show) sound = old ? "minecraft:ui.toast.out" : "minecraft:ui.toast.in";
         if (done) {
             m.occupied &= ~t.mask;
@@ -367,6 +393,7 @@ void ToastManager::update(Time now) {
     // 빈칸이 바뀌지 않았으면 오래 기다리는 큰 알림을 재검사할 필요가 없다.
     if (m.dirty && m.occupied != allSlots && !m.waiting.empty()) {
         auto admitted = [&](Toast& t) {
+            if (t.gone()) return true;
             if (!m.promote(t)) return false;
             const auto& a = m.active.back().award;
             if (a && a->type == 1) challenge = true;
@@ -400,6 +427,7 @@ void ToastManager::advancement(Component title, ItemStack icon, int type) {
 }
 void ToastManager::recipe(const ItemStack& station, const ItemStack& result) { impl->recipe(station, result); }
 void ToastManager::tutorial(Icon icon, Component title, std::optional<Component> message, bool bar, int durationMs) {
+    if (!Impl::allowed("tutorial", title, message ? &*message : nullptr)) return;
     auto& t = impl->add(Kind::Tutorial, std::uint64_t(icon));
     t.duration = durationMs;
     t.progressBar = bar;
@@ -432,10 +460,11 @@ void ToastManager::socialInteractions() {
         Component::translatable("tutorial.socialInteractions.description", {key}), true, 8000);
 #endif
 }
-void ToastManager::system(System id, Component title, std::optional<Component> message, bool replace) {
+bool ToastManager::system(System id, Component title, std::optional<Component> message, bool replace) {
     const auto token = std::uint64_t(id);
     auto* t = replace ? impl->find(Kind::Message, token) : nullptr;
     if (!t) {
+        if (!Impl::allowed("system", title, message ? &*message : nullptr)) return false;
         t = &impl->add(Kind::Message, token);
         if (id == System::LowDiskSpace || id == System::UnsecureServerWarning) t->duration = 10000;
     } else {
@@ -445,6 +474,7 @@ void ToastManager::system(System id, Component title, std::optional<Component> m
         else ++impl->revision;
     }
     impl->layout(*t, std::move(title), std::move(message));
+    return true;
 }
 void ToastManager::hide(System id) {
     if (auto* t = impl->find(Kind::Message, std::uint64_t(id))) t->hide = true;
@@ -469,15 +499,32 @@ void ToastManager::fileDropFailure(int count) {
     system(System::FileDropFailure, Component::translatable("gui.fileDropFailure.title"),
         Component::translatable("gui.fileDropFailure.detail", {Component::literal(std::to_string(count))}), false);
 }
+bool ToastManager::room(const std::weak_ptr<const void>& owner) const {
+    const auto same = [who = owner.lock()](const Toast& t) { return t.guest && t.guest->owner.lock() == who; };
+    return std::count_if(impl->waiting.begin(), impl->waiting.end(), same) < 8;
+}
+bool ToastManager::guest(Guest g) {
+    if (!room(g.owner)) return false;
+    auto& m = *impl;
+    if (g.title && !g.title->style.color) g.title->style.color = yellow & 0xffffff;
+    auto& t = m.add(Kind::Guest);
+    t.duration = g.millis;
+    const int left = g.picture.empty() && g.item.empty() ? 8 : 30;
+    t.guest = std::make_unique<Toast::Extra>(Toast::Extra{std::move(g.owner), std::move(g.item), std::move(g.picture), left});
+    if (g.title) m.layout(t, std::move(*g.title), std::move(g.text));
+    else m.layout(t, std::move(*g.text), {});
+    return true;
+}
 ToastManager::System ToastManager::downloadToken() { return System(++impl->nextId); }
 void ToastManager::download(System token, int index, int count, Time bytes, Time totalBytes) {
+    auto& state = impl->downloads[token];
+    if (state.refused) return;  // 끝날 때까지 다시 묻지 않는다
     auto title = Component::translatable("download.pack.title",
         {Component::literal(std::to_string(index)), Component::literal(std::to_string(count))});
     std::optional<Component> detail;
     // 다음 파일의 길이를 받기 전에는 직전 진행률이 남는다.
-    auto& value = impl->downloads.try_emplace(token, -1, -1).first->second;
-    if (bytes >= 0) value = {bytes, totalBytes};
-    else { bytes = value.first; totalBytes = value.second; }
+    if (bytes >= 0) state.bytes = bytes, state.total = totalBytes;
+    else { bytes = state.bytes; totalBytes = state.total; }
     if (bytes >= 0 && totalBytes > 0) {
         detail = Component::translatable("download.pack.progress.percent", {Component::literal(std::to_string(bytes * 100 / totalBytes))});
     } else if (bytes >= 0) {
@@ -490,7 +537,7 @@ void ToastManager::download(System token, int index, int count, Time bytes, Time
         }
         detail = Component::translatable("download.pack.progress.bytes", {Component::literal(std::move(size))});
     }
-    system(token, std::move(title), std::move(detail));
+    state.refused = !system(token, std::move(title), std::move(detail));
 }
 void ToastManager::downloadFinished(System token, int failed, int count) {
     impl->downloads.erase(token);
@@ -531,6 +578,7 @@ void ToastManager::drawNowPlaying(GuiGraphics& g) const {
 void ToastManager::resourcesChanged() {
     impl->music.text.font = nullptr;
     for (auto& t : impl->active) t.text.font = nullptr;
+    for (auto* list : {&impl->active, &impl->waiting}) for (auto& t : *list) if (t.guest && t.guest->picture.rfind("equilient:", 0) == 0) t.guest->picture.clear();  // 애드온이 올려 둔 그림은 팩과 함께 사라졌다
     ++impl->revision;
 }
 
@@ -647,6 +695,7 @@ void ToastManager::Impl::advancements(Reader& r) {
     for (auto& u : updates) if (u.award) award(std::move(u.award));
 }
 bool ToastManager::handle(const Packet& p, bool canValidateProfileKeys, bool hasServerData) {
+    impl->refused = false;
     if (p.id == packets::play_in::UPDATE_ADVANCEMENTS) {
         Reader r(p.body);
         impl->advancements(r);

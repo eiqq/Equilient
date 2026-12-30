@@ -3,6 +3,7 @@
 #include "item_models.h"
 #include "options.h"
 #include "screen_effects.h"
+#include "view_tweaks.h"
 
 namespace mc {
 
@@ -57,6 +58,7 @@ struct FirstPersonHands {
         int light = kFullBright, playerId = 0;
         const gpu::Texture* skin = nullptr;
         ItemContext context[2]; // 월드, 소유자 위치·회전, 낚시, 꾸러미 선택, 재사용 시간 등
+        const ViewTweaks::Grip* grips = nullptr;  // 손마다. 애드온이 바꾼 자리 (camera.hand)
     };
     struct Slot {
         ItemStack visible;
@@ -113,6 +115,7 @@ struct Hud3d {
         FirstPersonHands::Frame player;
         ScreenEffects::Input screen;
         bool keepDepth = false; // 포스트 효과가 깊이를 읽는 경우
+        bool noHands = false;   // 손만 감춘다 (FirstPerson::noHands)
     };
     int crosshairScale = 0;
     void render3dHud(RenderContext& gfx, const Assets& assets, const Options& options, const Camera& camera,

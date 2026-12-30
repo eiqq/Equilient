@@ -585,11 +585,11 @@ containers::Hooks& hotbarData(ScreenHost& host) {
             if (!row || row->list.size() != 9) continue;
             for (int j = 0; j < 9; ++j) {
                 auto& slot = row->list[j];
-                h.hotbarTags[i][j] = slot;
+                h.hotbarTags[i][j] = slot, h.hotbars[i][j] = {};
                 if (!slot.find("id")) continue;
-                auto stack = itemFromNbt(slot);
                 // 다른 서버에서만 등록된 항목은 불러올 수 없다.
                 try {
+                    auto stack = itemFromNbt(slot);
                     Writer check;
                     CreativeWriter{host.game.registries}.stack(check, stack);
                     h.hotbars[i][j] = std::move(stack);
@@ -1948,6 +1948,7 @@ bool isCreativeScreen(const Screen* screen) { return dynamic_cast<const Creative
 
 void creativeHotbar(ScreenHost& host, int index, bool load) {
     if (index < 0 || index >= 9 || !containers::hooks(host).infinite.value_or(host.game.gameMode == 1)) return;
+    if (!load) containers::hooks(host).barsLoaded = false;  // 다른 세션이나 다른 창이 그사이 저장한 줄을 되돌리지 않게 다시 읽는다
     auto& h = hotbarData(host);
     auto& saved = h.hotbars[index];
     auto& inv = host.play.inventory;

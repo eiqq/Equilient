@@ -39,6 +39,7 @@ struct Baked {
     BlockModels blockModels;
     Language language;
     FontManager fonts;
+    std::int64_t animated = 0;  // 뒤 세션의 그림(WorldView::Peek)이 움직이는 그림을 마지막으로 넘긴 때. 같은 팩을 쓰는 세션이 여럿일 수 있다
 
 private:
     using Key = std::tuple<int, int, std::string, bool, bool>;
@@ -48,7 +49,8 @@ private:
 
 class Renderer {
 public:
-    Renderer(std::shared_ptr<Baked> baked, Game& game, const Options& options, const std::filesystem::path& data);
+    // aside: 앞의 화면 곁에서 작게 그리는 것 (WorldView::Peek). 쉐이더팩과 후처리가 없다. 후처리의 중간 그림은 팩마다 한 벌이라, 크기가 다른 둘이 번갈아 쓰면 그때마다 다시 만든다
+    Renderer(std::shared_ptr<Baked> baked, Game& game, const Options& options, const std::filesystem::path& data, bool aside = false);
     ~Renderer();
 
     void updateLook(int w, int h, std::string& notice);
@@ -111,6 +113,7 @@ private:
     const Resources& resources;
     Game& game;
     const Options& options;
+    const bool aside;
     std::unique_ptr<Assets> assets;
     std::unique_ptr<FirstPerson> self;
     ThirdPerson* eyes = nullptr;
@@ -148,6 +151,7 @@ private:
     void drawMixed(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Camera& camera, const gpu::SamplerInfo& chunkSampler, bool cloudy);
 #endif
     int epoch = -1, viewDistance = 0;
+    double dyed = -1e9;  // 지형의 색(world.tint)을 마지막으로 바꾼 때
     float flicker = 0;
     bool lightmapDirty = true;
     float lightmapLight = 0;  // 라이트맵을 만들 때 애드온이 더한 빛

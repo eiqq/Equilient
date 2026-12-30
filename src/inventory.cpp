@@ -475,6 +475,10 @@ float Inventory::cooldownPercent(const ItemStack& stack, float partial) const {
     float remaining = float(it->second.end) - (float(ticksElapsed) + partial);
     return std::clamp(remaining / float(it->second.duration), 0.0f, 1.0f);
 }
+std::pair<int, int> Inventory::cooldownTicks(const ItemStack& stack) const {
+    const auto it = cooldowns.find(group(stack));
+    return it == cooldowns.end() ? std::pair(0, 0) : std::pair(int(unsigned(it->second.end) - unsigned(ticksElapsed)), it->second.duration);
+}
 
 void Inventory::setEquipment(const std::string& slot, const ItemStack& stack) {
     if (slot == "mainhand") hand() = stack;

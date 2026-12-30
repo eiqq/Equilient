@@ -125,7 +125,7 @@ local function show()
   query = ""
   load(days[index])
 
-  page = client.open{
+  page = screen.open{
     title = tr("Chat log", "채팅 기록"),
     layout = function(s, w, h)
       local function move(delta)
@@ -135,9 +135,9 @@ local function show()
       s:button{x=8, y=30, w=20, text="<", on=function() move(-1) end}
       s:button{x=104, y=30, w=20, text=">", on=function() move(1) end}
       s:field{x=130, y=30, w=math.max(30, w-224), hint=tr("Search...", "검색..."), text=query, max=100, on=search}
-      s:button{x=w-88, y=30, w=80, text=tr("Folder", "폴더 열기"), on=function() file.open() end}
+      s:button{x=w-88, y=30, w=80, text=tr("Folder", "폴더 열기"), on=function() file.show_folder() end}
       list = s:list{x=0, y=57, w=w, h=math.max(40, h-92), row=22, count=#results, draw=drawRow}
-      s:button{x=w//2-40, y=h-26, w=80, text=client.text("gui.done"), on=function() s:close() end}
+      s:button{x=w//2-40, y=h-26, w=80, text=client.translate("gui.done"), on=function() s:close() end}
     end,
     draw = function(g)
       local _, h = g:size()
@@ -151,5 +151,5 @@ local function show()
 end
 
 client.on("key", function(id, pressed)
-  if id == "log" and pressed and not client.screen() then show() end
+  if id == "log" and pressed and not screen.is_open() then show() end
 end)

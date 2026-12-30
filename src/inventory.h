@@ -48,6 +48,7 @@ public:
     void cooldown(const ItemStack& stack, int ticks);
     float cooldownPercent(const ItemStack& stack, float partial = 0) const;
     bool cooling(const ItemStack& stack) const { return cooldownPercent(stack) > 0; }
+    std::pair<int, int> cooldownTicks(const ItemStack& stack) const;  // 남은 틱과 처음의 틱. 바로 쓸 수 있으면 0, 0
 
     bool recipeAccepts(const std::string& key, int itemId) const;
     void open(int id, const std::string& name);

@@ -318,7 +318,7 @@ void HudFeed::tick() {
 }
 
 const HudInput& HudFeed::input(float partial, std::int64_t millis, float deltaTicks, bool tabHeld, const Camera* seen, float fov) {
-    in.partial = partial, in.millis = millis, in.deltaTicks = deltaTicks, in.tab = tabHeld, in.hidden = hidden;
+    in.partial = partial, in.millis = millis, in.deltaTicks = deltaTicks, in.tab = tabHeld, in.hidden = hidden, in.portalSprite = portalSprite;  // 팩을 다시 읽으면 지난 틱의 그림은 없다
     in.inGameScreen = inGameScreen, in.effectsOnScreen = effectsOnScreen;
     if (in.spectator && hud.spectatorActive() && language) {
         static const auto indices = [this] {

@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "sidebar",
+  "name": {"en": "Sidebar", "ko": "옆 점수판"},
+  "description": {"en": "Puts the scoreboard on the side you like, without the red numbers.", "ko": "점수판을 원하는 쪽에 두고 빨간 숫자를 감춥니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "settings": [
+    {"type": "choice", "id": "side", "name": {"en": "Side", "ko": "자리"}, "options": [{"en": "Left", "ko": "왼쪽"}, {"en": "Right", "ko": "오른쪽"}], "default": 2},
+    {"type": "toggle", "id": "numbers", "name": {"en": "Numbers", "ko": "숫자"}, "default": false,
+     "help": {"en": "Shows the score of each line.", "ko": "줄마다 점수를 보여 줍니다."}}
+  ]
+}

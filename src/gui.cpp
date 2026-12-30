@@ -40,6 +40,16 @@ struct Pose {
     }
 };
 
+std::uint32_t faded(std::uint32_t c, float k, bool rgb, bool alpha) {  // GuiGraphics::opacity
+    std::uint32_t out = 0;
+    for (int i = 0; i < 4; ++i) {
+        const std::uint32_t v = c >> i * 8 & 255;
+        out |= ((i == 3 ? alpha : rgb) ? std::uint32_t(std::lround(float(v) * k)) : v) << i * 8;
+    }
+    return out;
+}
+std::uint32_t faded(std::uint32_t c, float k) { return faded(c, k, false, true); }
+
 struct Rect {
     GuiRect box;
     std::string pipeline, texture;
@@ -83,6 +93,7 @@ struct Item {
     ItemRender model;
     ItemStack stack;
     std::string key;
+    float alpha;
     bool oversized() const { return box.w > 16 || box.h > 16; }
 };
 
@@ -130,7 +141,7 @@ std::string modelKey(const ItemRender& model, const ItemStack& stack) {
     return key;
 }
 
-struct Picture { GuiRect box; float scale; GuiGraphics::Submit submit; };
+struct Picture { GuiRect box; float scale, alpha; GuiGraphics::Submit submit; };
 struct Placement { GuiRect bounds; Pose pose; Clip scissor; };
 template<class T> struct Placed { Placement at; T data; };
 struct Node {
@@ -150,6 +161,8 @@ struct GuiGraphics::Impl {
     const ItemModels* items;
     Pose pose;
     std::vector<Pose> stack;
+    float alpha = 1;                                   // opacity
+    std::vector<std::pair<std::size_t, float>> fades;  // 그것을 바꿀 때의 push 깊이와 그 앞의 값. 쓰지 않으면 비어 있다
     std::vector<GuiRect> scissors;
     std::vector<std::vector<Node>> strata;
     int current = 0, blur = -1;
@@ -215,6 +228,7 @@ void GuiGraphics::pop() {
     if (impl->stack.empty()) throw std::logic_error("GUI pose underflow");
     impl->pose = impl->stack.back();
     impl->stack.pop_back();
+    for (auto& f = impl->fades; !f.empty() && f.back().first > impl->stack.size(); f.pop_back()) impl->alpha = f.back().second;
 }
 void GuiGraphics::translate(float x, float y) {
     Pose& p = impl->pose;
@@ -229,6 +243,10 @@ void GuiGraphics::rotate(float radians) {
     const float s = JomlMatrix::sin(radians), c = JomlMatrix::cosFromSin(s, radians);
     const Pose p = impl->pose;
     impl->pose = {p.a * c + p.c * s, p.b * c + p.d * s, p.c * c - p.a * s, p.d * c - p.b * s, p.x, p.y};
+}
+void GuiGraphics::opacity(float amount) {
+    impl->fades.emplace_back(impl->stack.size(), impl->alpha);
+    impl->alpha *= amount;
 }
 void GuiGraphics::enableScissor(int x0, int y0, int x1, int y1) {
     const Pose& p = impl->pose;
@@ -258,16 +276,22 @@ void GuiGraphics::blurBeforeThisStratum() {
 }
 void GuiGraphics::rect(GuiRect box, Color top, Color bottom, std::string pipeline, const std::string& texture,
                        float u0, float u1, float v0, float v1, int tw, int th) {
+    if (const float k = impl->alpha; k < 1) {  // 뒤집거나 어둡게 하거나 더하는 것은 투명도를 보지 않고 색만 섞는다 (pipelines.h)
+        if (k <= 0) return;
+        const bool mixes = pipeline != "crosshair" && pipeline != "vignette" && pipeline != "gui_nausea_overlay" && pipeline != "gui_invert" && pipeline != "gui_text_highlight";
+        top = faded(top, k, !mixes, mixes), bottom = faded(bottom, k, !mixes, mixes);
+    }
     impl->add(box, &Node::rects, Rect{box, std::move(pipeline), texture, top, bottom, u0, u1, v0, v1, tw, th});
 }
 void GuiGraphics::text(const StyledText& value, int x, int y, Color color, bool shadow, Color background) {
+    if (const float k = impl->alpha; k < 1) color = faded(color, k), background = faded(background, k);
     if (!(color >> 24)) return;
     auto t = font.prepare(value, float(x), float(y), color, shadow, background, TextMode::Gui);
     live = live || t.obfuscated;
     if (t.any) impl->add({t.left, t.top, t.width, t.height}, &Node::texts, std::move(t));
 }
 void GuiGraphics::item(const ItemStack& stack, int x, int y, const ItemContext& ctx) {
-    if (stack.empty()) return;
+    if (stack.empty() || impl->alpha <= 0) return;
     ItemRender model;
     if (resolveItem) resolveItem(stack, ctx, model);
     else if (impl->items) impl->items->resolve(stack, ItemDisplayContext::Gui, ctx, model);
@@ -277,10 +301,10 @@ void GuiGraphics::item(const ItemStack& stack, int x, int y, const ItemContext& 
 void GuiGraphics::resolvedItem(const ItemRender& model, int x, int y, const ItemStack& stack) {
     const GuiRect box = itemBounds(model, x, y, special);
     const bool hasSpecial = std::any_of(model.layers.begin(), model.layers.end(), [](const ItemLayer& l) { return l.special != nullptr; });
-    impl->add(box, &Node::items, Item{box, x, y, model, hasSpecial ? stack : ItemStack{}, modelKey(model, stack)});
+    impl->add(box, &Node::items, Item{box, x, y, model, hasSpecial ? stack : ItemStack{}, modelKey(model, stack), impl->alpha});
 }
 void GuiGraphics::picture(GuiRect box, float scale, Submit submit) {
-    if (box.w > 0 && box.h > 0 && submit) impl->add(box, &Node::pictures, Picture{box, scale, std::move(submit)});
+    if (box.w > 0 && box.h > 0 && submit) impl->add(box, &Node::pictures, Picture{box, scale, impl->alpha, std::move(submit)});
 }
 void GuiGraphics::deferTooltip(std::vector<StyledText> lines, int x, int y, std::string style, int gap, bool replace, const std::optional<GuiRect>& around) {
     if (lines.empty() || (impl->deferred && !replace)) return;
@@ -459,15 +483,16 @@ GuiRenderer::Frame GuiRenderer::prepare(const GuiGraphics& graphics) {
         }
         for (const auto& n : g.strata[stratum]) {
             std::vector<Placed<Rect>> added;  // 그림과 아이템이 놓이는 네모. 이 노드의 도형 뒤에 잇는다
-            auto add = [&](const Placement& at, GuiRect box, const std::string& id, float u0 = 0, float u1 = 1, float v0 = 1, float v1 = 0) {
-                added.push_back({at, {box, "gui_textured_premultiplied_alpha", id, 0xffffffff, 0xffffffff, u0, u1, v0, v1}});
+            auto add = [&](const Placement& at, GuiRect box, float alpha, const std::string& id, float u0 = 0, float u1 = 1, float v0 = 1, float v1 = 0) {
+                const std::uint32_t shade = alpha < 1 ? faded(0xffffffff, alpha, true, true) : 0xffffffff;
+                added.push_back({at, {box, "gui_textured_premultiplied_alpha", id, shade, shade, u0, u1, v0, v1}});
             };
             for (const auto& p : n.pictures) {
                 const auto& data = p.data;
                 const auto& box = data.box;
                 const auto id = "@pip/" + std::to_string(frame.pictures.size());
                 frame.pictures.push_back({id, box.w * g.scale, box.h * g.scale, data.scale, data.submit});
-                add(p.at, box, id);
+                add(p.at, box, data.alpha, id);
             }
             for (const auto& i : n.items) {
                 const Item& item = i.data;
@@ -481,7 +506,7 @@ GuiRenderer::Frame GuiRenderer::prepare(const GuiGraphics& graphics) {
                 }
                 const float step = float(16 * g.scale) / float(impl->size);
                 const float u = float(slot % impl->side) * step, v = 1 - float(slot / impl->side) * step;
-                add(i.at, item.box, "@items", u, u + step, v, v - step);
+                add(i.at, item.box, item.alpha, "@items", u, u + step, v, v - step);
             }
             for (const auto& i : n.items) {
                 const Item& item = i.data;
@@ -495,7 +520,7 @@ GuiRenderer::Frame GuiRenderer::prepare(const GuiGraphics& graphics) {
                         (float(item.x) + 8 - float(box.x + box.right()) / 2) / 16,
                         (float(box.y + box.bottom()) / 2 - (float(item.y) + 8)) / 16, item.stack});
                 }
-                add(i.at, box, "@oversized/" + std::to_string(big.at(item.key)));
+                add(i.at, box, item.alpha, "@oversized/" + std::to_string(big.at(item.key)));
             }
 
             // 한 노드 안의 도형만 정렬한다. 글자는 입력 순서로 붙이고 배치는 노드를 넘어 이어진다.

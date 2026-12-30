@@ -75,7 +75,7 @@ const addons::Host kHost{[](const char* text) { world.logs.push_back(text); },
         world.particles.push_back({hex(wire, size), force != 0, {pos[0], pos[1], pos[2], velocity[0], velocity[1], velocity[2]}});
         return 1;
     },
-    [](int steps, double ahead, int most) { world.leads += steps == 1 && ahead == 1 && most == 3; }};
+    []() -> ParticleEngine* { return nullptr; }, [](int steps, double ahead, int most) { world.leads += steps == 1 && ahead == 1 && most == 3; }};
 }  // namespace
 
 int main(int argc, char** argv) try {

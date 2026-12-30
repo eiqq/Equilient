@@ -18,6 +18,13 @@ struct TintSource {
     int value = -1;  // Constant 면 색(ARGB), 아니면 바이옴 색을 물어볼 자리의 y 차이
 };
 
+struct BlockDye {  // 애드온이 정한 블록의 색 (world.tint)
+    std::uint32_t color = 0;  // ARGB. 0 이면 게임대로
+    bool whole = false;       // 게임이 물들이지 않는 블록이라 모든 면에 곱한다
+    bool operator==(const BlockDye& o) const { return color == o.color && whole == o.whole; }
+};
+using Dyes = std::vector<BlockDye>;  // [상태]. 만든 뒤에는 바뀌지 않아 메시를 만드는 스레드가 함께 읽는다
+
 struct Box { double min[3], max[3]; };  // 블록 하나가 0~1
 
 struct BlockType {
@@ -71,9 +78,14 @@ public:
     const BlockFacts& operator[](int state) const { return states[std::size_t(state)]; }
     const BlockType& type(int state) const { return types[states[std::size_t(state)].block]; }
     int defaultState(std::string_view block) const;  // 없으면 예외
+    int fluidBlock(int state) const;  // 이 칸에 든 유체를 블록으로 적은 상태 (FluidState.createLegacyBlock). 계단이나 해초에 든 물은 water 의 처음 상태다
 
     const std::vector<Box>& shape(int id) const { return shapes[std::size_t(id)]; }             // BlockFacts::collision, outline
     const std::vector<TintSource>& tints(int id) const { return tintLists[std::size_t(id)]; }  // BlockFacts::tint, 색 칸 순서
+    bool tinted(const BlockFacts& f, int index) const {  // 게임이 이 색 칸에 색을 곱하는가
+        const auto& list = tints(f.tint);
+        return unsigned(index) < list.size() && (list[std::size_t(index)].kind != TintSource::Constant || list[std::size_t(index)].value != -1);
+    }
 
     bool shouldRenderFace(const BlockFacts& self, const BlockFacts& neighbor, int direction, bool cutoutLeaves = true) const;  // Block.shouldRenderFace
     bool facesOcclude(int a, int b) const { return merge[std::size_t(a) * faces.size() + std::size_t(b)] != 0; }              // Shapes.faceShapeOccludes
@@ -93,6 +105,7 @@ private:
     std::vector<Face> faces;
     std::vector<std::uint8_t> hide, merge, skip;  // 참거짓 표
     std::size_t skipColumns = 0;
+    int water = 0, lava = 0;
 };
 
 }  // namespace mc

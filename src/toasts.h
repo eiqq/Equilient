@@ -34,13 +34,22 @@ public:
     void socialInteractions();
     void hideSocialInteractions() { hide(Icon::SocialInteractions); }
 
-    void system(System, Component title, std::optional<Component> message = {}, bool replace = true);
+    bool system(System, Component title, std::optional<Component> message = {}, bool replace = true);  // 애드온이 막았으면 거짓
     void hide(System);
     void unsecureServer();
     void lowDiskSpace();
     void packLoadFailure(std::optional<Component> message = {});
     void packCopyFailure(std::string path);
     void fileDropFailure(int count);
+    struct Guest {  // 애드온의 알림 (hud.toast)
+        std::weak_ptr<const void> owner;  // 이것이 없어지면 알림도 사라진다
+        std::optional<Component> title, text;
+        ItemStack item;
+        std::string picture;  // 그림의 이름. 있으면 아이템 대신 그린다
+        int millis = 5000;
+    };
+    bool room(const std::weak_ptr<const void>& owner) const;  // 같은 주인의 것이 너무 많이 기다리고 있으면 거짓
+    bool guest(Guest toast);                                  // 자리(room)가 없으면 거짓
     System downloadToken();  // 여러 묶음이 동시에 올 수 있다
     void download(System token, int index, int count, std::int64_t bytes = -1, std::int64_t totalBytes = -1);
     void downloadFinished(System token, int failed, int count);

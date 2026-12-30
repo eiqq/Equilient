@@ -184,6 +184,11 @@ private:
 };
 
 int lightWithEmission(int light, int emission);
+inline std::uint32_t multiply(std::uint32_t a, std::uint32_t b) {  // ARGB.multiply
+    std::uint32_t o = 0;
+    for (int s = 0; s < 32; s += 8) o |= ((a >> s & 255) * (b >> s & 255) / 255) << s;
+    return o;
+}
 float distanceSqOf(const Mat4& pose, const Float3& origin = {});
 
 }  // namespace mc

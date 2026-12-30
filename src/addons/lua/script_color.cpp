@@ -81,8 +81,10 @@ std::uint32_t View::color(int state, int x, int y, int z) {
     if (colors->states.empty()) colors->states.resize(game.blocks.size());
     auto& f = colors->states[state];
     if (!f.known) f = colors->face(at, state);
-    if (f.tint.kind == TintSource::Constant && f.tint.value == -1) return f.rgb;
-    const auto tint = std::uint32_t(at.tints ? effect_biome::tint(game, *at.tints, f.tint, {x, y, z}, at.ui.options.biomeBlendRadius)
+    const bool plain = f.tint.kind == TintSource::Constant && f.tint.value == -1;
+    const BlockDye dye = game.world.dyes ? (*game.world.dyes)[std::size_t(state)] : BlockDye{};
+    if (plain && !(dye.color && dye.whole)) return f.rgb;
+    const auto tint = dye.color ? dye.color : std::uint32_t(at.tints ? effect_biome::tint(game, *at.tints, f.tint, {x, y, z}, at.ui.options.biomeBlendRadius)
                                              : f.tint.kind == TintSource::Water ? 0x3f76e4 : f.tint.kind == TintSource::Constant ? f.tint.value : 0x83b955);
     const auto channel = [&](int shift) { return (f.rgb >> shift & 255) * (tint >> shift & 255) / 255 << shift; };
     return channel(16) | channel(8) | channel(0);

@@ -21,10 +21,13 @@ namespace mc {
 class ChatGuest;
 class GuiGraphics;
 class Pack;
+class ParticleEngine;
 class World;
 class Entities;
+class Game;
 struct Component;
 struct Entity;
+struct EntityLook;
 struct HitResult;
 struct BlockPos;
 struct ItemStack;
@@ -49,6 +52,12 @@ struct Panel {
     std::string type = {};
     int x = 0, y = 0, w = 0, h = 0;
 };
+struct ScreenInput {  // 게임 화면에 온 입력. 화면이 받기 앞서 애드온에 보인다 (ScreenKeyboardEvents, ScreenMouseEvents)
+    enum Kind { Key, Button, Drag, Wheel } kind;
+    int code = 0;      // 키의 자리 (SDL_Scancode), 마우스 단추 (SDL)
+    bool down = true;  // Key, Button: 눌렀다, 뗐다
+    double x = 0, y = 0, dx = 0, dy = 0;
+};
 struct Command {
     std::shared_ptr<const Component> help, usage;
     std::function<void(const std::string&)> run;
@@ -65,6 +74,10 @@ struct Reconnect {
     double delay() const;
 };
 enum class ChunkEvent { Load, Unload, Replace };
+struct DebugLines {  // 애드온 하나가 F3 에 더하는 줄
+    std::string name;
+    std::vector<std::string> left, right;
+};
 struct Controls {
     static inline bool watchHands = false;
     static inline void (*tooltip)(GuiGraphics&, const ItemStack&, ItemLines&) = nullptr;
@@ -76,12 +89,15 @@ struct Controls {
     static inline void (*chunk)(const World&, ChunkEvent, int, int) = nullptr;
     static inline void (*block)(const World&, const BlockPos&, int, int) = nullptr;
     static inline bool (*title)(const char*, Component*, int*) = nullptr;
+    static inline bool (*toast)(const char* kind, const Component& title, const Component* text) = nullptr;  // 게임이 알림을 띄우려 한다. 거짓이면 띄우지 않는다
     static inline void (*leaving)(const Departure&, Reconnect&) = nullptr;
     static inline bool (*press)(const std::string&, bool) = nullptr;
     static inline bool (*slot)(int, int, int) = nullptr;
     static inline bool (*screen)(ScreenHost&, Screen&, const Panel&, std::shared_ptr<Screen>&) = nullptr;
+    static inline bool (*input)(ScreenHost&, const Screen&, const Panel&, const ScreenInput&) = nullptr;  // 거짓이면 화면이 받지 않는다
     static inline bool (*sound)(SoundRequest&) = nullptr;
     static inline float (*particle)(const std::string&) = nullptr;
+    static inline const EntityLook& (*look)(const Game&, const Entity&) = nullptr;  // 이 엔티티를 어떻게 그리나 (entity_look.h). 돌려준 것은 다시 부르기 전까지만 쓴다
     static inline bool (*send)(std::string&, bool) = nullptr;
     static inline bool acting = false;
     struct Action {
@@ -93,11 +109,12 @@ struct Controls {
     static inline Lens (*lens)(double seconds) = nullptr;
     static inline bool (*turn)(double yaw, double pitch) = nullptr;  // 마우스로 시점을 돌린다 (도). 참이면 몸은 돌지 않는다
     static inline bool (*wheel)(double amount) = nullptr;
+    static inline void (*debug)(const std::function<void(const DebugLines&)>& show) = nullptr;  // F3 를 띄운 동안 그릴 때마다. 애드온에는 틱마다 한 번만 묻는다
     static inline bool unsignedChat = false;  // 다음 접속부터 열쇠를 알리지 않는다. 열쇠가 없으면 서명도 없다
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
     // 게임의 일에 끼어드는 것 모두. 뒤에 있는 탭이 도는 동안에는 비워 둔다 (tabs.cpp)
-    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, leaving, press, slot, screen, sound, particle, send, acting, lens, turn, wheel); }
+    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, toast, leaving, press, slot, screen, input, sound, particle, look, send, acting, lens, turn, wheel); }
 };
 
 struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안에만 부른다
@@ -114,6 +131,7 @@ struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안
     int (*display)(int entity, const void* metadata, std::size_t size);          // 디스플레이 엔티티에 메타데이터를 넣는다 (SET_ENTITY_DATA 에서 번호 뒤의 부분). 그런 것이 없으면 0
     int (*where)(const std::uint8_t uuid[16], double pos[3]);                    // 엔티티의 자리. 없으면 0
     int (*particle)(const void* wire, std::size_t size, const double pos[3], const double velocity[3], int force);  // 입자 하나 (ParticleTypes.STREAM_CODEC). 모양이 틀리면 0
+    ParticleEngine* (*particles)(void);                                     // 지금 장면의 입자. 없을 수 있다
     void (*lead)(int steps, double ahead, int most);                        // 이번 틱: 내가 탄, 서버가 움직이는 몹을 steps 틱에 나눠 옮기고 속도로 ahead 틱 앞을 그린다. 소식이 끊기면 most 틱까지 이어 간다
 };
 
@@ -123,6 +141,11 @@ struct Tab {
     bool front = false;
     const char* state = "";                   // connecting, playing, lost
     std::string name, address, reason;        // reason: 끊긴 까닭
+    double volume = 0;                        // 뒤에 있을 때의 소리
+};
+struct TabPicture {  // 뒤에 있는 세션의 그림
+    bool live = false;  // 뒤로 갈 때의 화면이 아니라 지금의 월드. 아래는 이때만 본다
+    int width = 480, height = 270, distance = 6, fps = 30;
 };
 struct TabHost {
     virtual ~TabHost() = default;
@@ -130,9 +153,17 @@ struct TabHost {
     virtual int open(const std::string& address) = 0;  // 빈 글이면 서버 목록에서 고르게 한다. 새 탭의 번호, 열 수 없으면 0
     virtual bool show(int id) = 0;
     virtual bool close(int id) = 0;
+    virtual bool say(int id, const std::string& text) = 0;      // 뒤에 있는 것에서 채팅이나 명령어를 보낸다. 월드에 있지 않으면 거짓
+    virtual bool volume(int id, double value) = 0;              // 뒤에 있을 때 서버의 소리를 이 크기로 낸다
+    virtual bool rename(int id, const std::string& name) = 0;   // 빈 글이면 처음 이름으로
+    virtual bool move(int id, int place) = 0;                   // 왼쪽에서 몇 번째 (0부터)
+    virtual bool reconnect(int id) = 0;                         // 뒤에서 끊긴 것을 같은 서버와 계정으로 다시 잇는다
+    virtual std::string picture(int id, const TabPicture& how) = 0;  // 그릴 그림의 이름. 앞에 있거나 아직 없으면 빈 글. live 는 계속 부르는 동안만 움직인다
+    virtual void bar(bool on) = 0;                              // 창 위의 줄을 보이거나 감춘다
     static inline TabHost* now = nullptr;                                       // 없으면 탭을 열 수 없는 곳이다 (런처, 시험)
     static inline void (*event)(const char* kind, const Tab&) = nullptr;        // 듣는 애드온이 있을 때만
-    static inline void (*chat)(int id, const Component& text, const ChatInfo&, const std::string& sender, const Language*) = nullptr;
+    static inline void (*chat)(const Tab&, const Component& text, const ChatInfo&, const std::string& sender, const Language*) = nullptr;
+    static inline void (*title)(const Tab&, const char* kind, const Component& text, const Language*) = nullptr;  // 뒤에 있는 것의 제목과 액션바
 };
 
 // 게임 창 (display.h)

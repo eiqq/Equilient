@@ -23,6 +23,7 @@ public:
         bool transferred = false, warned = false;  // 다른 서버가 넘겼다. warned: 앞 서버에서 이미 채팅 서명 알림을 봤다
         Session::Cookies cookies;
         std::vector<std::pair<std::string, std::string>> properties;  // 주소 뒤에 붙은 것 (ServerAddress::properties)
+        Target moved(const ServerTarget& to) const;  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
     };
     Play(Shell& shell, Target target);
     ~Play();

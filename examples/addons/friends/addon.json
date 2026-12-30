@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "friends",
+  "name": {"en": "Friends", "ko": "친구 표시"},
+  "description": {"en": "Outlines the players on your list. /friend adds or removes one, and a key hides everyone else.", "ko": "목록에 넣은 플레이어에 테두리를 두릅니다. /friend 로 넣고 빼고, 키로 나머지 사람을 숨깁니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "keys": [{"id": "others", "name": {"en": "Hide or show everyone else", "ko": "나머지 사람 숨기기/보이기"}, "default": "j"}]
+}

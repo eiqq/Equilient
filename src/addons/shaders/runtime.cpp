@@ -105,6 +105,7 @@ class Runtime final : public SceneLook {
     int width=0,height=0,epoch=-1,worldClock=-1;
     bool info = false, first = true;
     double last = 0;
+    std::int64_t shownTick=-1, shownBefore=0, shown=0;  // 애드온이 정한 시각 (camera.time): 받은 틱, 지난 틱의 것, 이번 것
     TexturePtr texture(int w,int h,VkFormat format=rgba,bool mip=false) {
         require(w>0 && h>0 && w<=device.maxTextureSide() && h<=device.maxTextureSide(),"Target exceeds device limit");
         int levels = 1;
@@ -403,9 +404,17 @@ public:
             }
             auto dim=packDimension(g);
             u.cameraBlock[3]=dim=="minecraft:the_nether"?-1.f:dim=="minecraft:the_end"?1.f:dim=="minecraft:overworld"?0.f:2.f;
-            if (worldClock>=0) u.time[1]=float(g.clocks.total(worldClock)%24000)+f.partial;
+            if (const auto& own=g.tweaks.time; own && worldClock>=0) {  // 틱마다 뛰는 값이라 지난 것에서 이어 준다. 멈춰 둔 시각은 멈춰 있다. 한꺼번에 크게 옮기면 해처럼 바로 넘어간다 (Environment::get)
+                if (const bool fresh=shownTick<0; fresh || shownTick!=g.clocks.gameTime) shownBefore=fresh?*own:shown, shownTick=g.clocks.gameTime;
+                shown=*own;
+                const double moved=std::remainder(double(shown-shownBefore),24000.);
+                u.time[1]=float(std::fmod(double(shown%24000)+24000-(std::abs(moved)<6000?moved*(1-f.partial):0),24000.));
+            } else {
+                shownTick=-1;
+                if (worldClock>=0) u.time[1]=float(g.clocks.total(worldClock)%24000)+f.partial;
+            }
             u.sky[3]=f.brightness;
-            u.weather[0]=g.weather.rainLevel();
+            u.weather[0]=g.weather.seen(g.tweaks).rainLevel();
             u.effects={g.sight.has(Sight::Effect::Blindness)?1.f:0.f,g.sight.blend(Sight::Effect::Darkness,f.partial),g.sight.nightVision(f.partial),0};
             if (f.interaction) for (int i:{0,1}) {
                 auto it=emission.find(f.interaction->inventory.hand(i).item);

@@ -1,5 +1,5 @@
 {
-  "api": 3,
+  "api": 1,
   "id": "locks",
   "name": {"en": "Slot locks", "ko": "칸 잠금"},
   "description": {"en": "Press K over a slot to protect it.", "ko": "칸을 가리키고 K를 눌러 잠급니다."},

@@ -16,7 +16,7 @@ std::optional<bool> toggle(lua_State* l, int index) {  // 참, 거짓, nil
 }
 void asked(lua_State* l, const char* what) {  // 창이 갑자기 바뀌지 않게, 플레이어가 방금 시킨 일일 때만
     const Script& s = script(l);
-    if (!s.inKey && !s.inClick && !s.runningCommand) luaL_error(l, "%s requires a key, a click or a command", what);
+    if (!s.inKey && !s.gesture && !s.runningCommand) luaL_error(l, "%s requires a key, a click or a command", what);
 }
 
 int mode(lua_State* l) {

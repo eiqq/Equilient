@@ -1,6 +1,8 @@
 #include "effects.h"
 
+#include "addons/addon_api.h"
 #include "ambience.h"
+#include "entity_look.h"
 #include "entity_motion.h"
 #include "entity_render.h"
 #include "gen/packet_ids.h"
@@ -233,6 +235,8 @@ struct Effects::Binding {
 
 int Effects::Binding::tint(int s, Int3 p, bool falling) const {
     if (s<0 || s>=g.blocks.size()) return -1;
+    if (g.world.dyes && !falling)  // 잔디 블록에서 튀는 것은 흙이다 (effect_biome::tint)
+        if (const BlockDye dye=(*g.world.dyes)[std::size_t(s)]; dye.color && g.blocks.type(s).name!="minecraft:grass_block") return int(dye.color);
     if (!tints.empty() && !g.blocks.tints(g.blocks[s].tint).empty()) {
         // 블록 하나가 부서지면 같은 자리의 입자 수십 개가 같은 색을 묻는다. 혼합 반경 7이면 한 번에 225칸을 섞는다 (바닐라는 BlockTintCache)
         const std::tuple key{s, p[0], p[1], p[2], blend, g.clocks.gameTime};
@@ -272,7 +276,7 @@ void Effects::Binding::callbacks() {
         return y>g.world.dimension().minY ? y : -1000000;
     };
     cb.raining=[this](Int3 p) {
-        if (animate && (g.weather.rainLevel()<=.2 || g.world.rainHeight(p[0],p[2])>p[1])) return false;
+        if (animate && (g.weather.seen(g.tweaks).rainLevel()<=.2 || g.world.rainHeight(p[0],p[2])>p[1])) return false;
         return g.world.loaded(p[0]>>4,p[2]>>4) && effect_biome::rain(g,p,seaLevel);
     };
     cb.light=[this](Int3 p) {
@@ -335,11 +339,15 @@ void Effects::Binding::callbacks() {
         if (original.capturePickup) return original.capturePickup(id);
         const Entity* e=g.entities.find(id);
         if (!e || !models) return {};
+        const auto look=addons::Controls::look ? std::make_shared<const EntityLook>(addons::Controls::look(g,*e)) : nullptr;  // 감춘 것과 그림자가 주울 때만 나타나지 않게
+        if (look && look->has(EntityLook::Hidden)) return {};
         auto v=std::make_shared<EntityView>();
         mc::tick(*v,*e);
+        v->look=look.get();
+        v->glowing=false;  // ItemPickupParticle: outlineColor = 0
         v->light=pe.cb.light(cell(e->pos));
         if constexpr (MC < 260400) v->shadowFrom={e->pos,camera?squared(e->pos,camera->position):0};  // ItemPickupParticle: 그림자는 줍는 순간의 것이 따라간다
-        return [this,v](Double3 p){ pickup(*v,p); };
+        return [this,v,look](Double3 p){ pickup(*v,p); };
     };
     cb.pickupModel=[this](int id,Double3 p){
         if (original.pickupModel) original.pickupModel(id,p);
@@ -900,7 +908,8 @@ void Effects::tick() {
     if (game.running()) b.tickBlocks();
     b.ambient.tick();
     sound.tick();
-    if (game.running()) particles.weatherTick(game.clocks.gameTime,game.weather.rainLevel(),weatherRadius);
+    const Weather sky=game.weather.seen(game.tweaks);  // 빗방울과 빗소리는 보이는 날씨를 따른다
+    if (game.running()) particles.weatherTick(game.clocks.gameTime,sky.rainLevel(),weatherRadius);
     particles.tickExplosions();
     if (!game.running()) return;
     if (me) {
@@ -910,7 +919,7 @@ void Effects::tick() {
             if (id=="minecraft:barrier" || id=="minecraft:light") marker=game.blocks.defaultState(id);
         }
         b.darken=game.environment ? int(15-game.environment->number("gameplay/sky_light_level",1)) : 0;
-        particles.cb.thunderTick=game.weather.thunderLevel()>.9 ? int(game.clocks.gameTime%200) : -1;
+        particles.cb.thunderTick=sky.thunderLevel()>.9 ? int(game.clocks.gameTime%200) : -1;
         b.animate=true;
         particles.animateTick(cell(me->pos),b.animation,marker);
         b.animate=false;

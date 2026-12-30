@@ -42,6 +42,7 @@ public:
     void aim(Features& out) { target = &out; }
 
     std::uint32_t edge = 0;  // 지금 그리는 물체의 발광 테두리 색 (ARGB). 0 이면 없다
+    bool hollow = false;     // 블록은 테두리만 (BlockModelRenderState.submitOnlyOutline)
     MovingBlocks moving;    // 떨어지는 블록과 움직이는 피스톤
     bool improved = false;  // 개선된 투명도로 그린다. 비치는 블록의 금은 다른 그림을 쓴다
     std::uint32_t textBackground = 63u << 24;
@@ -57,6 +58,23 @@ public:
     // origin: 카메라 기준 엔티티 자리
     void display(Features& out, const Entity& e, const Camera& camera, const Float3& origin, float partial, int light, const ItemContext& context);
     bool translucent(int state);              // 비치는 면이 있는 블록인가 (BlockStateModel.hasMaterialFlag)
+    // 블록 하나의 면들을 제 모서리에서 잰 것. 애드온이 세계에 그리는 블록(Gizmos::blocks)이 자리와 색만 바꿔 되풀이해 쓴다. 팩이 바뀔 때까지 그대로다
+    struct Stamp {
+        static constexpr int kBare = -2, kWet = -3;  // tint 의 다른 뜻: 코드가 그리는 면 (world.tint 가 칠하지 않는다) · 여기 든 유체의 면
+        struct Face { BlockVertex at[4]; int side = -1, tint = -1; };  // side: 그쪽 이웃이 가리면 뺀다. tint: 색 칸. light 는 스스로 내는 빛
+        struct Sheet { const gpu::Texture* texture; gpu::SamplerInfo sampler; bool clear; std::vector<Face> faces; };
+        std::vector<Sheet> sheets;
+        static std::uint32_t times(std::uint32_t a, std::uint32_t b) {  // 두 색을 칸마다 곱한다
+            std::uint32_t out = 0;
+            for (int bit = 0; bit < 32; bit += 8) out |= (a >> bit & 255) * (b >> bit & 255) / 255 << bit;
+            return out;
+        }
+        static std::uint32_t rgba(std::uint32_t argb) { return (argb & 0xff00ff00u) | (argb >> 16 & 255) | (argb & 255) << 16; }  // BlockVertex 의 차례로 (메모리에 R, G, B, A)
+    };
+    const Stamp& stamp(int state);
+    std::uint32_t hue(int state, int tint, BlockPos at) const;        // 그 자리에 놓인 블록에서 Face::tint 에 곱할 색 (BlockVertex 의 차례)
+    bool covered(int state, int neighbor, int side, bool wet) const;  // 이웃이 이 블록의 그쪽 면을 가리는가. wet: 여기 든 유체의 면
+    void resolve(const ItemStack& stack, ItemDisplayContext where, const ItemContext& context, ItemRender& into) const { a.itemModels.resolve(stack, where, context, into); }  // item 에 넘길 모델
     Box bounds(const ItemRender& item) const;  // ItemStackRenderState.getModelBoundingBox
     void upload();  // 렌더패스 밖에서, 글자를 다 다룬 뒤: 새로 붙은 글자를 올린다
 
@@ -114,6 +132,7 @@ private:
     struct Flat { QuadMesh solid, clear; const gpu::Texture* texture = nullptr; };  // 불투명한 면과 비치는 면
     std::unordered_map<const ItemGeometry*, Flat> flatItems;          // 처음 그릴 때 펴 둔다. 모델은 팩이 바뀔 때까지 그대로다
     std::unordered_map<int, std::pair<QuadMesh, bool>> flatBlocks;    // 블록 상태 -> 면, 비치는 면이 있는가
+    std::unordered_map<int, Stamp> stamps;
     double millis = 0;
     int grass = -65281;  // 월드 밖에서의 풀 색 (GrassColor.getDefaultColor)
 

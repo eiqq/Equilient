@@ -16,6 +16,7 @@ public:
     Textures(gpu::Device& device, const Resources& resources) : device(device), resources(resources) {}
     const LoadedTexture& get(const std::string& id);  // "minecraft:textures/entity/cow/cow.png". 없으면 자주·검정 바둑판. 렌더패스 밖에서
     const LoadedTexture& add(const std::string& id, const Image& image, const gpu::SamplerInfo& sampler = {}, bool dynamic = true);
+    void lend(const std::string& id, gpu::TexturePtr texture);  // 다른 곳에서 그린 그림을 이 이름으로 쓰게 한다. 비면 놓는다
     const auto& loaded() const { return all; }
     // 색판을 갈아 끼운 그림 (PalettedTextureManager): 갑옷 장식. 돌려주는 것은 get 에 넣을 이름이다. 바닐라는 한 장에 모으지만 우리는 하나씩 둔다
     std::string paletted(const std::string& base, const std::string& palette);

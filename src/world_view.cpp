@@ -33,6 +33,7 @@ SoundDevice soundDevice(const Shell& s) {
     try { name = Json::parse(s.options.get("soundDevice")).string(); } catch (const std::exception&) {}
     return {s.silent ? std::filesystem::path() : std::filesystem::path("dev/natives/OpenAL.dll"), name, s.options.directionalAudio, 30};
 }
+std::string chosenDevice(const Shell& s) { return s.options.get("soundDevice") + (s.options.directionalAudio ? "+" : ""); }  // 설정에서 바꾸면 달라진다
 
 }  // namespace
 
@@ -75,6 +76,11 @@ WorldView::Scene::Scene(WorldView& v)
     };
 }
 
+WorldView::Peek::Peek(WorldView& v) : options(v.shell.options), renderer(v.pack(), v.game, options, "data", true), registries(v.game.registryEpoch) {
+    options.improvedTransparency = false, options.chunkSectionFadeInTime = 0;
+    renderer.play(v.play, &v.eyes, &v.maps);
+}
+
 WorldView::WorldView(Shell& s) : shell(s), game("data", s.jar), play(game, "data"), hud(game, s.options), ui(s.window, game, play, s.options), toasts(ui.host), debug((s.home / "debug-profile.json").u8string()) {
     ui.debugKey = [this](const KeyPress& key, bool down) { return debugKey(key, down); };
     ui.applyPacks = [this](const auto& extra) {
@@ -93,7 +99,7 @@ WorldView::WorldView(Shell& s) : shell(s), game("data", s.jar), play(game, "data
         if (!overlay) ui.refresh();
     };
     debug.saveOptions = [this] { if (shell.save) shell.save(); };
-    hud.play = &play;
+    hud.play = &play, hud.debugOpen = [this] { return debug.overlay(); };
     game.sight.timing = Sight::Timing(s.millis());
     hud.hud.popBubble = [this](int empty) { if (scene && scene->effects) scene->effects->popBubble(empty); };
     hud.head = [this](GuiGraphics& g, const HudInput::Player& p, int x, int y, int size, std::uint32_t color) {  // PlayerFaceExtractor
@@ -139,7 +145,7 @@ std::string WorldView::skinOf(const Uuid& id) {
 WorldView::~WorldView() {
     hud.hud.guests.clear();
     forgetItemTooltips(game.registries);
-    if (scene) shell.device.waitIdle();
+    if (scene || peeking) shell.device.waitIdle();
 }
 
 void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra, bool mine) {
@@ -165,6 +171,7 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     hud.setLanguage(nullptr);
     scene.reset();
     const auto start = shell.millis();
+    quiet.reset(), peeking.reset();
     if (kept) shell.baked = std::exchange(kept, nullptr);  // 뒤로 가기 전에 읽은 것
     const bool same = shell.baked && shell.baked->fits(all, shell.options);
     if (!same) {
@@ -194,6 +201,7 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
         };
     };
     auto texture = [this](const std::string& id, const Image& image) {
+        if (!scene) return;  // 팩을 읽다가 실패한 사이에 물러나는 애드온이 올리려 한다
         Textures& textures = scene->renderer.parts().textures;
         const auto had = textures.loaded().find(id);
         if (had != textures.loaded().end() && had->second.texture->width == image.width && had->second.texture->height == image.height)
@@ -203,7 +211,7 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     auto folder = [](const std::filesystem::path& path) {
         return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
     };
-    hud.hud.guests = addons::chat({ui.host, shell.window.handle(), shell.home, texture, &hud, [](const std::string& id, std::string ogg) { SoundEngine::offer(id, std::move(ogg)); }, &a.blockModels, &a.tints, watch, folder});
+    hud.hud.guests = addons::chat({ui.host, shell.window.handle(), shell.home, texture, &hud, [](const std::string& id, std::string ogg) { SoundEngine::offer(id, std::move(ogg)); }, [this] { return scene ? &scene->sound : nullptr; }, &a.blockModels, &a.tints, watch, folder, &toasts});
     for (const BlockType& b : game.blocks.types) if (b.name == "minecraft:nether_portal") hud.portalSprite = a.blockModels.particle(b.defaultState);
     itemTooltipContext(game.registries).mapInfo = [this](int id) { return maps.info(id); };
     if (playing) playing = 0, toasts.nowPlaying({});
@@ -221,6 +229,37 @@ void WorldView::rest(std::shared_ptr<Baked> words) {
     auto& hooks = containers::hooks(ui.host);
     hooks.picture = nullptr, hooks.bannerSprite = nullptr;
     if (scene) shell.device.waitIdle(), scene.reset();
+    hum(loudness);
+}
+
+void WorldView::hum(double volume) {
+    loudness = volume;
+    if (!kept || volume <= 0 || !game.environment) return quiet.reset();
+    if (!quiet) quiet = std::make_unique<Quiet>(kept->resources, chosenDevice(shell), soundDevice(shell), game);
+    volumes();
+}
+
+void WorldView::peek(int width, int height, int distance, double seconds) {
+    if (peeking && peeking->registries != game.registryEpoch) unpeek();  // 그사이 다른 서버로 넘어갔다
+    if (!peeking) peeking = std::make_unique<Peek>(*this);
+    Peek& p = *peeking;
+    if (!p.color || p.color->width != width || p.color->height != height) {
+        const auto made = [&](VkFormat format, VkImageUsageFlags usage) { return shell.device.createTexture(format, width, height, usage); };
+        p.color = made(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT), p.depth = made(VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        p.picture = shell.device.mipView(made(VK_FORMAT_R8G8B8A8_UNORM, 0), 0, true);
+    }
+    p.options.renderDistance = std::min(distance, shell.options.renderDistance), p.options.fov = shell.options.fov, p.options.gamma = shell.options.gamma;
+    for (int n = std::min(std::exchange(p.ticks, 0), 20); n > 0; n--) {
+        const std::int64_t now = shell.millis();  // 앞과 같은 팩이면 움직이는 그림은 앞에서 넘긴다
+        p.renderer.tick(pack() != shell.baked && now - pack()->animated >= 45 && (pack()->animated = now));
+    }
+    p.renderer.render(game.world, p.color, p.depth, game.sight.timing.frame(shell.millis()), seconds);
+    p.ready = p.ready || !p.renderer.busy();
+    if (p.ready) shell.device.blit(*p.color, *p.picture, true);
+}
+
+void WorldView::unpeek() {
+    if (peeking) shell.device.waitIdle(), peeking.reset();
 }
 
 void WorldView::reload(std::vector<std::shared_ptr<Pack>> extra) {
@@ -233,12 +272,13 @@ void WorldView::whenCovered(std::function<void()> action) {
 }
 
 void WorldView::volumes() {
-    if (!scene) return;
+    if (!scene && !quiet) return;
     for (int i = 0; i <= int(SoundSource::UI); i++) {
         const float v = shell.silent ? 0.0f : float(shell.options.soundVolumes[std::size_t(i)]);
-        scene->sound.setVolume(SoundSource(i), v);
+        if (scene) scene->sound.setVolume(SoundSource(i), v);
+        else quiet->sound.setVolume(SoundSource(i), i ? v : v * float(loudness));  // 첫째가 전체 음량이다
     }
-    if (!shell.silent) toasts.musicOptionsChanged();
+    if (scene && !shell.silent) toasts.musicOptionsChanged();
 }
 
 void WorldView::tick() {
@@ -267,6 +307,14 @@ void WorldView::tick() {
             const auto& volume = shell.options.soundVolumes;
             toasts.nowPlaying(music.currentFile(), !shell.silent && float(volume[0]) * float(volume[1]) > 0);
         }
+    }
+    if (!quiet && loudness > 0 && kept) hum(loudness);  // 뒤에 있는 동안 월드에 들어갔다
+    if (peeking) peeking->ticks++;
+    if (quiet) {
+        if (auto chosen = chosenDevice(shell); quiet->sound.deviceChanged() || quiet->device != chosen) quiet->device = std::move(chosen), quiet->sound.restart(soundDevice(shell));
+        volumes();
+        if (game.cameraEntity()) quiet->sounds.listen(game.camera(1));
+        quiet->sound.tick();
     }
     ui.tick();
     debug.tick(ui.host), apply(debugKeys.tick(ui.host));
@@ -327,7 +375,7 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
         return;
     }
     scene->self->hidden = hud.hidden;
-    const bool axes = debug.enabled(DebugScreen::Id::Crosshair);
+    const bool axes = debug.enabled(DebugScreen::Id::Crosshair) && !(hud.hud.custom && hud.hud.custom->taken(HudParts::Crosshair));  // 애드온이 조준점을 맡았으면 F3 의 축도 그 뜻을 따른다
     scene->self->crosshair(axes && !hud.hidden && eyes.firstPerson(game) ? scale : 0);
     scene->renderer.debug = debug.visible() ? &debug : nullptr;
     scene->renderer.hitboxes = debug.enabled(DebugScreen::Id::EntityHitboxes), scene->renderer.chunkBorders = debug.enabled(DebugScreen::Id::ChunkBorders);

@@ -60,6 +60,7 @@ public:
     int simulationDistance = 0;
     bool ready = true;          // 내 몸이 움직이기 시작했다. 직접 노는 쪽은 불러오는 화면이 걷힐 때까지 거짓으로 둔다 (LocalPlayer.hasClientLoaded)
     Uuid myUuid{};
+    std::string myName;         // 서버가 확인해 준 이름
     std::vector<std::string> postEffects;    // 서버가 나에게 건 것
     std::map<Uuid, packet::PlayerInfo> players;
     int playersChanges = 0;                  // 접속자 목록의 무엇이든(핑, 보이는 이름) 바뀔 때마다 커진다

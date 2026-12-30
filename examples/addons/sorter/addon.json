@@ -1,5 +1,5 @@
 {
-  "api": 3,
+  "api": 1,
   "id": "sorter",
   "name": {"en": "Sorter", "ko": "정리"},
   "description": {"en": "Sort storage or your backpack with R or /sort.", "ko": "R 키나 /sort로 상자 또는 가방을 정리합니다."},

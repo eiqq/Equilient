@@ -7,7 +7,7 @@ local effects = {"*", "smoke", "large_smoke", "campfire_cosy_smoke", "flame",
                  "splash", "rain", "portal", "heart", "happy_villager"}
 
 local function hide(id, on)
-  particles.hide(id == "*" and id or "minecraft:" .. id, on or nil)
+  particles.show(id == "*" and id or "minecraft:" .. id, not on)
 end
 local function restore()
   for id in pairs(settings.hidden) do hide(id, true) end
@@ -42,7 +42,7 @@ local function open()
     local item = heard[id]
     sounds[i] = {id = id, label = id .. "  x" .. item.count .. "  (" .. item.where .. ")"}
   end
-  client.open{
+  screen.open{
     title = "Quiet",
     layout = function(s, w, h)
       local rows = math.max(1, (h - 94) // 32)

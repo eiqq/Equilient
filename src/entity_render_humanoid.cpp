@@ -1,4 +1,5 @@
 #include "dressing.h"
+#include "entity_look.h"
 #include "json.h"
 #include "model_drawer.h"
 #include "pack.h"
@@ -699,6 +700,10 @@ static void trimLayer(const Render& r, const EntityModel& model, const EntityPos
     }
 }
 
+static bool capeShown(const EntityView& v) {  // 끄면 겉날개도 망토의 무늬를 쓰지 않는다
+    return v.cape && v.i("showCape", v.i("DATA_PLAYER_MODE_CUSTOMISATION", 127) & 1) && !(v.look && v.look->has(EntityLook::NoCape));
+}
+
 // 다음에 쓸 번호를 돌려준다.
 static int drawEquipment(const Render& r, const EntityModel& model, const EntityPose& p, const ItemStack& stack, const Json& info, const std::string& type, int order) try {
     const auto* set = layers(info, type);
@@ -709,7 +714,8 @@ static int drawEquipment(const Render& r, const EntityModel& model, const Entity
     const auto* overrideGlint = stack.component("minecraft:enchantment_glint_override");
     const auto* trim = type == "humanoid_baby" ? nullptr : stack.component("minecraft:trim");
     const bool foil = overrideGlint ? overrideGlint->i32() != 0 : (enchant && !enchant->fields.empty());
-    bool glint = foil && !trim;
+    const bool thin = v.look && v.look->opacity < 1;  // 따로 얹는 광택은 비치는 갑옷에 그려지지 않는다. 그때는 무늬가 있어도 갑옷이 반짝인다
+    bool glint = foil && (!trim || thin);
     for (const auto& layer : set->items()) {
         std::uint32_t color = 0xffffffff;
         if (const auto* dyeable = layer.find("dyeable")) {
@@ -720,14 +726,14 @@ static int drawEquipment(const Render& r, const EntityModel& model, const Entity
         const gpu::Texture* handle = nullptr;
         if (type == "wings" && avatar(v) && layer.boolean("use_player_texture", false)) {
             if (v.elytra) texture = "elytra", handle = v.elytra;
-            else if (v.cape && v.i("showCape", v.i("DATA_PLAYER_MODE_CUSTOMISATION", 127) & 1)) texture = "cape", handle = v.cape;
+            else if (capeShown(v)) texture = "cape", handle = v.cape;
         }
         // 염색 조건으로 건너뛴 층은 번호를 쓰지 않는다.
         r.draw(model, p, texture, glint ? "armor_cutout_no_cull_glint" : "armor_cutout_no_cull", v.light, kNoOverlay, color, handle, glint ? armorGlint(r) : Mat4{}, order++);
         glint = false;
     }
     if (!trim) return order;
-    trimLayer(r, model, p, type, info, *trim, foil, order);
+    trimLayer(r, model, p, type, info, *trim, foil && !thin, order);
     return order + (foil ? 2 : 1);
 } catch (const JsonError&) {
     return order;  // 잘못된 팩 하나가 다른 장비까지 가리지 않도록 한다.
@@ -845,7 +851,7 @@ static void wings(const Render& r, const Json& chest) {
 
 static void stuck(const EntityModel& m, const Render& r, bool stinger) {
     const int count = r.v.i(stinger ? "stingerCount" : "arrowCount", r.v.i(stinger ? "DATA_STINGER_COUNT_ID" : "DATA_ARROW_COUNT_ID"));
-    if (count <= 0) return;
+    if (count <= 0 || (r.v.look && r.v.look->has(EntityLook::NoArrows))) return;
     auto model = r.models.bake(stinger ? "bee_stinger" : "arrow");
     static const std::string textures[] = {"textures/entity/projectiles/arrow.png", "textures/entity/bee/bee_stinger.png"};
     const auto& texture = textures[int(stinger)];
@@ -887,11 +893,11 @@ static void stuck(const EntityModel& m, const Render& r, bool stinger) {
     }
 }
 
-static void cape(const Render& r, const Json& chest) {
+static void cape(const Render& r, const Json& plate, const Json& wing) {
     const auto& v = r.v;
-    if (!v.cape || v.invisible || !v.i("showCape", v.i("DATA_PLAYER_MODE_CUSTOMISATION", 127) & 1) || layers(chest, "wings")) return;
+    if (v.invisible || !capeShown(v) || layers(wing, "wings")) return;
     auto p = r.pose;
-    if (layers(chest, "humanoid")) p.translate(0, -0.053125f, 0.06875f);
+    if (layers(plate, "humanoid")) p.translate(0, -0.053125f, 0.06875f);
     const float t = v.partialTick;
     auto delta = [&](int j) {
         return mth::lerp(double(t), v.prevCloak[j], v.cloak[j]) - mth::lerp(double(t), v.prevPos[j], v.pos[j]);
@@ -946,10 +952,11 @@ void humanoidLayers(const EntityModel& m, const Render& r, const std::string& ar
     const Json* known = d ? d->chest : nullptr;
     if (!known) known = &equipment(r, equipmentId(v.item("chest"), "chest"));
     if (d) d->chest = known;
-    const Json& chest = *known;
+    const auto kept = [&](EntityLook::Field without) -> const Json& { return v.look && v.look->has(without) ? equipment(r, {}) : *known; };
+    const Json &plate = kept(EntityLook::NoArmor), &wing = kept(EntityLook::NoElytra);  // 가슴에 찬 것 하나가 갑옷이면서 겉날개일 수도 있다
     if (avatar(v)) {
         if (dressed) {
-            armor(r, m, armorLayer, chest);
+            armor(r, m, armorLayer, plate);
             heldItems(m, r);
         }
         stuck(m, r, false);
@@ -958,10 +965,10 @@ void humanoidLayers(const EntityModel& m, const Render& r, const std::string& ar
             setupHumanoid(ears, r);
             r.draw(ears, r.pose, "skin", "entity_solid", v.light, r.overlay, 0xffffffff, v.skin);
         }
-        cape(r, chest);
+        cape(r, plate, wing);
         if (dressed) {
             customHead(m, r);
-            wings(r, chest);
+            wings(r, wing);
         }
         if (v.type == "player") shoulders(r);
         if (v.spin) {
@@ -973,17 +980,17 @@ void humanoidLayers(const EntityModel& m, const Render& r, const std::string& ar
         }
         stuck(m, r, true);
     } else if (v.type == "armor_stand") {
-        armor(r, m, armorLayer, chest);
+        armor(r, m, armorLayer, plate);
         heldItems(m, r);
-        wings(r, chest);
+        wings(r, wing);
         customHead(m, r);
     } else {
         if (v.type != "giant") {
             customHead(m, r);
-            wings(r, chest);
+            wings(r, wing);
         }
         heldItems(m, r);
-        armor(r, m, armorLayer, chest);
+        armor(r, m, armorLayer, plate);
     }
 }
 }  // namespace entity

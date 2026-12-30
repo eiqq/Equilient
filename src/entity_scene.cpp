@@ -1,6 +1,9 @@
 #include "entity_scene.h"
+#include "addons/addon_api.h"
 #include "entity_extract.h"
+#include "entity_look.h"
 #include "entity_motion.h"
+#include "item_tooltip.h"
 #include "scene_look.h"
 
 #include <algorithm>
@@ -46,14 +49,53 @@ int useDuration(const ItemStack& s) {
     return s.item == "minecraft:spyglass" ? 1200 : s.item == "minecraft:brush" ? 200 : 0;
 }
 
+bool isFrame(const std::string& type) { return type == "minecraft:item_frame" || type == "minecraft:glow_item_frame"; }
+
+// 애드온이 정한 모습은 그리는 동안에만 얹는다. 틱의 셈과 가방 속의 나는 서버가 알린 모습 그대로다
+struct Disguise {
+    EntityView& v;
+    const bool glowing = v.glowing;
+    const float scale = v.scale, width = v.width, height = v.height, eyeHeight = v.eyeHeight;
+    Disguise(EntityView& view, const EntityLook& look, float grow, bool highlighted) : v(view) {  // highlighted: 관전자가 강조하는 키를 누르고 있다. 플레이어가 고른 것이라 끄지 않는다
+        v.look = &look;
+        if (look.knows(EntityLook::Outline)) v.glowing = look.outline || highlighted;
+        for (float* size : {&v.scale, &v.width, &v.height, &v.eyeHeight}) *size *= grow;
+    }
+    ~Disguise() { v.look = nullptr, v.glowing = glowing, v.scale = scale, v.width = width, v.height = height, v.eyeHeight = eyeHeight; }
+};
+
 }  // namespace
+
+std::optional<Component> nameOf(const Entity& e, const Blocks& blocks, const std::string* player, bool always) {
+    static const int kCustom = entityField("Entity.DATA_CUSTOM_NAME"), kVisible = entityField("Entity.DATA_CUSTOM_NAME_VISIBLE"), kItem = entityField("ItemEntity.DATA_ITEM"),
+                     kFramed = entityField("ItemFrame.DATA_ITEM"), kJob = entityField("Villager.DATA_VILLAGER_DATA");
+    const std::string& type = entityType(e.type).name;
+    if (type == "minecraft:player") return player ? std::optional(Component::literal(*player)) : std::nullopt;  // 붙인 이름은 보지 않는다 (Player.getName)
+    if (isFrame(type)) {  // 액자가 아니라 든 아이템에 붙인 이름
+        const ItemStack* item = e.get<ItemStack>(kFramed);
+        if (auto given = item ? givenItemName(*item) : std::nullopt) return given;
+        if (!always) return std::nullopt;
+    } else if (const Nbt* custom = e.get<Nbt>(kCustom); custom && *custom) return Component::fromNbt(*custom);
+    if (const bool* visible = e.get<bool>(kVisible); !always && !(visible && *visible)) return std::nullopt;
+    // 이름 없이 보이게만 했으면 종류의 이름 (Entity.getTypeName)
+    const auto key = [](const char* head, const std::string& id, const char* middle = ".") {
+        const auto [ns, path] = splitId(id);
+        return Component::translatable(head + ns + middle + path);
+    };
+    if (const ItemStack* item = type == "minecraft:item" ? e.get<ItemStack>(kItem) : nullptr) return always ? itemName(*item) : plainItemName(*item);
+    if (const VillagerData* job = type == "minecraft:villager" ? e.get<VillagerData>(kJob) : nullptr) return key("entity.", job->profession, ".villager.");
+    if (type == "minecraft:falling_block" && unsigned(e.spawnData) < unsigned(blocks.size())) return Component::translatable("entity.minecraft.falling_block_type", {key("block.", blocks.type(e.spawnData).name)});
+    return key("entity.", type);
+}
 
 EntityScene::EntityScene(Assets assets) : a(assets), callbacks(assets.drawer.callbacks) {
     callbacks.item = [this](const ItemStack& s, ItemDisplayContext where, const EntityPose& p, int light, int overlay) { drawItem(s, where, p, light, overlay); };
     callbacks.movingBlock = [this](int state, Int3 at, Int3 seed, const EntityPose& p) { a.drawer.moving.submit(*out, a.drawer, state, {at[0], at[1], at[2]}, {seed[0], seed[1], seed[2]}, p.pose); };
     callbacks.block = [this](int state, const EntityPose& p, int light, int overlay) {
-        const bool golem = entityType(current->type).name == "minecraft:copper_golem";
-        a.drawer.block(*out, state, p, light, overlay, golem ? BlockDisplayContext::CopperGolem : BlockDisplayContext::Display);
+        const std::string& type = entityType(current->type).name;
+        a.drawer.hollow = dressed->view.invisible && (type == "minecraft:mooshroom" || type == "minecraft:snow_golem");  // 투명하면 버섯과 호박은 테두리만 남는다
+        a.drawer.block(*out, state, p, light, overlay, type == "minecraft:copper_golem" ? BlockDisplayContext::CopperGolem : BlockDisplayContext::Display);
+        a.drawer.hollow = false;
     };
     callbacks.nameTag = [this](const std::string& which, const EntityPose& p, int light, bool through, int offset) { drawTag(which == "아래" ? dressed->below : dressed->name, p, light, through, offset); };
     callbacks.paletted = [this](const std::string& base, const std::string& palette) { return std::pair<std::string, Float4>(a.textures.paletted(base, palette), {0, 0, 1, 1}); };
@@ -83,7 +125,7 @@ EntityScene::Tag EntityScene::tagOf(const Component& c) const {
     return t;
 }
 
-bool EntityScene::visible(const Entity& e, const Double3& at, const Camera& camera, const Terrain& terrain, float partial, double scale) const {
+bool EntityScene::visible(const Entity& e, const Double3& at, const Camera& camera, const Terrain& terrain, float partial, double scale, double grow) const {
     const auto section = [&] {
         const Dimension& dim = a.game.world.dimension();
         const int bx = mth::floor(e.pos[0]), by = mth::floor(e.pos[1]), bz = mth::floor(e.pos[2]);
@@ -122,8 +164,9 @@ bool EntityScene::visible(const Entity& e, const Double3& at, const Camera& came
         }
         const auto dimensions = sight == Sniffer || sight == HappyGhast ? motion::size(e) : EntitySize{};
         const double grown = dimensions.width > 0 ? 1.0 : e.scale();
-        const double w = dimensions.width > 0 ? dimensions.width : type.width * grown, h = dimensions.width > 0 ? dimensions.height : type.height * grown;
+        double w = dimensions.width > 0 ? dimensions.width : type.width * grown, h = dimensions.width > 0 ? dimensions.height : type.height * grown;
         double size = (w * 2 + h) / 3;  // AABB.getSize
+        if (grow != 1) size *= std::max(1.0, grow), w *= grow, h *= grow;  // 애드온이 줄여도 보이는 거리는 그대로다
         if (sight == Arrow || sight == Trident) size *= 10;
         else if (sight == Frame) size = 16;
         else if (sight == Bolt) size = 1;
@@ -171,7 +214,7 @@ bool EntityScene::visible(const Entity& e, const Double3& at, const Camera& came
             const int ticks = v ? v->i("oldAttachUntil") - v->tickCount : 0;
             if (ticks > 0) {
                 const int bx = mth::floor(e.pos[0]), by = mth::floor(e.pos[1]), bz = mth::floor(e.pos[2]);
-                const double t = ticks / 6.0, factor = t * t * grown;
+                const double t = ticks / 6.0, factor = t * t * grown * grow;
                 const Double3 offset{(v->i("oldAttachX")-bx)*factor, (v->i("oldAttachY")-by)*factor, (v->i("oldAttachZ")-bz)*factor};
                 seen = seesSpan(camera, offset, {bx + 0.5, double(by), bz + 0.5}, type.width / 2, type.height);
             }
@@ -257,42 +300,43 @@ void EntityScene::drawTag(const Tag& tag, const EntityPose& pose, int light, boo
 }
 
 // 엔티티 밖에서 정해지는 것: 스킨, 이름, 팀
-void EntityScene::dress(Shown& s, const Entity& e) {
+void EntityScene::dress(Shown& s, const Entity& e, const EntityLook* style) {
     EntityView& v = s.view;
+    const std::uint64_t stamp = style ? style->stamp : 0;
     v.gameTime = int(a.game.clocks.gameTime);
-    const bool same = s.data == e.revision && s.board == a.game.scoreboard.revision && s.players == a.game.playersRevision && s.skins == a.drawer.skins.revision;
+    const bool same = s.look == stamp && s.data == e.revision && s.board == a.game.scoreboard.revision && s.players == a.game.playersRevision && s.skins == a.drawer.skins.revision;
     if (same) {
         v.seeInvisible = a.game.spectator() || s.friend_;
         holder.teamColor = s.teamColor;
         return;
     }
+    if (s.look != stamp) s.look = stamp, ++v.data.revision;  // 입은 것을 그리는 차례(Dressing)도 다시 고르게 한다
     s.data = e.revision, s.board = a.game.scoreboard.revision, s.players = a.game.playersRevision, s.skins = a.drawer.skins.revision;
     const std::string& type = entityType(e.type).name;
     const auto listed = a.game.players.find(e.uuid);
     const packet::PlayerInfo* info = listed == a.game.players.end() ? nullptr : &listed->second;
     std::string member = text(e.uuid);
-    static const int kCustom = entityField("Entity.DATA_CUSTOM_NAME"), kProfile = entityField("Mannequin.DATA_PROFILE");
-    const Nbt* custom = e.get<Nbt>(kCustom);
-    std::optional<Component> shown;
+    static const int kProfile = entityField("Mannequin.DATA_PROFILE");
     if (type == "minecraft:player") {
         const Nbt profile = info ? info->profile : Nbt();
         const PlayerSkin skin = a.drawer.skins.get(profile, e.uuid, true);
         v.skin = skin.body, v.cape = skin.cape, v.elytra = skin.elytra, v.slim = skin.slim;
-        if (info) member = profile.string("name"), v.name = member, shown = Component::literal(member);
+        if (info) member = profile.string("name"), v.name = member;
     } else if (type == "minecraft:mannequin") {
         const Nbt* profile = e.get<Nbt>(kProfile);
         const PlayerSkin skin = a.drawer.skins.get(profile ? *profile : Nbt(), {}, false);
         v.skin = skin.body, v.cape = skin.cape, v.elytra = skin.elytra, v.slim = skin.slim;
     }
-    if (custom && *custom) shown = Component::fromNbt(*custom);
+    const Component* given = style ? style->name.get() : nullptr;
+    auto shown = nameOf(e, a.game.blocks, info ? &member : nullptr, style && style->has(EntityLook::NameAlways));
     const Scoreboard& board = a.game.scoreboard;
     const Scoreboard::Team *team = board.teamOf(member), *mine = nullptr;
     if (const auto me = a.game.players.find(a.game.myUuid); me != a.game.players.end()) mine = board.teamOf(me->second.profile.string("name"));
     v.data.erase("nameTag"), v.data.erase("scoreText"), v.data.erase("teamVisibility");
-    if (shown) {
-        s.name = tagOf(Scoreboard::decorate(team, std::move(*shown)));
+    if (given || shown) {
+        s.name = tagOf(given ? *given : Scoreboard::decorate(isFrame(type) ? nullptr : team, std::move(*shown)));
         v.data["nameTag"] = string("이름");
-    }
+    } else if (isFrame(type)) v.data["nameTag"] = string("");  // 액자에 붙인 이름은 뜨지 않는다
     if (const auto line = board.belowName(member)) {
         s.below = tagOf(*line);
         v.data["scoreText"] = string("아래");
@@ -302,7 +346,7 @@ void EntityScene::dress(Shown& s, const Entity& e) {
     v.data.set("hasViewerTeam", mine != nullptr);
     v.data.set("allied", mine != nullptr && mine == team);
     v.data.set("friendlyInvisibles", team && team->seeInvisible);
-    v.data.set("outlineColor", int(0xFF000000u | (team && team->color ? Scoreboard::rgb(*team->color) : 0xFFFFFFu)));
+    v.data.set("outlineColor", int(style && style->outline > EntityLook::kTeam ? style->outline : 0xFF000000u | (team && team->color ? Scoreboard::rgb(*team->color) : 0xFFFFFFu)));
     v.data.set("isSpectator", info && info->gameMode == 3);
     s.friend_ = mine && mine == team && team->seeInvisible;
     v.seeInvisible = a.game.spectator() || s.friend_;
@@ -332,12 +376,16 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
     around.lineWidth = lineWidth, around.fov = fov, around.aspect = double(aspect), around.firstPerson = !eyes || eyes->firstPerson(a.game);
     around.drawer = &a.drawer, around.itemModels = &a.itemModels, around.holder = &holder, around.registryEpoch = a.game.registryEpoch, around.cameraId = watching ? watching->id : -1;
     const Camera* secondary = look ? look->view : nullptr;
-    a.game.entities.each([&](const Entity& e) {
+    const auto rules = addons::Controls::look;                 // 애드온의 entity.look. 없으면 비었다
+    const auto put = [&](const Entity& e, auto styled) {       // 규칙이 없으면 style 은 늘 비어서, 그것을 보는 일이 컴파일할 때 통째로 빠진다
         const float partial = a.game.running() || frozen(e) ? time.entity : time.player;
         const Double3 at = e.at(partial);
         if (eyes ? !eyes->shouldRender(a.game, e, camera, viewScale) : &e == watching) return;  // 1인칭에서는 보고 있는 몸을 그리지 않는다
-        if (!visible(e, at, camera, terrain, partial, viewScale) &&
-            (!secondary || !visible(e, at, *secondary, terrain, partial, viewScale))) return;
+        const EntityLook* style = styled ? &rules(a.game, e) : nullptr;
+        if (style && style->has(EntityLook::Hidden)) return;
+        const float grow = style && style->scale != 1 && !e.display && e.get<float>(kHealth) ? style->scale : 1;
+        if (!visible(e, at, camera, terrain, partial, viewScale, grow) &&
+            (!secondary || !visible(e, at, *secondary, terrain, partial, viewScale, grow))) return;
         if (gizmos) gizmos->entity(a.game, e, partial, viewOf(e.id));
         current = &e, drawn++;
         if (features.scene) features.material = features.scene->material("entity",e.type);
@@ -354,8 +402,10 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
         holder.seed = e.id;
         if (holder.lastDeath) holder.lastDeath.reset();
         if (holder.localPlayer && a.game.lastDeath) holder.lastDeath = ItemContext::Place{a.game.lastDeath->dimension, a.game.lastDeath->pos[0], a.game.lastDeath->pos[1], a.game.lastDeath->pos[2]};
-        a.drawer.edge = ModelGlow::color(e, a.game.scoreboard);
         if (e.display) {
+            const bool forced = style && style->knows(EntityLook::Outline);
+            a.drawer.edge = ModelGlow::color(e, a.game.scoreboard, forced);  // 글자는 늘 0 이다
+            if (forced && a.drawer.edge && style->outline != EntityLook::kTeam) a.drawer.edge = style->outline;
             const Float3 origin{float(at[0] - camera.position[0]), float(at[1] - camera.position[1]), float(at[2] - camera.position[2])};
             if (look) {
                 const float r = look->foregroundRadius;
@@ -366,7 +416,7 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
             a.drawer.display(features, e, camera, origin, partial, light, holder);
             if (std::exchange(features.foreground, false)) return;
             const auto& d = *e.display;
-            if (callbacks.shadowBlock && d.ready && (d.shadowRadius[0] > 0 || d.shadowRadius[1] > 0) && !(sharedFlags(e) & 32)) {
+            if (callbacks.shadowBlock && d.ready && (d.shadowRadius[0] > 0 || d.shadowRadius[1] > 0) && !(sharedFlags(e) & 32) && !(style && style->has(EntityLook::NoShadow))) {
                 const double x = e.pos[0]-camera.position[0], y = e.pos[1]-camera.position[1], z = e.pos[2]-camera.position[2];
                 const float t = d.duration > 0 ? d.lastProgress : 1;
                 EntityPose pose;
@@ -374,7 +424,20 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
                 entity::shadow(&features, callbacks, pose, at, x*x+y*y+z*z, mth::lerp(t, d.shadowRadius[0], d.shadowRadius[1]),
                                mth::lerp(t, d.shadowStrength[0], d.shadowStrength[1]), callbacks.ambientLight);
             }
-            return;
+            static const int kNamed = entityField("Entity.DATA_CUSTOM_NAME_VISIBLE");
+            if (const bool* named = e.get<bool>(kNamed); !named || !*named || !d.ready) return;
+            if (holder.entityType == "minecraft:item_display" ? d.item.empty() : holder.entityType == "minecraft:block_display" && a.game.blocks[d.blockState].is(BlockFacts::Air)) return;
+            Shown& s = views[e.id];  // 보여 줄 것이 있는 디스플레이는 이름표도 띄운다 (DisplayRenderer.submit). 틱마다 버리고 새로 만든다
+            dressed = &s;
+            EntityView& v = s.view;
+            if (v.revision < 0) mc::tick(v, e);
+            v.partialTick = partial, v.camera = camera.position, v.cameraRotation = camera.rotation, v.light = light;
+            dress(s, e, style);
+            std::optional<Disguise> worn;
+            if (style && style->stamp) worn.emplace(v, *style, 1.0f, false);
+            entity::Render r{a.drawer.models, v, &features, callbacks, {}};
+            r.pose.translate(origin[0], origin[1], origin[2]);
+            return entity::effects(r);
         }
         Shown& s = views[e.id];
         dressed = &s;
@@ -385,7 +448,7 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
         if (const std::string* hand = e.get<std::string>(kHand)) holder.leftHanded = *hand == "left" || *hand == "LEFT";
         else holder.leftHanded = false;
         if (holder.living) holder.yaw = v.bodyYaw;
-        dress(s, e);
+        dress(s, e, style);
         if (holder.player) {
             if (s.highlighted != highlightPlayers) s.highlighted = highlightPlayers, ++v.data.revision;
             v.glowing = highlightPlayers || (sharedFlags(e) & 64);
@@ -397,8 +460,13 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
         }
         extractEntity(v, e, around);
         a.game.leashes.fill(v, e, a.game.entities, a.game.world, around.firstPerson);
+        std::optional<Disguise> worn;
+        if (style && style->stamp) worn.emplace(v, *style, grow, holder.player && highlightPlayers);
+        a.drawer.edge = v.glowing ? std::uint32_t(v.i("outlineColor")) : 0;  // 손에 든 것, 머리에 쓴 것, 몸에 붙은 블록도 몸과 같은 테두리를 두른다
         renderEntity(a.drawer.models, v, &features, callbacks);
-    });
+    };
+    if (rules) a.game.entities.each([&](const Entity& e) { put(e, std::true_type()); });
+    else a.game.entities.each([&](const Entity& e) { put(e, std::false_type()); });
     features.material = 0;
     a.drawer.edge = 0;
 }

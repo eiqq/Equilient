@@ -32,7 +32,7 @@ std::vector<std::string> path(lua_State* l, bool list) {
     }
 }
 
-// file.open 이 이 폴더를 보여 주므로, 탐색기가 보기만 해도 밖에 닿는 것(바로 가기, desktop.ini)과 누르면 실행되는 것은 쓰지 못한다
+// file.show_folder 가 이 폴더를 보여 주므로, 탐색기가 보기만 해도 밖에 닿는 것(바로 가기, desktop.ini)과 누르면 실행되는 것은 쓰지 못한다
 bool plainData(const std::string& name) {
     static constexpr std::string_view kKinds[] = {"txt", "log", "csv", "tsv", "json", "jsonl", "md", "yml", "yaml", "toml", "cfg", "conf", "properties", "dat", "bin", "nbt"};
     const auto dot = name.rfind('.');
@@ -131,8 +131,8 @@ struct Folders {
 int folder(lua_State* l) {
     auto& s = script(l);
     auto& r = s.owner;
-    if (lua_gettop(l)) return luaL_error(l, "file.open takes no arguments");
-    if (!s.inKey && !s.inClick) return luaL_error(l, "file.open requires a key or click");
+    if (lua_gettop(l)) return luaL_error(l, "file.show_folder takes no arguments");
+    if (!s.inKey && !s.inClick) return luaL_error(l, "file.show_folder requires a key or click");
     const auto now = Clock::now();
     if (now - r.opened < std::chrono::seconds(1)) return lua_pushboolean(l, 0), 1;
     r.opened = now;
@@ -253,7 +253,7 @@ bool focused(const void* window) { return !window || GetForegroundWindow() == wi
 
 void openFiles(lua_State* l) {
     library(l, "file", {{"read", safe<access<Read>>}, {"write", safe<access<Write>>}, {"append", safe<access<Append>>},
-                        {"list", safe<access<List>>}, {"remove", safe<access<Remove>>}, {"open", safe<folder>}});
+                        {"list", safe<access<List>>}, {"remove", safe<access<Remove>>}, {"show_folder", safe<folder>}});
 }
 
 }  // namespace mc::addons::lua

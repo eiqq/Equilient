@@ -282,6 +282,29 @@ void nullOutput(const SoundBank& bank, Count& c) {
     e.tick();
     c.check(e.ready() && !e.active(pending) && e.play(click) > pending && e.listener().position[2] == 2,
             "방향성 오디오 변경 후 재초기화 " + e.error());
+    // 애드온의 소리 (guest)
+    using S = SoundEngine::State;
+    const auto until = [&](auto&& done) {  // 길어도 10초
+        for (int i = 0; i < 400 && !done(); ++i) std::this_thread::sleep_for(25ms), e.tick();
+        return done();
+    };
+    click.guest = song.guest = std::make_shared<SoundGuest>();
+    song.source = SoundSource::UI;
+    const auto held = e.play(click), tune = e.play(song), once = e.play(click);
+    c.check(e.state(tune) == S::Playing, "읽는 중이어도 나고 있는 것이다");
+    e.change(held, [](SoundRequest&, bool& paused) { paused = true; });
+    e.stop(), e.stop(song.id);
+    c.check(until([&] { return e.state(once) == S::None; }) && e.state(held) == S::Playing && e.state(tune) == S::Playing, "멈춰 둔 것은 끝나지 않고, 서버는 애드온의 소리를 멈추지 못한다");
+    e.change(held, [](SoundRequest&, bool& paused) { paused = false; });
+    c.check(until([&] { return e.state(held) == S::None; }) && e.error().empty(), "이어서 끝까지 난다 " + e.error());
+    SoundEngine::offer("equilient:addon/broken", "OggS");
+    auto broken = request("equilient:addon/broken", SoundSource::UI);
+    broken.guest = click.guest, broken.looping = true;
+    const auto bad = e.play(broken);
+    c.check(bad && until([&] { return e.state(bad) == S::None; }) && !e.error().empty(), "읽지 못한 파일은 스스로 끝난다");
+    SoundEngine::offer("equilient:addon/broken", {});
+    e.restart(options);
+    c.check(e.state(tune) == S::Lost, "장치를 다시 열면 사라진 것으로 안다");
 }
 }  // namespace
 

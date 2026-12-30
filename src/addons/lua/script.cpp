@@ -72,18 +72,23 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
     Link(Running& r, const Host& h) : on(r), host(h) {}
     std::set<std::string> audience;                    // 이 서버가 듣는 채널 (minecraft:register)
     bool inside = false, asleep = false, met = false;  // 월드에 있다 · 다른 탭이 앞에 있다 · 이 접속의 join 을 이미 알렸다
+    bool waiting = false;                              // 들어왔지만 아직 알리지 못했다
     ~Link() override {
         if (!asleep) on.leave();
         if (on.audience == &audience) on.audience = nullptr;
     }
     void away(bool yes) override {
-        if (yes) on.leave();
-        asleep = yes;
+        if (yes && inside) on.leave();  // 뒤에서 새로 이은 것이면 on 은 앞에 있는 접속의 것이다
+        asleep = yes, waiting = false;
         if (!yes && inside) join();
+    }
+    void arrive(bool now = false) {  // 로그인 패킷 때에는 화면과 월드가 아직 로비의 것이다. 제 월드에 내가 서거나 첫 틱이 돌면 알린다
+        const View* v = on.view();
+        if (waiting && (now || (v && v->at.ui.game.entities.find(v->at.ui.game.playerId)))) waiting = false, join();
     }
     void join() {
         sync();
-        on.joined = true, on.greet = false, on.announce();
+        on.joined = on.arriving = true, on.greet = false, on.announce();
         if (on.script) on.script->stopped = false, on.script->retry.reset();
         on.refresh(false), on.commands();
         const bool returning = std::exchange(met, true);
@@ -99,20 +104,17 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         if (const auto to = std::exchange(on.look, std::nullopt)) host.look(*to);
         for (const std::string& text : std::exchange(on.says, {}))
             if (const View* v = on.view(); v && on.joined && v->at.ui.say) v->at.ui.say(text);
-        for (const Running::Puff& p : std::exchange(on.puffs, {})) {  // 값이 더 필요 없는 입자만 된다 (ParticleTypes.STREAM_CODEC 에서 번호뿐인 것)
-            const int id = host.id("minecraft:particle_type", p.name.c_str());
-            const Bytes wire = Writer().varint(id).data;
-            if (id >= 0) host.particle(wire.data(), wire.size(), p.pos, p.way, 0);
-        }
+        for (const auto& puff : std::exchange(on.puffs, {})) if (ParticleEngine* engine = host.particles()) puff(*engine);
     }
     void event(Event what) override {
-        if (what != addons::Dimension) inside = what == addons::Join, met = false;
+        if (what != addons::Dimension) inside = what == addons::Join, met = false, waiting = inside && !asleep;
         if (asleep) return;
-        if (what == addons::Join) return join();
+        arrive();
+        if (what == addons::Join) return;
         sync();
         if (Script* s = on.script.get(); s && what == addons::Dimension) {
             s->changes.reset(), s->art.reset(), watchWorld(s);
-            on.changes.camera.view.attach();
+            on.changes.camera.view.attach(), on.silence(true);
             const std::string name = on.view() ? on.view()->at.ui.game.world.dimension().name : std::string();
             s->fire(Script::Dimension, [&](lua_State* l) { return lua_pushlstring(l, name.data(), name.size()), 1; });
         }
@@ -126,6 +128,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
             if (!asleep) sync();
             return;
         }
+        arrive();
         Script* s = on.script.get();
         if (!s || asleep) return;
         const auto heard = s->listeners.find(channel);
@@ -139,17 +142,20 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
     }
     void tick() override {
         if (asleep) return;
-        sync(), on.due = true, on.ticks++, on.actions = 0, on.carryCamera();
+        arrive(true);
+        sync(), on.due = true, on.ticks++, on.actions = 0, on.arriving = false, on.carryCamera(), on.tuneSounds();
+        on.dropLooks();
         if (Script* s = on.script.get()) {
             if (std::exchange(on.greet, false)) on.announce(), s->fire(Script::Join, [](lua_State* l) { return lua_pushboolean(l, 0), 1; });
             if (std::exchange(s->redrawNext, false)) ++s->redraw;
             if (std::exchange(s->refreshTooltip, false)) if (auto* v = on.view()) v->invalidated = true;
             if (s->changes && on.joined && !s->off) batches(*s);
+            if (!s->groups.empty()) tidy(*s);
             if (s->wants(Script::Focus))
                 if (const bool now = focused(on.view() ? on.view()->at.window : nullptr); std::exchange(on.front, now) != now) s->fire(Script::Focus, [now](lua_State* l) { return lua_pushboolean(l, now), 1; });
             s->fire(Script::Tick);
         }
-        flush();
+        flush(), on.spawned = 0;  // 틱 사이에 뿌린 것도 다음 틱의 몫에 든다
     }
 };
 
@@ -220,12 +226,13 @@ void Running::leave() {
     const bool was = std::exchange(joined, false);
     if (was && script) script->stop(false);
     changes.camera = {};
-    film.reset(), release(), says.clear(), sends.clear(), puffs.clear(), look.reset(), refresh(false);
+    silence(), arriving = false, film.reset(), release(), says.clear(), sends.clear(), puffs.clear(), look.reset(), refresh(false);
 }
 
 void Running::start() {
     if (script) script->stop(true);
     release(), says.clear(), particles.clear(), actions = 0;
+    looks.clear();
     changes = {}, sends.clear(), puffs.clear(), look.reset();
     script.reset();  // 옛 상태를 먼저 닫는다
     for (const std::string& file : std::exchange(sounds, {})) if (view() && view()->at.offer) view()->at.offer(file, {});
@@ -304,21 +311,22 @@ void Script::stop(bool end) {
     stopping = true;
     const bool disabled = std::exchange(off, false), language = !owner.changes.language.empty();
     inKey = inClick = gesture = false;
-    detachLayer(), closeScreen();
+    detachLayer(), closeScreen(), later.clear();
     if (!std::exchange(stopped, true)) fire(Stop);
     flush(*this, true);
     off |= disabled;
     owner.release();
     if (end || off) {
-        owner.film.reset();
+        owner.film.reset(), owner.silence();
+        alive.reset();
         const bool restore = language || !owner.changes.language.empty();
         owner.changes = {};
         owner.says.clear(), owner.sends.clear(), owner.puffs.clear(), owner.look.reset();
         owner.refresh(restore);
     }
     changes.reset(), art.reset(), redrawNext = refreshTooltip = false;
-    owner.particles.clear();
-    if (end || off) commands.clear(), offers.clear(), retry.reset();
+    owner.looks.clear();
+    if (end || off) commands.clear(), offers.clear(), retry.reset(), owner.particles.clear(), groups.clear();  // 입자의 규칙은 hud 처럼 다음 월드까지 이어진다. 묶음은 stop 도 쓸 수 있어 그 뒤에 놓는다
     owner.hooks(), owner.commands();
     stopping = false;
 }
@@ -332,7 +340,7 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
     lua_newtable(l), lua_pushstring(l, owner.package.addon.id), lua_pushcclosure(l, safe<module>, 2), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
-    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l), openHooks(l), openItems(l), openTabs(l), openVideo(l), openCamera(l), openWindow(l), openOptions(l), openCrypto(l), openBytes(l);
+    openClient(l), openWorld(l), openEntity(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openOverlay(l), openScreens(l), openHooks(l), openItems(l), openSessions(l), openVideo(l), openSound(l), openCamera(l), openBlocks(l), openWindow(l), openOptions(l), openCrypto(l), openBytes(l);
 }
 
 std::string Script::file(const std::string& path, std::uint64_t most) const {
@@ -347,6 +355,7 @@ bool Script::guarded(lua_CFunction body, void* arg, int ms) {
     Script* const before = std::exchange(current, this);
     limit = ms, deadline = Clock::now() + std::chrono::milliseconds(ms), spent = false, thread = L;
     if (borrowed && before) deadline = before->until();
+    const std::size_t jobs = later.size();
     lua_settop(L, 0);
     lua_pushcfunction(L, traced), lua_pushcfunction(L, body), lua_pushlightuserdata(L, arg);  // 여기까지는 메모리를 쓰지 않는다. 나머지는 모두 보호된 안에서 한다
     const int status = lua_pcall(L, 1, 0, 1);
@@ -362,7 +371,7 @@ bool Script::guarded(lua_CFunction body, void* arg, int ms) {
         lua_settop(L, 0);
         return status == LUA_OK && !spent;
     }
-    if (status != LUA_OK || spent) failed(status);
+    if (status != LUA_OK || spent) later.resize(std::min(later.size(), jobs)), failed(status);  // 그 안에서 시킨 일도 하지 않는다
     lua_settop(L, 0);
     if (afterClose) {
         const bool key = std::exchange(inKey, false), click = std::exchange(inClick, false), user = std::exchange(gesture, false);
@@ -370,12 +379,20 @@ bool Script::guarded(lua_CFunction body, void* arg, int ms) {
         if (!off) notify();
         inKey = key, inClick = click, gesture = user;
     }
+    finish();
     if (!stopping && !closing) {
         if (off && !processing) stop(true);
         else if (status != LUA_OK && (page || pending)) closeScreen();
         else if ((page || pending) && owner.script.get() == this) settle();
     }
     return status == LUA_OK && !off;
+}
+
+void Script::finish() {
+    if (later.empty() || busy || processing || stopping || closing) return;
+    const bool key = std::exchange(inKey, false), click = std::exchange(inClick, false), user = std::exchange(gesture, false);
+    for (const auto& job : std::exchange(later, {})) if (!off) job();
+    inKey = key, inClick = click, gesture = user;
 }
 
 void Script::failed(int status) {

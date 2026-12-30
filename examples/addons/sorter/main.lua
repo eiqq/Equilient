@@ -35,7 +35,7 @@ end
 
 local function sort(by)
   if by and by ~= "name" and by ~= "count" and by ~= "type" then
-    return client.message("/sort name|count|type")
+    return chat.show("/sort name|count|type")
   end
   order = by or order
   if screen.slots() then start() else request = 10 end
@@ -53,7 +53,7 @@ client.on("screen", function(info, s)
   s:button{x = info.x + info.w + 2, y = info.y, w = 34, h = 16, text = "Sort",
            on = function() sort() end}
 end)
-client.on("closed", function(info)
+client.on("screen_closed", function(info)
   if info.name ~= "chat" then job, request = nil, nil end
   menu = nil
 end)
@@ -103,7 +103,7 @@ end
 client.on("tick", function()
   if request then
     if screen.slots() then request = nil start() return end
-    if request == 10 and not client.screen() then
+    if request == 10 and not screen.is_open() then
       menu = nil
       input.press("inventory")
     end

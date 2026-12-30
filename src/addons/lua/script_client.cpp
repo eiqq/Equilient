@@ -1,4 +1,4 @@
-// Lua 에 내주는 것 가운데 게임 세계가 아닌 것: client, net, key, camera, particle, setting, save, json
+// Lua 에 내주는 것 가운데 게임 세계가 아닌 것: client, net, key, camera, setting, save, json
 #include "script.h"
 #include "../../log.h"
 
@@ -25,7 +25,6 @@ View& view(lua_State* l) {  // 붙어 있는 화면. Lua 는 화면이 있는 �
 
 // ---- client ----
 int listen(lua_State* l) {
-    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", "press", "slot", "screen", "closed", "sound", "send", "tooltip", "item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "tab", "tab_chat", "focus", "turn", nullptr};
     const auto event = std::size_t(luaL_checkoption(l, 1, nullptr, kEvents));
     if (str(l, 1, 32) != kEvents[event]) return luaL_argerror(l, 1, "unknown event");
     auto& list = script(l).handlers[event];
@@ -48,32 +47,16 @@ void show(lua_State* l, std::function<void(Hud&)> what) {
 }
 int actionbar(lua_State* l) { return show(l, [c = styled(l, 1, 1024)](Hud& hud) { hud.setOverlayMessage(c); }), 0; }
 int title(lua_State* l) {
-    const Component main = styled(l, 1, 1024), sub = lua_isnoneornil(l, 2) ? Component{} : styled(l, 2, 1024);
-    const int in = lua_isnoneornil(l, 3) ? 10 : whole(l, 3, 0, 1200), stay = lua_isnoneornil(l, 4) ? 70 : whole(l, 4, 0, 1200), out = lua_isnoneornil(l, 5) ? 20 : whole(l, 5, 0, 1200);
-    return show(l, [=](Hud& hud) { hud.setTimes(in, stay, out), hud.setSubtitle(sub), hud.setTitle(main); }), 0;
-}
-int sound(lua_State* l) {
-    Running& on = self(l);
-    std::string name = str(l, 1, 128);
-    const float volume = float(std::clamp(luaL_optnumber(l, 2, 1), 0.0, 1.0)), pitch = float(std::clamp(luaL_optnumber(l, 3, 1), 0.5, 2.0));
-    if ((!lua_isnoneornil(l, 2) && !std::isfinite(lua_tonumber(l, 2))) || (!lua_isnoneornil(l, 3) && !std::isfinite(lua_tonumber(l, 3))))
-        return luaL_error(l, "sound: not a finite number");
-    for (const char c : name) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || among("_.:/-", c))) return luaL_argerror(l, 1, "not a sound name");
-    if (const auto now = Clock::now(); now - on.since > std::chrono::seconds(1)) on.since = now, on.played = 0;
-    const ScreenHost& ui = view(l).at.ui;
-    if (!ui.sound || on.played++ >= 16) return 0;  // 소리 장치를 메우지 않게 1초에 16개까지
-    if (name.rfind("sounds/", 0) == 0) {  // 꾸러미의 것: 소리 장치에 한 번 맡겨 두고 그 이름으로 낸다
-        const std::string id = "equilient:addon/" + std::string(on.package.addon.id) + "/" + std::to_string(on.generation) + "/" + name;
-        if (on.sounds.size() >= 64 && !on.sounds.count(id)) return luaL_error(l, "too many different sounds");
-        if (!on.sounds.count(id)) {
-            std::string ogg = script(l).file(name, 4u << 20);
-            if (const auto& offer = view(l).at.offer) offer(id, std::move(ogg));
-            on.sounds.insert(id);
-        }
-        name = id;
+    const Component main = styled(l, 1, 1024);
+    Component sub;
+    std::array<int, 3> times{10, 70, 20};
+    if (!lua_isnoneornil(l, 2)) {
+        static const char* const names[] = {"fade_in", "stay", "fade_out"};
+        luaL_checktype(l, 2, LUA_TTABLE);
+        if (option(l, 2, "subtitle")) sub = styled(l, -1, 1024), lua_pop(l, 1);
+        for (std::size_t i = 0; i < 3; i++) if (option(l, 2, names[i])) times[i] = whole(l, -1, 0, 1200), lua_pop(l, 1);
     }
-    Controls::Action acting;
-    return ui.sound(name, volume, pitch), 0;
+    return show(l, [=](Hud& hud) { hud.setTimes(times[0], times[1], times[2]), hud.setSubtitle(sub), hud.setTitle(main); }), 0;
 }
 int screen(lua_State* l) {
     const auto& now = view(l).at.ui.now;
@@ -145,7 +128,7 @@ int hear(lua_State* l) {
     return 0;
 }
 
-// ---- key, particle, setting ----
+// ---- key, setting ----
 int resetKey(lua_State* l) {
     luaL_checktype(l, 1, LUA_TSTRING);
     if (lua_gettop(l) != 1) return luaL_error(l, "key.reset expects one key");
@@ -172,13 +155,6 @@ int down(lua_State* l) {
     bool known = false;
     const bool held = view(l).down(id, known);
     return known ? (lua_pushboolean(l, held), 1) : luaL_argerror(l, 1, "this add-on has no such key (addon.json)");
-}
-int particle(lua_State* l) {
-    Running::Puff p{str(l, 1, 128), {}, {}};
-    for (int i = 0; i < 3; i++) p.pos[i] = luaL_checknumber(l, 2 + i), p.way[i] = luaL_optnumber(l, 5 + i, 0);
-    for (int i = 0; i < 3; i++) if (!std::isfinite(p.pos[i]) || !std::isfinite(p.way[i])) return luaL_error(l, "particle: not a number");
-    if (self(l).joined && self(l).puffs.size() < 256) self(l).puffs.push_back(std::move(p));  // 한 틱에 256개까지
-    return 0;
 }
 int setting(lua_State* l) {
     const std::string id = str(l, 1, 64);
@@ -330,14 +306,16 @@ void json(lua_State* l, int index, std::string& out) {
 void unjson(lua_State* l, const std::string& text) { decode(l, Json::parse(text)); }
 
 void openClient(lua_State* l) {
-    library(l, "client", {{"on", safe<listen>}, {"message", safe<message>}, {"actionbar", safe<actionbar>}, {"title", safe<title>}, {"sound", safe<sound>}, {"screen", safe<screen>},
-                          {"time", safe<time>}, {"now", safe<now>}, {"focused", safe<front>}, {"date", safe<date>}, {"fps", safe<fps>}, {"language", safe<language>}, {"version", safe<version>}, {"copy", safe<copy>}});
-    lua_getglobal(l, "client"), lua_getglobal(l, "print"), lua_setfield(l, -2, "log"), lua_pop(l, 1);
+    library(l, "client", {{"on", safe<listen>}, {"time", safe<time>}, {"now", safe<now>}, {"date", safe<date>}, {"fps", safe<fps>}, {"language", safe<language>}, {"version", safe<version>}, {"copy", safe<copy>}});
+    library(l, "chat", {{"show", safe<message>}});
+    library(l, "hud", {{"title", safe<title>}, {"actionbar", safe<actionbar>}});
+    library(l, "screen", {{"is_open", safe<screen>}});
+    library(l, "window", {{"focused", safe<front>}});
     library(l, "net", {{"send", safe<send>}, {"on", safe<hear>}, {"can_send", safe<canSend>}, {"channels", safe<channels>}});
     library(l, "key", {{"down", safe<down>}, {"reset", safe<resetKey>}});
     library(l, "save", {{"get", safe<saveGet>}, {"set", safe<saveSet>}});
     library(l, "json", {{"encode", safe<jsonEncode>}, {"decode", safe<jsonDecode>}});
-    library(l, nullptr, {{"particle", safe<particle>}, {"setting", safe<setting>}});
+    library(l, nullptr, {{"setting", safe<setting>}});
 }
 
 }  // namespace mc::addons::lua

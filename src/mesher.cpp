@@ -458,7 +458,8 @@ struct Mesher::Job {
 
     // ---- 모델 (ModelBlockRenderer) ----
 
-    void model(const BlockFacts& f, int state, int c, int x, int y, int z, bool hidden) {
+    // Dyed: 애드온이 칠한 색이 있다 (Region::dyes). 구역마다 처음에 한 번만 가른다
+    template <bool Dyed> void model(const BlockFacts& f, int state, int c, int x, int y, int z, bool hidden) {
         if (hidden && !m.options.culledOnly.empty() && m.options.culledOnly[std::size_t(state)]) return;
         const int wx = ox + x, wy = oy + y, wz = oz + z;
         w.parts.clear();
@@ -475,6 +476,12 @@ struct Mesher::Job {
         }
         const bool round = m.options.ambientOcclusion && f.lightEmission == 0 && w.parts.front()->ambientOcclusion;
         const bool solid = !m.options.cutoutLeaves && f.is(BlockFacts::Leaves);
+        [[maybe_unused]] BlockDye dye;
+        if constexpr (Dyed) dye = (*r.dyes)[std::size_t(state)];
+        const auto hue = [&](int index) {  // 이 면에 곱할 색. -1 이면 그대로
+            if constexpr (Dyed) if (dye.color) return dye.whole || blocks.tinted(f, index) ? int(dye.color) : -1;
+            return index == -1 ? -1 : tint(f, index, x, y, z);
+        };
         signed char visible[6] = {-1, -1, -1, -1, -1, -1};
         Lit lit;
         for (const ModelPart* part : w.parts)
@@ -493,12 +500,11 @@ struct Mesher::Job {
 #if MC >= 260400
                     ShapeCorner four[4]{};
                     for (int v = 0; v < 4; v++) four[v] = {q.pos[v][0], q.pos[v][1], q.pos[v][2], q.uv[v][0], q.uv[v][1], {}}, lit.light[v] = withEmission(lit.light[v], q.lightEmission);
-                    put(solid ? 0 : std::size_t(q.layer), at, four, reinterpret_cast<std::uintptr_t>(&q), q.tintIndex == -1 ? -1 : tint(f, q.tintIndex, x, y, z), lit);
+                    put(solid ? 0 : std::size_t(q.layer), at, four, reinterpret_cast<std::uintptr_t>(&q), hue(q.tintIndex), lit);
                     if (!solid && q.layer == Layer::Translucent && !(q.sprite && q.sprite->faint)) out.spots = true;
 #else
-                    if (q.tintIndex != -1)
-                        if (const int color = tint(f, q.tintIndex, x, y, z); color != -1)
-                            for (int& v : lit.color) v = multiplied(v, color);
+                    if (const int color = hue(q.tintIndex); color != -1)
+                        for (int& v : lit.color) v = multiplied(v, color);
                     BlockVertex four[4];
                     for (int v = 0; v < 4; v++)
                         four[v] = {q.pos[v][0] + at[0], q.pos[v][1] + at[1], q.pos[v][2] + at[2], bytes(lit.color[v]), q.uv[v][0], q.uv[v][1], std::uint32_t(withEmission(lit.light[v], q.lightEmission))};
@@ -598,7 +604,7 @@ struct Mesher::Job {
     }
 #endif
 
-    void fluid(const BlockFacts& f, int c, int px, int py, int pz) {
+    template <bool Dyed> void fluid(const BlockFacts& f, int c, int px, int py, int pz) {
         const BlockFacts* near[6];
         for (int d = 0; d < 6; d++) near[d] = &facts(c + kNext[d]);
         const auto open = [&](int d) { return near[d]->fluid != f.fluid && !blocks.occludesFluid(f.face[std::size_t(d)], opposite(d), 1.0f); };
@@ -611,7 +617,9 @@ struct Mesher::Job {
 
         const FluidModel& look = m.fluids[f.fluid == Fluid::Water ? 0 : 1];
         if (look.layer == Layer::Translucent && !look.faint) out.spots = true;
-        const int color = look.tinted ? biomeColor(TintSource::Water, px, py, pz) : -1;
+        int own = 0;
+        if constexpr (Dyed) own = int((*r.dyes)[std::size_t(blocks.fluidBlock(w.state[std::size_t(c)]))].color);
+        const int color = own ? own : look.tinted ? biomeColor(TintSource::Water, px, py, pz) : -1;
         const float self = height(f, f.fluid, c);
         float ne = 1, nw = 1, se = 1, sw = 1;
         if (self < 1.0f) {
@@ -720,7 +728,7 @@ struct Mesher::Job {
         return result;
     }
 
-    void run() {
+    template <bool Dyed> void run() {
         out.at = r.at;
         if (!r.sections[13]) {  // 공기뿐이면 이웃을 볼 것도 없다
             out.openFaces = openFaces(0);
@@ -773,11 +781,11 @@ struct Mesher::Job {
                         }
                     };
                     if (f.fluid != Fluid::None) {
-                        fluid(f, c, x, y, z);
+                        fluid<Dyed>(f, c, x, y, z);
                         // 방벽이나 계단, 해초에 든 물도 쉐이더팩에는 물이다 (FluidState.createLegacyBlock)
                         if (states) mark(f.fluid == Fluid::Water && f.block != blocks[m.waterState].block ? m.waterState : state, f.fluid == Fluid::Water);
                     }
-                    if (f.is(BlockFacts::HasModel)) model(f, state, c, x, y, z, (hidden >> x & 1) != 0);
+                    if (f.is(BlockFacts::HasModel)) model<Dyed>(f, state, c, x, y, z, (hidden >> x & 1) != 0);
                     if (states) mark(state, false);
                 }
             }
@@ -815,7 +823,7 @@ Mesher::Mesher(const Blocks& b, std::vector<BiomeTint> t, ModelOf f, FluidModel 
 SectionMesh Mesher::build(const Region& region, bool states) const {
     thread_local const std::unique_ptr<Work> work = std::make_unique<Work>();
     Job job{*this, region, *work, {}, states};
-    job.run();
+    region.dyes ? job.run<true>() : job.run<false>();
     return std::move(job.out);
 }
 

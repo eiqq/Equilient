@@ -98,12 +98,12 @@ public:
     bool render(const BlockEntityView& v, Features* features, const BlockEntityCallbacks& cb = {}) const;
     // pose는 ItemLayer 변환을 적용한 뒤의 값, getExtents는 변환 전 모델 좌표다.
     bool special(const SpecialModel& model, const ItemStack& stack, const EntityPose& pose, ItemDisplayContext context,
-                 int light, int overlay, bool foil, Features* features, const BlockEntityCallbacks& cb = {}) const;
+                 int light, int overlay, bool foil, Features* features, const BlockEntityCallbacks& cb = {}, std::uint32_t edge = 0) const;  // edge: 발광 테두리의 색 (ARGB)
     std::vector<Float3> getExtents(const SpecialModel& model) const;
     std::string property(int state, std::string_view key) const;  // 블록 상태의 속성. 없으면 빈 글자
     // 일반 면은 cb.block에서 그린다. 그 콜백 안에서는 이 함수를 다시 부르지 않는다.
     void block(int state, BlockDisplayContext context, const EntityPose& pose, int light, int overlay,
-               Features* features, const BlockEntityCallbacks& cb) const;
+               Features* features, const BlockEntityCallbacks& cb, std::uint32_t edge = 0) const;
 private:
     const EntityModels& models;
     std::shared_ptr<const ber::Tables> tables;
@@ -122,6 +122,7 @@ struct Render {
     bool world = false;
     float anim[4]{};
     int order = 0;
+    std::uint32_t edge = 0;  // 발광 테두리의 색. 무늬와 광택에는 두르지 않는다
 
     std::string prop(std::string_view key, std::string fallback = {}) const;
     int facing() const;

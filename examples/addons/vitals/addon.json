@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "vitals",
+  "name": {"en": "Vitals", "ko": "몸 상태"},
+  "description": {"en": "Shows saturation under the hunger and the wear of an elytra above the hearts, and warns before something breaks.", "ko": "허기 밑에 포화도를, 하트 위에 겉날개의 내구도를 보여 주고, 장비가 부서지기 전에 알립니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "settings": [
+    {"type": "toggle", "id": "saturation", "name": {"en": "Saturation", "ko": "포화도"}, "default": true},
+    {"type": "toggle", "id": "elytra", "name": {"en": "Elytra", "ko": "겉날개"}, "default": true},
+    {"type": "slider", "id": "warn", "name": {"en": "Warn below", "ko": "알릴 내구도"}, "min": 0, "max": 50, "step": 5, "default": 10, "unit": "%",
+     "help": {"en": "0 for no warnings.", "ko": "0이면 알리지 않습니다."}}
+  ]
+}

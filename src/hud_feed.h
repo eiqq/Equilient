@@ -27,6 +27,7 @@ public:
     const HitResult* hit = nullptr;
     const BlockOutline* outliner = nullptr;
     bool hidden = false;                // F1
+    std::function<bool()> debugOpen;    // F3 가 떠 있는가. 애드온이 묻는다
     void setLanguage(const Language* value) { hud.language = language = value, labelCodes.fill(std::numeric_limits<int>::max()); }
     bool firstPerson = true;            // F5
     bool online = false;                // 암호로 이어진 서버. 접속자 목록에 얼굴이 나온다
