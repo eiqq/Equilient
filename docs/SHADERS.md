@@ -4,11 +4,18 @@ A shader pack is a folder, or a zip of that folder, placed in the `shaders` fold
 
 This is Equilient's own format. Packs made for other shader loaders do not work here, and packs made for Equilient do not work there.
 
-Turn on the Shaders add-on in the launcher and open Options → Equilient → Shader pack. Only Basic comes with the client.
+Turn on the Shaders add-on in the launcher and open Options → Equilient → Shader pack. Basic comes with the client. The others are examples to try and to take apart. Download the zip and drop it on the screen.
 
-Examples to try and to take apart: [Amber](../examples/shaders/amber) ([zip](https://github.com/eiqq/Equilient/raw/main/examples/shaders/amber.zip)), [Meadow](../examples/shaders/meadow) ([zip](https://github.com/eiqq/Equilient/raw/main/examples/shaders/meadow.zip)) and [Fine Print](../examples/shaders/print) ([zip](https://github.com/eiqq/Equilient/raw/main/examples/shaders/print.zip)). Drop the zip on the screen.
-
-![A sunset with Amber](../assets/amber.jpg)
+<table>
+  <tr>
+    <td width="50%"><img src="../assets/shader_basic.jpg" alt="Basic"><br><a href="../examples/shaders/basic">Basic</a>, built in</td>
+    <td width="50%"><img src="../assets/shader_meadow.jpg" alt="Meadow"><br><a href="../examples/shaders/meadow">Meadow</a> · <a href="https://github.com/eiqq/Equilient/raw/main/examples/shaders/meadow.zip">zip</a></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="../assets/shader_print.jpg" alt="Fine Print"><br><a href="../examples/shaders/print">Fine Print</a> · <a href="https://github.com/eiqq/Equilient/raw/main/examples/shaders/print.zip">zip</a></td>
+    <td width="50%"><img src="../assets/shader_amber.jpg" alt="Amber"><br><a href="../examples/shaders/amber">Amber</a> · <a href="https://github.com/eiqq/Equilient/raw/main/examples/shaders/amber.zip">zip</a></td>
+  </tr>
+</table>
 
 ## A complete example
 
