@@ -34,7 +34,7 @@ void writeString(Writer& out, std::string_view s) {
         }
     }
     std::size_t n = out.data.size() - start - 2;
-    if (n > 65535) throw ProtocolError("서버 목록 문자열이 너무 김");
+    if (n > 65535) out.data.resize(start + 2), n = 0;  // 큰 아이콘. 바닐라도 그 글만 비우고 나머지는 저장한다 (NbtIo.StringFallbackDataOutput)
     out.data[start] = std::uint8_t(n >> 8);
     out.data[start + 1] = std::uint8_t(n);
 }

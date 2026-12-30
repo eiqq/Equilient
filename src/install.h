@@ -19,6 +19,16 @@ struct Cancelled {};                                                          //
 std::optional<Files> prepare(const std::filesystem::path& exe, bool quiet);  // 묶음이 붙어 있지 않으면 (개발 판) 빈 것. quiet: 창을 띄우지 않는다
 std::filesystem::path body(const std::filesystem::path& exe, const std::string& version);  // 이 버전으로 놀 때 켤 것. 이 프로그램이 그 버전이면 exe, 아니면 묶음에서 versions/<버전> 에 꺼낸다
 
+// PC 에서 한 번에 하나만. 돌려주지 않고 손잡이만 닫으면, 그새 기다리던 것은 이 프로그램이 꺼질 때까지 멈춰 있는다
+class Turn {
+public:
+    explicit Turn(const std::wstring& name);
+    ~Turn();
+    Turn(const Turn&) = delete;
+private:
+    void* held;
+};
+
 // 처음 켠 exe 가 스스로 설치한다. 이미 여기에서 쓰고 있으면 (설치하지 않고 쓰는 것) 묻지 않는다
 bool used(const std::filesystem::path& root);     // 우리가 풀어 둔 것이 있다
 void migrate(const std::filesystem::path& root);  // 12/29 까지의 판이 쓰던 폴더를 지금 모양으로. 이미 지금 모양이면 아무 일도 하지 않는다

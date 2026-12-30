@@ -143,6 +143,9 @@ void servers() {
     ServerList saved;
     check(saved.load(path) && saved.visible.front().pack == ServerData::Pack::Prompt &&
           saved.hidden.front().pack == ServerData::Pack::Disabled && saved.hidden.front().hasAcceptedCodeOfConduct("rules"), "policy saved");
+    server.icon = Bytes(60000, 7), server.pack = ServerData::Pack::Enabled;  // Base64 로 적으면 글 하나에 들어가지 않는 아이콘
+    ServerList large;
+    check(server.saveSingle(path) && large.load(path) && large.visible.size() == 1 && large.hidden.front().pack == ServerData::Pack::Enabled && large.hidden.front().icon.empty(), "a large icon does not stop the list from being saved");
     fs::remove(path);
 }
 }  // namespace

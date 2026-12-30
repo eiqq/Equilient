@@ -9,7 +9,9 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 
@@ -112,6 +114,7 @@ int ask(const std::string& url, const std::vector<std::pair<std::string, std::st
     const Handle request(WinHttpOpenRequest(connection.get(), method ? wide(method).c_str() : body ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, (secure ? WINHTTP_FLAG_SECURE : 0) | WINHTTP_FLAG_ESCAPE_DISABLE | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY));
     if (!request) fail("request");
     if (allow) WinHttpSetTimeouts(request.get(), 5000, 5000, 10000, 10000);
+    else if (!progress) WinHttpSetTimeouts(request.get(), 0, 60000, 30000, 30000);  // 오래 기다리는 것은 서버 팩처럼 큰 것을 받을 때만. 접속 확인이 5분씩 매달리지 않게
     // 옮겨 간 주소는 우리가 따라간다. WinHTTP 는 그 주소의 # 을 떼지 않고 보내서 Dropbox 가 400 을 준다. 자바처럼 쿠키도 보내지 않는다
     DWORD off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
     if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off) && allow) fail("redirect");
@@ -201,7 +204,9 @@ void store(const std::filesystem::path& to, const void* data, std::size_t n) {
     if (!MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         std::error_code ignored;
         fs::remove(part, ignored);
-        if (!fs::exists(to)) throw std::runtime_error(phrase("Could not write the file: ", "파일을 저장하지 못했습니다: ") + to.u8string());
+        std::ifstream there(to, std::ios::binary);  // 다른 창이 먼저 놓아 쥐고 있으면 괜찮다. 내용이 다르면(깨진 옛것) 안 된다
+        const std::string old{std::istreambuf_iterator<char>(there), {}};
+        if (old.size() != n || std::memcmp(old.data(), data, n) != 0) throw std::runtime_error(phrase("Could not write the file: ", "파일을 저장하지 못했습니다: ") + to.u8string());
     }
 }
 

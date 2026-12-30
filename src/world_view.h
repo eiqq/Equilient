@@ -78,6 +78,7 @@ public:
     void build(const std::vector<std::shared_ptr<Pack>>& extra);  // load 의 몸통. 팩이 잘못되면 던진다
     void reload(std::vector<std::shared_ptr<Pack>> extra);  // 노는 중에: 바닐라처럼 로고로 덮고 나서 읽는다
     void whenCovered(std::function<void()> action);
+    void unseen() { if (waiting) std::exchange(waiting, nullptr)(); }  // 창이 보이지 않아 그리지 않는다. 그래도 기다리던 팩은 적용한다: 최소화해 둔 사이에 온 팩에 답하지 않으면 서버가 내보내기도 한다
     // 다른 탭이 앞으로 나왔다: 그림, 지형, 소리를 버리고 읽어 둔 팩의 글꼴과 말만 쥔다 (서버가 화면을 열면 그것으로 만든다). load 하면 돌아온다
     void rest(std::shared_ptr<Baked> words);
     bool reloading() const { return bool(waiting); }

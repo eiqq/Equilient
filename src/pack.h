@@ -55,7 +55,8 @@ private:
     } zip;
     std::unordered_map<std::string, Entry> files;
     std::vector<std::string> names;  // 정렬됨
-    std::vector<std::pair<std::string, std::string>> blocked;  // filter: 이름공간, 경로 정규식
+    struct Blocked;
+    std::shared_ptr<const Blocked> blocked;  // filter: 가리는 이름공간과 경로의 정규식. 팩을 열 때 한 번만 짠다. 파일마다 물어보므로 그때그때 짜면 파일 수만 개인 팩에서 몇 초가 걸린다
 
     std::string load(const Entry& e) const;
     void indexZip();

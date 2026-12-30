@@ -204,6 +204,8 @@ std::shared_ptr<Pack> Pack::subtree(std::string_view prefix) const {
     return out;
 }
 
+struct Pack::Blocked { std::vector<std::pair<std::regex, std::regex>> rules; };
+
 void Pack::applyMetadata(bool whole) {
     if (whole) {
         for (const auto& [path, e] : files) names.push_back(path);
@@ -216,11 +218,17 @@ void Pack::applyMetadata(bool whole) {
             if (const Json* o = j.find("overlays"))
                 for (const Json& e : o->at("entries").items())
                     if (applies(e)) overlays.push_back(e.at("directory").string());
-            if (const Json* f = j.find("filter"))
-                for (const Json& b : f->at("block").items()) blocked.emplace_back(b.string("namespace", ".*"), b.string("path", ".*"));
         } catch (const JsonError&) {
             overlays.clear();  // 바닐라도 못 읽으면 없는 것으로 친다
         }
+        try {
+            const Json j = Json::parse(load(meta->second));
+            if (const Json* f = j.find("filter")) {
+                auto all = std::make_shared<Blocked>();
+                for (const Json& b : f->at("block").items()) all->rules.emplace_back(b.string("namespace", ".*"), b.string("path", ".*"));
+                blocked = std::move(all);
+            }
+        } catch (const std::exception&) {}  // 정규식이 틀려도 바닐라는 거르기만 없는 것으로 친다 (MultiPackResourceManager.getPackFilterSection)
     }
     std::unordered_map<std::string, Entry> merged;
     for (const auto& [path, e] : files)
@@ -244,9 +252,9 @@ void Pack::list(std::string_view prefix, const std::function<void(const std::str
 }
 
 bool Pack::filters(std::string_view ns, std::string_view path) const {
-    for (const auto& [n, p] : blocked)
-        if (std::regex_search(std::string(ns), std::regex(n)) && std::regex_search(std::string(path), std::regex(p))) return true;
-    return false;
+    if (!blocked) return false;
+    const std::string space(ns), file(path);
+    return std::any_of(blocked->rules.begin(), blocked->rules.end(), [&](const auto& r) { return std::regex_search(space, r.first) && std::regex_search(file, r.second); });
 }
 
 std::optional<std::string> Resources::read(std::string_view id) const {

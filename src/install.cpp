@@ -141,6 +141,9 @@ bool used(const fs::path& root) {
     return false;
 }
 
+Turn::Turn(const std::wstring& name) : held(CreateMutexW(nullptr, FALSE, name.c_str())) { WaitForSingleObject(held, INFINITE); }
+Turn::~Turn() { ReleaseMutex(held), CloseHandle(held); }
+
 // 새 판으로 갈아 끼우고 다시 켰으면 옛것이 꺼지는 데 조금 걸린다. 백신이 안의 파일을 잠깐 붙잡기도 한다
 static void shift(const fs::path& from, const fs::path& to) {
     std::error_code e;
@@ -185,8 +188,7 @@ std::optional<Files> prepare(const fs::path& exe, bool quiet) {
     f.client = bundle->read("client_id.txt").value_or("");
     while (!f.client.empty() && f.client.back() <= ' ') f.client.pop_back();
     // 런처와 게임이 함께 켜져도 한 번에 하나씩 준비한다. 도중에 죽어도 윈도우가 차례를 넘긴다
-    const std::unique_ptr<void, BOOL(WINAPI*)(HANDLE)> turn(CreateMutexW(nullptr, FALSE, Instances::mark(all).c_str()), CloseHandle);
-    WaitForSingleObject(turn.get(), INFINITE);
+    const Turn turn(Instances::mark(all));
     migrate(f.root);
     if (!used(f.root) && (fs::exists(f.root / "accounts.json") || fs::exists(f.root / "instances")))  // 모양이 같은 다른 런처의 폴더. 그 계정 파일을 덮어쓰지 않게
         throw std::runtime_error(phrase("This folder belongs to another launcher. Move " APP_NAME ".exe to a folder of its own.", "다른 런처가 쓰는 폴더입니다. " APP_NAME ".exe를 따로 만든 폴더로 옮겨 주세요."));

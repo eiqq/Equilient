@@ -80,13 +80,15 @@ Accounts::Accounts(std::filesystem::path path, const Uuid& mine) : file(std::mov
     } catch (const std::exception&) {}  // 망가진 파일이면 읽은 데까지. 다시 로그인하면 새로 적는다
 }
 
-void Accounts::reread() {
+bool Accounts::reread() {
     const login::Player* mine = active();
     Accounts saved(file);
     std::vector<login::Player> now = std::move(saved.list);
     if (guest) chosen = saved.chosen;
-    if (mine && std::none_of(now.begin(), now.end(), [&](const login::Player& p) { return p.id == current; })) now.push_back(*mine);  // 지금 쓰는 것은 다른 창이 지웠어도 끌 때까지 쓴다
+    const bool gone = mine && std::none_of(now.begin(), now.end(), [&](const login::Player& p) { return p.id == current; });
+    if (gone) now.push_back(*mine);  // 지금 쓰는 것은 다른 창이 지웠어도 끌 때까지 쓴다
     list = std::move(now);
+    return !gone;
 }
 
 login::Player* Accounts::active() {
@@ -102,12 +104,12 @@ void Accounts::choose(std::size_t index) {
 }
 
 void Accounts::remember(login::Player player) {
-    reread();
+    const bool kept = reread() || !guest;
     current = player.id;
     if (!guest) chosen = current;
     if (login::Player* known = active()) *known = std::move(player);
     else list.push_back(std::move(player));
-    save();
+    if (kept) save();  // 런처에서 지운 계정을, 그 계정으로 놀던 게임이 로그인을 이으면서 되살리지 않는다
 }
 
 void Accounts::remove(std::size_t index) {

@@ -6,6 +6,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <atomic>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -59,6 +60,15 @@ int main(int argc, char** argv) try {
     check(get(mine) == "mine" && !fs::exists(to.folder / "bin") && !fs::exists(to.folder / "assets") && !fs::exists(to.folder / ".minecraft/bin"), "설정은 남고 다시 받을 수 있는 것은 지운다");
     add(download, to), mc::install::remove(to, true);
     check(!fs::exists(to.folder) && get(download) == "third", "모두 지우기를 고르면 폴더째 없어진다");
+    {  // 런처를 켜는 중에 하나 더 켰다: 먼저 것이 준비를 마치면, 꺼지지 않아도 뒤의 것이 이어서 한다
+        const wchar_t* name = L"Local\\InstallCheckTurn";
+        const HANDLE later = CreateMutexW(nullptr, FALSE, name);
+        std::atomic<bool> ready = false, leave = false;
+        std::thread first([&] { { const Turn mine(name); } for (ready = true; !leave;) Sleep(5); });
+        while (!ready) Sleep(5);
+        check(WaitForSingleObject(later, 2000) == WAIT_OBJECT_0, "준비를 마치면 차례를 돌려준다");
+        ReleaseMutex(later), CloseHandle(later), leave = true, first.join();
+    }
     {  // 옛 판의 폴더를 지금 모양으로
         const fs::path root = at / "old", old = root / ".minecraft", now = root / "instances/26.3/.minecraft", extra = root / "instances/Test/.minecraft";
         const char* own[]{"options.txt", "servers.dat", "resourcepacks/a.zip", "screenshots/1.png", "logs/latest.log"};

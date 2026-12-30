@@ -314,7 +314,7 @@ int wmain(int argc, wchar_t** argv) try {
     bool addonPacks = true, haveAddonPacks = false;
     std::function<void()> choosePacks;
     bool reload = false;
-    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted && !GetEnvironmentVariableA("MC_SOUND", nullptr, 0), saveOptions, [&] { addonPacks = true, choosePacks(), reload = true; }};
+    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted && !GetEnvironmentVariableA("MC_SOUND", nullptr, 0), saveOptions, [&] { addonPacks = true, prunePacks(), choosePacks(), reload = true; }};
     choosePacks = [&] {
         shell.packs = vanilla;
         if (addonPacks) addons::appendResources(shell.packs, false);
@@ -426,7 +426,7 @@ int wmain(int argc, wchar_t** argv) try {
         OptionHooks h;
         h.back = std::move(back), h.inGame = inGame, h.vulkanOnly = h.extras = true;
         h.save = saveOptions;
-        h.reload = [&] { addonPacks = true, choosePacks(), reload = true; };
+        h.reload = [&] { addonPacks = true, prunePacks(), choosePacks(), reload = true; };
         h.directory = home / "resourcepacks";
         h.openFolder = [folder = h.directory] {
             fs::create_directories(folder);
@@ -831,6 +831,7 @@ int wmain(int argc, wchar_t** argv) try {
         // ---- 그리기 ----
         const auto [w, h] = window.size();
         if (w <= 0 || h <= 0 || (window.resting() && !scripted)) {  // 보이지 않는다. 틱과 통신만 이어 간다 (초당 10번)
+            now().unseen();
             Sleep(100);
             continue;
         }

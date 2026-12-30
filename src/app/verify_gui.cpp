@@ -288,6 +288,13 @@ int guiGpuCheck(const Resources& resources) {
             const std::string name = splitId(file).second, id = name.substr(name.find('/') + 1, name.size() - name.find('/') - 6);
             expect(vanilla.apply(id, color, depth, {{"minecraft:entity_outline", {color, depth}}}), id), all++;
         }
+        const auto hider = home / "hider";
+        std::filesystem::create_directories(hider / "assets/minecraft/shaders/post");
+        std::ofstream(hider / "pack.mcmeta") << R"({"pack": {"description": "", "min_format": 97, "max_format": 999}, "filter": {"block": [{"namespace": "minecraft", "path": "shaders/post/blit\\.fsh"}]}})";
+        std::ofstream(hider / "assets/minecraft/shaders/post/blit.fsh", std::ios::binary) << *resources.read("minecraft:shaders/post/blit.fsh") << "// other\n";
+        const Resources both({Pack::open("dev/ref/vanilla"), Pack::open(hider)});
+        const RenderContext changed(device, compiler, both);
+        expect(gfx.untouched({"post/blit.fsh"}) && !changed.untouched({"post/blit.fsh"}) && changed.untouched({"post/invert.fsh"}), "가리고 바꾼 셰이더");
         expect(all >= 5 && vanilla.problems.empty() && pack.problems.empty(), "효과의 수 " + std::to_string(all));
         expect(!pack.apply("t:missing", color, depth) && !pack.apply("t:missing", color, depth) && !pack.apply("t:none", color, depth), "그림이 없는 것");
         expect(pack.apply("t:dot", color, depth), "그림을 쓰는 것");

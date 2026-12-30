@@ -35,7 +35,15 @@ RenderContext::RenderContext(gpu::Device& dev, const ShaderCompiler& c, const Re
         if (i.kind != "post") infos.push_back(&i);
     std::vector<gpu::PipelinePtr> made(infos.size());
     wakeCompiler(device, compiler);
-    std::transform(std::execution::par, infos.begin(), infos.end(), made.begin(), [&](const gpu::PipelineInfo* i) { return build(*i); });
+    std::mutex lock;
+    std::exception_ptr failed;
+    std::transform(std::execution::par, infos.begin(), infos.end(), made.begin(), [&](const gpu::PipelineInfo* i) -> gpu::PipelinePtr {
+        try { return build(*i); } catch (...) {  // 메모리가 모자란 때. 여기서 밖으로 나가면 게임이 꺼진다 (std::execution::par)
+            const std::lock_guard guard(lock);
+            return failed = std::current_exception(), nullptr;
+        }
+    });
+    if (failed) std::rethrow_exception(failed);
     for (std::size_t i = 0; i < infos.size(); i++) {
         if (!made[i]->error.empty()) problems.push_back(infos[i]->name + ": " + made[i]->error);
         const std::string& name = infos[i]->name;
@@ -45,13 +53,17 @@ RenderContext::RenderContext(gpu::Device& dev, const ShaderCompiler& c, const Re
 }
 
 void RenderContext::derive(const std::string& name, std::string_view from, const std::function<void(gpu::PipelineInfo&)>& change) {
+    if (pipelines.count(name)) return;  // 장면은 새로 만들어도 이것은 팩이 바뀔 때만
     gpu::PipelineInfo info = gpu::PipelineInfo::get(from);
     change(info);
     pipelines[name] = build(info);
 }
 
 bool RenderContext::untouched(std::initializer_list<const char*> files) const {
-    return std::all_of(files.begin(), files.end(), [&](const char* f) { return resources.readStack("minecraft:shaders/" + std::string(f)).size() == 1; });
+    return std::all_of(files.begin(), files.end(), [&](const char* f) {
+        std::size_t own = 0;  // 하나뿐이어도 게임에 든 것이어야 한다: 아래의 것을 가리고(filter) 자기 것을 넣은 팩도 하나로 보인다
+        return resources.readStack("minecraft:shaders/" + std::string(f), &own).size() == 1 && own == 1;
+    });
 }
 
 gpu::PipelinePtr RenderContext::pipeline(std::string_view name) const {

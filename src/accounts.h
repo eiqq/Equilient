@@ -21,7 +21,7 @@ private:
     Uuid current{}, chosen{};        // 여기서 쓰는 것, 파일에 고른 것으로 적는 것. mine 이 없으면 같다
     bool guest = false;
     void save() const;
-    void reread();                   // 다른 창에서 그사이 넣거나 뺀 것을 먼저 받아들인다
+    bool reread();                   // 다른 창에서 그사이 넣거나 뺀 것을 먼저 받아들인다. 지금 쓰는 것을 다른 창이 지웠으면 거짓
 };
 
 }  // namespace mc

@@ -148,6 +148,10 @@ int main(int argc, char** argv) {
         check(b.list.size() == 3 && b.active()->name == "One" && Accounts(file).list.size() == 3, "다른 창에서 넣은 계정이 남는다");
         other.remove(2), b.remember(player("One", 1));
         check(b.list.size() == 2 && Accounts(file).list.size() == 2 && Accounts(file).active()->name == "One", "다른 창에서 뺀 계정이 되살아나지 않는다");
+        Accounts game(file, player("One", 1).id);  // 그 계정으로 켜 둔 게임
+        b.remove(0), game.remember(player("One", 1));
+        const Accounts left(file);
+        check(game.active() && game.active()->name == "One" && left.list.size() == 1 && left.list[0].name != "One", "런처에서 지운 계정을 게임이 되살리지 않는다");
         std::string broken = text;
         for (std::size_t at = 0; (at = broken.find("\"secret\": \"", at)) != broken.npos; at += 60) broken.replace(at + 45, 8, "AAAAAAAA");  // 잠근 열쇠의 번호
         std::ofstream(file, std::ios::binary) << broken;
