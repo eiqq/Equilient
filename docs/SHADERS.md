@@ -4,7 +4,11 @@ A shader pack is a folder, or a zip of that folder, placed in the `shaders` fold
 
 This is Equilient's own format. Packs made for other shader loaders do not work here, and packs made for Equilient do not work there.
 
-Turn on the Shaders add-on in the launcher and open Options → Equilient → Shader pack. Only Basic comes with the client. Copy the folders [Meadow](../examples/shaders/meadow) or [Fine Print](../examples/shaders/print) into `shaders` to try them and to take them apart.
+Turn on the Shaders add-on in the launcher and open Options → Equilient → Shader pack. Only Basic comes with the client.
+
+Examples to try and to take apart: [Amber](../examples/shaders/amber) ([zip](https://github.com/eiqq/Equilient/raw/main/examples/shaders/amber.zip)), [Meadow](../examples/shaders/meadow) ([zip](https://github.com/eiqq/Equilient/raw/main/examples/shaders/meadow.zip)) and [Fine Print](../examples/shaders/print) ([zip](https://github.com/eiqq/Equilient/raw/main/examples/shaders/print.zip)). Drop the zip on the screen.
+
+![A sunset with Amber](../assets/amber.jpg)
 
 ## A complete example
 

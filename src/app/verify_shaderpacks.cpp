@@ -402,7 +402,7 @@ void tests(const ShaderCompiler& compiler) {
     std::string tooMany;
     for (int i=0;i<33;i++) tooMany+=(i?",":"")+std::string(R"({"screen":"x"})");
     rejects("pass limit",[&]{test("{\"api\":1,\"name\":\"many\",\"frame\":["+tooMany+"]}");});
-    for (auto name:{"basic","meadow","print"}) for (bool pulled:{false,true}) {
+    for (auto name:{"basic","meadow","print","amber"}) for (bool pulled:{false,true}) {
         auto start=Clock::now();
         auto b=prepare(load(examples/name,{},"minecraft:overworld"),pulled);
         auto errors=b.compile(compiler);

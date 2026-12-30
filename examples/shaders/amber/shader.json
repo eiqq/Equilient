@@ -1,0 +1,140 @@
+{
+  "api": 1,
+  "name": {"en": "Amber", "ko": "호박빛"},
+  "version": "1.0",
+  "description": {"en": "Warm sunlight, clouds, reflecting water and light shafts.", "ko": "따뜻한 햇빛과 구름, 비치는 물, 빛줄기."},
+  "settings": [
+    {
+      "type": "toggle",
+      "id": "CLOUDS",
+      "name": {"en": "Clouds", "ko": "구름"},
+      "group": {"en": "Sky and water", "ko": "하늘과 물"},
+      "default": true,
+      "help": {"en": "Clouds that drift and catch the sun, also in the water.", "ko": "햇빛을 받으며 흘러가는 구름. 물에도 비칩니다."}
+    },
+    {
+      "type": "toggle",
+      "id": "SHAFTS",
+      "name": {"en": "Light shafts", "ko": "빛줄기"},
+      "group": {"en": "Sky and water", "ko": "하늘과 물"},
+      "default": true,
+      "help": {"en": "Sunbeams between leaves and buildings when it does not rain.", "ko": "비가 오지 않을 때 나뭇잎과 건물 사이로 드는 빛."}
+    },
+    {
+      "type": "toggle",
+      "id": "REFLECTIONS",
+      "name": {"en": "Water reflections", "ko": "물에 비친 모습"},
+      "group": {"en": "Sky and water", "ko": "하늘과 물"},
+      "default": true,
+      "help": {"en": "The world and the sky in the water. Without it only waves and glitter.", "ko": "물에 비친 풍경과 하늘. 끄면 물결과 반짝임만 남습니다."}
+    },
+    {
+      "type": "choice",
+      "id": "SOFTNESS",
+      "name": {"en": "Shadow edges", "ko": "그림자 가장자리"},
+      "group": {"en": "Light", "ko": "빛"},
+      "options": [{"en": "Sharp", "ko": "또렷하게"}, {"en": "Soft", "ko": "부드럽게"}, {"en": "Wide", "ko": "넓게"}],
+      "default": 2,
+      "help": {"en": "How soft shadows end.", "ko": "그림자 끝을 얼마나 부드럽게 할지 고릅니다."}
+    },
+    {
+      "type": "slider",
+      "id": "BLOOM",
+      "name": {"en": "Glow", "ko": "빛 번짐"},
+      "group": {"en": "Light", "ko": "빛"},
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "default": 30,
+      "help": {"en": "How far lamps and bright places glow.", "ko": "등불과 밝은 곳이 번지는 정도입니다."}
+    },
+    {
+      "type": "slider",
+      "id": "SATURATION",
+      "name": {"en": "Saturation", "ko": "채도"},
+      "group": {"en": "Color", "ko": "색"},
+      "min": 60,
+      "max": 130,
+      "step": 5,
+      "unit": "%",
+      "default": 95,
+      "help": {"en": "How strong colors are in the Overworld.", "ko": "오버월드의 색이 얼마나 진한지 정합니다."}
+    }
+  ],
+  "presets": [
+    {"name": {"en": "Fast", "ko": "빠르게"}, "settings": {"CLOUDS": false, "SHAFTS": false, "REFLECTIONS": false, "SOFTNESS": 1, "BLOOM": 15, "SATURATION": 95}},
+    {"name": {"en": "Balanced", "ko": "보통"}, "settings": {"CLOUDS": true, "SHAFTS": true, "REFLECTIONS": true, "SOFTNESS": 2, "BLOOM": 30, "SATURATION": 95}},
+    {"name": {"en": "Full", "ko": "모두"}, "settings": {"CLOUDS": true, "SHAFTS": true, "REFLECTIONS": true, "SOFTNESS": 3, "BLOOM": 40, "SATURATION": 100}}
+  ],
+  "materials": {
+    "CANOPY": "#leaves",
+    "SPROUT": ["#small_flowers", "#saplings", "short_grass", "fern", "wheat", "carrots", "potatoes", "beetroots", "sweet_berry_bush", "dead_bush"],
+    "STEM": ["tall_grass[half=lower]", "large_fern[half=lower]", "sunflower[half=lower]", "lilac[half=lower]", "rose_bush[half=lower]", "peony[half=lower]"],
+    "CROWN": ["tall_grass[half=upper]", "large_fern[half=upper]", "sunflower[half=upper]", "lilac[half=upper]", "rose_bush[half=upper]", "peony[half=upper]"],
+    "LUMINOUS": [
+      "redstone_lamp[lit=true]",
+      "glowstone",
+      "sea_lantern",
+      "shroomlight",
+      "ochre_froglight",
+      "verdant_froglight",
+      "pearlescent_froglight",
+      "end_rod",
+      "torch",
+      "wall_torch",
+      "soul_torch",
+      "soul_wall_torch",
+      "lantern",
+      "soul_lantern",
+      "jack_o_lantern",
+      "item lantern",
+      "item torch",
+      "item glowstone"
+    ]
+  },
+  "values": {
+    "day": "smoothstep(-.145, .185, sun.y)",
+    "storm": "smoothstep(0, .88, max(weather.x, weather.y))",
+    "beam": "smoothstep(.015, .155, sun.y) * (1 - storm)",
+    "silver": "smoothstep(.02, .22, moon.y) * (1 - storm)",
+    "low": "(1 - smoothstep(.02, .52, abs(sun.y))) * (1 - storm)",
+    "gold": "mix(vec3(1, .885, .668), vec3(1, .585, .275), low)",
+    "zenith": "mix(vec3(.014, .024, .052), mix(vec3(.29, .578, .807), vec3(.34, .415, .50), storm), day)",
+    "rim": "mix(vec3(.035, .052, .079), mix(vec3(.69, .81, .865), vec3(.535, .592, .628), storm), day)",
+    "drift": "vec2(time.x * .163, time.x * .047)"
+  },
+  "targets": {"rays": {"size": 0.5, "format": "rgba8"}, "veil": {"size": 0.5, "format": "rgba8"}, "halos": {"size": 0.5, "format": "rgba8", "mipmaps": true}},
+  "frame": [
+    {"shadow": 1536, "maps": 2, "reach": 102, "casts": ["terrain", "entities"], "vertex": "wind.glsl", "when": {"dimension": "overworld"}},
+    {"draw": ["solid", "cutout"], "vertex": "wind.glsl", "surface": "lit.glsl", "fog": false, "reads": ["shadow", "farShadow"], "when": {"dimension": "overworld"}},
+    {"draw": ["entities", "blockEntities", "items"], "surface": "lit.glsl", "fog": false, "reads": ["shadow", "farShadow"], "when": {"dimension": "overworld"}},
+    {"draw": "particles", "surface": "particles.glsl", "fog": false, "when": {"dimension": "overworld"}},
+    {"draw": ["solid", "cutout", "entities", "blockEntities", "items"], "surface": "lamps.glsl", "unless": {"dimension": "overworld"}},
+    {"screen": "shafts.glsl", "reads": ["depth", "shadow", "noise"], "writes": "rays", "when": {"dimension": "overworld", "SHAFTS": true}},
+    {"screen": "blur.glsl", "reads": ["rays"], "writes": "veil", "when": {"dimension": "overworld", "SHAFTS": true}},
+    {"screen": "air.glsl", "reads": ["color", "depth", "noise", "veil"], "when": {"dimension": "overworld", "SHAFTS": true}},
+    {"screen": "air.glsl", "reads": ["color", "depth", "noise"], "when": {"dimension": "overworld", "SHAFTS": false}},
+    {
+      "draw": ["translucent", "entitiesTranslucent", "blockEntitiesTranslucent", "itemsTranslucent"],
+      "surface": "glass.glsl",
+      "fog": false,
+      "reads": ["shadow", "farShadow"],
+      "when": {"dimension": "overworld"}
+    },
+    {
+      "draw": "water",
+      "surface": "water.glsl",
+      "fog": false,
+      "reads": ["opaqueDepth", "color", "noise", "shadow", "farShadow"],
+      "when": {"dimension": "overworld", "REFLECTIONS": true}
+    },
+    {"draw": "water", "surface": "water.glsl", "fog": false, "reads": ["opaqueDepth", "shadow", "farShadow"], "when": {"dimension": "overworld", "REFLECTIONS": false}},
+    {"draw": ["particlesTranslucent", "weather"], "surface": "mist.glsl", "fog": false, "when": {"dimension": "overworld"}},
+    {"draw": "clouds", "surface": "empty.glsl", "when": {"dimension": "overworld"}},
+    {"screen": "bright.glsl", "reads": ["color"], "writes": "halos", "unless": {"BLOOM": 0}},
+    {"screen": "finish.glsl", "reads": ["color", "halos"], "unless": {"BLOOM": 0}},
+    {"screen": "finish.glsl", "reads": ["color"], "when": {"BLOOM": 0}}
+  ],
+  "author": "Equilient"
+}
