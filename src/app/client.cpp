@@ -5,7 +5,7 @@
 // 정품 런처가 자바에 주는 인자를 그대로 받아도 된다: --username, --uuid, --accessToken, --quickPlayMultiplayer, --gameDir 를 쓰고 나머지는 넘긴다.
 //   gameDir 는 읽기만 한다: 처음 켤 때 거기의 options.txt 와 servers.dat 를 우리 폴더(home, 기본 run)로 베껴 오고, 리소스팩은 거기서도 찾는다
 // 대본: 월드에 들어간 뒤(--lobby 면 타이틀이 뜬 뒤)의 초와 할 일을 ; 로 잇는다. 창을 띄우지 않는다. 예: "2 shot build/shots/a.png; 3 down w; 5 up w; 6 turn 90 0; 7 quit"
-//   --do - 이면 표준 입력에서 한 줄씩 "할 일 ..." 을 바로 한다 (dev/tools/twin.py)
+//   --do - 이면 표준 입력에서 한 줄씩 "할 일 ..." 을 바로 한다 (dev/tools/compare/twin.py)
 //   down·up 키, tap 키, mouse x y(GUI 좌표), click x y, type 글자, turn 가로 세로, shot 파일, stats, sample 파일, heap 파일, quit
 #include "../account.h"
 #include "../log.h"

@@ -50,7 +50,7 @@ Uuid offlineUuid(std::string_view name) {
     return u;
 }
 
-// 자바가 적는 문구 그대로 (dev/tools/ConnectFailure.java 로 확인). 바닐라의 "접속 실패" 화면에 나온다
+// 자바가 적는 문구 그대로 (dev/tools/oracle/ConnectFailure.java 로 확인). 바닐라의 "접속 실패" 화면에 나온다
 static std::string connectError(int code) {
     const char* what = code == WSAECONNREFUSED ? "Connection refused" : code == WSAETIMEDOUT ? "Connection timed out" : code == WSAENETUNREACH || code == WSAEADDRNOTAVAIL ? "Network is unreachable"
                      : code == WSAEHOSTUNREACH ? "No route to host" : code == WSAECONNRESET ? "Connection reset" : "Connection failed";

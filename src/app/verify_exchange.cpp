@@ -1,4 +1,4 @@
-// 26.4 부터의 열쇠 나누기: 진짜 클래스가 낸 답과 같은가 (dev/tools/Exchange.java)
+// 26.4 부터의 열쇠 나누기: 진짜 클래스가 낸 답과 같은가 (dev/tools/oracle/Exchange.java)
 //   verify_exchange build/exchange.tsv
 #include "../crypto_exchange.h"
 

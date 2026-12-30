@@ -11,7 +11,7 @@ class BodyAttributes {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var registry = BuiltInRegistries.ATTRIBUTE;
-        var table = new StringBuilder("#pragma once\n// dev/tools/BodyAttributes.java\nnamespace mc {\ninline constexpr double attributeRanges[][2] = {\n");
+        var table = new StringBuilder("#pragma once\n// dev/tools/oracle/BodyAttributes.java\nnamespace mc {\ninline constexpr double attributeRanges[][2] = {\n");
         for (int i = 0; i < registry.size(); ++i) {
             var a = (RangedAttribute) registry.byId(i);
             table.append("    {").append(a.getMinValue()).append(", ").append(a.getMaxValue())

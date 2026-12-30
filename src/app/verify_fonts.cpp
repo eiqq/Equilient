@@ -1,4 +1,4 @@
-// 검사: 컴포넌트 읽기, 언어, 폰트, 줄 나누기, 글자 정점, 글자 페이지가 진짜 바닐라(dev/tools/Fonts.java)와 비트까지 같은가.
+// 검사: 컴포넌트 읽기, 언어, 폰트, 줄 나누기, 글자 정점, 글자 페이지가 진짜 바닐라(dev/tools/oracle/Fonts.java)와 비트까지 같은가.
 // 사용: verify_fonts build/fonts/oracle dev/natives/freetype.dll      하나라도 다르면 종료 코드 1
 #include "../font.h"
 

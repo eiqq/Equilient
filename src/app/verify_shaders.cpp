@@ -1,4 +1,4 @@
-// 검사: C++ 셰이더 컴파일 결과가 진짜 바닐라(dev/tools/Oracle.java)와 바이트까지 같은가.
+// 검사: C++ 셰이더 컴파일 결과가 진짜 바닐라(dev/tools/oracle/Oracle.java)와 바이트까지 같은가.
 // 사용: verify_shaders packs.txt oracle.tsv shaderc.dll      하나라도 다르면 종료 코드 1
 #include "../shader_compiler.h"
 

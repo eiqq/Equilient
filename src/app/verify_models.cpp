@@ -1,4 +1,4 @@
-// 검사: 아틀라스 자리와 밉 픽셀, 블록 상태마다의 면, 아이템마다의 층이 진짜 바닐라(dev/tools/Models.java)와 비트까지 같은가.
+// 검사: 아틀라스 자리와 밉 픽셀, 블록 상태마다의 면, 아이템마다의 층이 진짜 바닐라(dev/tools/oracle/Models.java)와 비트까지 같은가.
 // 사용: verify_models build/models [팩...]               하나라도 다르면 종료 코드 1. 팩을 적으면 그것만 본다
 //       verify_models build/models detail 팩 A|B|I 이름   하나만 자세히 적는다 (build/models/detail_cpp.txt, 자바 쪽 detail_java.txt 와 diff)
 // 환경 변수 THREADS 로 스레드 수를 정한다 (기본 2)

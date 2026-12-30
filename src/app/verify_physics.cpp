@@ -1,4 +1,4 @@
-// 검사: dev/tools/Physics.java 의 입력만 재생한다. 정답으로 중간 상태를 보정하지 않는다.
+// 검사: dev/tools/oracle/Physics.java 의 입력만 재생한다. 정답으로 중간 상태를 보정하지 않는다.
 #include "../bytes.h"
 #include "../physics.h"
 

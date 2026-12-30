@@ -1,5 +1,5 @@
 #pragma once
-// dev/tools/TutorialData.java
+// dev/tools/oracle/TutorialData.java
 namespace mc::tutorial_data {
 enum Step { movement, find_tree, punch_tree, open_inventory, craft_planks, none, };
 struct Hint { const char *name, *title, *description; int delay; };

@@ -1,5 +1,5 @@
 #pragma once
-// 블록 상태마다의 사실: 빛, 가림, 충돌, 유체, 색. 모두 data/blocks.tsv (dev/tools/Blocks.java 가 진짜 바닐라에서 뽑은 것)
+// 블록 상태마다의 사실: 빛, 가림, 충돌, 유체, 색. 모두 data/blocks.tsv (dev/tools/oracle/Blocks.java 가 진짜 바닐라에서 뽑은 것)
 #include "quad.h"
 
 #include <array>

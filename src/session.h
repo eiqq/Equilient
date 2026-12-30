@@ -14,7 +14,7 @@
 
 namespace mc {
 
-enum class State { Login, Configuration, Play, Tick };  // 캡처 파일에 적는 번호이기도 하다 (dev/tools/Decode.java). Tick 은 캡처에만 있고, 그때 한 틱이 흘렀다는 표시다
+enum class State { Login, Configuration, Play, Tick };  // 캡처 파일에 적는 번호이기도 하다 (dev/tools/oracle/Decode.java). Tick 은 캡처에만 있고, 그때 한 틱이 흘렀다는 표시다
 
 struct Disconnected : std::runtime_error {  // 서버가 내보냈거나 들어가지 못했다
     using std::runtime_error::runtime_error;

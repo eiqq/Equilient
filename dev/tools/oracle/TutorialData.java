@@ -71,7 +71,7 @@ public class TutorialData {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         if (args[0].equals("--check")) { check(Path.of(args[1])); return; }
-        StringBuilder b = new StringBuilder("#pragma once\n// dev/tools/TutorialData.java\nnamespace mc::tutorial_data {\n");
+        StringBuilder b = new StringBuilder("#pragma once\n// dev/tools/oracle/TutorialData.java\nnamespace mc::tutorial_data {\n");
         b.append("enum Step {");
         for (var step : TutorialSteps.values()) b.append(" ").append(step.getName()).append(",");
         b.append(" };\nstruct Hint { const char *name, *title, *description; int delay; };\nconstexpr Hint hints[] = {\n");

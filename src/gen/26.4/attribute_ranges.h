@@ -1,5 +1,5 @@
 #pragma once
-// dev/tools/BodyAttributes.java
+// dev/tools/oracle/BodyAttributes.java
 namespace mc {
 inline constexpr double attributeRanges[][2] = {
     {0.0, 2048.0},  // minecraft:air_drag_modifier

@@ -38,7 +38,7 @@ for v, (home, jar, libraries, index) in found.items():
     for name, text in (('client', str(jar)), ('assets', f"{game / 'assets'}\t{index}"), ('packs', f'Vanilla\t{A.resolve()}')): pathlib.Path(f'dev/{name}.txt').write_text(text.replace('\\', '/') + '\n', encoding='utf-8')
     if v == '26.4.1': shutil.copytree(root / 'versions/26.4/data', 'data', dirs_exist_ok=True); STEPS = ['Overlays --tables']
     for i, step in enumerate(STEPS, 1):
-        name, *args = step.split(); begin = time.time(); tool = next(f for f in (root / f'dev/tools/{v[:4]}/{name}.java', root / f'dev/tools/{name}.java') if f.exists())
+        name, *args = step.split(); begin = time.time(); tool = next(f for f in (root / f'dev/tools/oracle/{v[:4]}/{name}.java', root / f'dev/tools/oracle/{name}.java') if f.exists())
         for a in args: (pathlib.Path(a).parent if '.' in pathlib.Path(a).name else pathlib.Path(a if '/' in a else '.')).mkdir(parents=True, exist_ok=True)
         r = subprocess.run([java, '-Xmx1500M', '-cp', classes, '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dorg.lwjgl.system.SharedLibraryExtractPath=build/lwjgl', str(tool), *args], capture_output=True, encoding='utf-8', errors='replace', creationflags=0x4000)
         if r.returncode: print(r.stdout[-1500:], r.stderr[-3000:]); sys.exit(f'{name} failed')

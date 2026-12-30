@@ -1,6 +1,6 @@
 #pragma once
 // 구역(16x16x16)을 정점으로 바꾼다 (바닐라 SectionCompiler + ModelBlockRenderer + BlockModelLighter + FluidRenderer + VisGraph + 바이옴 색)
-// 정점의 값과 순서가 바닐라와 바이트까지 같다 (dev/tools/Mesher.java, src/app/verify_mesher.cpp)
+// 정점의 값과 순서가 바닐라와 바이트까지 같다 (dev/tools/oracle/Mesher.java, src/app/verify_mesher.cpp)
 #include "matrix.h"
 #include "version.h"
 #include "world.h"

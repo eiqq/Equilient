@@ -58,9 +58,9 @@ int wmain(int argc, wchar_t** argv) try {
         else if (a == L"--size") { const std::wstring s = argv[++i]; kWidth = std::stoi(s), kHeight = std::stoi(s.substr(s.find(L'x') + 1)); }
         else if (a == L"--between") between = true;  // 마지막 멈춤으로 가는 동안은 패킷마다도 그린다
         else if (a == L"--list") list = fs::path(argv[++i]).u8string();  // 이 글자가 든 종류의 엔티티를 적는다
-        else if (a == L"--steady") steady = std::stoi(argv[++i]);  // 고치기 전후를 견준다 (dev/tools/same.py): 프레임 번호로만 정해지는 길을 가며 프레임마다 그림의 지문을 적는다
+        else if (a == L"--steady") steady = std::stoi(argv[++i]);  // 고치기 전후를 견준다 (dev/tools/speed/same.py): 프레임 번호로만 정해지는 길을 가며 프레임마다 그림의 지문을 적는다
         else if (a == L"--keep") keep = std::stoi(argv[++i]);  // 그 프레임의 그림을 남긴다
-        else if (a == L"--freeze") freeze = std::stoi(argv[++i]);  // 서버가 /tick freeze 로 몇 번째 멈췄을 때의 장면인가 (dev/tools/show.py)
+        else if (a == L"--freeze") freeze = std::stoi(argv[++i]);  // 서버가 /tick freeze 로 몇 번째 멈췄을 때의 장면인가 (dev/tools/compare/show.py)
         else (capture.empty() ? capture : output.empty() ? output : reference) = a;
     }
     if (output.empty()) return std::puts("사용: snapshot <캡처.bin> <저장할 png> [바닐라 사진 png] [--pack 폴더]... [--time 초]"), 2;

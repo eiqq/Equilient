@@ -69,7 +69,7 @@ private:
 
 }  // namespace mc
 
-// 힙마다 살아 있는 덩이를 (힙, 크기, 첫 8바이트가 가리키는 프로그램 속 자리)로 묶어 센다. 새는 것을 찾을 때 앞뒤로 두 번 적어 견준다. 자리의 이름은 exe.map 에서 찾는다 (dev/tools/leak.py)
+// 힙마다 살아 있는 덩이를 (힙, 크기, 첫 8바이트가 가리키는 프로그램 속 자리)로 묶어 센다. 새는 것을 찾을 때 앞뒤로 두 번 적어 견준다. 자리의 이름은 exe.map 에서 찾는다 (dev/tools/speed/leak.py)
 inline void heapCensus(const char* path) {
     struct Block { std::size_t size; std::uintptr_t first; int heap; };
     constexpr std::size_t kMost = 8u << 20;

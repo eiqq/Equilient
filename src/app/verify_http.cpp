@@ -1,4 +1,4 @@
-// 내려받기: 이상한 주소와 이상한 응답에 바닐라(자바)와 같은 것을 묻고 같은 것을 받는가. 정답은 dev/tools/Downloads.java 가 바닐라의 코드를 돌려 적은 것
+// 내려받기: 이상한 주소와 이상한 응답에 바닐라(자바)와 같은 것을 묻고 같은 것을 받는가. 정답은 dev/tools/oracle/Downloads.java 가 바닐라의 코드를 돌려 적은 것
 //   verify_http [build/http/cases.tsv]
 #define NOMINMAX
 #include <winsock2.h>

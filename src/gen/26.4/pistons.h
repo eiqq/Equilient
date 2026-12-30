@@ -1,5 +1,5 @@
 #pragma once
-// dev/tools/Pistons.java
+// dev/tools/oracle/Pistons.java
 namespace mc::piston {
 constexpr int PUSH_PULL = 0;
 constexpr int PUSH = 1;

@@ -18,6 +18,7 @@ import java.lang.reflect.RecordComponent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -116,7 +117,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.util.Crypt;
 import net.minecraft.util.ExtraCodecs;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.random.WeightedList;
@@ -184,9 +184,10 @@ public class Entities {
         Field f = Unsafe.class.getDeclaredField("theUnsafe");
         f.setAccessible(true);
         unsafe = (Unsafe)f.get(null);
-        // 바닐라는 망가진 NBT 를 볼 때마다 PC 사양을 캐는 오류 보고서를 만든다 (한 번에 0.3초). 모르는 PC 인 척해서 건너뛴다
-        Field platform = oshi.SystemInfo.class.getDeclaredField("CURRENT_PLATFORM");
-        unsafe.putObject(unsafe.staticFieldBase(platform), unsafe.staticFieldOffset(platform), oshi.PlatformEnum.UNKNOWN);
+        f = net.minecraft.core.component.DataComponents.class.getDeclaredField("ENCODER_CACHE");
+        f.setAccessible(true);
+        reused = (com.google.common.cache.Cache<?, ?>)get(f.get(null), "cache");
+        // 바닐라는 망가진 NBT 를 볼 때마다 PC 사양을 캐는 오류 보고서를 만든다. 빌려 쓰는 26.3 의 oshi 에는 26.4 가 찾는 SystemInfoFactory 가 없어 그 부분은 저절로 건너뛴다
         Configurator.setLevel("net.minecraft.SystemReport", Level.OFF);
         GameProtocols.CLIENTBOUND_TEMPLATE.details().listPackets((type, id) -> packetIds.put(type.id().getPath(), id));
         if (args.length == 1) {  // 표만. 캡처가 없으므로 레지스트리를 바닐라의 데이터로 만든다
@@ -297,9 +298,10 @@ public class Entities {
             case LastSeenMessages.Packed v -> show(v.entries());
             case RemoteChatSession.Data v -> tuple(v.sessionId(), v.profilePublicKey().expiresAt(), v.profilePublicKey().key(), v.profilePublicKey().keySignature());
             case FilterMask v -> tuple(get(v, "type"), ((java.util.BitSet)get(v, "mask")).toByteArray());
-            case VecDelta.Linear v -> tuple(v.xa(), v.ya(), v.za(), List.of());
-            case VecDelta.Stepped v -> tuple(0, 0, 0, v.steps());
-            case PositionPath.Linear v -> tuple(v.endPosition(), List.of());
+            // C++ 의 VecDelta, PositionPath 는 두 모양을 한 구조체에 담는다: 걸음이 없으면 빈 목록과 false. Stepped 의 차례(끝, 걸음들, startImmediately)는 레코드 그대로다
+            case VecDelta.Linear v -> tuple(v.xa(), v.ya(), v.za(), List.of(), false);
+            case VecDelta.Stepped v -> tuple(0, 0, 0, v.steps(), v.startImmediately());
+            case PositionPath.Linear v -> tuple(v.endPosition(), List.of(), false);
             case Pair<?, ?> v -> tuple(v.getFirst(), v.getSecond());
             case Enum<?> v -> NAMED.contains(v.getDeclaringClass()) ? show(Items.name(v)) : show(v.ordinal());
             case EnumSet<?> v -> show(v.stream().mapToInt(e -> 1 << e.ordinal()).sum());
@@ -328,6 +330,9 @@ public class Entities {
         for (Object o : all) out.add(show(o));
         return "(" + String.join(",", out) + ")";
     }
+
+    /** 구성요소의 코덱은 equals 가 같으면 앞서 적은 글을 다시 준다. MobEffectInstance.equals 는 숨은 효과를 보지 않으므로 비우고 적는다 */
+    static com.google.common.cache.Cache<?, ?> reused;
 
     static <T> String encode(Codec<T> codec, T value) {
         return codec.encodeStart(ops, value).getOrThrow().toString();
@@ -372,6 +377,8 @@ public class Entities {
             case DustColorTransitionOptions p -> { color = (int)get(p, "fromColor"); to = (int)get(p, "toColor"); scale = p.getScale(); }
             case SpellParticleOption p -> { color = (int)get(p, "color"); power = p.getPower(); }
             case PowerParticleOption p -> power = p.getPower();
+            case net.minecraft.core.particles.BubbleColumnUpParticleOptions p -> power = p.popChance();
+            case net.minecraft.core.particles.WaterCurrentDownParticleOptions p -> scale = p.radius();
             case GeyserParticleOptions p -> water = p.waterBlocks();
             case GeyserBaseParticleOptions p -> { water = p.waterBlocks(); power = p.burstImpulseBase(); }
             case SculkChargeParticleOptions p -> roll = p.roll();
@@ -430,7 +437,7 @@ public class Entities {
             update_attributes getEntityId getValues
             entity_event entityId getEventId
             animate getId getAction
-            take_item_entity getItemId getPlayerId getAmount
+            take_item_entity itemId playerId amount
             set_camera cameraId
             update_mob_effect getEntityId getEffect getEffectAmplifier getEffectDurationTicks isEffectAmbient isEffectVisible effectShowsIcon shouldBlend
             player_info_update actions entries
@@ -497,7 +504,7 @@ public class Entities {
     static void table(Path path) throws Exception {
         List<String> out = new ArrayList<>();
         out.add("# 만든 파일: dev/tools/oracle.sh Entities build/capture.bin build/entities data/entities.tsv");
-        out.add("# S 번호 코덱 / @이름표 (dev/tools/Items.java)");
+        out.add("# S 번호 코덱 / @이름표 (dev/tools/oracle/Items.java)");
         out.add("# T 번호 이름 너비 높이 눈높이 추적거리(청크) 갱신간격(틱) 태우는자리(x,y,z;...) 타는자리(x,y,z) 서있을때와크기가다른자세(이름=너비,높이,눈높이;...)");
         out.add("# F 번호 칸이름 코덱번호 처음값 읽기용   그 앞의 T 에 딸린 칸. 처음값은 통신 코덱의 바이트(16진수)이거나 레지스트리=이름");
         for (int i = 0; EntityDataSerializers.getSerializer(i) != null; i++) out.add("S\t" + i + "\t" + serializerName(EntityDataSerializers.getSerializer(i)));
@@ -657,6 +664,7 @@ public class Entities {
         }
         try {
             byte[] again = k.encode(v);
+            reused.invalidateAll();
             String text = k.text.of(k.decode(again)), first = k.text.of(v);
             // 글자가 깨진 문자열은 자바가 U+FFFD 로 바꾸므로 비교하지 않는다
             if (first.indexOf('\uFFFD') >= 0 || !StandardCharsets.UTF_8.newEncoder().canEncode(first)) throw new IllegalStateException("깨진 글자");
@@ -907,7 +915,7 @@ public class Entities {
                 o.writeBytes(a);
             }
             case 'K' -> {
-                if (publicKey == null) publicKey = Crypt.generateKeyPair().getPublic().getEncoded();
+                if (publicKey == null) { var rsa = KeyPairGenerator.getInstance("RSA"); rsa.initialize(1024); publicKey = rsa.generateKeyPair().getPublic().getEncoded(); }  // 26.3 의 Crypt.generateKeyPair 가 하던 것
                 o.writeByteArray(publicKey);
             }
             case 'C' -> ComponentSerialization.TRUSTED_STREAM_CODEC.encode(o, texts.get(random.nextInt(texts.size())));
@@ -981,6 +989,7 @@ public class Entities {
         for (String n : List.of("entity_effect", "tinted_leaves", "flash", "geyser", "geyser_plume")) PARTICLES.put(n, "i");
         for (String n : List.of("effect", "instant_effect", "dust", "geyser_base", "geyser_poof")) PARTICLES.put(n, "if");
         PARTICLES.putAll(Map.of("dust_color_transition", "iif", "dragon_breath", "f", "sculk_charge", "f", "item", "t", "trail", "dddiv", "shriek", "v", "vibration", "{#0P;#1vf}v"));
+        PARTICLES.putAll(Map.of("current_down", "f", "bubble_column_up", "f"));
     }
 
     static final Map<String, String> SERIALIZERS = new HashMap<>();
@@ -1037,18 +1046,19 @@ public class Entities {
     /** 다루는 패킷과 그 모양 */
     static final Map<String, String> PACKETS = new TreeMap<>();
     static {
-        String spawn = "(r(dimension_type)Il<4>{#0;#1;#4}bb?(IP)vv)", properties = "{#0;#1'textures'S?S;#2'textures'S?S'b'S?S}", team = "(CCC<4><4>?<16>B)", sound = "h(sound_event;I?f)";
+        String spawn = "(r(dimension_type)I<4>{#0;#1;#4}b?(IP)vv)", properties = "{#0;#1'textures'S?S;#2'textures'S?S'b'S?S}", team = "(CCC<4><4>?<16>B)", sound = "h(sound_event;I?f)";
         String table = """
             add_entity vUr(entity_type)dddLBBBv
             remove_entities *v
             set_entity_data v{;$00#0B;$08#3f$09#9fff$0d#13?U;$11#7T$06#6?C}$ff
-            move_entity_pos v{#0sss;#1sss;#2vsss;#5vsssvsss}
-            move_entity_pos_rot v{#0sss;#1sss;#2vsss;#5vsssvsss}BB
+            move_entity_pos v{#0sss;#1sss;#2bvsss;#5bvsssvsss}
+            move_entity_pos_rot v{#0sss;#1sss;#2bvsss;#5bvsssvsss}BB
             move_entity_rot vbBB
-            entity_position_sync v{#0ddd;#1+(dddv)}ffb
+            entity_position_sync v{#0ddd;#1+(dddv)b}fffb
             teleport_entity vddddddffRb
             rotate_head vB
             set_entity_motion vL
+            add_entity_motion vL
             move_minecart_along_track v*(ddddddBBf)
             projectile_power vd
             move_vehicle dddff
@@ -1092,7 +1102,7 @@ public class Entities {
             stop_sound {$00;$01<11>;$02I;$03<11>I}
             level_particles Ybbdddffffffv<3>
             level_event iPib
-            explode dddfi?(ddd)Y%sound%*(Yffv)b
+            explode dddfi?Y?%sound%*(Yffv)
             block_event PBBr(block)
             block_destruction vPB
             add_transient_block Pw
@@ -1138,7 +1148,7 @@ public class Entities {
     /** 안에 글이나 바닐라가 고쳐 적는 NBT 가 들어서, 망가뜨린 바이트는 바닐라가 다시 적은 것으로 비교해야 하는 구성요소 */
     static final Set<String> REWRITTEN = Set.of("custom_name", "item_name", "lore", "can_place_on", "can_break", "attribute_modifiers", "use_remainder", "map_decorations", "charged_projectiles",
         "bundle_contents", "written_book_content", "trim", "debug_stick_state", "instrument", "provides_trim_material", "jukebox_playable", "recipes", "pot_decorations", "container",
-        "sulfur_cube_content", "lock", "container_loot", "painting/variant", "sign_text_front", "sign_text_back", "custom_data", "intangible_projectile");
+        "sulfur_cube_content", "lock", "container_loot", "dispense_behavior", "painting/variant", "sign_text_front", "sign_text_back", "custom_data", "intangible_projectile");
 
     /** 구성요소마다 " | " 로 나눈 값. 영구 코덱의 SNBT 이거나, ~ 뒤에 통신 모양을 적은 글 */
     static final String COMPONENTS = """
@@ -1160,7 +1170,7 @@ public class Entities {
         can_break {} | [{blocks:"minecraft:dirt"},{predicates:{"minecraft:custom_data":{a:1b}}}]
         attribute_modifiers [] | [{type:"minecraft:attack_damage",id:"minecraft:base_attack_damage",amount:7.0d,operation:"add_value",slot:"mainhand"},{type:"minecraft:max_health",id:"a:b",amount:-0.25d,operation:"add_multiplied_total",display:{type:"hidden"}},{type:"minecraft:armor",id:"c",amount:0.1d,operation:"add_multiplied_base",slot:"armor",display:{type:"override",value:{text:"설명",color:"gold"}}}]
         custom_model_data {} | {floats:[1.0f,0.1f],flags:[1b,0b],strings:["a","나"],colors:[16711680,-1]} | ~*f*b*S*i
-        tooltip_display {} | {hide_tooltip:1b,hidden_components:["minecraft:enchantments","minecraft:damage"]} | ~b*r(data_component_type)
+        tooltip_display {} | {hide_tooltip:1b,hidden_components:["minecraft:enchantments","minecraft:damage"]} | {split_lines:0b} | ~bb*r(data_component_type)
         repair_cost 0 | 7
         creative_slot_lock ~
         enchantment_glint_override 1b | 0b
@@ -1226,6 +1236,7 @@ public class Entities {
         lock {} | {items:"minecraft:stick",count:{min:2}}
         container_loot {loot_table:"minecraft:chests/simple_dungeon"} | {loot_table:"a:b",seed:123456789012L}
         break_sound "minecraft:entity.item.break" | {sound_id:"my:s"} | {sound_id:"my:s",range:3.0f}
+        dispense_behavior "minecraft:default" | [{type:"minecraft:drop_item"}] | [{type:"minecraft:transform_block",transformer:"minecraft:honeycomb"},{type:"minecraft:drop_item"}] | []
         compostable {layers:1} | {layers:"my:layers"}
         cooking_fuel {burn_time:200,speed_multiplier:1.5f} | {burn_time:"a:b",speed_multiplier:"c:d"}
         brewing_fuel {uses:20,speed_multiplier:1.0f} | {uses:"a:b",speed_multiplier:"c:d"}

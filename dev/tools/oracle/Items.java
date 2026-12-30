@@ -75,7 +75,7 @@ public class Items {
         BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(registries).forEach(DataComponentInitializers.PendingComponents::apply);
 
         List<String> out = new ArrayList<>();
-        out.add("# 만든 파일: dev/tools/oracle.sh Items data/item_components.tsv   모양은 dev/tools/Items.java 의 설명을 본다");
+        out.add("# 만든 파일: dev/tools/oracle.sh Items data/item_components.tsv   모양은 dev/tools/oracle/Items.java 의 설명을 본다");
         for (Class<?> c : List.of(Rarity.class, ItemUseAnimation.class, EquipmentSlot.class, EquipmentSlotGroup.class, AttributeModifier.Operation.class, SwingAnimationType.class,
             DyeColor.class, FireworkExplosion.Shape.class, MapPostProcessing.class, ItemAttributeModifiers.Display.Type.class, Fox.Variant.class, Salmon.Variant.class,
             Parrot.Variant.class, TropicalFish.Pattern.class, MushroomCow.Variant.class, Rabbit.Variant.class, Variant.class, Llama.Variant.class, Axolotl.Variant.class))

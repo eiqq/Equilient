@@ -1,4 +1,4 @@
-// MCV=26.4 dev/tools/oracle.sh Pistons src/gen/26.4/pistons.h build/pistons/pistons.bin
+// dev/tools/oracle.sh Pistons src/gen/pistons.h build/pistons/pistons.bin
 import java.io.*;
 import java.nio.file.*;
 import net.minecraft.core.BlockPos;
@@ -13,7 +13,7 @@ import net.minecraft.world.phys.Vec3;
 
 public class Pistons {
     static void table(Path path) throws Exception {
-        var s = new StringBuilder("#pragma once\n// dev/tools/Pistons.java\nnamespace mc::piston {\n");
+        var s = new StringBuilder("#pragma once\n// dev/tools/oracle/Pistons.java\nnamespace mc::piston {\n");
         for (var r : PushReaction.values()) s.append("constexpr int " + r.name() + " = " + r.ordinal() + ";\n");
         s.append("constexpr unsigned char reaction[] = {");
         for (var block : BuiltInRegistries.BLOCK) {
@@ -85,7 +85,6 @@ public class Pistons {
     }
 
     public static void main(String[] args) throws Exception {
-        Stubs.fill();
         Physics.setup();
         table(Path.of(args[0]));
         var file = Path.of(args[1]);

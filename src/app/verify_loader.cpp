@@ -515,7 +515,7 @@ static void sandbox(Bench& w, addons::Link& link) {  // 가두기와 한도. 죽
     check(made == std::set<std::string>{"probe.json"}, "save 말고는 아무것도 만들지 않는다");
 }
 
-// ---- 악의를 품은 애드온이 해 볼 만한 것 (dev/loader/SECURITY.md) ----
+// ---- 악의를 품은 애드온이 해 볼 만한 것 (dev/기록/애드온_로더_보안검토.md) ----
 // 덫: 시간 한도를 벗어나 게임을 세우려는 것. 틀리면 끝나지 않으니 하나씩 딸린 프로세스(자기 자신)에서 해 보고, 30초가 지나면 그것만 끝낸다
 // want 가 "!" 이면 시간을 다 쓴 것으로 끝나고 꺼져야 한다. 아니면 그 값을 돌려주고 계속 돌아야 한다
 static const struct Trap { const char *code, *what, *want; int ms; } kTraps[] = {
@@ -2558,7 +2558,7 @@ static void departures(Desktop& d, lua::Script& a, lua::Script& b, std::unique_p
     w.host.millis={};
 }
 
-// 한 창에서 서버 여럿: 본체(src/tabs.cpp) 대신 가짜를 두고, 애드온이 시키는 것과 듣는 것을 본다. 진짜 접속은 dev/tools/tabs_live.py
+// 한 창에서 서버 여럿: 본체(src/tabs.cpp) 대신 가짜를 두고, 애드온이 시키는 것과 듣는 것을 본다. 진짜 접속은 dev/tools/live/tabs_live.py
 static void tabHost(Desktop& d, lua::Script& a) {
     struct Fake final : addons::TabHost {
         std::vector<addons::Tab> all{{1,0,true,"playing","one","one:1",{}},{2,3,false,"lost","two","two:2","Kicked"}};
@@ -3162,7 +3162,7 @@ static void richText(Desktop& d, lua::Script& a, lua::Script& b) {
     w.host.open(nullptr);
 }
 
-static void videos(Desktop& d, addons::Link& link, lua::Script& a) {  // 플레이어를 정말로 켜는 것은 dev/tools/cinema_live.py
+static void videos(Desktop& d, addons::Link& link, lua::Script& a) {  // 플레이어를 정말로 켜는 것은 dev/tools/live/cinema_live.py
     auto& w=d.w;
     check(ask(a,R"lua(
         for _,t in ipairs{{},{id="short"},{id="aaaaaaaaaa!"},{id="aaaaaaaaaaa",start=-1},{id="aaaaaaaaaaa",volume=101},{id="aaaaaaaaaaa",captions="k o"}} do
