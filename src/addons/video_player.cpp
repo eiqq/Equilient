@@ -1,4 +1,5 @@
 #include "video_player.h"
+#include "offscreen_view.h"
 #include "../log.h"
 
 #define NOMINMAX
@@ -72,6 +73,9 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
     std::atomic<bool> prepared{false};
     std::atomic<double> at_{-1};       // 페이지가 알려 준 자리(초)와 그때
     std::atomic<ULONGLONG> heardAt{0};
+    std::mutex painting;  // 아래 둘
+    Image fresh;
+    bool painted = false;
     std::mutex lock;  // 아래 셋
     std::vector<std::function<void()>> jobs;
     std::string clicked;
@@ -91,6 +95,9 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
     RECT at{};  // 창을 만들기 전에 정해 줄 수도 있고, 다음 영상도 그 자리를 이어 쓴다
     bool shown = false;
     int volume = 0;
+    int high = 0;                          // 그림으로 그릴 때의 높이
+    std::unique_ptr<OffscreenView> canvas;
+    Image spare;
     int turn = 0;  // 닫은 뒤에 늦게 온 답을 버린다
     bool leaving = false;
 
@@ -110,6 +117,10 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             for (const auto& job : now) try { job(); } catch (const std::exception&) { fail("player", E_FAIL); }
             MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) TranslateMessage(&m), DispatchMessageW(&m);
+            if (canvas && canvas->poll(spare)) {
+                const std::lock_guard<std::mutex> hold(painting);
+                std::swap(spare, fresh), painted = true;
+            }
         }
         close();
         CoUninitialize();
@@ -122,7 +133,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             WNDCLASSW c{};
             c.lpfnWndProc = DefWindowProcW, c.lpszClassName = L"EquilientVideo", c.hInstance = GetModuleHandleW(nullptr), c.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
             RegisterClassW(&c);
-            window = CreateWindowExW(WS_EX_NOACTIVATE, c.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN | (shown ? WS_VISIBLE : 0), at.left, at.top, at.right - at.left, at.bottom - at.top, game, nullptr, c.hInstance, nullptr);
+            window = CreateWindowExW(WS_EX_NOACTIVATE, c.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN | (shown && !high ? WS_VISIBLE : 0), at.left, at.top, at.right - at.left, at.bottom - at.top, game, nullptr, c.hInstance, nullptr);
             if (!window) return void(fail("window", HRESULT_FROM_WIN32(GetLastError())));
         }
         fs::create_directories(folder / "page", ec);
@@ -138,6 +149,26 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             const auto self = weak.lock();
             if (!self || self->turn != mine) return S_OK;
             if (FAILED(r)) return self->fail("environment", r);
+            if (self->high) {
+                ComPtr<ICoreWebView2Environment3> newer;
+                if (FAILED(environment->QueryInterface(IID_PPV_ARGS(&newer)))) return self->fail("version", E_NOINTERFACE);
+                r = newer->CreateCoreWebView2CompositionController(self->window, Callback<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler>([weak, mine](HRESULT made, ICoreWebView2CompositionController* c) -> HRESULT {
+                    const auto me = weak.lock();
+                    ComPtr<ICoreWebView2Controller> plain;
+                    if (c) c->QueryInterface(IID_PPV_ARGS(&plain));
+                    if (!me || me->turn != mine) return plain ? plain->Close() : S_OK;
+                    if (FAILED(made) || !plain) return me->fail("controller", FAILED(made) ? made : E_NOINTERFACE);
+                    try {
+                        me->canvas = std::make_unique<OffscreenView>(me->high * 16 / 9, me->high);
+                    } catch (const std::exception& e) {
+                        plain->Close();
+                        return me->fail(e.what(), E_FAIL);
+                    }
+                    c->put_RootVisualTarget(me->canvas->target());
+                    return me->ready(plain.Get());
+                }).Get());
+                return FAILED(r) ? self->fail("controller", r) : S_OK;
+            }
             r = environment->CreateCoreWebView2Controller(self->window, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([weak, mine](HRESULT made, ICoreWebView2Controller* c) -> HRESULT {
                 const auto me = weak.lock();
                 if (!me || me->turn != mine) return c ? c->Close() : S_OK;
@@ -211,13 +242,17 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
     void fill() {
         RECT r{};
         GetClientRect(window, &r);
+        if (ComPtr<ICoreWebView2Controller3> scale; high && controller && SUCCEEDED(controller.As(&scale))) {  // 모니터의 배율과 상관없이 점 하나가 한 픽셀
+            r = {0, 0, high * 16 / 9, high};
+            scale->put_BoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS), scale->put_ShouldDetectMonitorScaleChanges(FALSE), scale->put_RasterizationScale(1);
+        }
         if (controller) controller->put_Bounds(r);
     }
     void move(RECT r, bool visible) {
         at = r;
-        if (window) SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE), fill();
+        if (window && !high) SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE), fill();
         if (std::exchange(shown, visible) == visible || !window) return;
-        ShowWindow(window, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (!high) ShowWindow(window, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
         if (controller) controller->put_IsVisible(visible), view->PostWebMessageAsString(visible ? L"show" : L"hide");
     }
     void say(int percent) { if (view) view->PostWebMessageAsString(std::to_wstring(percent).c_str()); }
@@ -227,12 +262,14 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
         view.Reset();
         if (window) DestroyWindow(std::exchange(window, nullptr));  // 창부터 치운다. 브라우저가 다 닫히기를 기다리지 않는다
         if (controller) controller->Close();
-        controller.Reset();
+        controller.Reset(), canvas.reset();
+        const std::lock_guard<std::mutex> hold(painting);
+        painted = false;
     }
 };
 
-VideoPlayer::VideoPlayer(void* window, std::filesystem::path loader, std::filesystem::path folder) : d(std::make_shared<Impl>()) {
-    d->game = static_cast<HWND>(window), d->loader = std::move(loader), d->folder = std::move(folder);
+VideoPlayer::VideoPlayer(void* window, std::filesystem::path loader, std::filesystem::path folder, int picture) : d(std::make_shared<Impl>()) {
+    d->high = picture, d->game = static_cast<HWND>(window), d->loader = std::move(loader), d->folder = std::move(folder);
 }
 VideoPlayer::~VideoPlayer() {
     d->state = State::Closed;
@@ -267,6 +304,11 @@ void VideoPlayer::setVolume(int percent) {
     if (std::exchange(d->loud, percent) != percent) d->ask([i = d.get(), percent] { i->volume = percent, i->say(percent); });
 }
 int VideoPlayer::heard() const { return d->heard; }
+bool VideoPlayer::picture(Image& out) {
+    const std::lock_guard<std::mutex> hold(d->painting);
+    if (!std::exchange(d->painted, false)) return false;
+    return std::swap(out, d->fresh), true;
+}
 void VideoPlayer::seek(double seconds) {
     d->at_ = seconds, d->heardAt = GetTickCount64();
     d->ask([i = d.get(), seconds] { if (i->view) i->view->PostWebMessageAsString((L"seek " + std::to_wstring(seconds)).c_str()); });

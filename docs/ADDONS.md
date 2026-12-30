@@ -78,7 +78,7 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `api` | yes | A number from `1` to `8`. Use `8` for `video`. Use `7` for `w:image`, `client.now`, `client.focused` and the event `focus`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
+| `api` | yes | A number from `1` to `9`. Use `9` for `picture` in `video.play`. Use `8` for `video`. Use `7` for `w:image`, `client.now`, `client.focused` and the event `focus`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
 | `id` | yes | 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. Must differ from every other add-on of the instance and from the built-in ones. It names the saved settings and the saved data, so do not change it later. |
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
@@ -706,19 +706,21 @@ Use `w` only during the handler. Up to 1024 shapes and labels together and 8192 
 
 ### Videos
 
-Needs `"api": 8`. A YouTube video runs in YouTube's own embedded player, which lies on top of the game window. It cannot be drawn in the world. Put `video.thumbnail` there with `w:image` instead.
+Needs `"api": 8`. A YouTube video runs in YouTube's own embedded player. The player lies on top of the game window, or it becomes a picture that you draw in the world (`"api": 9`).
 
 | Function | Result | What it does |
 | --- | --- | --- |
-| `video.play{id = , start = , volume = , captions = }` | video or nil | Starts a video. `id` is the 11 characters after `v=` in a YouTube link. `start` is in seconds. `volume` is 0 to 100, default 100, and is multiplied by the game's master volume. `captions` turns captions on in a language such as `"ko"`. One video plays at a time, and a new one ends the old one. `nil` outside a world and when the player has refused videos. |
-| `v:place(x, y, w, h)` | | Where the player lies, in GUI pixels as in `g:fill`. The video loads after the first call. It takes at least 200 x 200 pixels of the window. |
+| `video.play{id = , start = , volume = , captions = , picture = }` | video or nil | Starts a video. `id` is the 11 characters after `v=` in a YouTube link. `start` is in seconds. `volume` is 0 to 100, default 100, and is multiplied by the game's master volume. `captions` turns captions on in a language such as `"ko"`. `picture` makes the video a picture instead of a player on the window. It is the height in pixels, 200 to 1080, and the width is 16/9 of it. One video plays at a time, and a new one ends the old one. `nil` outside a world and when the player has refused videos. |
+| `v:place(x, y, w, h)` | | Where the player lies on the window, in GUI pixels as in `g:fill`. The video loads after the first call. It takes at least 200 x 200 pixels of the window. |
+| `w:image(v, ...)`, `g:image(v, ...)` | | Draws a video made with `picture`, like any other picture. The video loads after the first call and pauses when nothing has drawn it for half a second. Until the first frame arrives nothing appears, so draw a black picture behind it. |
 | `v:seek(seconds)`, `v:volume(n)`, `v:stop()` | | Jumps, sets the volume, ends the video. |
 | `v:time()` | number or nil | The position in seconds. `nil` until the video has loaded. |
 | `v:state()` | string, integer | `"asking"`, `"loading"`, `"playing"`, `"paused"`, `"ended"`, `"failed"` or `"stopped"`. After `"failed"` the second value is the error number of YouTube's player, if there is one. 101 and 150 mean that the video may not be embedded. |
 | `video.thumbnail(id)` | string or nil | The small picture of a video (320 x 180), for `g:image` and `w:image`. `nil` while it loads and when there is none. Call it each time you draw. |
 
 - The first `video.play` of an add-on asks the player. The answer "yes" is kept for that instance, "no" until the game is closed.
-- The video is visible while playing, in chat, in containers and in add-on screens. Behind other menus, with F1 and in a minimized window it is hidden and pauses. Afterwards it goes on where it stopped, so a video that is watched together needs a `v:seek`.
+- A player on the window is visible while playing, in chat, in containers and in add-on screens. Behind other menus and with F1 it is hidden and pauses. Any video pauses in a minimized window. Afterwards it goes on where it stopped, so a video that is watched together needs a `v:seek`.
+- A picture of 720 is enough for most screens. Larger ones cost more on every frame of the video. Pictures need Windows 10 version 1903 or later, otherwise the state is `"failed"`.
 - It ends when the player leaves the server or goes to another tab, and when the add-on is reloaded.
 
 A server sends the id and the time at which the video began:
@@ -735,6 +737,14 @@ client.on("tick", function()
   if not v or v:state() ~= "playing" then return end
   local now = client.now() - began
   if math.abs(v:time() - now) > 2 then v:seek(now) end
+end)
+```
+
+To show it on a screen in the world, add `picture = 720` to `video.play`, leave out `v:place` and draw it:
+
+```lua
+client.on("world", function(w)
+  if v then w:image(v, 0.5, 70, 0.01, "south", 16, 9) end
 end)
 ```
 

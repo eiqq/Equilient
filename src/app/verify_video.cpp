@@ -82,6 +82,30 @@ int main(int argc, char** argv) {
         check(until(p, {State::Playing, State::Failed}, 20000) && p.state() == State::Failed, "없는 영상은 실패로 알린다");
         p.stop();
         check(p.state() == State::Closed, "닫힌다");
+        {  // 창에 띄우지 않고 그림으로
+            VideoPlayer drawn(window, "third_party/webview2/WebView2Loader.dll", std::filesystem::absolute("build/video/browser"), 720);
+            drawn.place(0, 0, 1, 1, true), drawn.play("dQw4w9WgXcQ", 60, 0);
+            check(until(drawn, {State::Playing, State::Failed}, 25000) && drawn.state() == State::Playing, "그림으로도 재생된다");
+            until(drawn, {}, 4000);
+            Image now, before;
+            int came = 0, moved = 0, bright = 0;
+            double longer = 0;
+            for (const ULONGLONG end = GetTickCount64() + 3000; GetTickCount64() < end; until(drawn, {}, 5)) {
+                LARGE_INTEGER a, b, f;
+                QueryPerformanceFrequency(&f), QueryPerformanceCounter(&a);
+                const bool got = drawn.picture(now);
+                QueryPerformanceCounter(&b), longer = std::max(longer, double(b.QuadPart - a.QuadPart) * 1000 / double(f.QuadPart));
+                if (!got) continue;
+                came++, moved += !before.rgba.empty() && before.rgba != now.rgba;
+                before = now;
+            }
+            for (std::size_t i = 0; i < before.rgba.size(); i += 4) bright += before.rgba[i] + before.rgba[i + 1] + before.rgba[i + 2] > 120;
+            std::printf("     3초에 %d장, 바뀐 것 %d장, 밝은 점 %d%%, 게임이 받는 데 가장 긴 것 %.2f ms\n", came, moved, before.rgba.empty() ? 0 : int(bright * 100.0 / double(before.rgba.size() / 4)), longer);
+            check(before.width == 1280 && before.height == 720 && moved > 45 && bright > 1280 * 720 / 4, "장면이 그림으로 온다");
+            if (!before.rgba.empty()) before.save("build/video/picture.png");
+            drawn.place(0, 0, 1, 1, false);
+            check(until(drawn, {State::Paused}, 3000), "안 보이면 멈춘다");
+        }
         VideoPlayer q(window, "third_party/webview2/없는것.dll", "build/video/browser");
         q.play("dQw4w9WgXcQ", 43, 0);
         check(until(q, {State::Failed}, 5000), "WebView2 가 없으면 실패로 알린다");

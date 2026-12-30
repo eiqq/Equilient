@@ -127,7 +127,8 @@ int image(lua_State* l) {
     m.size = float(range(l, 7, 0.01, 256)), m.height = float(range(l, 8, 0.01, 256));
     for (int i = 0; i < 4; i++) m.uv[i] = lua_isnoneornil(l, 9 + i) ? float(i / 2) : float(range(l, 9 + i, -64, 64));
     m.image = drawable(l, 2);
-    return s.sketch->push_back(std::move(m)), 0;
+    if (!m.image.empty()) s.sketch->push_back(std::move(m));
+    return 0;
 }
 int through(lua_State* l) {
     luaL_checktype(l, 2, LUA_TBOOLEAN);

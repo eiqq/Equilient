@@ -99,6 +99,7 @@ int outline(lua_State* l) {
 int image(lua_State* l) {
     Canvas& c = canvas(l);
     const std::string id = drawable(l, 2);
+    if (id.empty()) return 0;
     const int x = whole(l, 3), y = whole(l, 4), w = whole(l, 5), h = whole(l, 6);
     const float u0 = real(l, 7, 0, 64), v0 = real(l, 8, 0, 64), u1 = real(l, 9, 1, 64), v1 = real(l, 10, 1, 64);
     return add(l, c, [=](GuiGraphics& g) { g.blit(id, x, y, x + w, y + h, u0, u1, v0, v1); });
@@ -224,6 +225,7 @@ std::string View::texture(Picture& p) {
 }
 std::string drawable(lua_State* l, int index) {
     View& v = *script(l).owner.view();
+    if (std::string name; scene(l, index, name)) return name;
     Picture* const made = picture(l, index);
     return made ? v.texture(*made) : v.texture(resource(l, index));
 }
@@ -317,8 +319,8 @@ bool View::down(const std::string& id, bool& known) const {
 }
 
 bool View::frame(int scale, bool seen) {
-    if (on.film) film(scale, seen);
-    bool changed = std::exchange(invalidated, false);
+    const bool played = on.film && film(scale, seen);
+    bool changed = std::exchange(invalidated, false) || played;
     if (partsBudget) partsBudget.reset();
     if (changed && !replacements.empty()) {
         auto* parts = at.feed ? at.feed->hud.custom.get() : nullptr;

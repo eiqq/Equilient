@@ -307,7 +307,7 @@ private:
     unsigned marked = ~0u;
     std::shared_ptr<Colors> colors;        // world.color 가 알아낸 것 (script_world.cpp). 처음 물을 때 생긴다
     void upload(Picture& p);
-    void film(int scale, bool seen);  // script_video.cpp
+    bool film(int scale, bool seen);  // script_video.cpp. HUD 에 그린 영상의 장면이 바뀌었으면 참
     void uploads(Script& s);  // client.picture 가운데 그릴 것과 바뀐 것
     Drawing drawn;
     struct Replacement {
@@ -387,7 +387,8 @@ Script* peer(const std::string& id);
 void clearCommands(ScreenHost&);
 int module(lua_State* l);
 std::string uuidText(const Uuid& id);
-std::string drawable(lua_State* l, int index);  // script_hud.cpp: 그림 인자(client.picture, 꾸러미의 파일, 게임의 텍스처)를 올려 두고 그 이름을 준다
+std::string drawable(lua_State* l, int index);  // script_hud.cpp: 그림 인자(client.picture, 영상, 꾸러미의 파일, 게임의 텍스처)를 올려 두고 그 이름을 준다. 아직 그릴 것이 없는 영상이면 빈 글
+bool scene(lua_State* l, int index, std::string& name);  // script_video.cpp: 영상이면 참과 그 장면의 이름
 bool focused(const void* window);                // script_file.cpp: 이 창이 앞에 있는가. 영상 플레이어처럼 이 창에 든 것을 눌러도 앞이다
 std::optional<Uuid> uuidFrom(const std::string& text);
 const std::pair<const Uuid, packet::PlayerInfo>* listed(const Game& game, const std::string& who);  // 접속자 목록에서 이름이나 UUID 로 찾은 사람

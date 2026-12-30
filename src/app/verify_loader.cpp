@@ -3183,6 +3183,21 @@ static void videos(Desktop& d, addons::Link& link, lua::Script& a) {  // 플레�
     ask(a,"v=video.play{id='aaaaaaaaaaa'}"), v.frame(2,true), answer(true);
     check(!d.now && w.options.get("videoAllowed.kit")=="true" && ask(a,"return v:state()")=="loading","예: 그 인스턴스에 적어 둔다");
     check(ask(a,"local old=v v=video.play{id='bbbbbbbbbbb',captions='ko',volume=0} v:volume(10) v:seek(3) return v:state()=='loading' and old:state()=='stopped' and not pcall(v.volume,v,101) and not pcall(v.place,v,0,0,0,9)")=="true","다음부터는 묻지 않고, 새 것이 앞의 것을 끝낸다");
+    check(ask(a,R"lua(
+        local flat=v
+        v=video.play{id='aaaaaaaaaaa',picture=720}
+        local fine=v:state()=='loading' and not pcall(v.place,v,1,2,300,200) and not pcall(video.play,{id='aaaaaaaaaaa',picture=100}) and not pcall(video.play,{id='aaaaaaaaaaa',picture=720.5})
+        client.on("world",function(w)
+          if seen then return end
+          seen=true
+          w:image(v,1,2,3,"north",16,9) w:image(flat,1,2,3,"north",16,9)
+          v=video.play{id='aaaaaaaaaaa'}
+          refused=not pcall(w.image,w,v,1,2,3,"north",16,9)
+        end)
+        return fine
+    )lua")=="true","그림으로 그리는 영상");
+    v.on.ticks++;
+    check(std::none_of(v.sketch(1).begin(),v.sketch(1).end(),[](const auto& m) { return m.kind==lua::Mark::Image; }) && ask(a,"return seen and refused")=="true","아직 장면이 없거나 끝난 영상은 그리지 않고, 창 위의 영상은 거절한다");
     check(ask(a,"v:stop() return v:state()")=="stopped","v:stop");
     ask(a,"v=video.play{id='aaaaaaaaaaa'}"), link.event(addons::Leave);
     check(!v.on.film,"서버를 떠나면 끝난다");

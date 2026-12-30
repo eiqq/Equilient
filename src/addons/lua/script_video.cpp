@@ -1,5 +1,6 @@
-// Lua 의 video: 유튜브 영상 하나를 게임 창 위의 플레이어로 띄우고, 영상의 작은 그림을 받는다 (docs/ADDONS.md 의 Videos)
-//   유튜브의 규칙(Required Minimum Functionality): 임베드 플레이어 그대로, 가리지 않게 창 위에, 200 x 200 픽셀 이상, 안 보이면 멈춘다, 저절로 트는 것은 한 번에 하나
+// Lua 의 video: 유튜브 영상 하나를 게임 창 위의 플레이어로 띄우거나 그림으로 그려 세계에 세우고, 영상의 작은 그림을 받는다 (docs/ADDONS.md 의 Videos)
+//   유튜브의 규칙(Required Minimum Functionality): 임베드 플레이어 그대로(광고도), 200 x 200 픽셀 이상, 안 보이면 멈춘다, 저절로 트는 것은 한 번에 하나.
+//   가리지 말라는 조항은 숨겨 놓고 조회수를 올리는 것을 막으려는 것이라, 유저가 들어간 서버에서 기둥 같은 것에 가려지는 것은 해당하지 않는다고 본다 (2026-12-30 제작자)
 #include "script.h"
 #include "../video_player.h"
 #include "../../app_name.h"
@@ -26,6 +27,10 @@ struct Film {  // video.play 한 번
     int volume = 100, error = 0;
     int x = 0, y = 0, w = 0, h = 0;  // GUI 픽셀. 아직 정하지 않았으면 너비가 0
     bool asked = false;
+    int picture = 0;                 // 그림으로 그릴 때의 높이
+    unsigned drawn = 0, onHud = 0;   // 그림: 마지막으로 그린 틱 + 1
+    int uploaded = 0;                // 그림: 장면을 올려 둔 화면 (View::serial)
+    Image image;
     std::unique_ptr<VideoPlayer> player;
     Clock::time_point since;
 };
@@ -47,10 +52,11 @@ std::string number(lua_State* l, int index) {  // 유튜브의 영상 번호
     if (id.size() != 11 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != id.npos) luaL_error(l, "'%s' is not a YouTube video id", id.c_str());
     return id;
 }
+std::string sceneName(const Running& r) { return "equilient:addon/" + std::string(r.package.addon.id) + "/video"; }
 std::string consent(const Running& r) { return "videoAllowed." + std::string(r.package.addon.id); }  // options.txt 에 두는 이름. 애드온이 고칠 수 없는 곳이다
 
-Film* mine(lua_State* l) {  // 그사이에 끝낸 영상이면 nullptr
-    const int serial = *static_cast<int*>(luaL_checkudata(l, 1, kFilm));
+Film* mine(lua_State* l, int index = 1) {  // 그사이에 끝낸 영상이면 nullptr
+    const int serial = *static_cast<int*>(luaL_checkudata(l, index, kFilm));
     Film* f = script(l).owner.film.get();
     return f && f->serial == serial ? f : nullptr;
 }
@@ -64,6 +70,7 @@ int play(lua_State* l) {
     f->id = number(l, -1), lua_pop(l, 1);
     if (option(l, 1, "start")) f->start = range(l, -1, 0, 1e6), lua_pop(l, 1);
     if (option(l, 1, "volume")) f->volume = int(std::lround(range(l, -1, 0, 100))), lua_pop(l, 1);
+    if (option(l, 1, "picture")) f->picture = integer(l, -1, 200, 1080), lua_pop(l, 1);
     if (option(l, 1, "captions")) {
         f->captions = str(l, -1, 16), lua_pop(l, 1);
         for (const char c : f->captions) if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-') return luaL_error(l, "captions: a language code such as \"ko\" is expected");
@@ -80,7 +87,9 @@ int play(lua_State* l) {
 }
 int place(lua_State* l) {
     const int x = whole(l, 2), y = whole(l, 3), w = whole(l, 4, 1, 20000), h = whole(l, 5, 1, 20000);
-    if (Film* f = mine(l)) f->x = x, f->y = y, f->w = w, f->h = h;
+    Film* f = mine(l);
+    if (f && f->picture) return luaL_error(l, "this video is a picture. Draw it with w:image or g:image");
+    if (f) f->x = x, f->y = y, f->w = w, f->h = h;
     return 0;
 }
 int seek(lua_State* l) {
@@ -143,6 +152,18 @@ int thumbnail(lua_State* l) {
 
 }  // namespace
 
+bool scene(lua_State* l, int index, std::string& name) {
+    if (!luaL_testudata(l, index, kFilm)) return false;
+    Script& s = script(l);
+    Film* f = mine(l, index);
+    if (!f) return true;
+    if (!f->picture) luaL_error(l, "this video lies on top of the window. Use video.play{picture = 720} to draw it");
+    f->drawn = s.owner.ticks + 1;
+    if (s.canvas) f->onHud = f->drawn;
+    if (f->uploaded == s.owner.view()->serial) name = sceneName(s.owner);
+    return true;
+}
+
 void openVideo(lua_State* l) {
     library(l, "video", {{"play", safe<play>}, {"thumbnail", safe<thumbnail>}});
     luaL_newmetatable(l, kFilm);
@@ -154,14 +175,14 @@ void openVideo(lua_State* l) {
     lua_pop(l, 1);
 }
 
-void View::film(int scale, bool seen) {  // 프레임마다
+bool View::film(int scale, bool seen) {  // 프레임마다
     Film* f = on.film.get();
-    if (!f) return;
+    if (!f) return false;
     const Screen* open = at.ui.now ? at.ui.now() : nullptr;
     if (f->state == Film::Asking) {  // 처음 한 번. 다른 화면이 닫힌 다음에
-        if (open || std::exchange(f->asked, true) || !at.ui.open) return;
+        if (open || std::exchange(f->asked, true) || !at.ui.open) return false;
         const std::string name = on.package.addon.name.now();
-        return at.ui.open(menus::confirm(at.ui, Component::literal(phrase("Play YouTube videos?", "유튜브 영상을 틀까요?")),
+        at.ui.open(menus::confirm(at.ui, Component::literal(phrase("Play YouTube videos?", "유튜브 영상을 틀까요?")),
             Component::literal(name + phrase(" wants to play YouTube videos in the game window.\nYouTube then sees your IP address, as when you watch in a browser.", " 애드온이 게임 창 안에서 유튜브 영상을 틀려고 합니다.\n브라우저로 볼 때처럼 유튜브가 IP 주소를 알게 됩니다.")),
             [&r = on, &ui = at.ui, serial = f->serial](bool yes) {
                 if (yes) {
@@ -171,22 +192,23 @@ void View::film(int scale, bool seen) {  // 프레임마다
                 if (r.film && r.film->serial == serial) yes ? void(r.film->state = Film::Loading) : r.film.reset();
                 if (ui.open) ui.open(nullptr);
             }));
+        return false;
     }
-    if (f->state >= Film::Ended) return;
+    if (f->state >= Film::Ended) return false;
     const HWND window = static_cast<HWND>(at.window);
     RECT area{};
     GetClientRect(window, &area);
-    // 채팅, 칸이 있는 화면, 애드온의 화면에서는 그대로 보인다. 일시 정지나 묻는 창은 가리지 않는다
-    const bool shown = f->w && !IsIconic(window) && area.right >= 200 && area.bottom >= 200 && (seen || (open && (open->guestScreen() || open->slotItem(0))));
+    // 창 위의 것: 채팅, 칸이 있는 화면, 애드온의 화면에서는 그대로 보인다. 일시 정지나 묻는 창은 가리지 않는다. 그림: 애드온이 그리는 동안
+    const bool shown = f->picture ? f->drawn && on.ticks + 1 - f->drawn <= 10 && !IsIconic(window) : f->w && !IsIconic(window) && area.right >= 200 && area.bottom >= 200 && (seen || (open && (open->guestScreen() || open->slotItem(0))));
     const int w = std::clamp(f->w * scale, 200, std::max(200, int(area.right))), h = std::clamp(f->h * scale, 200, std::max(200, int(area.bottom)));
     const int x = std::clamp(f->x * scale, 0, std::max(0, int(area.right) - w)), y = std::clamp(f->y * scale, 0, std::max(0, int(area.bottom) - h));
     const int loud = int(std::lround(f->volume * std::clamp(at.ui.options.soundVolumes[0], 0., 1.)));
     if (!f->player) {
-        if (!shown || Clock::now() - made < std::chrono::milliseconds(500)) return;  // 틱마다 새로 틀어도 브라우저를 그만큼 켜지는 않는다
+        if (!shown || Clock::now() - made < std::chrono::milliseconds(500)) return false;  // 틱마다 새로 틀어도 브라우저를 그만큼 켜지는 않는다
         made = Clock::now();
         try {
-            f->player = std::make_unique<VideoPlayer>(window, "dev/natives/WebView2Loader.dll", std::filesystem::temp_directory_path() / APP_NAME / "webview2");
-        } catch (const std::exception&) { f->state = Film::Failed; return; }
+            f->player = std::make_unique<VideoPlayer>(window, "dev/natives/WebView2Loader.dll", std::filesystem::temp_directory_path() / APP_NAME / "webview2", f->picture);
+        } catch (const std::exception&) { return f->state = Film::Failed, false; }
         f->player->play(f->id, int(f->start), loud, f->captions), f->since = Clock::now();
     }
     f->player->setVolume(loud);
@@ -194,9 +216,12 @@ void View::film(int scale, bool seen) {  // 프레임마다
     using P = VideoPlayer::State;
     const P now = f->player->state();
     const auto passed = std::chrono::duration<double>(Clock::now() - f->since).count();
-    f->player->place(x, y, w, h, shown && (now == P::Playing || now == P::Paused || (f->player->ready() && passed > .4)));
+    f->player->place(x, y, w, h, shown && (f->picture || now == P::Playing || now == P::Paused || (f->player->ready() && passed > .4)));
+    const bool painted = f->picture && at.texture && f->player->picture(f->image);
+    if (painted) at.texture(sceneName(on), f->image), f->uploaded = serial;
     f->state = now == P::Playing ? Film::Playing : now == P::Paused ? Film::Paused : now == P::Ended ? Film::Ended : now == P::Failed || now == P::Closed || (passed > 20 && now == P::Opening) ? Film::Failed : Film::Loading;
-    if (f->state >= Film::Ended) f->error = std::max(0, f->player->error()), f->player.reset();
+    if (f->state >= Film::Ended) f->error = std::max(0, f->player->error()), f->player.reset(), f->uploaded = 0;
+    return painted && f->onHud && on.ticks + 1 - f->onHud <= 10;
 }
 
 }  // namespace mc::addons::lua
