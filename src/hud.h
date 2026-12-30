@@ -200,7 +200,7 @@ private:
     };
     Layer layer(GuiGraphics& g, const HudInput& in, HudParts::Id id, GuiRect box, bool resume = false);
     bool shown(HudParts::Id id) const { return custom && custom->entries[id].show && !custom->entries[id].hidden; }
-    bool filter(Component& text, const ChatInfo& info);
+    bool filter(Component& text, const ChatInfo& info, std::optional<HudInput::Tag>* tag = nullptr);
     void crosshair(GuiGraphics& g, const HudInput& in);
     void hotbar(GuiGraphics& g, const HudInput& in);
     void effects(GuiGraphics& g, const HudInput& in);

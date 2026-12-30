@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <climits>
+#include <deque>
 
 namespace mc::addons::lua {
 namespace {
@@ -131,20 +132,22 @@ int effects(lua_State* l) {
     }
     return 1;
 }
-void describe(lua_State* l, const Here& at, const Entity& e, bool custom) {
-    const std::string& id = entityType(e.type).name;
-    const Language* language = at.view.at.ui.language;
-    field(l, "id", id);
+std::string displayName(const ScreenHost& ui, const Entity& e, bool custom) {
+    const auto& id = entityType(e.type).name;
     static const int nameId = entityField("Entity.DATA_CUSTOM_NAME");
     if (const Nbt* tag = custom ? e.get<Nbt>(nameId) : nullptr; tag && *tag)
-        return field(l, "name", plain(Component::fromNbt(*tag), language));
-    if (const auto p = at.game.players.find(e.uuid); p != at.game.players.end()) return field(l, "name", p->second.profile.string("name"));
-    if (language) {
+        return plain(Component::fromNbt(*tag), ui.language);
+    if (auto p = ui.game.players.find(e.uuid); p != ui.game.players.end()) return p->second.profile.string("name");
+    if (ui.language) {
         std::string key = "entity." + id;
         std::replace(key.begin(), key.end(), ':', '.');
-        if (const auto i = language->entries.find(key); i != language->entries.end()) return field(l, "name", i->second);
+        if (auto i = ui.language->entries.find(key); i != ui.language->entries.end()) return i->second;
     }
-    field(l, "name", id);
+    return id;
+}
+void describe(lua_State* l, const Here& at, const Entity& e, bool custom) {
+    field(l, "id", entityType(e.type).name);
+    field(l, "name", displayName(at.view.at.ui, e, custom));
 }
 int vehicle(lua_State* l) {
     if (lua_gettop(l)) return luaL_error(l, "vehicle takes no arguments");
@@ -173,16 +176,8 @@ int usingItem(lua_State* l) {
 int target(lua_State* l) {  // 조준점이 가리키는 것, 손이 닿는 거리 안에서. 본체가 이미 고른 그것만 알려 준다
     const Here at(l);
     const HitResult* hit = at.me && at.view.at.feed ? at.view.at.feed->hit : nullptr;
-    if (!hit || hit->type == HitResult::Miss) return 0;
-    lua_createtable(l, 0, 5);
-    if (hit->type == HitResult::Block) {
-        field(l, "type", std::string("block")), field(l, "id", at.game.blocks.type(at.game.world.block(hit->pos.x, hit->pos.y, hit->pos.z)).name);
-        field(l, "x", hit->pos.x), field(l, "y", hit->pos.y), field(l, "z", hit->pos.z);
-        return 1;
-    }
-    const Entity* e = at.game.entities.find(hit->entity);
-    if (!e) return lua_pop(l, 1), 0;
-    return field(l, "type", std::string("entity")), describe(l, at, *e, false), 1;
+    if (!hit) return 0;
+    return pushTarget(l,*hit), 1;
 }
 
 // ---- world ----
@@ -402,9 +397,247 @@ int players(lua_State* l) {  // 접속자 목록(Tab)에 보이는 그대로
 
 }  // namespace
 
+// 세계가 바뀌는 동안에는 값만 모으고, 틱에서 한꺼번에 알린다.
+namespace {
+using Column = std::pair<int,int>;
+struct At { BlockPos pos; int type; };
+struct Seen {
+    int number, type;
+    Double3 pos{};
+    std::string name;
+    bool gone = false, shortLife = false;
+    float yaw = 0, pitch = 0;
+    int flags = 0;
+    std::optional<float> health;
+    std::optional<double> maximum;
+};
+constexpr std::size_t kBatch = 4096, kPending = 65536;
+template<class T> void enqueue(std::deque<T>& q, T v) { if (q.size() < kPending) q.push_back(std::move(v)); }
+
+template<class T, class F> void listOf(lua_State* l, const std::deque<T>& q, F push) {
+    const auto n = std::min(kBatch, q.size());
+    lua_createtable(l, int(n), 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!(i & 63)) script(l).check(l);
+        push(q[i]), lua_rawseti(l, -2, int(i+1));
+    }
+}
+template<class T> void consume(std::deque<T>& q) { q.erase(q.begin(),q.begin()+std::min(kBatch,q.size())); }
+void xyz(lua_State* l, BlockPos p) {
+    field(l,"x",p.x), field(l,"y",p.y), field(l,"z",p.z);
+}
+void column(lua_State* l, Column c) {
+    lua_createtable(l,0,2);
+    field(l,"x",c.first), field(l,"z",c.second);
+}
+}
+struct Changes {
+    bool entities = false, blocks = false, chunks = false;
+    std::deque<Seen> added, removed;
+    std::map<int,std::size_t> pending;
+    std::size_t first = 0;
+    std::deque<At> placed, erased;
+    std::deque<Column> loaded, unloaded, changed;
+    std::set<Column> dirty, visible;
+    std::map<Column,std::map<std::int64_t,int>> known;
+    std::size_t count = 0;
+    void touch(Column c) {
+        if (chunks && dirty.size() < kPending && dirty.insert(c).second) changed.push_back(c);
+    }
+    void appear(const Entity& e) {
+        if (added.size() >= kPending) return;
+        pending[e.id] = first + added.size();
+        added.push_back({e.id,e.type});
+    }
+    void tiles(const World& w, Column c, bool add) {
+        if (!blocks) return;
+        auto& before = known[c];
+        count -= before.size();
+        std::map<std::int64_t,int> now;
+        if (add) if (const auto* cells = w.blockEntities(c.first,c.second))
+            for (const auto& [i, e] : *cells) {
+                if (count>=kPending) break;
+                const auto key = World::packed(e.pos);
+                auto it = before.find(key);
+                if (it==before.end() || it->second!=e.type) enqueue(placed,At{e.pos,e.type});
+                else before.erase(it);
+                now.emplace(key,e.type), ++count;
+            }
+        for (auto [key,type] : before) enqueue(erased,At{World::unpacked(key),type});
+        if (now.empty()) known.erase(c);
+        else before = std::move(now);
+    }
+};
+namespace {
+template<class F> void watching(F f) {
+    for (auto* r = runningHead; r; r = r->next)
+        if (active(*r) && r->script->changes) f(*r->script->changes, r->view()->at.ui);
+}
+void entityChange(const Entities& source, const Entity& e, bool add) {
+    watching([&](Changes& c, const ScreenHost& ui) {
+        const auto& g = ui.game;
+        if (!c.entities || &g.entities != &source || e.id == g.playerId) return;
+        if (add) return c.appear(e);
+        Seen value{e.id,e.type,e.pos,{},true};
+        try { value.name = displayName(ui,e,true); } catch (const std::exception&) {}
+        if (value.name.size() > 512) value.name.clear();
+        if (auto it = c.pending.find(e.id); it != c.pending.end()) {
+            // 한 틱 안에 생겼다 사라져도 추가 목록은 같은 모양이다.
+            auto& added = c.added[it->second-c.first];
+            added = value;
+            added.shortLife = true, added.yaw = e.yaw(1), added.pitch = e.pitch(1);
+            static const int bits = entityField("Entity.DATA_SHARED_FLAGS_ID"), hp = entityField("LivingEntity.DATA_HEALTH_ID");
+            if (auto f = e.get<int>(bits)) added.flags = *f;
+            const auto& fields = entityType(e.type).fields;
+            if (unsigned(hp)<fields.size() && fields[hp].name=="LivingEntity.DATA_HEALTH_ID") {
+                if (auto health=e.get<float>(hp)) added.health = *health;
+                if (auto m=e.attributes.find("minecraft:max_health"); m!=e.attributes.end()) added.maximum = m->second;
+            }
+            c.pending.erase(it);
+        }
+        enqueue(c.removed,std::move(value));
+    });
+}
+void chunkChange(const World& w, ChunkEvent event, int x, int z) {
+    watching([&](Changes& c, const ScreenHost& ui) {
+        if (&ui.game.world != &w) return;
+        const Column at{x,z};
+        if (event == ChunkEvent::Unload) {
+            if (!c.visible.erase(at)) return;
+            if (c.chunks) enqueue(c.unloaded,at);
+        } else if (c.visible.insert(at).second) {
+            if (c.chunks) enqueue(c.loaded,at);
+        } else c.touch(at);
+        c.tiles(w,at,event != ChunkEvent::Unload);
+    });
+}
+void blockChange(const World& w, const BlockPos& pos, int old, int now) {
+    watching([&](Changes& c, const ScreenHost& ui) {
+        if (&ui.game.world != &w) return;
+        c.touch({pos.x>>4,pos.z>>4});
+        if (c.blocks && old != now) {
+            const Column at{pos.x>>4,pos.z>>4};
+            auto& entries = c.known[at];
+            auto key = World::packed(pos);
+            if (auto it = entries.find(key); it!=entries.end()) {
+                enqueue(c.erased,At{pos,it->second});
+                entries.erase(it), --c.count;
+            }
+            if (now>=0 && c.count<kPending) {
+                entries.emplace(key,now), ++c.count;
+                enqueue(c.placed,At{pos,now});
+            }
+            if (entries.empty()) c.known.erase(at);
+        }
+    });
+}
+void seed(Script& s) {
+    bool entities = s.wants(Script::Entities), blocks = s.wants(Script::BlockEntities), chunks = s.wants(Script::Chunks);
+    if (!entities && !blocks && !chunks) return;
+    if (!s.changes) s.changes = std::make_shared<Changes>();
+    auto& c = *s.changes;
+    const auto& g = s.owner.view()->at.ui.game;
+    if (entities && !std::exchange(c.entities,true))
+        g.entities.each([&](const Entity& e) { if (!e.removed && e.id != g.playerId) c.appear(e); });
+    const bool initBlocks = blocks && !std::exchange(c.blocks,true), initChunks = chunks && !std::exchange(c.chunks,true);
+    if (initBlocks || initChunks) g.world.eachChunk([&](int x,int z) {
+        c.visible.emplace(x,z);
+        if (initChunks) enqueue(c.loaded,Column{x,z});
+        if (initBlocks) c.tiles(g.world,{x,z},true);
+    });
+}
+}
+void batches(Script& s) {
+    auto keep = s.changes;
+    if (!keep) return;
+    auto& c = *keep;
+    if (!c.added.empty() || !c.removed.empty()) {
+        s.fire(Script::Entities,[&](lua_State* l) {
+            Here here(l);
+            auto push = [&](const Seen& v) {
+                if (!v.gone) if (auto* e = here.game.entities.find(v.number)) return pushEntity(l,here,*e,false);
+                const auto& id = entityType(v.type).name;
+                lua_createtable(l,0,6);
+                field(l,"id",id), field(l,"number",v.number), field(l,"name",v.name.empty()?id:v.name);
+                for (int i=0;i<3;i++) lua_pushnumber(l,v.pos[i]),lua_setfield(l,-2,i==0?"x":i==1?"y":"z");
+                if (v.shortLife) {
+                    lua_pushnumber(l,v.yaw),lua_setfield(l,-2,"yaw");
+                    lua_pushnumber(l,v.pitch),lua_setfield(l,-2,"pitch");
+                    lua_pushboolean(l,v.flags & 2),lua_setfield(l,-2,"sneaking");
+                    lua_pushboolean(l,v.flags & 32),lua_setfield(l,-2,"invisible");
+                    if (v.health) lua_pushnumber(l,*v.health),lua_setfield(l,-2,"health");
+                    if (v.maximum) lua_pushnumber(l,*v.maximum),lua_setfield(l,-2,"maxHealth");
+                }
+            };
+            listOf(l,c.added,push), listOf(l,c.removed,push);
+            return 2;
+        });
+        for (std::size_t i=0;i<std::min(kBatch,c.added.size());i++) if (!c.added[i].gone) c.pending.erase(c.added[i].number);
+        c.first += std::min(kBatch,c.added.size());
+        consume(c.added), consume(c.removed);
+    }
+    if (!c.placed.empty() || !c.erased.empty()) {
+        s.fire(Script::BlockEntities,[&](lua_State* l) {
+            const auto& reg = Here(l).game.registries;
+            auto push = [&](const At& v) {
+                lua_createtable(l,0,4), xyz(l,v.pos);
+                field(l,"id",reg.name("minecraft:block_entity_type",v.type));
+            };
+            listOf(l,c.placed,push), listOf(l,c.erased,push);
+            return 2;
+        });
+        consume(c.placed), consume(c.erased);
+    }
+    if (!c.unloaded.empty() && !c.changed.empty())
+        c.changed.erase(std::remove_if(c.changed.begin(),c.changed.end(),[&](Column v) {
+            return !c.visible.count(v) && c.dirty.erase(v);
+        }),c.changed.end());
+    if (!c.loaded.empty() || !c.unloaded.empty() || !c.changed.empty()) {
+        s.fire(Script::Chunks,[&](lua_State* l) {
+            auto push = [&](Column v) { column(l,v); };
+            listOf(l,c.loaded,push), listOf(l,c.unloaded,push), listOf(l,c.changed,push);
+            return 3;
+        });
+        for (std::size_t i=0;i<std::min(kBatch,c.changed.size());i++) c.dirty.erase(c.changed[i]);
+        consume(c.loaded), consume(c.unloaded), consume(c.changed);
+    }
+}
+
+void watchWorld(Script* s) {
+    if (!s) {
+        Controls::entity = nullptr, Controls::chunk = nullptr, Controls::block = nullptr;
+        return;
+    }
+    seed(*s);
+    if (s->wants(Script::Entities)) Controls::entity = entityChange;
+    if (s->wants(Script::Chunks) || s->wants(Script::BlockEntities)) Controls::chunk = chunkChange, Controls::block = blockChange;
+}
+
+void pushTarget(lua_State* l, const HitResult& hit) {
+    const Here at(l);
+    if (hit.type == HitResult::Miss) return lua_pushnil(l);
+    if (hit.type == HitResult::Block) {
+        static const char* const sides[] = {"down","up","north","south","west","east"};
+        const auto p = hit.pos;
+        lua_createtable(l,0,6);
+        field(l,"type",std::string("block")), xyz(l,p);
+        field(l,"id",at.game.blocks.type(at.game.world.block(p.x,p.y,p.z)).name);
+        if (unsigned(hit.face)<6) field(l,"side",std::string(sides[hit.face]));
+        return;
+    }
+    const auto* e = at.game.entities.find(hit.entity);
+    if (!e) return lua_pushnil(l);
+    lua_createtable(l,0,5);
+    field(l,"type",std::string("entity")), describe(l,at,*e,true), field(l,"number",e->id);
+    static const int custom = entityField("Entity.DATA_CUSTOM_NAME");
+    const auto* name = e->get<Nbt>(custom);
+    lua_pushboolean(l,name && *name), lua_setfield(l,-2,"named");
+}
+
 bool pushItem(lua_State* l, const ItemStack& stack, const Language* language) {
     if (stack.empty()) return false;
     lua_createtable(l, 0, 5);
+    remember(l, stack);
     field(l, "id", stack.item), field(l, "name", plain(itemName(stack), language)), field(l, "count", stack.count);
     if (const Nbt* most = stack.component("minecraft:max_damage")) {
         const Nbt* damage = stack.component("minecraft:damage");

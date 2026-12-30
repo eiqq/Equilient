@@ -14,7 +14,8 @@ inline Component previewText(const std::string& id) { return Component::translat
 std::u32string previewTrim(Font&, std::u32string text, int width, std::u32string dots = {});
 using Pictures = std::shared_ptr<LinkPreviews>;
 using Back = std::function<void()>;
-void openPreviewConfig(ScreenHost&, const std::filesystem::path& home, Back back);
+struct OptionHooks;
+void openPreviewConfig(ScreenHost&, const std::filesystem::path& home, Back back, const OptionHooks* = nullptr);
 std::unique_ptr<Screen> pictureScreen(ScreenHost&, Pictures, LinkPreviews::Link, Back back = {});
 std::unique_ptr<Screen> historyScreen(ScreenHost&, Pictures, std::string query = {}, double scroll = 0);
 }  // namespace mc

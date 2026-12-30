@@ -61,6 +61,7 @@ struct ScreenHost {
     std::set<std::string> files;                                                    // 이 클라이언트가 만든 파일. 글을 눌러 여는 것(open_file)은 이것만 된다. 서버가 보낸 글이 남의 파일을 열게 두지 않는다
     std::function<void(GuiGraphics&)> subtitles;
     std::shared_ptr<containers::Hooks> containerHooks;
+    std::shared_ptr<void> levelOptions;  // world_options.cpp 의 것
     std::optional<Preedit> lastPreedit;  // 입력란을 옮겨도 한글 조합은 이어진다
     InputType input = InputType::Mouse;  // Minecraft.lastInputType
     std::string serverName;

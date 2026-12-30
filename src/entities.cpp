@@ -1,4 +1,5 @@
 #include "entities.h"
+#include "addons/addon_api.h"
 #include "entity_motion.h"
 #include "inventory.h"
 
@@ -273,6 +274,7 @@ Entity& Entities::add(int id, int type) {
     if (e->cart && context.newMinecarts) e->glide.kind = Glide::Direct;
     order.push_back(e.get());
     if (!e->display) actors.push_back(e.get());
+    if (auto change = addons::Controls::entity) change(*this, *e, true);
     return *(all[id] = std::move(e));
 }
 
@@ -617,6 +619,7 @@ void Entities::tick(bool running, int simulationDistance) {
 }
 
 void Entities::unlink(const Entity& e) {
+    if (auto change = addons::Controls::entity) change(*this, e, false);
     for (const int p : e.passengers)
         if (Entity* rider = find(p)) rider->vehicle = -1;
     if (Entity* v = e.vehicle >= 0 ? find(e.vehicle) : nullptr) v->passengers.erase(std::remove(v->passengers.begin(), v->passengers.end(), e.id), v->passengers.end());

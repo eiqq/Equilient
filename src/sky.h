@@ -26,13 +26,14 @@ class Sky {
 public:
     // uv(스프라이트 이름) -> u0, v0, u1, v1 (천체 아틀라스)
     Sky(RenderContext& context, const std::function<Float4(const std::string&)>& uv, gpu::TexturePtr celestials, gpu::TexturePtr endSky);
-    void render(gpu::RenderPass& pass, const Mat4& view, const SkyState& state, bool behind = false) const;  // behind: 아직 아무것도 안 그려진(깊이 0) 픽셀에만
+    void render(gpu::RenderPass& pass, const Mat4& view, const SkyState& state, bool behind = false, const Float4* horizon = nullptr) const;  // horizon: 쉐이더팩의 하늘은 모든 방향에서 돌아야 해서, 발밑까지 막힌 통을 이 색으로 먼저 두른다
+     // behind: 아직 아무것도 안 그려진(깊이 0) 픽셀에만
     const bool canFollow;  // behind 로 그려도 되나. 팩의 하늘 셰이더가 깊이를 직접 적으면 안 된다
 
 private:
     RenderContext& gfx;
     gpu::TexturePtr celestials, endSkyTexture;
-    gpu::BufferPtr top, bottom, stars, sunrise, sun, moon, flash, endSky;
+    gpu::BufferPtr top, bottom, around, stars, sunrise, sun, moon, flash, endSky;
     int starQuads = 0;
     mutable const char* suffix = "";  // render 가 정한다
 

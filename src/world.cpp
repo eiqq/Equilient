@@ -1,4 +1,5 @@
 #include "world.h"
+#include "addons/addon_api.h"
 
 #include "gen/packet_ids.h"
 
@@ -706,10 +707,17 @@ bool World::handle(int packet, Reader r) {
                     for (int d = 0; d < 9; d++) markDirty(x + d % 3 - 1, y, z + d / 3 - 1);
             return true;
         }
-        case in::SET_CHUNK_CACHE_CENTER:
+        case in::SET_CHUNK_CACHE_CENTER: {
+            const int oldX = viewCenterX, oldZ = viewCenterZ;
             viewCenterX = r.varint(), viewCenterZ = r.varint();
             findMiddle();
+            if (auto change = addons::Controls::chunk) for (auto& c : chunks) if (c) {
+                const bool was = std::abs(c->x-oldX)<=chunkRadius && std::abs(c->z-oldZ)<=chunkRadius;
+                const bool now = inRange(c->x,c->z);
+                if (was!=now) change(*this, now ? addons::ChunkEvent::Load : addons::ChunkEvent::Unload, c->x, c->z);
+            }
             return true;
+        }
         case in::SET_CHUNK_CACHE_RADIUS: setRadius(r.varint()); return true;
         case in::BLOCK_ENTITY_DATA: {
             const BlockPos p = unpacked(r.i64());
@@ -783,7 +791,10 @@ void World::setRadius(int serverRadius) {
     for (auto& c : old) {
         if (!c) continue;
         if (inRange(c->x, c->z)) chunks[slot(c->x, c->z)] = std::move(c), ++chunkCount;
-        else forgetGlobals(*c);
+        else {
+            if (auto change = addons::Controls::chunk) change(*this, addons::ChunkEvent::Unload, c->x, c->z);
+            forgetGlobals(*c);
+        }
     }
 }
 
@@ -911,6 +922,7 @@ void World::place(Decoded d) {
     const int x = d.chunk->x, z = d.chunk->z;
     if (inRange(x, z)) {
         auto& at = chunks[slot(x, z)];
+        const bool replace = at && at->x == x && at->z == z;
         if (!at) ++chunkCount;
         else if (at->x != x || at->z != z) unload(*at);
         else {
@@ -924,6 +936,7 @@ void World::place(Decoded d) {
             if (globalTypes.count(e.type)) globals.insert(packed(e.pos));
             at->entities.insert_or_assign(entityKey(e.pos), std::move(e));
         }
+        if (auto change = addons::Controls::chunk) change(*this, replace ? addons::ChunkEvent::Replace : addons::ChunkEvent::Load, x, z);
     }
     lightQueue.push_back({LightTask::Chunk, x, z, std::move(d.light)});
 }
@@ -948,6 +961,7 @@ std::vector<BlockPos> World::globalBlockEntities() const {
 }
 
 void World::unload(Chunk& c) {
+    if (auto change = addons::Controls::chunk) change(*this, addons::ChunkEvent::Unload, c.x, c.z);
     biomeChanges++;
     forgetGlobals(c);
     c.entities.clear();
@@ -1067,6 +1081,7 @@ bool World::setBlock(BlockPos p, int state, bool playerChanged) {
     else globals.erase(packed(p));
     // 마지막 블록을 동굴 공기로 바꾸면 구역이 "공기뿐"이 되어 다시 읽은 값이 달라지고, 바닐라는 그때 다시 그리지 않는다
     if (blockIn(*c, p.x, p.y, p.z) == state) markBlock(p, playerChanged);
+    if (auto change = addons::Controls::block) change(*this, p, oldType.blockEntity, nowType.blockEntity);
     return true;
 }
 

@@ -1,0 +1,31 @@
+{
+  "api": 1,
+  "name": {"en": "Meadow", "ko": "들녘"},
+  "description": {"en": "A breeze in the grass, reflections and a soft glow.", "ko": "살랑이는 풀과 물에 비친 하늘, 부드러운 빛 번짐."},
+  "author": "Equilient",
+  "settings": [
+    {"type": "slider", "id": "WIND", "name": {"en": "Breeze", "ko": "바람 세기"}, "min": 0, "max": 10, "default": 6,
+      "help": {"en": "How far plant tips move.", "ko": "풀잎이 흔들리는 폭을 조절합니다."}}
+  ],
+  "materials": {
+    "PLANT": ["#leaves", "short_grass", "tall_grass", "fern"],
+    "LAMP": ["redstone_lamp[lit=true]", "glowstone", "sea_lantern"]
+  },
+  "values": {
+    "warm": "(1 - smoothstep(.05, .46, abs(sun.y))) * (1 - weather.x)",
+    "day": "smoothstep(-.12, .16, sun.y)"
+  },
+  "targets": {
+    "bloom": {"size": 0.5, "format": "rgba16f", "mipmaps": true}
+  },
+  "frame": [
+    {"shadow": 1024, "maps": 2, "reach": 96, "tilt": 18, "vertex": "breeze.glsl", "unless": {"dimension": "the_nether"}},
+    {"draw": "solid", "surface": "lit.glsl", "fog": false, "reads": {"sunMap": "shadow", "farMap": "farShadow"}, "unless": {"dimension": "the_nether"}},
+    {"draw": "cutout", "vertex": "breeze.glsl", "surface": "lit.glsl", "fog": false, "reads": {"sunMap": "shadow", "farMap": "farShadow"}, "unless": {"dimension": "the_nether"}},
+    {"screen": "haze.glsl", "reads": {"picture": "color", "distanceMap": "depth"}},
+    {"draw": "water", "surface": "water.glsl", "fog": false, "reads": {"viewColor": "color", "ground": "opaqueDepth"}, "unless": {"dimension": "the_nether"}},
+    {"screen": "bright.glsl", "reads": {"picture": "color"}, "writes": "bloom"},
+    {"screen": "glow.glsl", "reads": {"picture": "color", "glow": "bloom"}},
+    "hand"
+  ]
+}

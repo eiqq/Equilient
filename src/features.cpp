@@ -1,4 +1,5 @@
 #include "features.h"
+#include "scene_look.h"
 
 #include "mesh_bank.h"
 
@@ -22,6 +23,7 @@ const PipelineName::Known* PipelineName::intern(std::string_view s) {
 PipelineName::Shape PipelineName::look() const {
     const auto& info = gpu::PipelineInfo::get("minecraft:pipeline/" + name->text);
     name->write = info.depthWrite;
+    name->blend = !info.targets.empty() && info.targets.front().blend.blendEnable;
     const std::string& topology = info.topologyName;
     for (const char* n : {"armor_cutout_no_cull", "armor_cutout_no_cull_glint", "armor_decal_cutout_no_cull", "armor_translucent", "entity_cutout_z_offset", "entity_shadow", "lines", "lines_translucent", "lines_translucent_no_depth_write",
                           "lines_depth_bias", "secondary_block_outline", "debug_filled_box"})
@@ -53,7 +55,7 @@ Features::Submit& Features::submit(Phase phase, Kind kind, float distanceSq, int
     if (taken == pool.size()) pool.push_back(std::make_unique<Submit>());
     Submit& s = *pool[taken++];
     s.used = 0;
-    s.kind = kind, s.front = foreground;
+    s.kind = kind, s.front = foreground, s.material = material;
     s.distanceSq = distanceSq;
     s.phase = phase, s.order = order;
     submits[phase == SeeThrough ? 0 : order][phase].push_back(&s);  // 맨 위에 그리는 것은 번호와 상관없이 한 줄로 세운다
@@ -65,7 +67,7 @@ std::vector<Features::Submit> Features::since(std::size_t before) const {
     for (std::size_t i = before; i < taken; i++) {
         const Submit& from = *pool[i];
         Submit& to = out[i - before];
-        to.kind = from.kind, to.distanceSq = from.distanceSq, to.phase = from.phase, to.order = from.order, to.used = from.used;
+        to.material = from.material, to.kind = from.kind, to.distanceSq = from.distanceSq, to.phase = from.phase, to.order = from.order, to.used = from.used;
         to.parts.assign(from.parts.begin(), from.parts.begin() + std::ptrdiff_t(from.used));
     }
     return out;
@@ -74,7 +76,7 @@ std::vector<Features::Submit> Features::since(std::size_t before) const {
 void Features::clear() {
     for (auto& [order, lists] : submits)
         for (List& l : lists) l.clear();
-    taken = 0;
+    taken = 0, material = 0;
     for (auto& d : draws) d.clear();
 }
 
@@ -158,11 +160,12 @@ void Features::arrange(List& list, bool ordered, std::vector<Draw>& out) {
             // 순서가 상관없으면 같은 종류끼리 한데 모으고, 상관있으면 바로 앞과 같을 때만 잇는다. 띠는 이어 붙이면 모양이 달라진다
             std::size_t into = out.size();
             if (shape == Shape::Strip) {
-            } else if (recent < out.size() && out[recent].type == part.type) into = recent;
-            else if (!ordered) into = std::size_t(std::find_if(out.begin() + std::ptrdiff_t(groupStart), out.end(), [&](const Draw& d) { return d.type == part.type; }) - out.begin());
+            } else if (recent < out.size() && out[recent].material == s->material && out[recent].type == part.type) into = recent;
+            else if (!ordered) into = std::size_t(std::find_if(out.begin() + std::ptrdiff_t(groupStart), out.end(), [&](const Draw& d) { return d.material == s->material && d.type == part.type; }) - out.begin());
             if (into == out.size()) out.push_back({part.type, shape, group, part.type.pulled ? 1.0f : part.type.pipeline.pull(), true, {}, 0, {}, {}, 0});
             recent = into;
             Draw& d = out[into];
+            d.material = s->material;
             d.parts.push_back(&part);
             d.size += size;
             d.models = d.models && !part.meshes.empty();
@@ -182,7 +185,10 @@ void Features::prepare(bool mixed, bool separate) {
         receivers.clear();
         list.erase(std::remove_if(list.begin(), list.end(), [&](Submit* s) {
             if (s->front || s->kind != Model || !s->used) return false;
-            for (std::size_t i = 0; i < s->used; i++) if (!s->parts[i].type.pipeline.writesDepth()) return false;
+            for (std::size_t i = 0; i < s->used; i++) {
+                const auto& pipeline = s->parts[i].type.pipeline;
+                if (!pipeline.writesDepth() || (scene && scene->programs && pipeline.blended())) return false;
+            }
             receivers.push_back(s);
             return true;
         }), list.end());
@@ -250,8 +256,36 @@ void Features::draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, cons
     float pull = 0;
     for (const Draw& d : draws[stage]) {
         if (subset != All) {
-            const bool detail = d.kind == Text || d.kind == Particle || d.kind == ShapeOutline || d.kind == Flame || d.kind == Foreground;
+            const bool early = d.kind == Particle && gfx.scene && !d.type.pipeline.blended() && gfx.scene->owns("particles", d.type.pipeline.str());
+            const bool detail = d.kind == Text || (d.kind == Particle && !early) || d.kind == ShapeOutline || d.kind == Flame || d.kind == Foreground;
             if (detail != (subset == Details)) continue;
+        }
+        const char* group = "";
+        if (gfx.scene && !oit) {
+            const auto& key = d.type.pipeline.str();
+            const bool clear = (stage == Clear || stage == ClearItems || stage == LateClear || stage == Mixed || d.kind == Particle) && d.type.pipeline.blended();
+            if (gfx.scene->handPart != SceneLook::Whole && clear != (gfx.scene->handPart == SceneLook::ClearHand)) continue;
+            if (d.kind != Foreground && d.type.texture && d.shape == Shape::Quads) {
+                auto select = [&](const char* solid, const char* translucent) {
+                    return clear && gfx.scene->owns(translucent, key) ? translucent : solid;
+                };
+                if (gfx.scene->hand) group = select("hand", "handTranslucent");
+                else if (d.kind == Particle) group = select("particles", "particlesTranslucent");
+                else if (d.kind == Item) group = select("items", "itemsTranslucent");
+                else if (d.material < 0 || d.kind == BlockModel || d.kind == MovingBlock) group = select("blockEntities", "blockEntitiesTranslucent");
+                else group = select("entities", "entitiesTranslucent");
+                if (d.kind == BlockModel && key == "crumbling" && gfx.scene->owns("solid", key)) group = "solid";
+                if (key == "glint" && gfx.scene->owns("glint", key)) group = "glint";
+            }
+            if (gfx.scene->late) {
+                // 발밑 그림자만 건너뛴다. 광택도 원래 물체와 같은 단계에서 그린다.
+                if (d.kind == Shadow) continue;
+                const bool owned = gfx.scene->owns(group, key);
+                if ((owned && key != "crumbling") == gfx.scene->rest) {
+                    if (!gfx.scene->rest && gfx.scene->hand) gfx.scene->left = true;
+                    continue;
+                }
+            }
         }
         gpu::PipelinePtr& pipeline = (oit ? oitPipelines[oit] : pipelines)[&d.type.pipeline.str()];
         if (!pipeline) {
@@ -259,8 +293,12 @@ void Features::draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, cons
             if (name.empty()) continue;
             pipeline = gfx.pipeline(name);
         }
-        if (!pipeline->error.empty()) continue;  // 팩의 셰이더가 틀렸다. 이것만 안 보이게 두고 계속한다
-        pass.setPipeline(pipeline);
+        const int materialId = d.material < 0 ? -1 - d.material : d.material;
+        const bool replaced = gfx.scene && !oit && gfx.scene->bind(pass, group, d.type.pipeline.str(), materialId);
+        if (!replaced) {
+            if (!pipeline->error.empty()) continue;  // 팩의 셰이더가 틀렸다. 이것만 안 보이게 두고 계속한다
+            pass.setPipeline(pipeline);
+        }
         if (!std::exchange(bound, true)) gfx.bindDefaults(pass);  // 목록의 첫 것은 위에서 건너뛰었을 수 있다
         if (!last || pull != d.pull || std::memcmp(last->m, d.type.textureMatrix.m, sizeof last->m) != 0) {
             last = &d.type.textureMatrix, pull = d.pull;
@@ -279,6 +317,11 @@ void Features::draw(Stage stage, gpu::RenderPass& pass, RenderContext& gfx, cons
             const int count = d.vertices / 4;
             pass.setIndexBuffer(d.indices.buffer ? d.indices : d.shape == Shape::Quads ? gfx.device.quadIndices(count) : gfx.device.lineIndices(count));
             pass.drawIndexed(count * 6);
+            if (replaced && d.type.glint && !gfx.scene->rest && gfx.scene->bind(pass, "glint", d.type.pipeline.str(), materialId)) {
+                pass.setTexture("Coverage", *d.type.texture, d.type.sampler.value_or(d.type.texture->sampler));
+                pass.setTexture("Sampler0", *d.type.glint, {true, true, true, true, 1, 0});
+                pass.drawIndexed(count * 6);
+            }
         } else {
             pass.draw(d.vertices);
         }

@@ -1,5 +1,5 @@
 {
-  "api": 1,
+  "api": 4,
   "id": "minimap",
   "name": {"en": "Minimap", "ko": "미니맵"},
   "description": {"en": "Shows the terrain and nearby entities, with north at the top.", "ko": "북쪽을 위로 두고 주변 지형과 엔티티를 보여 줍니다."},

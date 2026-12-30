@@ -40,6 +40,11 @@ public:
     void tick();
     void frame();                  // 프레임마다: 팩과 창
     bool settled() const;          // 월드가 다 보인다
+    // 한 창에 접속이 여럿일 때 (tabs.h). 뒤로 가면 그림과 소리 없이 틱과 통신만 이어 간다. words: 그동안 화면들이 쓸 글꼴과 말
+    void away(std::shared_ptr<Baked> words);
+    void back();
+    void idle();                   // 뒤에 있는 동안 frame 대신
+    bool resting() const { return behind; }
 
     std::function<void()> openOptions;   // 일시 정지 화면의 설정
     struct Ending {
@@ -59,7 +64,7 @@ public:
     std::vector<std::shared_ptr<Pack>> serverPacks() const;
 
 private:
-    bool finished = false;
+    bool finished = false, behind = false;
     class Packs;
     std::future<std::pair<bool, bool>> allowing;  // 계정의 설정: 글을 거른다, 채팅해도 된다
     std::future<std::pair<std::unique_ptr<Connection>, ServerAddress>> dialing;  // 연결과, 첫 인사에 적을 주소

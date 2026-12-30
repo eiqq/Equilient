@@ -329,7 +329,7 @@ struct HistoryScreen : ListScreen {
 };
 }  // namespace
 
-void openPreviewConfig(ScreenHost& host, const std::filesystem::path& home, Back back) {
+void openPreviewConfig(ScreenHost& host, const std::filesystem::path& home, Back back, const OptionHooks*) {
     if (host.open) host.open(std::make_unique<ConfigScreen>(host, LinkPreviews::library(home, host.options), std::move(back)));
 }
 std::unique_ptr<Screen> historyScreen(ScreenHost& host, Pictures p, std::string query, double scroll) {

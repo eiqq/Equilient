@@ -1,4 +1,5 @@
 #include "interaction.h"
+#include "addons/addon_api.h"
 #include "item_enchantments.h"
 #include "gen/packet_ids.h"
 #include "rows.h"
@@ -89,6 +90,7 @@ Interaction::Interaction(Game& game, const std::filesystem::path& path)
 }
 
 void Interaction::reset(bool newWorld) {
+    checkedBlock.reset();
     if (breaking && !newWorld) g.destroyProgress(g.playerId,digging,-1);
     if (newWorld) {
         pending.clear();
@@ -288,12 +290,13 @@ struct Interaction::Tick {
     bool startDestroy();
     bool continueDestroy();
     void stopDestroy();
-    bool startAttack();
+    bool startAttack(int click);
+    bool permit(bool held);
     void continueAttack(bool down);
     Result useOn(int hand);
     Result use(int hand);
     Result interact(int hand, Entity& e);
-    void startUse();
+    void startUse(int click);
     void run();
 };
 
@@ -324,6 +327,7 @@ void Interaction::Tick::destroy(BlockPos p) {
         event(InteractionEvent::BreakParticles,p,s);
     }
     a.predict(p,a.states[s].fluid,true);
+    if (auto report=addons::Controls::broken; report && a.userMining && state(p)!=s) report(p,s);
 }
 
 bool Interaction::Tick::startDestroy() {
@@ -415,8 +419,21 @@ void Interaction::Tick::stopDestroy() {
     event(InteractionEvent::Crack,a.digging,state(a.digging));
 }
 
-bool Interaction::Tick::startAttack() {
+bool Interaction::Tick::permit(bool held) {
+    if (held && hit.type==HitResult::Block && a.checkedBlock) {
+        const auto p=*a.checkedBlock;
+        if (p.x==hit.pos.x && p.y==hit.pos.y && p.z==hit.pos.z) return a.allowedAttack;
+    }
+    if (hit.type==HitResult::Block) a.checkedBlock=hit.pos;
+    else a.checkedBlock.reset();
+    return a.allowedAttack=addons::Controls::attack(hit,inv.hand());
+}
+bool Interaction::Tick::startAttack(int click) {
     if (a.miss>0 || keys.busy) return false;
+    if (addons::Controls::watchHands) {
+        a.userMining=keys.realAttack<0 || click<keys.realAttack;
+        if (a.userMining && addons::Controls::attack && !permit(keys.attackHeld)) return false;
+    }
     if (g.spectator()) {
         Writer w;
         w.varint(hit.type==HitResult::Entity?hit.entity+1:0);
@@ -455,6 +472,11 @@ bool Interaction::Tick::startAttack() {
 }
 
 void Interaction::Tick::continueAttack(bool down) {
+    if (addons::Controls::watchHands) {
+        a.userMining=!keys.autoAttack;
+        if (!down || hit.type!=HitResult::Block || keys.autoAttack) a.checkedBlock.reset();
+        else if (addons::Controls::attack && !permit(true)) return stopDestroy();
+    }
     if (!down) a.miss=0;
     if (a.miss>0 || a.usingItem() || inv.hand().component("minecraft:piercing_weapon")) return;
     if (down && hit.type==HitResult::Block) {
@@ -541,13 +563,14 @@ Interaction::Result Interaction::Tick::interact(int hand, Entity& e) {
     return result;
 }
 
-void Interaction::Tick::startUse() {
+void Interaction::Tick::startUse(int click) {
     if (a.breaking) return;
     a.delay=4;
     if (keys.busy) return;
     a.useTrace=0;
     for (int h=0;h<2;h++) {
         auto& held=inv.hand(h);
+        if (auto check=addons::Controls::use; check && (click<0 ? !keys.autoUse : keys.realUse<0 || click<keys.realUse) && !check(hit,held,h)) continue;
         if (!held.empty() && !g.registries.features.vanilla) return;
         if (int id=a.itemId(held); id>0 && !a.items[id].enabled) return;
         // 교환하면서 손이 바뀌어도 흔들기 동작은 누른 순간의 아이템에서 가져온다.
@@ -605,14 +628,14 @@ void Interaction::Tick::run() {
             a.stopUsing();
         }
     } else {
-        for (int i=0;i<keys.attack;i++) instant|=startAttack();
-        for (int i=0;i<keys.use;i++) startUse();
+        for (int i=0;i<keys.attack;i++) instant|=startAttack(i);
+        for (int i=0;i<keys.use;i++) startUse(i);
         for (int i=0;i<keys.pick;i++) {
             if (hit.type==HitResult::Block) inv.pickBlock(send,hit.pos.x,hit.pos.y,hit.pos.z,keys.control);
             if (hit.type==HitResult::Entity) inv.pickEntity(send,hit.entity,keys.control);
         }
     }
-    if (keys.useHeld && !a.delay && !a.usingItem()) startUse();
+    if (keys.useHeld && !a.delay && !a.usingItem()) startUse(-1);
     continueAttack(!instant && keys.attackHeld && keys.grabbed);
 }
 

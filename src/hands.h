@@ -120,6 +120,7 @@ struct Hud3d {
                      const FirstPersonHands& hands, const ScreenEffects& effects);
 private:
     gpu::TexturePtr hudDepth;
+    std::unique_ptr<Features> handDraws;
     gpu::BufferPtr axes;
 };
 

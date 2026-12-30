@@ -137,17 +137,22 @@ std::string WorldView::skinOf(const Uuid& id) {
 
 WorldView::~WorldView() {
     hud.hud.guests.clear();
+    forgetItemTooltips(game.registries);
     if (scene) shell.device.waitIdle();
 }
 
-void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra) try {
-    build(extra);
-} catch (const std::exception& e) {
-    // Minecraft.rollbackResourcePacks: 켠 팩을 모두 끄고 다시 읽는다. 서버의 팩이 얹혀 있으면 그것부터 빼 본다 (ServerPacks::apply)
-    if (!extra.empty() || !shell.dropPacks || !shell.dropPacks()) throw;
-    std::printf("리소스팩을 읽지 못해 모두 끔: %s\n", e.what());
-    build({});
-    toasts.packLoadFailure();
+void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra) {
+    for (int attempt = 0;; ++attempt) {
+        try {
+            build(extra);
+        } catch (const std::exception& e) {
+            if (!extra.empty() || attempt == 2 || !shell.dropPacks || !shell.dropPacks()) throw;
+            std::printf("리소스팩을 읽지 못해 다시 시도: %s\n", e.what());
+            continue;
+        }
+        if (attempt) toasts.packLoadFailure();
+        return;
+    }
 }
 
 void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
@@ -159,6 +164,7 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     hud.setLanguage(nullptr);
     scene.reset();
     const auto start = shell.millis();
+    if (kept) shell.baked = std::exchange(kept, nullptr);  // 뒤로 가기 전에 읽은 것
     const bool same = shell.baked && shell.baked->fits(all, shell.options);
     if (!same) shell.baked.reset(), shell.baked = std::make_shared<Baked>(shell.device, shell.compiler, std::move(all), shell.options, "data", "dev/natives");
     scene = std::make_unique<Scene>(*this);
@@ -167,6 +173,7 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     shell.options.keys.install(a.language);
     hud.setLanguage(&a.language);
     ui.host.resources = &scene->resources, ui.host.font = &a.font, ui.host.language = &a.language;
+    keptFont.reset();
     toasts.resourcesChanged(), debug.resourcesChanged();
     LoadingOverlay::registerLogo(a.textures, *shell.jar);
     hud.hud.loadWaypoints(scene->resources);
@@ -196,6 +203,17 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     ui.host.soundSetting("musicFrequency");
     volumes();
     stale = true;
+}
+
+void WorldView::rest(std::shared_ptr<Baked> words) {
+    kept = std::move(words), keptFont = std::make_unique<Font>(kept->fonts);
+    waiting = {}, overlay.reset(), ui.overlay = false;
+    hud.hud.guests.clear(), ui.host.spare = nullptr;
+    hud.hit = nullptr, hud.outliner = nullptr, hud.portalSprite = nullptr, hud.setLanguage(&kept->language);
+    ui.host.resources = &kept->resources, ui.host.font = keptFont.get(), ui.host.language = &kept->language;
+    auto& hooks = containers::hooks(ui.host);
+    hooks.picture = nullptr, hooks.bannerSprite = nullptr;
+    if (scene) shell.device.waitIdle(), scene.reset();
 }
 
 void WorldView::reload(std::vector<std::shared_ptr<Pack>> extra) {
@@ -263,6 +281,7 @@ void WorldView::above(GuiGraphics& g, float ticks) {  // Gui.extractRenderState
     } else {
         ui.draw(g, ticks);
     }
+    if (shell.over) shell.over(g, *this);
     if (!hud.hidden) toasts.draw(g, ui.now() && ui.now()->pauseMenu());
     if (debug.visible() && (!hud.hidden || ui.now()) && !dynamic_cast<const DebugOptionsScreen*>(ui.now())) debug.draw(g, looked);
     if (deferredSubtitles) ui.host.subtitles(g);
@@ -306,6 +325,9 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     scene->renderer.debug = debug.visible() ? &debug : nullptr;
     scene->renderer.hitboxes = debug.enabled(DebugScreen::Id::EntityHitboxes), scene->renderer.chunkBorders = debug.enabled(DebugScreen::Id::ChunkBorders);
     const HitResult previous = scene->renderer.hit;
+    std::string notice;
+    scene->renderer.updateLook(color->width, color->height, notice);
+    if (!notice.empty()) hud.hud.addChat(Component::literal(notice));
     scene->renderer.render(game.world, color, depth, time, seconds);
     if (debug.enabled(DebugScreen::Id::PostEffects)) looked.postEffects = scene->renderer.appliedEffects();
     const HitResult& aim = scene->renderer.hit;

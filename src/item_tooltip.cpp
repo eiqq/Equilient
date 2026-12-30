@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 
 namespace mc {
 namespace {
@@ -123,12 +124,12 @@ C durationText(int ticks,float scale,float tickRate) {
 }
 } // namespace
 
-ItemTooltipContext& itemTooltipContext(const Registries& reg) {
-    static thread_local const Registries* current=nullptr;
-    static thread_local ItemTooltipContext context;
-    if (current!=&reg) { current=&reg; context={}; }
-    return context;
+static std::unordered_map<const Registries*,ItemTooltipContext>& contexts() {  // 접속마다 하나 (한 창에 여럿일 수 있다)
+    static thread_local std::unordered_map<const Registries*,ItemTooltipContext> all;
+    return all;
 }
+ItemTooltipContext& itemTooltipContext(const Registries& reg) { return contexts()[&reg]; }
+void forgetItemTooltips(const Registries& reg) { contexts().erase(&reg); }
 
 Component itemName(const ItemStack& s) {
     if (auto* c=s.component("minecraft:custom_name")) return C::fromNbt(*c);

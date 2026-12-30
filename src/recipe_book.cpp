@@ -1177,6 +1177,7 @@ void RecipePanel::drawGhost(GuiGraphics& g, const std::vector<GuiRect>& slots, f
         g.item(item,x,y,p.fake);
         g.fill(x,y,x+16,y+16,822083583);
         if (ghost.result) g.itemDecorations(item,x,y,p.inv.cooldownPercent(item,partial));
+        if (auto draw=addons::Controls::item) draw(g,item,x,y,"slot");
     }
 }
 void RecipePanel::draw(GuiGraphics& g, int mx, int my, float partial) { impl->draw(g,mx,my,partial); }
@@ -1305,6 +1306,7 @@ void RecipePanel::tooltip(GuiGraphics& g, int mx, int my, int hoveredSlot) {
         std::vector<StyledText> text;
         for (auto& line : lines) text.push_back(visualOrder(flatten(line,g.language)));
         auto* style = item.component("minecraft:tooltip_style");
+        if (addons::Controls::tooltip) return showItemLines(g,item,text,mx,my,0,{},-1,-1,containers::advanced(host));
         g.deferTooltip(std::move(text),mx,my,style ? style->text : "");
     };
     if (p.hover >= 0 && p.overlay.empty()) {

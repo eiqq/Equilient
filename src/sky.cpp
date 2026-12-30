@@ -1,4 +1,5 @@
 #include "sky.h"
+#include "scene_look.h"
 
 #include "random.h"
 #include "vertices.h"
@@ -40,6 +41,10 @@ Sky::Sky(RenderContext& context, const std::function<Float4(const std::string&)>
     };
     top = disc(16);
     bottom = disc(-16);
+    Vertices cone;  // 발밑에서 지평선 위까지. 위는 top 이 덮는다
+    cone.at(0, -16, 0);
+    for (int i = -180; i <= 180; i += 45) cone.at(-512.0f * mth::cos(float(i) * kDegToRad), 16, 512.0f * mth::sin(float(i) * kDegToRad));
+    around = cone.store(device);
 
     Vertices fan;
     fan.at(0, 100, 0).color(0xFFFFFFFF);
@@ -99,7 +104,8 @@ Sky::Sky(RenderContext& context, const std::function<Float4(const std::string&)>
 }
 
 void Sky::draw(gpu::RenderPass& pass, std::string_view pipeline, const gpu::BufferPtr& vertices, const Mat4& modelView, const Float4& color, int count, bool quads, int base) const {
-    pass.setPipeline(gfx.pipeline(std::string(pipeline) + suffix));
+    if (!gfx.scene || !gfx.scene->bind(pass,"sky",pipeline))
+        pass.setPipeline(gfx.pipeline(std::string(pipeline) + suffix));
     pass.setUniform("DynamicTransforms", gfx.transforms(modelView, color));
     pass.setVertexBuffer(0, {vertices->handle, 0, vertices->size});
     if (!quads) return pass.draw(count);
@@ -107,7 +113,7 @@ void Sky::draw(gpu::RenderPass& pass, std::string_view pipeline, const gpu::Buff
     pass.drawIndexed(count * 6, 1, 0, base);
 }
 
-void Sky::render(gpu::RenderPass& pass, const Mat4& view, const SkyState& s, bool behind) const {
+void Sky::render(gpu::RenderPass& pass, const Mat4& view, const SkyState& s, bool behind, const Float4* horizon) const {
     if (s.box == SkyState::Box::None) return;
     suffix = behind ? "_behind" : "";
     gfx.bindDefaults(pass);
@@ -123,6 +129,7 @@ void Sky::render(gpu::RenderPass& pass, const Mat4& view, const SkyState& s, boo
         }
         return;
     }
+    if (horizon) draw(pass, "sky", around, view, *horizon, 10, false);
     draw(pass, "sky", top, view, {s.color[0], s.color[1], s.color[2], 1}, 10, false);
     if (s.sunrise[3] > 0.001f) {
         Mat4 pose = view;

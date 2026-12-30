@@ -4,6 +4,8 @@
 
 <h1 align="center">Equilient</h1>
 
+<h2 align="center">100% compatible with vanilla multiplayer</h2>
+
 <p align="center">
   The vanilla Minecraft: Java Edition client, rewritten in C++ for multiplayer.
 </p>
@@ -39,8 +41,9 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 - **Starts in about a second.** The title screen is up after 1.0 s, where vanilla needs 10.3 s.
 - **Several accounts.** Sign in once with each of them and pick one when you play.
 - **Several instances.** Each one has its own Minecraft version, icon, settings, server list and resource packs. The game opens in its own window, so you can play with two accounts at once.
-- **Add-ons, all off at first.** Basic shaders with sun and moon shadows, previews of Imgur, YouTube and X links in chat (a full port of [Imgur Preview](https://modrinth.com/mod/imgur-preview) by toya), and support for servers made for [GCB-mod](https://github.com/eiqq/GCB-mod). You turn them on for each instance. Zoom and a longer chat history are in the options.
-- **Your own add-ons.** Choose an `.eqa` file in the launcher, or [write one in Lua](docs/ADDONS.md). It needs no building. An add-on can read the world, draw in it, open its own screens, add buttons to your inventory and to chests, add commands, react to clicks, keys, sounds and chat, rearrange the HUD, zoom the camera and use the controls, but it cannot touch your files or your account.
+- **Shader packs.** Equilient has its own shader loader and [its own pack format](docs/SHADERS.md). Turn on the Shaders add-on and drop a pack on its screen in the options. What you choose or change there shows in the world at once. The guide explains how to write a pack, and there are [examples](examples/shaders). Basic shaders with sun and moon shadows are built in.
+- **Add-ons, all off at first.** Shader packs, previews of Imgur, YouTube and X links in chat (a full port of [Imgur Preview](https://modrinth.com/mod/imgur-preview) by toya), and support for servers made for [GCB-mod](https://github.com/eiqq/GCB-mod). You turn them on for each instance. Zoom and a longer chat history are in the options.
+- **Your own add-ons.** Choose an `.eqa` file in the launcher, or [write one in Lua](docs/ADDONS.md). It needs no building. An add-on can read the world, draw in it, open its own screens, add buttons to your inventory and to chests, add lines and pictures to item tooltips, add commands, react to clicks, hits, keys, sounds and chat, bring its own resource pack, rearrange the HUD, zoom the camera and use the controls, but it cannot touch your files or your account.
 
 ## Download
 
@@ -63,6 +66,7 @@ New Minecraft releases are added as they come out.
 | :-- | :-- |
 | Multiplayer servers | Yes |
 | Resource packs | 100% compatible with vanilla, including core shaders, post effects, fonts and server packs |
+| Shader packs | Yes, in [our own format](docs/SHADERS.md). Packs made for other shader loaders do not work. |
 | Singleplayer | No. To play on your own, run a server such as [Paper](https://papermc.io) or [Spigot](https://www.spigotmc.org) on your PC and join `localhost`. |
 | Realms | No |
 | Fabric, Forge and NeoForge mods | No. Equilient has its own [add-on loader](docs/ADDONS.md) instead of a mod loader. Some basic add-ons come built in, and updates may add more. You turn them on for each instance. |

@@ -23,6 +23,7 @@ struct WindowEvent {
 
 class Window {
 public:
+    bool asleep = false;                   // 뒤에 있는 탭이 도는 동안 (tabs.h). 마우스도 키도 없는 것처럼 답하고, 시켜도 창을 건드리지 않는다
     // natives: SDL3.dll 이 있는 폴더. 다른 SDL 함수를 부르기 전에 먼저 만든다
     // hidden: 창을 띄우지 않는다 (대본대로 움직이는 시험). app: 크기를 윈도우의 배율만큼 키우고, 모니터보다 크면 줄인다 (런처)
     // fit: 모니터가 작아졌으면 제목 줄까지 화면에 들게 줄인다 (기억해 둔 크기)
@@ -42,7 +43,7 @@ public:
     std::pair<int, int> points() const;    // 마우스 자리와 같은 단위
 
     void grabMouse(bool on);               // 숨기고 움직인 거리만 받는다. 놓으면 가운데에 나타난다
-    bool mouseGrabbed() const { return grabbed; }
+    bool mouseGrabbed() const { return grabbed && !asleep; }
     std::pair<float, float> mouse() const; // 지금 자리
     const bool* keyboard(int& count) const;  // [SDL_Scancode] 눌려 있는가
 

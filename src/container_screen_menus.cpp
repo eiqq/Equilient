@@ -1,3 +1,4 @@
+#include "addons/addon_api.h"
 #include "container_screen.h"
 #include "gen/packet_ids.h"
 #include "hud.h"
@@ -972,6 +973,7 @@ void MenuControls::drawOffer(GuiGraphics& g, int i, int yy, float partial) {
         if (stack.empty()) return;
         g.item(stack,x+px,yy);
         g.itemDecorations(stack,x+px,yy,inv.cooldownPercent(stack,partial));
+        if (auto draw=addons::Controls::item) draw(g,stack,x+px,yy,"slot");
     };
     const auto& prices = hooks(host).tradePrice;
     const auto& price = offer.price[0];
@@ -980,6 +982,7 @@ void MenuControls::drawOffer(GuiGraphics& g, int i, int yy, float partial) {
         float cooldown = inv.cooldownPercent(price,partial);
         g.itemDecorations(price,x+10,yy,cooldown,std::to_string(prices[i]));
         g.itemDecorations(price,x+24,yy,cooldown,std::to_string(price.count));
+        if (auto draw=addons::Controls::item) draw(g,price,x+10,yy,"slot");
         g.sprite("container/villager/discount_strikethrough",x+17,yy+12,9,2);
     } else item(price,10);
     item(offer.price[1],40);

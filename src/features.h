@@ -21,11 +21,12 @@ public:
     PipelineName& operator+=(const char* tail) { return *this = PipelineName(name->text + tail); }
     bool operator==(const PipelineName& o) const { return name == o.name; }
     Shape shape() const { return name->shape != Shape::Unknown ? name->shape : look(); }  // 무엇을 그리는 파이프라인인가
+    bool blended() const { return shape(), name->blend; }
     bool writesDepth() const { return shape(), name->write; }
     float pull() const { return shape(), name->pull; }  // 겹치는 면이 이기도록 눈 쪽으로(1) 아주 조금 당기거나 뒤로(-1) 민다 (RenderTypes 의 setLayeringTransform)
 
 private:
-    struct Known { std::string text; mutable Shape shape = Shape::Unknown; mutable float pull = 0; mutable bool write = false; };  // 처음 물을 때 찾아 둔다
+    struct Known { std::string text; mutable Shape shape = Shape::Unknown; mutable float pull = 0; mutable bool write = false, blend = false; };  // 처음 물을 때 찾아 둔다
     const Known* name;
     static const Known* intern(std::string_view s);
     static const Known* none() { static const Known* const empty = intern({}); return empty; }
@@ -94,15 +95,18 @@ public:
         int order = 0;
         Part& next(const RenderType& type);
         Kind kind = Custom;
+        int material = 0;
         bool front = false;
         float distanceSq = 0;
     };
 
     // order: SubmitNodeCollector.order. 작은 것부터 단계 전체를 끝내고 다음 번호로 넘어간다 (몸 0, 겹쳐 입는 층 1...)
     Submit& submit(Phase phase, Kind kind, float distanceSq = 0, int order = 0);
+    SceneLook* scene = nullptr;
+    int material = 0;
     bool foreground = false;  // 화면 앞의 표시물을 모으는 동안만
     // 부르는 쪽이 들고 있는 것을 또 낸다. 이번 프레임을 다 그릴 때까지 살아 있어야 한다
-    void again(Phase phase, Kind kind, Submit& s, float distanceSq) { s.kind = kind, s.front = foreground, s.distanceSq = distanceSq, submits[0][phase].push_back(&s); }
+    void again(Phase phase, Kind kind, Submit& s, float distanceSq) { s.kind = kind, s.front = foreground, s.material = material, s.distanceSq = distanceSq, submits[0][phase].push_back(&s); }
     std::size_t count() const { return taken; }                                           // submit 을 부른 수
     std::vector<Submit> since(std::size_t before) const;                                  // count 가 before 이던 때부터 낸 것의 사본. replay 로 또 낸다
     void replay(std::vector<Submit>& all) { for (Submit& s : all) s.front = foreground, submits[s.phase == SeeThrough ? 0 : s.order][s.phase].push_back(&s); }  // 이번 프레임을 다 그릴 때까지 살아 있어야 한다
@@ -114,7 +118,9 @@ public:
         for (Stage stage : {Opaque, DepthModels})
             for (const Draw& d : draws[stage])
                 if (d.shape == Shape::Quads && (d.kind == Model || d.kind == Item || d.kind == BlockModel || d.kind == MovingBlock))
-                    visit(d.type, d.pull, d.buffer, d.indices.buffer ? d.indices : device.quadIndices(d.vertices / 4), d.vertices / 4 * 6);
+                    if constexpr (std::is_invocable_v<F, const RenderType&,float,gpu::Slice,gpu::Slice,int,int>)
+                        visit(d.type,d.pull,d.buffer,d.indices.buffer ? d.indices : device.quadIndices(d.vertices/4),d.vertices/4*6,d.material);
+                    else visit(d.type, d.pull, d.buffer, d.indices.buffer ? d.indices : device.quadIndices(d.vertices / 4), d.vertices / 4 * 6);
     }
     void clear();
     bool empty(Stage stage) const { return draws[stage].empty(); }
@@ -144,7 +150,7 @@ public:
 private:
     using Shape = PipelineName::Shape;
     using List = std::vector<Submit*>;
-    struct Draw { RenderType type; Shape shape; Kind kind; float pull = 0; bool models = true; std::vector<const Submit::Part*> parts; std::size_t size = 0; gpu::Slice buffer, indices; int vertices = 0, first = -1; };  // indices: 줄을 세운 것만
+    struct Draw { RenderType type; Shape shape; Kind kind; float pull = 0; bool models = true; std::vector<const Submit::Part*> parts; std::size_t size = 0; gpu::Slice buffer, indices; int vertices = 0, first = -1, material = 0; };  // indices: 줄을 세운 것만
     gpu::Device& device;
     std::map<int, std::array<List, kPhases>> submits;  // order 순
     std::vector<std::unique_ptr<Submit>> pool;         // 앞의 taken 개를 이번 프레임이 쓴다

@@ -340,6 +340,7 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
             (!secondary || !visible(e, at, *secondary, terrain, partial, viewScale))) return;
         if (gizmos) gizmos->entity(a.game, e, partial, viewOf(e.id));
         current = &e, drawn++;
+        if (features.scene) features.material = features.scene->material("entity",e.type);
         const int light = lightAt(e, at);
         if (typeOfHolder != e.type) {
             typeOfHolder = e.type;
@@ -358,7 +359,9 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
             const Float3 origin{float(at[0] - camera.position[0]), float(at[1] - camera.position[1]), float(at[2] - camera.position[2])};
             if (look) {
                 const float r = look->foregroundRadius;
-                features.foreground = origin[0]*origin[0] + origin[1]*origin[1] + origin[2]*origin[2] < r*r;
+                // 눈앞에 붙은 것과, 서버의 셰이더가 알아보라고 터무니없는 곳에 둔 것(화면에 고정한 HUD)
+                const auto huge = [](const Float3& v) { return std::abs(v[0]) > 1000 || std::abs(v[1]) > 1000 || std::abs(v[2]) > 1000; };
+                features.foreground = origin[0]*origin[0] + origin[1]*origin[1] + origin[2]*origin[2] < r*r || huge(e.display->to.translation) || huge(e.display->to.scale);
             }
             a.drawer.display(features, e, camera, origin, partial, light, holder);
             if (std::exchange(features.foreground, false)) return;
@@ -396,6 +399,7 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
         a.game.leashes.fill(v, e, a.game.entities, a.game.world, around.firstPerson);
         renderEntity(a.drawer.models, v, &features, callbacks);
     });
+    features.material = 0;
     a.drawer.edge = 0;
 }
 

@@ -114,7 +114,8 @@ struct OutOfMemory : std::runtime_error {  // 그래픽 카드나 PC 의 메모�
 
 class Device {
 public:
-    explicit Device(bool validation, const std::vector<const char*>& instanceExtensions = {});
+    // guarded: 셰이더가 범위 밖을 읽어도 안전하다. 조금 느려서 남이 쓴 셰이더(쉐이더팩)를 돌릴 때만 켠다
+    explicit Device(bool validation, const std::vector<const char*>& instanceExtensions = {}, bool guarded = false);
     ~Device();
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
@@ -142,6 +143,8 @@ public:
     Slice transient(const void* data, std::size_t size, std::size_t align = 256);
     void upload(const Buffer& to, VkDeviceSize offset, const void* data, std::size_t size, bool wait = true);  // wait 가 거짓이면 장벽을 부른 쪽이 나중에 친다
     void upload(const Texture& to, const void* pixels, int width, int height, int x = 0, int y = 0, int mip = 0, int layer = 0);
+    void zero(const Buffer& b);
+    void mipmaps(const Texture& t);
     void clear(const Texture& t, float r, float g, float b, float a);
     void clearDepth(const Texture& t, float value);
     void copy(const Texture& from, const Texture& to);
@@ -242,7 +245,7 @@ public:
     ~RenderPass();
     RenderPass(const RenderPass&) = delete;
 
-    void setPipeline(const PipelinePtr& pipeline);
+    void setPipeline(const PipelinePtr& pipeline, const Texture* const* extra = nullptr, int count = 0);
     void setUniform(std::string_view name, const Slice& value);  // 셰이더가 안 쓰는 이름은 조용히 넘어간다 (바닐라와 같다)
     void setTexture(std::string_view name, const Texture& texture, const SamplerInfo& sampler);
     void setVertexBuffer(int slot, const Slice& buffer);
@@ -268,6 +271,9 @@ private:
     PipelinePtr pipeline;
     std::vector<Bound>& bound;  // [uniformId]
     bool hasDepth, dirty = false;
+    int additional = 0;
+    VkImageView depthView = VK_NULL_HANDLE;
+    void outputs(const Texture* const* extra, int count);
     int width = 0, height = 0;
 
     void bind(std::string_view name, const Bound& value);

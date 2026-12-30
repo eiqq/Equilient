@@ -12,6 +12,8 @@ struct InteractionInput {
     bool sneak = false, control = false, busy = false, grabbed = true, screen = false;
     bool gameMaster = false, overlay = false, slotSynced = false;
     std::optional<bool> submerged;  // 생략하면 눈 위치의 물 높이로 판정
+    int realAttack = -1, realUse = -1;
+    bool autoAttack = false, autoUse = false;
     std::optional<HitResult> hit;   // 그릴 때 이미 조준했으면 그 결과를 쓴다
 };
 
@@ -144,6 +146,8 @@ private:
         std::string name;
     };
     struct Pending { int sequence, state; Double3 player; };
+    std::optional<BlockPos> checkedBlock;
+    bool allowedAttack = true, userMining = false;
     Game& g;
     std::vector<BlockRule> blocks;
     std::vector<StateRule> states;

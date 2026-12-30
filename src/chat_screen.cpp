@@ -17,8 +17,8 @@ bool commandCursorMoved(const ScreenHost& host, const EditBox& input, int from) 
 bool commandHint(const ScreenHost& host, EditBox& input) {
     if (host.extraCommands.empty() || input.cursor() != input.length() || input.value().empty() || input.value()[0] != '/') return false;
     const auto it = host.extraCommands.find(std::string_view(input.value()).substr(1));
-    if (it == host.extraCommands.end() || it->second.usage.empty()) return false;
-    input.suggestion = " " + it->second.usage;
+    if (it == host.extraCommands.end() || !it->second.usage || !it->second.usage->extra.empty()) return false;
+    input.suggestion = " " + it->second.usage->text;
     return true;
 }
 int lineHeight(const HudInput::ChatOptions& c) { return std::max(1,int(9*(1+c.spacing))); }

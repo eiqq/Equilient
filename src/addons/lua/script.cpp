@@ -68,7 +68,22 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
     Running& on;
     const Host& host;
     Link(Running& r, const Host& h) : on(r), host(h) {}
-    ~Link() override { on.leave(); }
+    bool inside = false, asleep = false, met = false;  // 월드에 있다 · 다른 탭이 앞에 있다 · 이 접속의 join 을 이미 알렸다
+    ~Link() override { if (!asleep) on.leave(); }
+    void away(bool yes) override {
+        if (yes) on.leave();
+        asleep = yes;
+        if (!yes && inside) join();
+    }
+    void join() {
+        sync();
+        on.joined = true, on.greet = false, on.announce();
+        if (on.script) on.script->stopped = false, on.script->retry.reset();
+        on.refresh(false), on.commands();
+        const bool returning = std::exchange(met, true);
+        if (Script* s = on.script.get()) s->fire(Script::Join, [&](lua_State* l) { return lua_pushboolean(l, returning), 1; });
+        flush();
+    }
     void sync() {
         on.screen = host.screen() != 0, on.camera = host.camera();
         if (on.screen) on.release();
@@ -85,24 +100,21 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         }
     }
     void event(Event what) override {
+        if (what != addons::Dimension) inside = what == addons::Join, met = false;
+        if (asleep) return;
+        if (what == addons::Join) return join();
         sync();
-        if (what == addons::Join) {
-            on.joined = true, on.greet = false, on.announce();
-            if (on.script) on.script->stopped = false, on.script->retry.reset();
-            on.refresh(false), on.commands();
-        }
-        if (Script* s = on.script.get()) {
-            if (what == addons::Dimension) {
-                const std::string name = on.view() ? on.view()->at.ui.game.world.dimension().name : std::string();
-                s->fire(Script::Dimension, [&](lua_State* l) { return lua_pushlstring(l, name.data(), name.size()), 1; });
-            } else if (what == addons::Join) s->fire(Script::Join);
+        if (Script* s = on.script.get(); s && what == addons::Dimension) {
+            s->changes.reset(), s->art.reset(), watchWorld(s);
+            const std::string name = on.view() ? on.view()->at.ui.game.world.dimension().name : std::string();
+            s->fire(Script::Dimension, [&](lua_State* l) { return lua_pushlstring(l, name.data(), name.size()), 1; });
         }
         flush();
         if (what == addons::Leave) on.leave();
     }
     void payload(const std::string& channel, const std::uint8_t* data, std::size_t size) override {
         Script* s = on.script.get();
-        if (!s) return;
+        if (!s || asleep) return;
         const auto heard = s->listeners.find(channel);
         if (heard == s->listeners.end()) return;
         sync();
@@ -112,9 +124,13 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         flush();
     }
     void tick() override {
+        if (asleep) return;
         sync(), on.due = true, on.ticks++, on.actions = 0;
         if (Script* s = on.script.get()) {
-            if (std::exchange(on.greet, false)) on.announce(), s->fire(Script::Join);
+            if (std::exchange(on.greet, false)) on.announce(), s->fire(Script::Join, [](lua_State* l) { return lua_pushboolean(l, 0), 1; });
+            if (std::exchange(s->redrawNext, false)) ++s->redraw;
+            if (std::exchange(s->refreshTooltip, false)) if (auto* v = on.view()) v->invalidated = true;
+            if (s->changes && on.joined && !s->off) batches(*s);
             s->fire(Script::Tick);
         }
         flush();
@@ -283,6 +299,7 @@ void Script::stop(bool end) {
         owner.says.clear(), owner.sends.clear(), owner.puffs.clear(), owner.look.reset();
         owner.refresh(restore);
     }
+    changes.reset(), art.reset(), redrawNext = refreshTooltip = false;
     owner.particles.clear();
     if (end || off) commands.clear(), offers.clear(), retry.reset();
     owner.hooks(), owner.commands();
@@ -298,7 +315,7 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
     lua_newtable(l), lua_pushstring(l, owner.package.addon.id), lua_pushcclosure(l, safe<module>, 2), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
-    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l), openHooks(l);
+    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l), openHooks(l), openItems(l), openTabs(l);
 }
 
 std::string Script::file(const std::string& path, std::uint64_t most) const {

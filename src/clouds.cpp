@@ -1,4 +1,5 @@
 #include "clouds.h"
+#include "scene_look.h"
 
 #include "image.h"
 
@@ -88,7 +89,8 @@ void Clouds::prepare(const Float4& color, bool fancy, float bottomY, int range, 
 void Clouds::draw(gpu::RenderPass& pass, const Mat4& view, const char* oit) const {
     if (!quads) return;
     const std::string name = fancyNow ? "clouds" : "flat_clouds";
-    pass.setPipeline(gfx.pipeline(oit ? "oit_" + name + "_" + oit : name));
+    if (!gfx.scene || oit || !gfx.scene->bind(pass,"clouds",name))
+        pass.setPipeline(gfx.pipeline(oit ? "oit_" + name + "_" + oit : name));
     gfx.bindDefaults(pass);
     pass.setUniform("DynamicTransforms", gfx.transforms(view));
     pass.setUniform("CloudInfo", info);

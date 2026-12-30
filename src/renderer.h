@@ -21,6 +21,7 @@ namespace mc {
 class EntityScene;
 class DebugScreen;
 class SceneLook;
+struct SceneSource;
 
 // 팩에서 읽은 것. 팩과 그것에 닿는 설정이 그대로면 세계가 바뀌어도 이어 쓴다 (바닐라도 접속할 때마다 다시 읽지 않는다)
 struct Baked {
@@ -50,6 +51,7 @@ public:
     Renderer(std::shared_ptr<Baked> baked, Game& game, const Options& options, const std::filesystem::path& data);
     ~Renderer();
 
+    void updateLook(int w, int h, std::string& notice);
     void tick(bool textures = true);  // 게임이 한 틱 간 다음에. 렌더패스 밖에서. textures: 움직이는 그림도 한 틱 보낸다
     // 월드를 color, depth 에 그린다. seconds 는 켠 뒤로 흐른 실제 시간
     void render(World& world, const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds);
@@ -123,7 +125,9 @@ private:
     std::unique_ptr<RainAndSnow> rain;
     std::unique_ptr<WorldBorderRenderer> border;
     gpu::TexturePtr lightmap, overlay, outline;
-    std::unique_ptr<SceneLook> look;
+    std::unique_ptr<SceneSource> source;
+    std::filesystem::path sceneData;
+    SceneLook* look = nullptr;
     bool useLook = false;
 #if MC >= 260400
     // 개선된 투명도 (LevelRenderer.executeOit): 깊이의 범위, 막힌 것을 뺀 범위, 깊이 칸마다의 흡수 둘, 색의 합

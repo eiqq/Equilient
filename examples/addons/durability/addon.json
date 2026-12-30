@@ -1,0 +1,12 @@
+{
+  "api": 4,
+  "id": "durability",
+  "name": {"en": "Durability", "ko": "남은 내구도"},
+  "description": {"en": "Marks damaged items below a percentage of their full durability.", "ko": "정한 비율 이하로 내구도가 떨어진 아이템을 표시합니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "settings": [
+    {"type": "slider", "id": "limit", "name": {"en": "Show at or below", "ko": "표시할 내구도 상한"}, "min": 5, "max": 100, "step": 5, "default": 30, "unit": "%"},
+    {"type": "choice", "id": "mode", "name": {"en": "Show", "ko": "표시 방법"}, "options": [{"en": "Uses left", "ko": "남은 횟수"},{"en": "Color", "ko": "색"}], "default": 1}
+  ]
+}

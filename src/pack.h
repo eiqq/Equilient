@@ -30,6 +30,7 @@ class Pack {
 public:
     // whole: 리소스팩이 아니라 꾸러미다 (애드온). 맨 위, assets, data 밖의 파일도 남기고 pack.mcmeta 를 보지 않는다
     static std::shared_ptr<Pack> open(const std::filesystem::path& folderOrZip, bool whole = false);
+    std::shared_ptr<Pack> subtree(std::string_view prefix) const;
     static std::shared_ptr<Pack> fromZip(std::vector<std::uint8_t> bytes, bool whole = false);
     // 런처가 받아 둔 에셋(소리, 언어): assets/indexes/N.json 과 assets/objects. 바닐라에서는 클라이언트 jar 바로 위에 얹힌다
     static std::shared_ptr<Pack> fromAssetIndex(const std::filesystem::path& assetsFolder, const std::string& index);

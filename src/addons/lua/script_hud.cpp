@@ -35,7 +35,7 @@ Canvas& canvas(lua_State* l) {
     return *script(l).canvas;
 }
 int add(lua_State* l, Canvas& c, std::function<void(GuiGraphics&)> draw) {
-    if (c.budget.calls >= kDraws || c.out.size() >= kDraws) return luaL_error(l, "too many drawing calls in one frame");
+    if (c.budget.calls >= c.budget.maxCalls || c.out.size() >= kDraws) return luaL_error(l, "too many drawing calls in one frame");
     ++c.budget.calls;
     return c.out.push_back(std::move(draw)), 0;
 }
@@ -57,19 +57,30 @@ int size(lua_State* l) {
     const Canvas& c = canvas(l);
     return lua_pushinteger(l, c.g.width()), lua_pushinteger(l, c.g.height()), 2;
 }
+std::size_t retained(const Component& c) {
+    std::size_t n = sizeof c + c.text.size();
+    for (const auto& part : c.extra) n += retained(part);
+    for (const auto& part : c.with) n += retained(part);
+    return n;
+}
+void retain(lua_State* l, Canvas& c, std::size_t size) {
+    auto& b = c.budget;
+    if ((b.retained += size) > (script(l).drawingItem ? 256u << 10 : 16u << 20)) luaL_error(l, "drawing too large");
+}
 int text(lua_State* l) {
     Canvas& c = canvas(l);
-    const std::string words = str(l, 2, 1024);
-    if (c.budget.letters + words.size() > 65536) return luaL_error(l, "too much text in one frame");
-    c.budget.letters += words.size();
-    const Component line = Component::literal(words);
+    std::size_t size = 0;
+    const Component line = styled(l, 2, 1024, &size);
+    if (c.budget.letters + size > c.budget.maxLetters) return luaL_error(l, "too much text in one frame");
+    c.budget.letters += size;
+    retain(l, c, retained(line) + size);
     const int x = whole(l, 3), y = whole(l, 4);
     const GuiGraphics::Color tint = color(l, 5);
     const bool shadow = lua_isnoneornil(l, 6) || lua_toboolean(l, 6);
     lua_pushinteger(l, measure(c.g, line));
     return add(l, c, [=](GuiGraphics& g) { g.text(line, x, y, tint, shadow); }), 1;
 }
-int width(lua_State* l) { return lua_pushinteger(l, measure(canvas(l).g, Component::literal(str(l, 2, 1024)))), 1; }
+int width(lua_State* l) { return lua_pushinteger(l, measure(canvas(l).g, styled(l, 2, 1024))), 1; }
 int fill(lua_State* l) {
     Canvas& c = canvas(l);
     const int x = whole(l, 2), y = whole(l, 3), w = whole(l, 4), h = whole(l, 5);
@@ -103,19 +114,10 @@ int sprite(lua_State* l) {
     c.budget.tiled += area;
     return add(l, c, [=](GuiGraphics& g) { g.sprite(id, x, y, w, h); });
 }
-int item(lua_State* l) {  // player.item 이 준 표나 아이템의 이름. 개수와 닳은 정도만 옮긴다
+int item(lua_State* l) {
     Canvas& c = canvas(l);
-    ItemStack stack;
-    if (lua_istable(l, 2)) {
-        lua_getfield(l, 2, "id"), lua_getfield(l, 2, "count"), lua_getfield(l, 2, "damage");
-        stack = newItemStack(resource(l, -3), lua_isnil(l, -2) ? 1 : whole(l, -2, 1, 99));
-        if (!lua_isnil(l, -1)) {
-            Nbt worn;
-            worn.type = Nbt::Int, worn.integer = whole(l, -1, 0);
-            stack.components["minecraft:damage"] = worn;
-        }
-        lua_pop(l, 3);
-    } else stack = newItemStack(resource(l, 2));
+    auto stack = lua_istable(l, 2) ? stackAt(l, 2) : newItemStack(resource(l, 2));
+    retain(l, c, stackBytes(stack));
     const int x = whole(l, 3), y = whole(l, 4);
     const bool more = lua_toboolean(l, 5);
     return add(l, c, [=](GuiGraphics& g) {
@@ -241,7 +243,7 @@ void View::upload(Picture& p) {
 }
 
 std::string View::texture(const std::string& file) {
-    if (file.rfind("textures/", 0) != 0) return file;  // 게임과 자원 팩의 것은 이름 그대로 ("minecraft:textures/...")
+    if (file.rfind("textures/", 0) != 0 && file.rfind("pictures/", 0) != 0) return file;  // 게임과 자원 팩의 것은 이름 그대로 ("minecraft:textures/...")
     if (const auto had = uploaded.find(file); had != uploaded.end()) return had->second;
     const std::string png = on.script->file(file, kAssetBytes);
     const auto big = [&](std::size_t i) { return std::uint64_t(std::uint8_t(png[i])) << 24 | std::uint64_t(std::uint8_t(png[i + 1])) << 16 | std::uint64_t(std::uint8_t(png[i + 2])) << 8 | std::uint8_t(png[i + 3]); };
@@ -331,6 +333,7 @@ bool View::frame(int, bool) {
     }
     if (const auto now = Clock::now(); ++frames && now - counted >= std::chrono::seconds(1)) fps = int(frames / std::chrono::duration<double>(now - counted).count() + 0.5), frames = 0, counted = now;
     if (!on.shows.empty() && at.feed) {  // Lua 가 시킨 채팅, 제목, 액션바
+        Controls::Action internal;
         for (const auto& show : std::exchange(on.shows, {})) show(at.feed->hud);
         changed = true;
     }
@@ -352,40 +355,55 @@ std::string uuidText(const Uuid& id) {
 }
 ChatGuest::Tail View::said(const Said&, bool, int, std::int64_t) { return {}; }
 
+void pushChat(lua_State* l, const Component& what, const ChatInfo& info, const std::string& sender, const Language* language) {
+    const auto text = plain(what, language);
+    lua_pushlstring(l, text.data(), text.size()), lua_createtable(l, 0, 5);
+    lua_pushstring(l, info.kind), lua_setfield(l, -2, "kind");
+    if (!sender.empty()) lua_pushlstring(l, sender.data(), sender.size()), lua_setfield(l, -2, "sender");
+    if (info.uuid) lua_pushstring(l, uuidText(*info.uuid).c_str()), lua_setfield(l, -2, "uuid");
+    if (info.trust) lua_pushstring(l, info.trust), lua_setfield(l, -2, "trust");
+    lua_pushboolean(l, info.overlay), lua_setfield(l, -2, "overlay");
+    parts(l, what, language), lua_setfield(l, -2, "parts");
+}
+
 void View::filter(const Component& line, const ChatInfo& info, ChatEdit& edit) {
     Script* s = on.script.get();
     if (!s || !s->wants(Script::Chat)) return;
     const auto since = Clock::now();
     const auto& list = s->handlers[Script::Chat];
-    const auto text = plain(line, at.ui.language);
     std::string sender;
     if (info.uuid) {
         const auto it = at.ui.game.players.find(*info.uuid);
         if (it != at.ui.game.players.end()) sender = it->second.profile.string("name");
     }
     if (sender.empty() && info.sender) sender = plain(*info.sender, at.ui.language);
-    for (std::size_t i = 0; i < list.size() && !s->off; ++i) s->call([&](lua_State* l) {
-        lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
-        lua_pushlstring(l, text.data(), text.size()), lua_createtable(l, 0, 5);
-        lua_pushstring(l, info.kind), lua_setfield(l, -2, "kind");
-        if (!sender.empty()) lua_pushlstring(l, sender.data(), sender.size()), lua_setfield(l, -2, "sender");
-        if (info.uuid) lua_pushstring(l, uuidText(*info.uuid).c_str()), lua_setfield(l, -2, "uuid");
-        if (info.trust) lua_pushstring(l, info.trust), lua_setfield(l, -2, "trust");
-        lua_pushboolean(l, info.overlay), lua_setfield(l, -2, "overlay");
-        lua_call(l, 2, 1);
-        if (lua_isboolean(l, -1) && !lua_toboolean(l, -1)) edit.hide = true;
-        if (!lua_istable(l, -1)) return;
-        auto field = [&](const char* name) {
-            if (!option(l, -1, name)) return std::string();
-            luaL_checktype(l, -1, LUA_TSTRING);
-            auto value = str(l, -1, 1024);
-            lua_pop(l, 1);
-            return value;
-        };
-        const auto prefix = field("before"), suffix = field("after");
-        if (edit.before.size() + edit.after.size() + prefix.size() + suffix.size() > 4096) luaL_error(l, "chat decoration too long");
-        edit.before.insert(0, prefix), edit.after += suffix;
-    }, Script::left(since));
+    for (std::size_t i = 0, n = list.size(); i < n && !s->off; ++i) {
+        std::optional<Component> prefix, suffix, replacement;
+        std::size_t bytes = edit.bytes;
+        bool hide = false;
+        if (!s->call([&](lua_State* l) {
+            lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
+            pushChat(l, edit.replacement ? *edit.replacement : line, info, sender, at.ui.language);
+            lua_call(l, 2, 1);
+            if (lua_isboolean(l, -1) && !lua_toboolean(l, -1)) hide = true;
+            if (!lua_istable(l, -1)) return;
+            auto field = [&](const char* name, std::size_t limit) -> std::optional<Component> {
+                if (!option(l, -1, name)) return {};
+                std::size_t size = 0;
+                auto value = styled(l, -1, limit, &size);
+                bytes += size;
+                lua_pop(l, 1);
+                return value;
+            };
+            prefix = field("before", 1024), suffix = field("after", 1024), replacement = field("text", 4096);
+            if (bytes > 8192) luaL_error(l, "chat decoration too long");
+        }, Script::left(since))) continue;
+        edit.hide |= hide;
+        if (prefix) edit.before.push_back(std::move(*prefix));
+        if (suffix) edit.after.push_back(std::move(*suffix));
+        if (replacement) edit.replacement = std::move(*replacement);
+        edit.bytes = bytes;
+    }
 }
 
 bool View::paint(GuiGraphics& g, int fn, const std::function<int(lua_State*)>& push, DrawingBudget& budget, Drawing& out, bool& animate) {

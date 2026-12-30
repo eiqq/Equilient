@@ -144,7 +144,8 @@ int translate(lua_State* l) {
     if (key.empty() || lua_gettop(l) > 33) return luaL_error(l, "expected a key and up to 32 arguments");
     std::vector<Component> args;
     for (int i = 2; i <= lua_gettop(l); ++i) {
-        if (lua_isboolean(l, i)) args.push_back(Component::literal(lua_toboolean(l, i) ? "true" : "false"));
+        if (lua_istable(l, i)) args.push_back(styled(l, i, 1024));
+        else if (lua_isboolean(l, i)) args.push_back(Component::literal(lua_toboolean(l, i) ? "true" : "false"));
         else {
             if (lua_type(l, i) == LUA_TNUMBER && !std::isfinite(lua_tonumber(l, i))) return luaL_argerror(l, i, "not finite");
             args.push_back(Component::literal(str(l, i, 1024)));

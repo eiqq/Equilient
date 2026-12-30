@@ -594,12 +594,15 @@ void SettingsPanel::content() {
             if (s.kind == S::Header) { header("options.equilient." + id); continue; }
             if (s.kind == S::KeyRow) { key(id, s.key); continue; }
             if (s.kind == S::ButtonRow) {
-                add<Button>(GuiRect{width / 2 - 155, 37 + offset, 310, 20}, text(id), [this, action = s.open] {
-                    if (action) action(host, hooks.directory.parent_path(), [owner = &host, previous = hooks] {
+                const auto enter = [this, action = s.open] {
+                    action(host, hooks.directory.parent_path(), [owner = &host, previous = hooks] {
                         owner->open(optionScreen(*owner, Page::Equilient, previous));
-                    });
-                });
-                offset += 25;
+                    }, &hooks);
+                };
+                if (s.caption) {
+                    auto& b = button(place(), "", enter);
+                    b.message = literal(s.caption()), row(id, b);
+                } else add<Button>(GuiRect{width / 2 - 155, 37 + offset, 310, 20}, text(id), enter), offset += 25;
                 continue;
             }
             std::vector<Component> choices;

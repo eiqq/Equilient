@@ -3,6 +3,7 @@
 
 #include "gen/packet_ids.h"
 #include "item_codec.h"
+#include "item_tooltip.h"
 #include "widgets.h"
 
 #include <algorithm>
@@ -190,6 +191,7 @@ void chatHover(GuiGraphics& g, const Style& style, int x, int y,
     } else if (action == "show_item" && item) {
         const auto stack = itemFromNbt(event);
         const auto* tooltip = stack.component("minecraft:tooltip_style");
+        if (addons::Controls::tooltip) return showItemLines(g,stack,item(stack),x,y,1,{},-1,-1,advanced);
         g.deferTooltip(item(stack), x, y, tooltip ? tooltip->text : std::string{}, true);
     } else if (action == "show_entity" && advanced) {
         const auto* uuid = event.find("uuid");

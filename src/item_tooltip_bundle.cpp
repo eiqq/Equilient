@@ -1,4 +1,5 @@
 #include "item_tooltip.h"
+#include "addons/addon_api.h"
 
 #include <algorithm>
 #include <numeric>
@@ -103,6 +104,7 @@ struct BundleImage {
             ctx.seed = i+1;
             g.item(slots[index],px+4,py+4,ctx);
             g.itemDecorations(slots[index],px+4,py+4);
+            if (auto draw=addons::Controls::item) draw(g,slots[index],px+4,py+4,"slot");
             if (index == selected) g.sprite("container/bundle/slot_highlight_front",px,py,24,24);
         }
         if (selected>=0 && selected<int(contents.list.size())) {
@@ -110,7 +112,11 @@ struct BundleImage {
             auto name = visualOrder(flatten(styledItemName(stack),g.language));
             int anchor = x+width/2-12-g.font.width(name)/2;
             auto* style = stack.component("minecraft:tooltip_style");
-            g.tooltip({{std::move(name)}},anchor,y-15,style ? style->text : "");
+            if (auto edit=addons::Controls::tooltip) {
+                ItemLines tip{{{std::move(name)}},-1,false,true};
+                edit(g,stack,tip);
+                if (!tip.rows.empty()) g.tooltip(tip.rows,anchor,y-15,style ? style->text : "");
+            } else g.tooltip({{std::move(name)}},anchor,y-15,style ? style->text : "");
         }
         const int barY = y+gridHeight+4;
         bool full = total.n >= total.d;
@@ -142,9 +148,34 @@ bool hasBundleTooltip(const ItemStack& stack) {
     return true;
 }
 
-void drawItemTooltip(GuiGraphics& g, const ItemStack& stack, int x, int y, bool advanced, const Registries* reg, int selected) {
+void showItemLines(GuiGraphics& g, const ItemStack& stack, const std::vector<StyledText>& lines, int x, int y, int gap,
+                   const std::optional<GuiRect>& around, int selected, int slot, bool advanced) {
+    ItemLines tip{{}, slot, advanced};
+    for (const auto& text : lines) tip.rows.push_back({text});
+    if (auto edit = addons::Controls::tooltip) edit(g, stack, tip);
+    if (tip.rows.empty()) return;
+    std::optional<BundleImage> bundle;
+    if (hasBundleTooltip(stack)) {
+        bundle.emplace(*stack.component(contentsKey),selected,g);
+        GuiGraphics::TooltipLine image;
+        image.width = 96;
+        image.height = bundle->gridHeight+21;
+        image.image = [&](GuiGraphics& graphics, int px, int py, int w, int) { bundle->draw(graphics,px,py,w); };
+        tip.rows.insert(tip.rows.begin()+std::min(std::max(gap,1),int(tip.rows.size())),std::move(image));
+    }
+    const auto* style = stack.component("minecraft:tooltip_style");
+    g.nextStratum();
+    g.tooltip(tip.rows,x,y,style ? style->text : "",std::min(gap,int(tip.rows.size())),around);
+}
+
+void drawItemTooltip(GuiGraphics& g, const ItemStack& stack, int x, int y, bool advanced, const Registries* reg, int selected, int slot) {
     if (stack.empty()) return;
     auto lines = itemTooltip(stack,advanced,reg);
+    if (addons::Controls::tooltip) {
+        std::vector<StyledText> text;
+        for (const auto& line : lines) text.push_back(visualOrder(flatten(line,g.language)));
+        return showItemLines(g, stack, text, x, y, 1, {}, selected, slot, advanced);
+    }
     auto* style = stack.component("minecraft:tooltip_style");
     if (!hasBundleTooltip(stack)) {
         std::vector<StyledText> text;
@@ -193,7 +224,8 @@ ItemTip itemTip(GuiGraphics& g, const ItemStack& stack, const std::vector<Compon
     return out;
 }
 
-void drawItemTip(GuiGraphics& g, const ItemStack& stack, const ItemTip& tip, int x, int y, const std::optional<GuiRect>& around, int selected) {
+void drawItemTip(GuiGraphics& g, const ItemStack& stack, const ItemTip& tip, int x, int y, const std::optional<GuiRect>& around, int selected, int slot) {
+    if (addons::Controls::tooltip) return showItemLines(g, stack, tip.lines, x, y, tip.title, around, selected, slot);
     const auto* style = stack.component("minecraft:tooltip_style");
     if (!hasBundleTooltip(stack)) return g.deferTooltip(tip.lines,x,y,style ? style->text : "",tip.title,around.has_value(),around);
     std::vector<GuiGraphics::TooltipLine> parts;

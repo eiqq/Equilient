@@ -424,6 +424,7 @@ class Container final : public Screen {
         if (customize) customize(ctx,stack,partial);
         g.item(stack,x,y,ctx);
         g.itemDecorations(stack,x,y,inv.cooldownPercent(stack,partial),std::move(count));
+        if (auto draw=addons::Controls::item) draw(g,stack,x,y,i<0?"cursor":"slot");
     }
     void highlight(GuiGraphics& g,bool front) const {
         if (hover<0 || !(*slots)[hover].highlight) return;
@@ -486,7 +487,7 @@ class Container final : public Screen {
         const bool advanced=containers::advanced(host);
         const auto extra=menu.hint(i);
         if (stack.empty()) {
-            if (const auto* ghost=recipes ? recipes->ghost(i) : nullptr) return drawItemTip(g,*ghost,itemTip(g,*ghost,itemTooltip(*ghost,advanced,&reg)),x,y,around);
+            if (const auto* ghost=recipes ? recipes->ghost(i) : nullptr) return drawItemTip(g,*ghost,itemTip(g,*ghost,itemTooltip(*ghost,advanced,&reg)),x,y,around,-1,i);
             cell.tooltip=extra;
             if (extra) widgets::tooltip(g,cell,x,y);
             return;
@@ -505,7 +506,7 @@ class Container final : public Screen {
             if (extra) lines.push_back(*extra);
             tip.text=itemTip(g,stack,lines);
         }
-        drawItemTip(g,stack,tip.text,x,y,around,i==hover ? bundle : -1);
+        drawItemTip(g,stack,tip.text,x,y,around,i==hover ? bundle : -1,i);
     }
 #else
     void tooltip(GuiGraphics& g,int x,int y) {
@@ -516,7 +517,7 @@ class Container final : public Screen {
         auto& reg=host.game.registries;
         bool advanced=containers::advanced(host);
         if (image || stack.component("minecraft:map_id")) {
-            drawItemTooltip(g,stack,x,y,advanced,&reg,bundle);
+            drawItemTooltip(g,stack,x,y,advanced,&reg,bundle,hover);
             return;
         }
         // 서버가 상태 번호를 바꾸지 않고 칸을 덮을 수도 있어 내용까지 비교한다.
@@ -531,6 +532,7 @@ class Container final : public Screen {
             for (const auto& line:itemTooltip(stack,advanced,&reg)) tip.lines.push_back(visualOrder(flatten(line,g.language)));
         }
         const auto* style=stack.component("minecraft:tooltip_style");
+        if (addons::Controls::tooltip) return showItemLines(g,stack,tip.lines,x,y,1,{},-1,hover,advanced);
         g.deferTooltip(tip.lines,x,y,style?style->text:"",true);
     }
 #endif

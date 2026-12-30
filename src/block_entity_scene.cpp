@@ -1,4 +1,5 @@
 #include "block_entity_scene.h"
+#include "scene_look.h"
 #include "gizmos.h"
 #include "interaction.h"
 #include "transient_blocks.h"
@@ -261,7 +262,9 @@ void BlockEntityScene::draw(BlockPos p, const Camera& camera, float partial, con
     const auto crack = a.game.cracks.find(World::packed(p));
     v.breakStage = crack == a.game.cracks.end() ? -1 : crack->second;
     current = s, markerIndex = 0;
+    if (out->scene) out->material = -1-out->scene->material("block",a.game.world.block(p.x,p.y,p.z));
     a.drawer.blockEntities.render(v, out, callbacks);
+    out->material = 0;
 }
 
 void BlockEntityScene::submit(Features& features, const Camera& camera, float partial, const Terrain& terrain, const ItemContext& level) {

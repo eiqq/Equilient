@@ -9,6 +9,7 @@
 
 namespace mc {
 
+class SceneLook;
 class Std140 {
 public:
     std::vector<std::uint8_t> data;
@@ -47,6 +48,7 @@ public:
 
     // RenderSystem.bindDefaultUniforms 가 묶는 것들. 비어 있으면 넘어간다
     gpu::Slice projection, fog, globals, lighting;
+    SceneLook* scene = nullptr;
     bool flat = false;  // 직교 투영으로 그리는 중이다 (화면 속 3D 그림)
     void bindDefaults(gpu::RenderPass& pass) const;
 

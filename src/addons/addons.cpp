@@ -40,15 +40,22 @@ const std::vector<const Addon*>& all() { return known(); }
 
 Loader::Loader(Read r, Again a) : read(r), again(a) { loaders().push_back(this); }
 
-std::vector<std::unique_ptr<ChatGuest>> chat(const ChatPlace& at) {
-    std::vector<std::unique_ptr<ChatGuest>> out;
-    at.ui.clientCommands.clear();
-    for (const Addon* a : active()) {
-        for (const auto& s : a->settings) if (s.open && s.command)
-            at.ui.clientCommands[s.command] = [ui = &at.ui, home = at.home, action = s.open] { action(*ui, home, {}); };
-        if (auto guest = a->chat ? a->chat(at) : nullptr) out.push_back(std::move(guest));
-    }
+// 의존 순서로 만든 다음, 사건은 id 순서로 보낸다.
+template<class T, class F> static std::vector<std::unique_ptr<T>> ordered(F attach) {
+    std::vector<std::pair<std::string_view,std::unique_ptr<T>>> ready;
+    for (const auto* a : active()) if (auto part = attach(a)) ready.emplace_back(a->id,std::move(part));
+    std::stable_sort(ready.begin(),ready.end(),[](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::unique_ptr<T>> out;
+    for (auto& entry : ready) out.push_back(std::move(entry.second));
     return out;
+}
+std::vector<std::unique_ptr<ChatGuest>> chat(const ChatPlace& at) {
+    at.ui.clientCommands.clear();
+    return ordered<ChatGuest>([&](const Addon* a) {
+        for (const auto& s : a->settings) if (s.open && s.command)
+            at.ui.clientCommands[s.command] = [ui = &at.ui, home = at.home, action = s.open] { action(*ui, home, {}, nullptr); };
+        return a->chat ? a->chat(at) : nullptr;
+    });
 }
 
 std::set<std::string> usual(const std::filesystem::path& home) {
@@ -72,7 +79,7 @@ std::vector<const Addon*> active() {
     return out;
 }
 
-std::unique_ptr<SceneLook> look(RenderContext& gfx) {
+std::unique_ptr<SceneSource> look(RenderContext& gfx) {
     for (const Addon* a : all()) if (a->look && on(a->id)) return a->look(gfx);
     return {};
 }
@@ -132,6 +139,16 @@ void load(const std::filesystem::path& folder, const std::set<std::string>& off)
     for (const auto& pair : ready) start(*pair.second);
 }
 
+void appendResources(std::vector<std::shared_ptr<Pack>>& packs, bool top) {
+    std::map<std::string, const Package*> order;
+    for (const auto& p : loaded) if (p->resources && p->top == top) order.emplace(p->addon.id, p.get());
+    for (const auto& [id, p] : order) try {
+        packs.push_back(p->resources());
+    } catch (const std::exception& e) {
+        std::printf("애드온 %s 의 자원: %s\n", id.c_str(), e.what());
+    }
+}
+
 bool adopt(const std::filesystem::path& from, const std::filesystem::path& folder) {
     namespace fs = std::filesystem;
     constexpr std::uintmax_t kMost = 64u << 20;
@@ -183,17 +200,21 @@ static bool refused(const Component& c) {
     return std::any_of(c.with.begin(), c.with.end(), refused) || std::any_of(c.extra.begin(), c.extra.end(), refused);
 }
 
-Reconnect depart(Departure info, const Component& reason, const Language* language, bool denied) {
-    if (!Controls::leaving) return {};
+std::string plain(const Component& text, const Language* language) {
     static const Language none;
     std::u16string line;
-    for (const auto& part : flatten(reason, language ? *language : none)) line += part.text;
+    for (const auto& part : flatten(text, language ? *language : none)) line += part.text;
     std::size_t n = 0;
     for (std::size_t i = 0; i < line.size(); ++i) {
         if (line[i] == 0xa7 && i + 1 < line.size()) ++i;
         else line[n++] = line[i];
     }
-    info.reason = widgets::utf8(std::u16string_view(line).substr(0, n));
+    return widgets::utf8(std::u16string_view(line).substr(0, n));
+}
+
+Reconnect depart(Departure info, const Component& reason, const Language* language, bool denied) {
+    if (!Controls::leaving) return {};
+    info.reason = plain(reason, language);
     Reconnect retry;
     Controls::leaving(info, retry);
     if (retry.waits.empty() || denied || info.kind == Departure::Left || info.kind == Departure::Transfer ||
@@ -254,7 +275,7 @@ struct Desk {
 
 Link::Link(Bridge b) : to(std::move(b)) {
     const Desk::Turn turn(this);
-    for (const Addon* a : active()) if (a->open) open.push_back(a->open(Desk::table));
+    open = ordered<Session>([](const Addon* a) { return a->open ? a->open(Desk::table) : nullptr; });
 }
 
 template <class F> void Link::each(F f) {  // 애드온이 던진 것이 접속을 끊지 않게
@@ -281,6 +302,11 @@ void Link::tick() {
     if (!mount.asked) release();
 }
 void Link::frame(double seconds) { each([&](Session& s) { s.frame(seconds); }); }
+void Link::away(bool on) {
+    if (on && Controls::leaving) depart({Departure::Tab}, {}, nullptr);
+    if (on) release();
+    each([&](Session& s) { s.away(on); });
+}
 
 void Link::lead(int steps, double ahead, int most) {  // GCB-mod 의 MountPrediction
     const auto plus = [](const Double3& a, const Double3& b, double k = 1) { return Double3{a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k}; };

@@ -16,6 +16,7 @@
 #include "../install.h"
 #include "../lobby_screens.h"
 #include "../play.h"
+#include "../tabs.h"
 #include "../profile.h"
 #include "../server_ping.h"
 #include "../skins.h"
@@ -260,6 +261,7 @@ int wmain(int argc, wchar_t** argv) try {
         if (chosenOnes.size.first && !sized) std::tie(width, height) = chosenOnes.size, fit = maximized = false;
         if (!plain) addons::load(home / "addons", chosenOnes.off);  // 런처는 어느 인스턴스의 것도 돌리지 않는다
     } else if (extras) addons::enable(wanted), addons::load(home / "addons", {});
+    for (const auto* a : addons::active()) if (a->init) a->init(home);
     Options options;
     if (plain) options.soundVolumes[int(SoundSource::MASTER)] = 0.5, options.soundVolumes[int(SoundSource::MUSIC)] = 0;  // 런처에서는 음악을 틀지 않는다
     else {
@@ -288,7 +290,7 @@ int wmain(int argc, wchar_t** argv) try {
     }
     window.show(maximized);
     if (away) SetWindowPos(static_cast<HWND>(window.handle()), HWND_BOTTOM, -4000, -4000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0, Window::vulkanExtensions());
+    gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0, Window::vulkanExtensions(), addons::on("shaders"));
     device.threaded = true;
     gpu::Swapchain screen(device, window.createSurface(device.instance()));
     const ShaderCompiler compiler("dev/natives/shaderc.dll");
@@ -314,11 +316,14 @@ int wmain(int argc, wchar_t** argv) try {
     } };
     prunePacks();
 
+    bool addonPacks = true, haveAddonPacks = false;
     std::function<void()> choosePacks;
     bool reload = false;
-    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted && !GetEnvironmentVariableA("MC_SOUND", nullptr, 0), saveOptions, [&] { choosePacks(), reload = true; }};
+    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted && !GetEnvironmentVariableA("MC_SOUND", nullptr, 0), saveOptions, [&] { addonPacks = true, choosePacks(), reload = true; }};
     choosePacks = [&] {
         shell.packs = vanilla;
+        if (addonPacks) addons::appendResources(shell.packs, false);
+        haveAddonPacks = shell.packs.size() != vanilla.size();
         for (const std::string& id : options.resourcePacks) {
             if (id == "programmer_art" || id == "high_contrast") {  // 바닐라에 든 팩
                 if (const auto zip = vanilla.back()->read("assets/minecraft/resourcepacks/" + id + ".zip")) shell.packs.push_back(Pack::fromZip({zip->begin(), zip->end()}));
@@ -327,10 +332,15 @@ int wmain(int argc, wchar_t** argv) try {
             }
         }
         for (const fs::path& p : extra) shell.packs.push_back(Pack::open(p));
+        const auto chosen = shell.packs.size();
+        if (addonPacks) addons::appendResources(shell.packs, true);
+        haveAddonPacks |= shell.packs.size() != chosen;
     };
     choosePacks();
     shell.dropPacks = [&] {
         if (shell.packs.size() <= vanilla.size()) return false;
+        if (haveAddonPacks) return addonPacks = false, choosePacks(), true;
+        if (options.resourcePacks.empty() && options.incompatibleResourcePacks.empty()) return false;
         options.resourcePacks.clear();
         options.incompatibleResourcePacks.clear();
         saveOptions();
@@ -339,6 +349,7 @@ int wmain(int argc, wchar_t** argv) try {
 
     std::unique_ptr<WorldView> lobby;   // 로비. 서버에 들어가면 치운다
     std::unique_ptr<Play> play, next;   // 지금 하는 것과 들어가는 중인 것
+    std::unique_ptr<Tabs> tabs;         // 한 창에서 서버 여럿 (애드온이 열 때만). 위의 셋을 통째로 바꿔 끼운다
     std::optional<login::Why> refused;   // 런처가 준 계정을 쓸 수 없는 까닭
     if (installed) try {
         named = given.valid();
@@ -410,7 +421,7 @@ int wmain(int argc, wchar_t** argv) try {
         OptionHooks h;
         h.back = std::move(back), h.inGame = inGame, h.vulkanOnly = h.extras = true;
         h.save = saveOptions;
-        h.reload = [&] { choosePacks(), reload = true; };
+        h.reload = [&] { addonPacks = true, choosePacks(), reload = true; };
         h.directory = home / "resourcepacks";
         h.openFolder = [folder = h.directory] {
             fs::create_directories(folder);
@@ -444,8 +455,9 @@ int wmain(int argc, wchar_t** argv) try {
     };
     // ---- 로비가 시키는 일 ----
     auto enter = [&](Play::Target to) {
+        if (tabs) tabs->entering(to);
         next = std::make_unique<Play>(shell, std::move(to));
-        next->stage = &lobby->ui;
+        next->stage = &now().ui;  // 로비가 없는 것은 뒤에 있는 탭이 다른 서버로 넘어갈 때뿐이다
     };
     auto join = [&](ServerData server) {
         if (accounts && !(accounts->active() && accounts->active()->fresh())) return;  // 모장이 확인해 준 계정이 아니면 어디에도 들어가지 않는다
@@ -567,6 +579,31 @@ int wmain(int argc, wchar_t** argv) try {
             return false;
         };
     };
+    const auto arrived = [&] {  // 들어가는 중이던 것이 월드에 들어갔다
+        auto global = lobby ? lobby->ui.global : play->view.ui.global;
+        lobby.reset();
+        play = std::move(next);
+        play->stage = &play->view.ui;
+        play->view.ui.global = std::move(global);
+        play->openOptions = [&] { play->view.ui.open(optionScreen(play->view.ui.host, OptionPage::Main, optionHooks([&] { play->pause(); }, true))); };
+    };
+    const auto known = [&](const std::string& to) {
+        const ServerData* s = servers->find(to);
+        return s ? *s : ServerData(to, to);
+    };
+    tabs = std::make_unique<Tabs>(shell, Tabs::Front{lobby, play, next}, Tabs::Hooks{
+        openLobby, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, [&](const std::string& to) { lobbyHooks().join(known(to)); }, arrived,
+        [&] { follow(play->target, *play->ending->transfer); },
+        [&](int& current) {
+            std::vector<std::string> names;
+            if (!accounts || accounts->list.size() < 2) return names;
+            for (std::size_t i = 0; i < accounts->list.size(); i++) names.push_back(accounts->list[i].name), current = accounts->active() == &accounts->list[i] ? int(i) : current;
+            return names;
+        },
+        [&](int i) { if (i < int(accounts->list.size())) accounts->choose(std::size_t(i)), useAccount(); },
+        [&] {  // 앞으로 온 탭의 계정이 이제 쓰는 계정이다. 다시 이을 때 이것을 본다
+            if (accounts && shell.account.id) for (std::size_t i = 0; i < accounts->list.size(); i++) if (accounts->list[i].id == *shell.account.id) accounts->choose(i);
+        }});
     openLobby();
     if (accounts) useAccount();
     else if (installed) judge();
@@ -581,7 +618,7 @@ int wmain(int argc, wchar_t** argv) try {
     } else {
         ServerData s(address, address);
         if (scripted) s.pack = ServerData::Pack::Enabled;
-        if (const ServerData* known = servers->find(address)) s = *known;
+        if (const ServerData* old = servers->find(address)) s = *old;
         lobbyHooks().join(std::move(s));
     }
 
@@ -682,6 +719,12 @@ int wmain(int argc, wchar_t** argv) try {
             }
             else if (s.what == "sample") samplePath = s.first, sampler = std::make_unique<Sampler>(samplePath.c_str());
             else if (s.what == "quit") quit = true;
+            else if (s.what == "tab") {  // tab open 주소, tab show 번호, tab close 번호, tab list
+                if (s.first == "open") tabs->trust(s.second), tabs->open(s.second);
+                else if (s.first != "list") s.first == "show" ? tabs->show(std::stoi(s.second)) : tabs->close(std::stoi(s.second));
+                for (const addons::Tab& t : tabs->list()) std::printf("탭\t%d\t%s\t%s\t%s\t%d\t%d\t%s\n", t.id, t.name.c_str(), t.address.c_str(), t.state, t.front, t.unread, t.reason.c_str());
+                std::puts("탭 끝");
+            }
             else throw std::runtime_error("모르는 일: " + s.what);
         }
 
@@ -691,10 +734,11 @@ int wmain(int argc, wchar_t** argv) try {
             e.dx = float(spin / spinRate / 0.15 / PlayerControl::mouseScale(options.mouseSensitivity)), e.dy = float(std::sin(spun * 2) * double(e.dx) * 0.3);
             window.pretend(std::move(e));
         }
-        const std::vector<WindowEvent> events = window.poll();
+        std::vector<WindowEvent> events = window.poll();
         const double cpu = scripted ? cpuMillis() : 0;
         for (const WindowEvent& e : events) quit = quit || e.kind == WindowEvent::Quit;
         if (!events.empty()) touched = seconds();
+        if (tabs->any()) tabs->input(events);
         now().ui.input(events);
         if (!plain) korean = options.lang == "ko_kr";
 
@@ -745,34 +789,30 @@ int wmain(int argc, wchar_t** argv) try {
             const Play::Target target = next->target;
             next.reset();
             if (end.transfer) follow(target, *end.transfer);
+            else if (tabs->any() && tabs->ended(end, now().ui.host.language)) {}
             else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
-            if (!end.asked && !end.transfer && scripted && !atLobby) throw std::runtime_error("들어가지 못함");
+            if (!end.asked && !end.transfer && scripted && !atLobby && !tabs->any()) throw std::runtime_error("들어가지 못함");
         }
-        if (next && next->joined()) {
-            auto global = lobby->ui.global;
-            lobby.reset();
-            play = std::move(next);
-            play->stage = &play->view.ui;
-            play->view.ui.global = std::move(global);
-            play->openOptions = [&] { play->view.ui.open(optionScreen(play->view.ui.host, OptionPage::Main, optionHooks([&] { play->pause(); }, true))); };
-            touched = seconds();
-        }
+        if (next && next->joined()) arrived(), touched = seconds();
         if (play && play->ending) {
             auto plan = reconnect(*play);
             const Play::Ending end = *play->ending;
             const Play::Target target = play->target;
-            openLobby();
-            if (end.transfer) {
+            const bool elsewhere = tabs->any() && !end.transfer && tabs->ended(end, play->view.ui.host.language);  // 다른 탭이 앞으로 왔다
+            if (!elsewhere) openLobby();
+            if (elsewhere) {
+            } else if (end.transfer) {
                 follow(target, *end.transfer);
                 lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] { if (next) next->leave(); lobby->ui.open(nullptr); }, lobbyHooks()));
             } else if (end.asked) {
                 lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
             } else {
                 lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
-                if (scripted && !atLobby) throw std::runtime_error("서버에서 끊김");
+                if (scripted && !atLobby && !tabs->any()) throw std::runtime_error("서버에서 끊김");
             }
         }
         if (reload) reload = false, addons::reload(), now().reload(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>());
+        if (tabs->busy()) tabs->run();
         if (play) play->frame();
         if (next) next->frame();
 

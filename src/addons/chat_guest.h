@@ -43,7 +43,12 @@ struct ChatInfo {
     const char* trust = nullptr;
     bool overlay = false;
 };
-struct ChatEdit { std::string before, after; bool hide = false; };
+struct ChatEdit {
+    std::vector<Component> before, after;
+    std::optional<Component> replacement;
+    std::size_t bytes = 0;
+    bool hide = false;
+};
 
 class ChatGuest {
 public:

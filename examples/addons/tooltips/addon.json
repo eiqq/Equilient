@@ -1,0 +1,14 @@
+{
+  "api": 4,
+  "id": "tooltips",
+  "name": {"en": "Tooltips", "ko": "아이템 설명"},
+  "description": {"en": "Adds food, durability, contents and identifiers to item tooltips.", "ko": "음식, 내구도, 내용물과 아이템 ID를 보여 줍니다."},
+  "version": "1.0",
+  "author": "Equilient",
+  "settings": [
+    {"type": "toggle", "id": "food", "name": {"en": "Food and saturation", "ko": "음식과 포화도"}, "default": true},
+    {"type": "toggle", "id": "wear", "name": {"en": "Durability", "ko": "내구도"}, "default": true},
+    {"type": "toggle", "id": "contents", "name": {"en": "Contents", "ko": "내용물"}, "default": true},
+    {"type": "toggle", "id": "id", "name": {"en": "ID with Shift", "ko": "Shift로 ID 보기"}, "default": true}
+  ]
+}

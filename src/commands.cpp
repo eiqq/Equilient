@@ -1276,8 +1276,8 @@ void Commands::update(ScreenHost& host, const std::string& text, int cursor, boo
             if (!request || !cursorPos) return;
             const auto command = it->second;
             result.usageStart = after;
-            if (!command.usage.empty()) {
-                auto line = lit(command.usage);
+            if (command.usage) {
+                auto line = *command.usage;
                 line.style.color = 0xaaaaaa;
                 result.usage.push_back(std::move(line));
             }
@@ -1356,7 +1356,7 @@ void Commands::update(ScreenHost& host, const std::string& text, int cursor, boo
         list.erase(std::remove_if(list.begin(), list.end(), [&](const auto& entry) { return host.extraCommands.count(entry.text); }), list.end());
         for (auto it = host.extraCommands.lower_bound(prefix); it != host.extraCommands.end() && starts(it->first, prefix); ++it) {
             Suggestion entry{it->first, {}};
-            if (!it->second.help.empty()) entry.tooltip = lit(it->second.help);
+            if (it->second.help) entry.tooltip = *it->second.help;
             list.push_back(std::move(entry));
             result.start = skip;
             if (!prefix.empty()) result.pending = false;

@@ -1,10 +1,10 @@
 local n, blank = 128, 0x222936
-local map, column, shown = client.picture(n, n), 0, true
+local map, dirty, shown = client.picture(n, n), {}, true
 local oldX, oldZ
 
 local function reset()
   map:fill(0, 0, n, n, blank)
-  oldX, oldZ = nil, nil
+  oldX, oldZ, dirty = nil, nil, {}
 end
 client.on("join", reset)
 client.on("dimension", reset)
@@ -18,16 +18,29 @@ local function sample(x, z)
   map:set(x % n, z % n, y and world.color(x, y, z) or blank)
 end
 
+local function queue(x, z)
+  dirty[x .. "," .. z] = {x = x, z = z}
+end
+
+client.on("chunks", function(loaded, unloaded, changed)
+  if not oldX then return end
+  for _, list in ipairs({loaded, unloaded, changed}) do
+    for _, c in ipairs(list) do
+      if c.x * 16 < oldX + n and c.z * 16 < oldZ + n and
+         c.x * 16 + 16 > oldX and c.z * 16 + 16 > oldZ then queue(c.x, c.z) end
+    end
+  end
+end)
+
 client.on("tick", function()
   local px, _, pz = player.pos()
   if not shown or not px or not world.dimension() then return end
   local x, z = math.floor(px) - n // 2, math.floor(pz) - n // 2
   if oldX and (math.abs(x - oldX) > 4 or math.abs(z - oldZ) > 4) then reset() end
-  -- 매 틱 여섯 줄과 새로 들어온 가장자리만 갱신한다.
-  for i = 1, 6 do
-    local wx = x + (column - x) % n
-    for wz = z, z + n - 1 do sample(wx, wz) end
-    column = (column + 1) % n
+  if not oldX then
+    for cx = x // 16, (x + n - 1) // 16 do
+      for cz = z // 16, (z + n - 1) // 16 do queue(cx, cz) end
+    end
   end
   if oldX then
     for i = 1, math.abs(x - oldX) do
@@ -38,6 +51,15 @@ client.on("tick", function()
     end
   end
   oldX, oldZ = x, z
+  -- 바뀐 청크는 한 틱에 네 개씩 그린다.
+  for i = 1, 4 do
+    local key, c = next(dirty)
+    if not key then break end
+    dirty[key] = nil
+    for wx = math.max(x, c.x * 16), math.min(x + n - 1, c.x * 16 + 15) do
+      for wz = math.max(z, c.z * 16), math.min(z + n - 1, c.z * 16 + 15) do sample(wx, wz) end
+    end
+  end
 end)
 
 client.on("hud", function(g)

@@ -61,6 +61,7 @@ std::vector<BiomeTint> loadBiomeTints(const Registries& registries, const Resour
 
 struct SectionMesh {
     SectionPos at;
+    std::array<std::vector<std::uint32_t>, 3> states;  // 요청한 때만, 면마다 한 칸
 #if MC >= 260400
     std::array<std::vector<BlockFace>, 3> layers;    // [Layer]. 앞의 faces 개가 면이고 나머지는 모양이다 (ShapeCorner)
     std::array<std::uint32_t, 3> faces{};
@@ -95,7 +96,7 @@ public:
     Mesher(const Blocks& blocks, std::vector<BiomeTint> tints, ModelOf models, FluidModel water, FluidModel lava, Options options);
     void set(const Options& next) { options = next; }  // 만드는 스레드가 없을 때만
 
-    SectionMesh build(const Region& region) const;  // 여러 스레드에서 한꺼번에 불러도 된다
+    SectionMesh build(const Region& region, bool states = false) const;  // 여러 스레드에서 한꺼번에 불러도 된다
 
     static std::int64_t seed(int x, int y, int z);  // Mth.getSeed
 
@@ -106,6 +107,7 @@ private:
     ModelOf models;
     FluidModel fluids[2];
     Options options;
+    int waterState;
 };
 
 }  // namespace mc

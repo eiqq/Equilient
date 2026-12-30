@@ -1,0 +1,8 @@
+{
+  "api": 4,
+  "id": "gentle",
+  "name": {"en": "Gentle", "ko": "조심조심"},
+  "description": {"en": "Sneak to hit villagers, named pets, frames, paintings and armor stands.", "ko": "주민, 이름 붙인 반려동물, 액자, 그림과 갑옷 거치대는 웅크려야 때릴 수 있습니다."},
+  "version": "1.0",
+  "author": "Equilient"
+}

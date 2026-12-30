@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "name": {"en": "Basic", "ko": "기본"},
+  "description": {"en": "Sun and moon shadows with soft light. Nights stay dark.", "ko": "해와 달의 그림자와 부드러운 빛. 밤은 어둡게 유지합니다."},
+  "author": "Equilient",
+  "frame": [
+    {"light": "resolve.glsl", "palette": "palette.glsl", "surface": "surface.glsl"}
+  ]
+}

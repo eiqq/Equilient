@@ -140,10 +140,11 @@ void Pack::indexZip() {
     std::uint64_t count = little(&zip[end + 10], 2), length = little(&zip[end + 12], 4), offset = little(&zip[end + 16], 4);
     if (end >= 76 && little(&zip[end - 20], 4) == 0x07064b50)  // ZIP64: 파일이 65535개를 넘거나, 늘 이렇게 적는 도구가 있다
         for (const std::uint64_t at : {big(end - 12), std::uint64_t(end - 76)})
-            if (at + 56 <= end && little(&zip[std::size_t(at)], 4) == 0x06064b50) {
+            if (at <= end - 56 && little(&zip[std::size_t(at)], 4) == 0x06064b50) {
                 count = big(std::size_t(at) + 32), length = big(std::size_t(at) + 40), offset = big(std::size_t(at) + 48), end = std::size_t(at);
                 break;
             }
+    if (strict && count > 8192) throw std::runtime_error("Too many archive entries");
     if (length > end || offset > end - length) throw std::runtime_error("zip 목록이 깨졌음");
     std::size_t at = end - std::size_t(length);
     const std::size_t shift = at - std::size_t(offset);  // 앞에 다른 것이 붙은 zip 은 그만큼 밀려 있다
@@ -161,6 +162,7 @@ void Pack::indexZip() {
                 break;
             }
         e.packed = std::uint32_t(std::min<std::uint64_t>(packed, 0xffffffff)), e.size = std::uint32_t(std::min<std::uint64_t>(size, 0xffffffff));
+        if (strict && (where > end - shift || name > 512 || name == 0)) throw std::runtime_error("Invalid archive entry");
         e.offset = std::uint32_t(std::min<std::uint64_t>(where + shift, 0xffffffff));
         std::string path(reinterpret_cast<const char*>(&zip[at + 46]), name);
         if (!path.empty() && path.back() == '/' && e.packed && !strict) e.folder = true, path.pop_back();  // 풀지 못하게 이름 끝에 / 를 붙인 팩도 자바는 읽는다 (ZipFile.getEntry)
@@ -189,6 +191,17 @@ std::string Pack::load(const Entry& e) const {
         if (strict || out.empty()) throw std::runtime_error("zip 안의 파일을 풀 수 없음");
     }
     return {out.begin(), out.end()};
+}
+
+std::shared_ptr<Pack> Pack::subtree(std::string_view prefix) const {
+    auto out = std::make_shared<Pack>();
+    out->zip = zip;
+    out->strict = strict;
+    list(prefix, [&](const std::string& name) {
+        if (name.size() > prefix.size()) out->files.emplace(name.substr(prefix.size()), files.at(name));
+    });
+    out->applyMetadata();
+    return out;
 }
 
 void Pack::applyMetadata(bool whole) {

@@ -2,6 +2,8 @@
 
 #include "../../blocks.h"
 #include "../../gizmos.h"
+#include "../../model_drawer.h"
+#include "../../screen.h"
 
 #include <cstring>
 #include <new>
@@ -96,10 +98,14 @@ template <Mark::Kind kind> int mark(lua_State* l) {
     Mark m{};
     m.kind = kind, m.top = s.through;
     if constexpr (kind == Mark::Text) {
-        m.text = str(l, 2, 1024);
-        if (s.letters + m.text.size() > kLetters) return luaL_error(l, "too much world text");
+        std::size_t length;
+        auto value = styled(l, 2, 1024, &length);
+        auto* language = s.owner.view()->at.ui.language;
+        static const Language empty;
+        m.text = visualOrder(flatten(value, language ? *language : empty));
+        if (s.letters + length > kLetters) return luaL_error(l, "too much world text");
         position(l, 3, m.a), m.color = tint(l, 6), m.size = size(l, 7, 1);
-        s.letters += m.text.size();
+        s.letters += length;
     } else {
         position(l, 2, m.a), position(l, 5, m.b), m.color = tint(l, 8);
         if constexpr (kind == Mark::Line) m.size = size(l, 9, 3);
@@ -154,7 +160,10 @@ void View::world(Gizmos& shapes, ModelDrawer& drawer, float partial) {
     for (const auto& m : sketch(partial)) {
         shapes.onTop = m.top;
         const Double3 a{m.a[0], m.a[1], m.a[2]};
-        if (m.kind == Mark::Text) shapes.label(drawer, a, m.text, m.color, m.size * 0.32f, m.top);
+        if (m.kind == Mark::Text) {
+            auto& font = *drawer.callbacks.font;
+            shapes.label(drawer, a, font.prepare(m.text, -float(font.width(m.text))/2, 0, m.color, false), m.color, m.size * 0.32f, m.top);
+        }
         else if (m.kind == Mark::Line) shapes.line(a, {m.b[0], m.b[1], m.b[2]}, m.color, m.size);
         else {
             const Box box{{m.a[0], m.a[1], m.a[2]}, {m.b[0], m.b[1], m.b[2]}};

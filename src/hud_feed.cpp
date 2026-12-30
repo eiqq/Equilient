@@ -132,10 +132,16 @@ bool HudFeed::handle(int id, Reader r, std::int64_t millis) {
             hud.setTimes(fadeIn, stay, fadeOut);
             return true;
         }
-        case in_::CLEAR_TITLES:
+        case in_::CLEAR_TITLES: {
+            const bool reset = r.boolean();
+            if (addons::Controls::title && !addons::Controls::title("clear", nullptr, nullptr)) return true;
             hud.clearTitles();
-            if (r.boolean()) hud.setTimes(10, 70, 20);
+            if (reset) {
+                addons::Controls::Action internal;
+                hud.setTimes(10, 70, 20);
+            }
             return true;
+        }
         case in_::TAB_LIST: {
             auto filled = [&]() -> std::optional<Component> {
                 static const Language empty;

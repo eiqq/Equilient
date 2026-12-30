@@ -186,6 +186,7 @@ struct Mesher::Job {
     const Region& r;
     Work& w;
     SectionMesh out;
+    bool states = false;
     const Blocks& blocks = m.blocks;
     const float* shade = r.netherShade ? blocks.netherShade : blocks.dayShade;
     const int ox = r.at.x * 16, oy = r.at.y * 16, oz = r.at.z * 16;
@@ -742,8 +743,42 @@ struct Mesher::Job {
                     if (f.is(BlockFacts::Air)) continue;
                     if (!r.blockEntities.empty() && blocks.types[f.block].hasBlockEntity && std::binary_search(r.blockEntities.begin(), r.blockEntities.end(), std::uint16_t(cellIndex(x, y, z))))
                         out.blockEntities.push_back({ox + x, oy + y, oz + z});
-                    if (f.fluid != Fluid::None) fluid(f, c, x, y, z);
+                    const auto mark = [&](int id, bool water) {
+                        for (int i = 0; i < 3; ++i) {
+                            auto n = w.out[i].size() / (MC >= 260400 ? 1 : 4);
+                            auto& extra = out.states[i];
+                            while (extra.size()/4 < n) {
+#if MC >= 260400
+                                auto p = w.shapes[i].data()+4*w.out[i][extra.size()/4].shape;
+#else
+                                auto p = w.out[i].data()+extra.size();
+#endif
+                                // 면 가운데 UV, 법선, U 축과 좌우 방향
+                                float du=p[1].u-p[0].u, dv=p[1].v-p[0].v;
+                                float su=p[3].u-p[0].u, sv=p[3].v-p[0].v;
+                                float ax=p[1].x-p[0].x, ay=p[1].y-p[0].y, az=p[1].z-p[0].z;
+                                float bx=p[3].x-p[0].x, by=p[3].y-p[0].y, bz=p[3].z-p[0].z;
+                                int sign=du*sv-dv*su<0?-1:1;
+                                auto unit=[](float x,float y,float z) {
+                                    float k=127/std::sqrt(std::max(1e-30f,x*x+y*y+z*z));
+                                    auto byte=[&](float v){return unsigned(int(std::round(v*k)))&255u;};
+                                    return byte(x) | (byte(y)<<8) | (byte(z)<<16);
+                                };
+                                auto uv=[](float v){return unsigned(std::clamp(v*.25f,0.f,1.f)*65535+.5f);};
+                                extra.push_back(std::uint32_t(id) | (water ? 0x80000000u : 0));
+                                extra.push_back(uv(p[0].u+p[1].u+p[2].u+p[3].u) | (uv(p[0].v+p[1].v+p[2].v+p[3].v)<<16));
+                                extra.push_back(unit(ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx));
+                                extra.push_back(unit(sign*(ax*sv-bx*dv),sign*(ay*sv-by*dv),sign*(az*sv-bz*dv)) | (sign>0?0x7f000000u:0x81000000u));
+                            }
+                        }
+                    };
+                    if (f.fluid != Fluid::None) {
+                        fluid(f, c, x, y, z);
+                        // 방벽이나 계단, 해초에 든 물도 쉐이더팩에는 물이다 (FluidState.createLegacyBlock)
+                        if (states) mark(f.fluid == Fluid::Water && f.block != blocks[m.waterState].block ? m.waterState : state, f.fluid == Fluid::Water);
+                    }
                     if (f.is(BlockFacts::HasModel)) model(f, state, c, x, y, z, (hidden >> x & 1) != 0);
+                    if (states) mark(state, false);
                 }
             }
 #if MC >= 260400
@@ -775,11 +810,11 @@ struct Mesher::Job {
 };
 
 Mesher::Mesher(const Blocks& b, std::vector<BiomeTint> t, ModelOf f, FluidModel water, FluidModel lava, Options o)
-    : blocks(b), tints(std::move(t)), models(std::move(f)), fluids{water, lava}, options(o) {}
+    : blocks(b), tints(std::move(t)), models(std::move(f)), fluids{water, lava}, options(o), waterState(b.defaultState("minecraft:water")) {}
 
-SectionMesh Mesher::build(const Region& region) const {
+SectionMesh Mesher::build(const Region& region, bool states) const {
     thread_local const std::unique_ptr<Work> work = std::make_unique<Work>();
-    Job job{*this, region, *work, {}};
+    Job job{*this, region, *work, {}, states};
     job.run();
     return std::move(job.out);
 }

@@ -74,7 +74,7 @@ struct Job {  // 구역 하나: 스냅샷과 바닐라의 답
     int indexBytes = 0;
 };
 
-struct Totals { std::atomic<std::size_t> sections = 0, badSections = 0, quads = 0, clear = 0, badQuads = 0, entities = 0; std::atomic<int> shown = 0; };
+struct Totals { std::atomic<std::size_t> sections = 0, badSections = 0, quads = 0, clear = 0, badQuads = 0, entities = 0, soaked = 0; std::atomic<int> shown = 0; };
 
 // 이 스레드가 지금 만드는 구역에서 (상태, 씨앗) -> 바닐라가 고른 조각들
 thread_local std::unordered_map<std::uint64_t, std::uint16_t> picked;
@@ -111,11 +111,13 @@ static void check(const Job& job, const Blocks& blocks, const std::vector<BiomeT
     };
     picked.clear();
     std::uint64_t seeds = 0;
-    std::size_t n = 0;
+    std::size_t n = 0, soaked = 0;
+    const int water = blocks[blocks.defaultState("minecraft:water")].block;
     std::vector<bool> culledOnly(std::size_t(blocks.size()), true);
     for (int i = 0; i < 4096; i++) {  // 바닐라 순서: x, y, z
         const int x = i & 15, y = i >> 4 & 15, z = i >> 8, state = r.sections[13]->blocks.get(cellIndex(x, y, z));
         const BlockFacts& f = blocks[state];
+        soaked += f.fluid == Fluid::Water && f.block != water;
         if (f.is(BlockFacts::Air) || !f.is(BlockFacts::HasModel)) continue;
         const std::int64_t seed = Mesher::seed(r.at.x * 16 + x + f.seedFrom[0], r.at.y * 16 + y + f.seedFrom[1], r.at.z * 16 + z + f.seedFrom[2]);
         seeds = mix(seeds, std::uint64_t(seed));
@@ -138,6 +140,14 @@ static void check(const Job& job, const Blocks& blocks, const std::vector<BiomeT
         if (it != picked.end()) out = answers.choices[it->second];
     }, fluids[0], fluids[1], options);
     const SectionMesh mesh = mesher.build(r);
+
+    if (soaked) {  // 쉐이더팩에 알리는 블록 번호. 물의 면은 담고 있는 블록(방벽, 계단, 해초)이 아니라 물의 것이다
+        t.soaked += soaked;
+        const SectionMesh told = mesher.build(r, true);
+        for (const auto& layer : told.states)
+            for (std::size_t i = 0; i < layer.size(); i += 4)
+                if (const int id = int(layer[i] & 0x7fffffffu); layer[i] >> 31 && blocks[id].block != water) bad = true, say("물의 면이 다른 블록(%d)으로 적힘", id);
+    }
 
     if (mesh.openFaces != job.openFaces) bad = true, say("가시성이 다름: 바닐라 %09llx / C++ %09llx", static_cast<unsigned long long>(job.openFaces), static_cast<unsigned long long>(mesh.openFaces));
     bool sameEntities = mesh.blockEntities.size() == job.entities.size();
@@ -219,7 +229,7 @@ int wmain(int argc, wchar_t** argv) try {
     const Models models(vanilla, blockAtlas, itemAtlas);
     const BlockModels blockModels(vanilla, models, data / "block_states.tsv");
     const Own own{blockModels, {fluidFrom(blockAtlas, "water_still", "water_flow", "water_overlay"), fluidFrom(blockAtlas, "lava_still", "lava_flow", nullptr)}};
-    std::size_t failures = 0, sections = 0;
+    std::size_t failures = 0, sections = 0, soaked = 0;
 
     std::uint64_t sines = 0;
     for (int i = 0; i < 65536; i++) {  // Mesher.java 와 같은 셈. 26.4 는 버리지 않고 반올림해 한 칸 다음 것이 나온다
@@ -318,10 +328,10 @@ int wmain(int argc, wchar_t** argv) try {
         const double count = timed ? double(timed) : 1;
         std::printf("    속도(한 스레드, 구역당 평균): 스냅샷 %.1f us, 메시 %.3f ms, culledOnly 를 주면 %.3f ms, 면 %.0f개\n", snapshotMs * 1000 / count, meshMs[0] / count, meshMs[1] / count, double(timedQuads) / count);
         failures += t.badSections + whole.badSections;
-        sections += t.sections;
+        sections += t.sections, soaked += t.soaked;
     }
-    std::printf("%s: 구역 %zu개, 다른 것 %zu개\n", failures || !sections ? "실패" : "통과", sections, failures);
-    return failures || !sections ? 1 : 0;
+    std::printf("%s: 구역 %zu개, 물이 든 블록 %zu칸, 다른 것 %zu개\n", failures || !sections || !soaked ? "실패" : "통과", sections, soaked, failures);
+    return failures || !sections || !soaked ? 1 : 0;
 } catch (const std::exception& e) {
     std::printf("오류: %s\n", e.what());
     return 2;

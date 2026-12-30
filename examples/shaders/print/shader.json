@@ -1,0 +1,23 @@
+{
+  "api": 1,
+  "name": {"en": "Fine Print", "ko": "은은한 인화"},
+  "description": {"en": "Warm highlights and cooler shadows.", "ko": "따뜻한 햇빛과 서늘한 그늘."},
+  "author": "Equilient",
+  "settings": [
+    {"type": "slider", "id": "AMOUNT", "name": {"en": "Strength", "ko": "강도"}, "group": {"en": "Color", "ko": "색상"}, "min": 0, "max": 100, "step": 5, "default": 65, "unit": "%",
+      "help": {"en": "Mix with the original image.", "ko": "원래 그림과 섞는 정도입니다."}},
+    {"type": "choice", "id": "STOCK", "name": {"en": "Film", "ko": "필름"}, "group": {"en": "Color", "ko": "색상"},
+      "options": [{"en": "Amber", "ko": "호박색"}, {"en": "Pearl", "ko": "진주색"}, {"en": "Silver", "ko": "은빛"}], "default": 1},
+    {"type": "toggle", "id": "GRAIN", "name": {"en": "Film grain", "ko": "필름 입자"}, "group": {"en": "Texture", "ko": "질감"}, "default": true,
+      "help": {"en": "A fine dither before the HUD.", "ko": "화면에 미세한 입자를 입힙니다."}}
+  ],
+  "presets": [
+    {"name": {"en": "Evening", "ko": "저녁"}, "settings": {"AMOUNT": 65, "STOCK": 1, "GRAIN": true}},
+    {"name": {"en": "Snow", "ko": "눈"}, "settings": {"AMOUNT": 45, "STOCK": 2, "GRAIN": false}},
+    {"name": {"en": "Monochrome", "ko": "흑백"}, "settings": {"AMOUNT": 100, "STOCK": 3, "GRAIN": true}}
+  ],
+  "frame": [
+    {"screen": "grade.glsl", "reads": {"picture": "color"}},
+    {"screen": "grain.glsl", "reads": {"picture": "color", "grain": "noise"}, "when": {"GRAIN": true}}
+  ]
+}

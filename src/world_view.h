@@ -13,6 +13,7 @@
 
 namespace mc {
 
+class WorldView;
 struct Shell {  // 서버가 바뀌어도 그대로인 것
     Window& window;
     gpu::Device& device;
@@ -31,6 +32,7 @@ struct Shell {  // 서버가 바뀌어도 그대로인 것
     int frameLimit = 260;                       // 지금 걸린 상한 (FramerateLimitTracker)
     const char* presentMode = "";
     double frameSeconds = 0;
+    std::function<void(GuiGraphics&, const WorldView&)> over;  // 화면 맨 위에 더 그릴 것 (탭 줄). 없으면 비어 있다
 };
 
 class WorldView {
@@ -76,6 +78,8 @@ public:
     void build(const std::vector<std::shared_ptr<Pack>>& extra);  // load 의 몸통. 팩이 잘못되면 던진다
     void reload(std::vector<std::shared_ptr<Pack>> extra);  // 노는 중에: 바닐라처럼 로고로 덮고 나서 읽는다
     void whenCovered(std::function<void()> action);
+    // 다른 탭이 앞으로 나왔다: 그림, 지형, 소리를 버리고 읽어 둔 팩의 글꼴과 말만 쥔다 (서버가 화면을 열면 그것으로 만든다). load 하면 돌아온다
+    void rest(std::shared_ptr<Baked> words);
     bool reloading() const { return bool(waiting); }
     std::string skinOf(const Uuid& id);  // 이 접속자의 스킨 그림 이름. 다 받기 전이면 기본 스킨
     void volumes();  // 설정의 음량을 소리에 옮긴다
@@ -87,6 +91,8 @@ public:
     bool texturesMoved = false;  // 이번 프레임에 움직이는 그림을 이미 한 틱 보냈다
 
 private:
+    std::shared_ptr<Baked> kept;
+    std::unique_ptr<Font> keptFont;
     std::optional<LoadingOverlay> overlay;
     std::function<void()> waiting;  // 로고가 다 덮일 때까지 서버가 팩을 취소할 수 있다
     std::uint64_t toastsShown = 0;

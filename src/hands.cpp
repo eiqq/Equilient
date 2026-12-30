@@ -1,5 +1,6 @@
 #include "hands.h"
 #include "item_codec.h"
+#include "scene_look.h"
 #include "world.h"
 
 #include <algorithm>
@@ -598,51 +599,65 @@ void Hud3d::render3dHud(RenderContext& gfx, const Assets& a, const Options& opti
         ~Restore() { gfx.projection = projection; gfx.lighting = lighting; }
     } restore{gfx,gfx.projection,gfx.lighting};
     gfx.projection = gfx.uniform(Std140().mat4(f.view.hudProjection(screen.aspect,options)));
-    if (f.keepDepth && (!hudDepth || hudDepth->width != depth.width || hudDepth->height != depth.height))
+    const auto part = gfx.scene ? gfx.scene->handPart : SceneLook::Whole;
+    const bool split = part != SceneLook::Whole, early = part == SceneLook::SolidHand;
+    const bool keep = f.keepDepth && !split;
+    if (keep && (!hudDepth || hudDepth->width != depth.width || hudDepth->height != depth.height))
         hudDepth = device.createTexture(depth.format,depth.width,depth.height,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-    const auto* target = f.keepDepth ? hudDepth.get() : &depth;
-    device.clearDepth(*target,0);
+    const auto* target = keep ? hudDepth.get() : &depth;
+    if (!split) device.clearDepth(*target,0);
     Features out(device);
     auto cb = a.callbacks;
-    auto flush = [&](const Mat4& view) {
-        if (cb.upload) cb.upload();
-        out.prepare();
+    auto flush = [&](Features& draws, const Mat4& view, bool reuse) {
+        if (!reuse) {
+            if (cb.upload) cb.upload();
+            draws.prepare();
+        }
         gpu::RenderPass pass(device,{{&color,{}}},{target,{}});
+        if (split || (gfx.scene && gfx.scene->late)) pass.setDepthRange(.4375f,.5625f);  // MC_HAND_DEPTH: 팩은 이 깊이로 손을 알아본다
         const gpu::SamplerInfo linear{true,true,false,false,1,0};
         for (auto stage : {Features::Opaque,Features::Clear,Features::ClearItems,Features::LateClear,Features::OnTop}) {
-            if (out.empty(stage)) continue;
+            if (draws.empty(stage)) continue;
             pass.setTexture("Sampler1",a.overlay,linear);
             pass.setTexture("Sampler2",a.lightmap,linear);
-            out.draw(stage,pass,gfx,view);
+            draws.draw(stage,pass,gfx,view);
         }
-        out.clear();
     };
     const auto& player = f.player;
     if (!f.view.panoramic && screen.hasPlayer && screen.firstPerson && !screen.sleeping && !screen.hideGui && !screen.spectator) {
-        // 안 그리는 쪽도 먼저 해석한다. 나침반과 시계 모델은 시점을 기억한다.
-        ItemRender items[2];
-        for (Hand h : {Hands::Main,Hands::Off}) {
-            const auto& s = hands.slots[h];
-            auto ctx = player.context[h];
-            const auto display = (h == Hands::Main) == player.leftHanded ? Display::FirstPersonLeftHand : Display::FirstPersonRightHand;
-            ctx.level = ctx.owner = ctx.living = ctx.player = ctx.localPlayer = true;
-            ctx.entityType = "minecraft:player";
-            ctx.leftHanded = player.leftHanded;
-            ctx.viewEntity = true;
-            ctx.usingItem = h == player.use && s.current;
-            ctx.useTicksRemaining = player.remaining;
-            ctx.useDuration = player.duration[h] >= 0 ? player.duration[h] : usage(s.visible).ticks;
-            ctx.crossbowChargeDuration = player.charge[h];
-            ctx.seed = int(std::uint32_t(player.playerId) + std::uint32_t(display));
-            a.items.resolve(s.visible,display,ctx,items[h]);
+        if (split && !handDraws) handDraws = std::make_unique<Features>(device);
+        auto& models = split ? *handDraws : out;
+        if (part != SceneLook::ClearHand) {
+            if (split) models.clear();
+            models.scene = gfx.scene;
+            // 안 그리는 쪽도 먼저 해석한다. 나침반과 시계 모델은 시점을 기억한다.
+            ItemRender items[2];
+            for (Hand h : {Hands::Main,Hands::Off}) {
+                const auto& s = hands.slots[h];
+                auto ctx = player.context[h];
+                const auto display = (h == Hands::Main) == player.leftHanded ? Display::FirstPersonLeftHand : Display::FirstPersonRightHand;
+                ctx.level = ctx.owner = ctx.living = ctx.player = ctx.localPlayer = true;
+                ctx.entityType = "minecraft:player";
+                ctx.leftHanded = player.leftHanded;
+                ctx.viewEntity = true;
+                ctx.usingItem = h == player.use && s.current;
+                ctx.useTicksRemaining = player.remaining;
+                ctx.useDuration = player.duration[h] >= 0 ? player.duration[h] : usage(s.visible).ticks;
+                ctx.crossbowChargeDuration = player.charge[h];
+                ctx.seed = int(std::uint32_t(player.playerId) + std::uint32_t(display));
+                a.items.resolve(s.visible,display,ctx,items[h]);
+            }
+            cb.item = [&](const ItemStack& stack, ItemDisplayContext where, const EntityPose& pose, int light, int overlay) {
+                const bool main = (where == ItemDisplayContext::FirstPersonLeftHand) == player.leftHanded;
+                cb.submitItem(stack,items[main ? Hands::Main : Hands::Off],pose,light,overlay,&models);
+            };
+            hands.submit(player,a.models,&models,cb,f.view.handPose(camera.view,options));
         }
-        cb.item = [&](const ItemStack& stack, ItemDisplayContext where, const EntityPose& pose, int light, int overlay) {
-            const bool main = (where == ItemDisplayContext::FirstPersonLeftHand) == player.leftHanded;
-            cb.submitItem(stack,items[main ? Hands::Main : Hands::Off],pose,light,overlay,&out);
-        };
-        hands.submit(player,a.models,&out,cb,f.view.handPose(camera.view,options));
-        flush(camera.view);
+        flush(models,camera.view,part == SceneLook::ClearHand);
+        if (!early) models.clear();
     }
+    if (early) return;
+    if (split) gfx.scene->handPart = SceneLook::Whole;
     cb.item = [&](const ItemStack& stack, ItemDisplayContext, const EntityPose& pose, int light, int overlay) {
         // 발동 아이템에는 월드는 있지만 소유자는 없다.
         const auto& level = player.context[Hands::Main];
@@ -662,7 +677,7 @@ void Hud3d::render3dHud(RenderContext& gfx, const Assets& a, const Options& opti
         cb.submitItem(stack,item,pose,light,overlay,&out);
     };
     effects.submit(screen,&out,cb);
-    flush(Mat4{});
+    flush(out,Mat4{},false);
     if (crosshairScale) {
         if (!axes) {
             struct Vertex { Float3 p; std::uint32_t rgba, normal; float width; };
@@ -695,7 +710,7 @@ void Hud3d::render3dHud(RenderContext& gfx, const Assets& a, const Options& opti
             pass.drawIndexed(18, 1, 18 * i);
         }
     }
-    if (f.keepDepth) {
+    if (keep) {
         gpu::RenderPass pass(device,{},{&depth,{}});
         pass.setPipeline(gfx.pipeline("integrate_depth"));
         pass.setTexture("InSampler",*target,{false,false,false,false,1,0});

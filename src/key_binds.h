@@ -17,6 +17,7 @@ public:
         bool held = false;  // 손이 아닌 것(애드온)이 누르고 있다. 손으로 누른 것(down)과 따로라서 서로 지우지 않는다
     };
     KeyBinds();
+    bool asleep = false;  // Window::asleep 과 함께 켜고 끈다
     int size() const { return static_cast<int>(mappings.size()); }
     int find(const std::string& name) const;
     const Mapping& operator[](int i) const { return mappings[i]; }
@@ -34,8 +35,8 @@ public:
     void set(int key, bool down);
     void click(int key);
     bool consumeClick(int i);
-    bool isDown(int i) const { return i >= 0 && i < size() && (mappings[i].down || mappings[i].held); }
-    void hold(int i, bool on) { if (i >= 0 && i < size()) mappings[i].held = on; }  // 이 동작을 누르고 있게 한다. 화면이 뜨면(releaseAll) 풀린다
+    bool isDown(int i) const { return !asleep && i >= 0 && i < size() && (mappings[i].down || mappings[i].held); }
+    void hold(int i, bool on) { if (!asleep && i >= 0 && i < size()) mappings[i].held = on; }  // 이 동작을 누르고 있게 한다. 화면이 뜨면(releaseAll) 풀린다
     bool tap(int i, const void* source, bool once);  // 다음 입력 때까지. 단축 칸처럼 틱에 한 번만 읽는 것은 겹쳐 쌓지 않는다
     void cancel(const void* source);
     bool shiftDown = false;  // 확장 보기용 실제 Shift. 웅크리기 설정과 무관하다

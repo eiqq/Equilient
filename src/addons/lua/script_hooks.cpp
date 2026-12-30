@@ -1,6 +1,7 @@
 #include "script.h"
 
 #include "../../chat_link.h"
+#include "../../screen.h"
 #include "../../sound.h"
 #include "../../widgets.h"
 
@@ -35,6 +36,37 @@ template<class Fn> bool ask(Script::Event e, Fn handle) {
     return allow;
 }
 
+bool attack(const HitResult& hit, const ItemStack& stack) {
+    ScreenLock lock;
+    return ask(Script::Attack,[&](lua_State* l) {
+        pushTarget(l,hit);
+        if (!pushItem(l,stack,script(l).owner.view()->at.ui.language)) lua_pushnil(l);
+        lua_call(l,2,1);
+    });
+}
+bool use(const HitResult& hit, const ItemStack& stack, int hand) {
+    ScreenLock lock;
+    return ask(Script::Use,[&](lua_State* l) {
+        pushTarget(l,hit);
+        if (!pushItem(l,stack,script(l).owner.view()->at.ui.language)) lua_pushnil(l);
+        lua_pushstring(l,hand ? "off" : "main");
+        lua_call(l,3,1);
+    });
+}
+void broken(const BlockPos& pos, int state) {
+    ScreenLock lock;
+    for (auto* r = runningHead; r; r = r->next) if (active(*r) && r->script->wants(Script::Break)) {
+        const auto& id = r->view()->at.ui.game.blocks.type(state).name;
+        r->script->fire(Script::Break,[&](lua_State* l) {
+            lua_createtable(l,0,4);
+            lua_pushstring(l,id.c_str()), lua_setfield(l,-2,"id");
+            lua_pushinteger(l,pos.x), lua_setfield(l,-2,"x");
+            lua_pushinteger(l,pos.y), lua_setfield(l,-2,"y");
+            lua_pushinteger(l,pos.z), lua_setfield(l,-2,"z");
+            return 1;
+        });
+    }
+}
 bool press(const std::string& id, bool pressed) {
     return ask(Script::Press, [&](lua_State* l) {
         lua_pushstring(l, id.c_str()), lua_pushboolean(l, pressed), lua_call(l, 2, 1);
@@ -103,7 +135,7 @@ bool sound(SoundRequest& request) {
 
 void leaving(const Departure& info, Reconnect& plan) {
     ScreenLock lock;
-    static const char* const names[] = {"left", "kicked", "lost", "transfer", "failed"};
+    static const char* const names[] = {"left", "kicked", "lost", "transfer", "failed", "tab"};
     for (auto* r = runningHead; r; r = r->next) {
         auto* s = r->script.get();
         if (!s || !r->view() || r->stale || s->stopping || !s->wants(Script::Leave)) continue;
@@ -169,12 +201,14 @@ template<bool hide> int rule(lua_State* l) {
     return r.hooks(), 0;
 }
 
-std::string label(lua_State* l, const char* key) {
+std::shared_ptr<const Component> label(lua_State* l, const char* key) {
     if (!option(l, 2, key)) return {};
-    luaL_checktype(l, -1, LUA_TSTRING);
-    auto text = str(l, -1, 1024);
+    std::size_t size;
+    auto value = styled(l, -1, 1024, &size);
+    auto text = plain(value, script(l).owner.view()->at.ui.language);
     if (text.find_first_of("\r\n\0", 0, 3) != text.npos) luaL_error(l, "command: invalid text");
-    return lua_pop(l, 1), text;
+    lua_pop(l, 1);
+    return size ? std::make_shared<Component>(std::move(value)) : nullptr;
 }
 int command(lua_State* l) {
     static std::uint64_t order = 0;
@@ -259,13 +293,26 @@ Command makeCommand(Running& r, const std::string& name, const Script::Local& sp
 }
 
 void Running::hooks() {
+    watchWorld(nullptr);
+    Controls::title = nullptr, Controls::item = nullptr, Controls::tooltip = nullptr;
+    Controls::attack = nullptr, Controls::use = nullptr, Controls::broken = nullptr;
     Controls::leaving = nullptr;
     Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr;
     Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr;
+    TabHost::event = nullptr, TabHost::chat = nullptr;
     for (auto* r = runningHead; r; r = r->next) {
         if (!r->stale && r->view() && r->script && r->script->wants(Script::Leave)) Controls::leaving = leaving;
+        if (r->script && r->script->wants(Script::Tab)) TabHost::event = tabEvent;  // 탭이 바뀌는 동안에는 월드에 없다
+        if (r->script && r->script->wants(Script::TabChat)) TabHost::chat = tabChat;
         if (!active(*r)) continue;
-        const auto& s = *r->script;
+        auto& s = *r->script;
+        watchWorld(&s);
+        if (s.wants(Script::Title)) Controls::title = titleEvent;
+        if (s.wants(Script::Item)) Controls::item = decorateItem;
+        if (s.wants(Script::Tooltip)) Controls::tooltip = tooltip;
+        if (s.wants(Script::Attack)) Controls::attack = attack;
+        if (s.wants(Script::Use)) Controls::use = use;
+        if (s.wants(Script::Break)) Controls::broken = broken;
         if (s.wants(Script::Press)) Controls::press = press;
         if (s.wants(Script::Slot)) Controls::slot = slot;
         if (s.wants(Script::ScreenEvent) || s.wants(Script::Closed)) Controls::screen = decorate;
@@ -273,6 +320,7 @@ void Running::hooks() {
         if (s.wants(Script::Send)) Controls::send = send;
         if (!r->particles.empty()) Controls::particle = factor;
     }
+    Controls::watchHands = Controls::attack || Controls::use || Controls::broken;
 }
 
 void clearCommands(ScreenHost& ui) {

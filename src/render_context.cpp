@@ -13,7 +13,9 @@ RenderContext::RenderContext(gpu::Device& dev, const ShaderCompiler& c, const Re
     for (const auto& i : gpu::PipelineInfo::all())
         if (i.kind != "post") infos.push_back(&i);
     std::vector<gpu::PipelinePtr> made(infos.size());
-    std::transform(std::execution::par, infos.begin(), infos.end(), made.begin(), [&](const gpu::PipelineInfo* i) { return build(*i); });
+    // 드라이버가 컴파일러를 처음 준비할 때 여러 스레드가 한꺼번에 들어가면 그 안에서 죽기도 한다 (NVIDIA 610.74, 캐시가 비었을 때 백 번에 한 번). 하나는 먼저 혼자 만든다
+    made[0] = build(*infos[0]);
+    std::transform(std::execution::par, infos.begin() + 1, infos.end(), made.begin() + 1, [&](const gpu::PipelineInfo* i) { return build(*i); });
     for (std::size_t i = 0; i < infos.size(); i++) {
         if (!made[i]->error.empty()) problems.push_back(infos[i]->name + ": " + made[i]->error);
         const std::string& name = infos[i]->name;

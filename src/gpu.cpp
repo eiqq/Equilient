@@ -1,4 +1,6 @@
 #include "gpu.h"
+#include "pipeline_cache.h"
+#include <future>
 #include "profile.h"
 
 #include "gen/pipelines.h"
@@ -53,9 +55,9 @@ std::size_t texelSize(VkFormat f) {
     switch (f) {
         case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: return 1;
         case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R16_SFLOAT: return 2;
-        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_R16G16_SFLOAT: return 4;
-        case VK_FORMAT_R16G16B16A16_SFLOAT: return 8;
-        case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
+        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_R16G16_SFLOAT: return 4;
+        case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_SFLOAT: return 8;
+        case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
         default: throw std::runtime_error("크기를 모르는 텍스처 형식 " + std::to_string(int(f)));
     }
 }
@@ -271,6 +273,7 @@ private:
 };
 
 struct Device::Impl {
+    bool independentBlend = false;
     Sender sender;
     VkInstance instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
@@ -297,6 +300,11 @@ struct Device::Impl {
     std::map<std::string, double> spent;  // 단계 이름 -> 밀리초
     int timed = 0;
     Frame frames[2];  // 바닐라 MAX_SUBMITS_IN_FLIGHT
+    struct Job {
+        std::shared_ptr<void> result;
+        std::future<void> worker;
+    };
+    std::deque<Job> jobs;
     bool closing = false;
     int current = 0;
     bool inPass = false;
@@ -395,7 +403,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagB
     return VK_FALSE;
 }
 
-Device::Device(bool validation, const std::vector<const char*>& instanceExtensions) : d(std::make_unique<Impl>()) {
+Device::Device(bool validation, const std::vector<const char*>& instanceExtensions, bool guarded) : d(std::make_unique<Impl>()) {
     check(volkInitialize(), "opening vulkan-1.dll");
     std::vector<const char*> layers, extensions = instanceExtensions;
     if (validation) {
@@ -455,6 +463,11 @@ Device::Device(bool validation, const std::vector<const char*>& instanceExtensio
     VkPhysicalDeviceVulkan11Features v11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12};
     v11.shaderDrawParameters = VK_TRUE;
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
+    VkPhysicalDeviceFeatures available{};
+    vkGetPhysicalDeviceFeatures(d->physical,&available);
+    d->independentBlend = guarded && available.independentBlend;
+    features.features.independentBlend = d->independentBlend;
+    features.features.robustBufferAccess = guarded && available.robustBufferAccess;
     features.features.multiDrawIndirect = VK_TRUE;
     features.features.drawIndirectFirstInstance = VK_TRUE;
     features.features.samplerAnisotropy = VK_TRUE;
@@ -509,6 +522,7 @@ static void settle(Device& device) {
 
 Device::~Device() {
     if (!d->device) return;
+    d->jobs.clear();
     d->quads.reset();
     d->lines.reset();
     settle(*this);
@@ -605,8 +619,16 @@ BufferPtr Device::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool
 
 TexturePtr Device::createTexture(VkFormat format, int width, int height, VkImageUsageFlags usage, int mips, int layers) {
     if (d->inPass) throw std::runtime_error("렌더패스 안에서 텍스처를 만들 수 없음");
+    if (width<=0 || height<=0 || mips<1 || width>maxTextureSide() || height>maxTextureSide())
+        throw std::runtime_error("Invalid texture dimensions");
     Texture t;
     t.format = format, t.width = width, t.height = height, t.mips = mips, t.layers = layers;
+    if (mips>1 && (usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
+        VkFormatProperties supported{};
+        vkGetPhysicalDeviceFormatProperties(d->physical,format,&supported);
+        constexpr auto required=VK_FORMAT_FEATURE_BLIT_SRC_BIT|VK_FORMAT_FEATURE_BLIT_DST_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if ((supported.optimalTilingFeatures&required)!=required) throw std::runtime_error("Unsupported mipmap format");
+    }
     const VkImageAspectFlags aspect = t.depth() ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
@@ -703,8 +725,52 @@ int uniformId(std::string_view name) {
     return known(ids.emplace(names.back(), int(ids.size())).first);
 }
 
-PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& files, const ShaderCompiler& compiler) {
-    Impl* impl = d.get();
+void buildAsync(Device& device,std::shared_ptr<void> result,std::function<void()> job) {
+    auto& jobs=device.impl().jobs;
+    // 완료한 결과의 마지막 참조는 그리는 스레드에서 놓는다.
+    for (auto it=jobs.begin();it!=jobs.end();) {
+        if (it->worker.wait_for(std::chrono::seconds(0))==std::future_status::ready) it=jobs.erase(it);
+        else ++it;
+    }
+    jobs.push_back({std::move(result),std::async(std::launch::async,std::move(job))});
+}
+
+std::string PipelineCache::identity(Device& device) {
+    auto& p=device.impl().properties;
+    return std::to_string(p.vendorID)+"/"+std::to_string(p.deviceID)+"/"+std::to_string(p.driverVersion)+"/"+
+           std::string(reinterpret_cast<char*>(p.pipelineCacheUUID),VK_UUID_SIZE);
+}
+
+PipelineCache::PipelineCache(Device& owner,const std::vector<std::uint8_t>& initial):device(owner) {
+    auto& d=device.impl();
+    VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    VkPipelineCacheHeaderVersionOne header{};
+    if (initial.size()>=sizeof header) {
+        std::memcpy(&header,initial.data(),sizeof header);
+        if (header.headerSize==sizeof header && header.headerVersion==VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+            header.vendorID==d.properties.vendorID && header.deviceID==d.properties.deviceID &&
+            !std::memcmp(header.pipelineCacheUUID,d.properties.pipelineCacheUUID,VK_UUID_SIZE)) {
+            info.initialDataSize=initial.size(),info.pInitialData=initial.data();
+            if (vkCreatePipelineCache(d.device,&info,nullptr,&cache)==VK_SUCCESS) {restored=true;return;}
+        }
+    }
+    info.initialDataSize=0,info.pInitialData=nullptr;
+    if (vkCreatePipelineCache(d.device,&info,nullptr,&cache)!=VK_SUCCESS) cache={};
+}
+PipelineCache::~PipelineCache() { if (cache) vkDestroyPipelineCache(device.impl().device,cache,nullptr); }
+std::vector<std::uint8_t> PipelineCache::data() const {
+    std::size_t size=0;
+    auto vk=device.impl().device;
+    if (!cache || vkGetPipelineCacheData(vk,cache,&size,nullptr)!=VK_SUCCESS || !size || size>128u<<20) return {};
+    std::vector<std::uint8_t> bytes(size);
+    if (vkGetPipelineCacheData(vk,cache,&size,bytes.data())!=VK_SUCCESS) return {};
+    bytes.resize(size);
+    return bytes;
+}
+
+static PipelinePtr createGraphics(Device::Impl* d, const PipelineInfo& info, const ShaderFiles& files, const ShaderCompiler& compiler,
+                                  const SpvResult* binary,VkPipelineCache cache) {
+    auto* impl = d;
     PipelinePtr out(new Pipeline, [impl](Pipeline* p) {
         impl->retire([impl, a = p->withDepth, b = p->withoutDepth, layout = p->layout, set = p->setLayout] {
             vkDestroyPipeline(impl->device, a, nullptr);
@@ -716,6 +782,20 @@ PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& 
     });
     auto fail = [&](std::string why) { return out->error = std::move(why), out; };
 
+    const bool external = info.kind == "external";
+    if (external) {
+        auto& limits=d->properties.limits;
+        if (info.targets.size()>std::min(limits.maxColorAttachments,limits.maxFragmentOutputAttachments)) return fail("Too many color outputs");
+        for (auto& t:info.targets) {
+            if (!d->independentBlend && std::memcmp(&info.targets.front().blend,&t.blend,sizeof t.blend))
+                return fail("Different blend modes require independentBlend");
+            VkFormatProperties properties{};
+            vkGetPhysicalDeviceFormatProperties(d->physical,t.format,&properties);
+            auto flags=properties.optimalTilingFeatures;
+            if (!(flags&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) || !(flags&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ||
+                (t.blend.blendEnable && !(flags&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))) return fail("Unsupported render target format");
+        }
+    }
     std::vector<Define> defines = info.defines;
 #if MC >= 260400
     // 바닐라는 개선된 투명도의 단계들을 렌더패스 하나에 넣고 앞 단계의 그림을 subpassInput 으로 읽는다. 우리는 단계마다 패스를 나누므로 보통 그림으로 읽는다: 같은 픽셀의 같은 값이다
@@ -727,13 +807,27 @@ PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& 
         const std::string& id = stage == Stage::Vertex ? info.vertexShader : info.fragmentShader;
         const auto source = files.sources[int(stage)].find(id);
         if (source == files.sources[int(stage)].end()) return fail("셰이더 파일이 없음: " + id);
-        const SpvResult spv = compiler.compile(id, source->second, stage, defines, files.includes);
+        SpvResult compiled;
+        if (!binary) compiled=compiler.compile(id,source->second,stage,defines,files.includes);
+        auto& spv=binary?binary[int(stage)]:compiled;
         if (!spv.ok) return fail(spv.error);
         auto& words = code[int(stage)];
         words.resize(spv.spv.size() / 4);
         std::memcpy(words.data(), spv.spv.data(), spv.spv.size());
         if (stage == Stage::Fragment)
             for (std::size_t at = 5; at + 2 < words.size() && words[at] >> 16; at += words[at] >> 16) out->writesDepth = out->writesDepth || ((words[at] & 0xFFFF) == 16 && words[at + 2] == 12);  // OpExecutionMode, DepthReplacing
+        if (external) {
+            std::set<std::uint32_t> arrays, pointers;
+            for (std::size_t i = 5; i < words.size(); i += words[i] >> 16) {
+                const int op = words[i] & 65535;
+                if (op == 28 || op == 29) arrays.insert(words[i+1]);
+                if (op == 32 && arrays.count(words[i+3])) pointers.insert(words[i+1]);
+                if (op == 59 && (words[i+3] == 9 || words[i+3] == 12 || ((words[i+3] == 0 || words[i+3] == 2) && pointers.count(words[i+1]))))
+                    return fail("Storage buffers, push constants and sampler arrays are unsupported");
+                if (op==25 && (words[i+7]!=1 || (words[i+3]!=1 && words[i+3]!=5) || words[i+4]==1 || words[i+5] || words[i+6]))
+                    return fail("Unsupported sampled image type");
+            }
+        }
         reflections.emplace_back(words);
         // 두 단계가 쓰는 유니폼에 이름 순서대로 번호를 붙여 고쳐 쓴다 (바닐라 PipelineBuilder)
         for (const auto& v : reflections.back().descriptors) {
@@ -747,11 +841,21 @@ PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& 
                 known = out->uniforms.insert(out->uniforms.end(), *declared);
                 known->id = uniformId(known->name);
             }
+            if (external && (v.uniformBlock != (known->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) ||
+                v.texelBuffer != (known->type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER))) return fail("Conflicting shader descriptor " + v.name);
+            if (!v.bindingAt || !v.setAt) return fail("Invalid shader descriptor");
             words[v.bindingAt] = std::uint32_t(known - out->uniforms.begin());
             words[v.setAt] = 0;
         }
     }
 
+    if (external) {
+        const auto images = std::count_if(out->uniforms.begin(),out->uniforms.end(),[](const auto& u) { return u.type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; });
+        auto buffers=std::count_if(out->uniforms.begin(),out->uniforms.end(),[](const auto& u){return u.type==VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;});
+        auto& limits=d->properties.limits;
+        if (out->uniforms.size() > 32 || images > limits.maxPerStageDescriptorSamplers ||
+            buffers+images > limits.maxPerStageDescriptorSampledImages || out->uniforms.size()-buffers-images > limits.maxPerStageDescriptorUniformBuffers) return fail("Too many shader resources");
+    }
     std::vector<VkVertexInputBindingDescription> buffers;
     std::vector<VkVertexInputBindingDivisorDescriptionEXT> divisors;
     std::vector<VkVertexInputAttributeDescription> attributes;
@@ -782,14 +886,18 @@ PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& 
     set.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
     set.bindingCount = std::uint32_t(bindings.size());
     set.pBindings = bindings.data();
-    check(vkCreateDescriptorSetLayout(d->device, &set, nullptr, &out->setLayout), "디스크립터 레이아웃 만들기");
+    auto setResult=vkCreateDescriptorSetLayout(d->device, &set, nullptr, &out->setLayout);
+    if (external && setResult!=VK_SUCCESS) return fail("Cannot create descriptor set layout");
+    check(setResult, "디스크립터 레이아웃 만들기");
     VkPushConstantRange push{VK_SHADER_STAGE_ALL, 0, std::uint32_t(info.pushConstantSize)};
     VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout.setLayoutCount = 1;
     layout.pSetLayouts = &out->setLayout;
     layout.pushConstantRangeCount = info.pushConstantSize ? 1u : 0u;
     layout.pPushConstantRanges = &push;
-    check(vkCreatePipelineLayout(d->device, &layout, nullptr, &out->layout), "파이프라인 레이아웃 만들기");
+    auto layoutResult=vkCreatePipelineLayout(d->device, &layout, nullptr, &out->layout);
+    if (external && layoutResult!=VK_SUCCESS) return fail("Cannot create pipeline layout");
+    check(layoutResult, "파이프라인 레이아웃 만들기");
 
     VkShaderModule modules[2]{};
     VkPipelineShaderStageCreateInfo stages[2]{};
@@ -797,7 +905,10 @@ PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& 
         VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         module.codeSize = code[i].size() * 4;
         module.pCode = code[i].data();
-        check(vkCreateShaderModule(d->device, &module, nullptr, &modules[i]), "셰이더 모듈 만들기");
+        auto made=vkCreateShaderModule(d->device, &module, nullptr, &modules[i]);
+        if (made!=VK_SUCCESS && i) vkDestroyShaderModule(d->device, modules[0], nullptr);
+        if (external && made!=VK_SUCCESS) return fail("Cannot create shader module");
+        check(made, "셰이더 모듈 만들기");
         stages[i] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, modules[i], "main", nullptr};
     }
     VkPipelineVertexInputDivisorStateCreateInfoEXT divisorState{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT};
@@ -858,13 +969,20 @@ PipelinePtr Device::createPipeline(const PipelineInfo& info, const ShaderFiles& 
     create.pColorBlendState = &blend;
     create.pDynamicState = &dynamic;
     create.layout = out->layout;
-    VkResult result = vkCreateGraphicsPipelines(d->device, VK_NULL_HANDLE, 1, &create, nullptr, &out->withDepth);
+    VkResult result = vkCreateGraphicsPipelines(d->device, cache, 1, &create, nullptr, &out->withDepth);
     if (result == VK_SUCCESS && !info.hasDepth) {
         rendering.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
-        result = vkCreateGraphicsPipelines(d->device, VK_NULL_HANDLE, 1, &create, nullptr, &out->withoutDepth);
+        result = vkCreateGraphicsPipelines(d->device, cache, 1, &create, nullptr, &out->withoutDepth);
     }
     for (VkShaderModule m : modules) vkDestroyShaderModule(d->device, m, nullptr);
     return result == VK_SUCCESS ? out : fail("Can't compile pipeline " + info.name);
+}
+
+PipelinePtr Device::createPipeline(const PipelineInfo& info,const ShaderFiles& files,const ShaderCompiler& compiler) {
+    return createGraphics(d.get(),info,files,compiler,nullptr,VK_NULL_HANDLE);
+}
+PipelinePtr PipelineCache::create(const PipelineInfo& info,const ShaderFiles& files,const ShaderCompiler& compiler,const SpvResult* binary) const {
+    return createGraphics(&device.impl(),info,files,compiler,binary,cache);
 }
 
 ComputePtr Device::createCompute(std::string_view name, std::string_view glsl, int buffers, const ShaderCompiler& compiler) {
@@ -956,15 +1074,45 @@ void Device::upload(const Buffer& to, VkDeviceSize offset, const void* data, std
     if (wait) barrier();
 }
 
-void Device::upload(const Texture& to, const void* pixels, int width, int height, int x, int y, int mip, int layer) {
-    const Slice from = transient(pixels, std::size_t(width) * std::size_t(height) * texelSize(to.format), 16);
+BufferPtr stagePixels(Device& device,const void* pixels,std::size_t bytes) {
+    auto buffer=device.createBuffer(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true);
+    std::memcpy(buffer->mapped,pixels,bytes);
+    check(vmaFlushAllocation(device.impl().vma,buffer->memory,0,bytes),"그림 버퍼 쓰기");
+    return buffer;
+}
+static void uploadPixels(Device& device,const Texture& to,Slice from,int width,int height,int x,int y,int mip,int layer) {
     VkBufferImageCopy region{};
     region.bufferOffset = from.offset;
     region.imageSubresource = {VkImageAspectFlags(to.depth() ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), std::uint32_t(mip), std::uint32_t(layer), 1};
     region.imageOffset = {x, y, 0};
     region.imageExtent = {std::uint32_t(width), std::uint32_t(height), 1};
-    vkCmdCopyBufferToImage(commands(), from.buffer, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+    vkCmdCopyBufferToImage(device.commands(), from.buffer, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+    device.barrier();
+}
+void uploadStaged(Device& device,const Texture& to,const Buffer& from) {
+    if (from.size!=std::size_t(to.width)*to.height*texelSize(to.format)) throw std::runtime_error("Wrong pixel buffer length");
+    uploadPixels(device,to,{from.handle,0,from.size},to.width,to.height,0,0,0,0);
+}
+void Device::upload(const Texture& to, const void* pixels, int width, int height, int x, int y, int mip, int layer) {
+    const Slice from = transient(pixels, std::size_t(width) * std::size_t(height) * texelSize(to.format), 16);
+    uploadPixels(*this,to,from,width,height,x,y,mip,layer);
+}
+
+void Device::zero(const Buffer& b) {
+    vkCmdFillBuffer(commands(), b.handle, 0, VK_WHOLE_SIZE, 0);
     barrier();
+}
+
+void Device::mipmaps(const Texture& t) {
+    for (int i = 1; i < t.mips; i++) {
+        VkImageBlit region{};
+        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, unsigned(i-1), 0, 1};
+        region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, unsigned(i), 0, 1};
+        auto end = [&](int m) { return VkOffset3D{std::max(1,t.width >> m), std::max(1,t.height >> m), 1}; };
+        region.srcOffsets[1] = end(i-1), region.dstOffsets[1] = end(i);
+        vkCmdBlitImage(commands(), t.image, VK_IMAGE_LAYOUT_GENERAL, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region, VK_FILTER_LINEAR);
+        barrier();
+    }
 }
 
 void Device::clear(const Texture& t, float r, float g, float b, float a) {
@@ -1264,7 +1412,7 @@ RenderPass::RenderPass(Device& dev, const Color* colors, std::size_t count, cons
     }
     VkRenderingAttachmentInfo depthInfo{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     if (depth.texture) {
-        depthInfo.imageView = depth.texture->view;
+        depthInfo.imageView = depthView = depth.texture->view;
         depthInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         depthInfo.loadOp = depth.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         depthInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1287,7 +1435,43 @@ RenderPass::~RenderPass() {
     device.barrier();
 }
 
-void RenderPass::setPipeline(const PipelinePtr& p) {
+// 같은 깊이와 첫 색을 두고 뒤쪽 출력만 바꾼다.
+void RenderPass::outputs(const Texture* const* extra, int count) {
+    auto& a = device.impl().attachments;
+    if (count<0 || count>7 || a.size()!=std::size_t(1+additional)) throw std::runtime_error("Invalid attachment count");
+    for (int i=0;i<count;i++) if (!extra[i] || extra[i]->width!=width || extra[i]->height!=height)
+        throw std::runtime_error("Invalid attachment extent");
+    for (int i=0;i<count;i++) {
+        if (extra[i]->view==a.front().imageView || extra[i]->depth()) throw std::runtime_error("Invalid output binding");
+        for (int j=0;j<i;j++) if (extra[i]->view==extra[j]->view) throw std::runtime_error("Repeated output binding");
+    }
+    if (count == additional) {
+        int i = 0;
+        while (i < count && extra[i]->view == a[i+1].imageView) ++i;
+        if (i == count) return;
+    }
+    vkCmdEndRenderingKHR(cmd);
+    device.barrier();
+    additional = count;
+    a.resize(1);
+    a.front().loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    for (int i = 0; i < count; i++) {
+        auto color = a.front();
+        color.imageView = extra[i]->view;
+        a.push_back(color);
+    }
+    VkRenderingAttachmentInfo z{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    z.imageView = depthView, z.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    z.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, z.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    info.renderArea.extent = {unsigned(width),unsigned(height)};
+    info.layerCount = 1, info.colorAttachmentCount = unsigned(a.size());
+    info.pColorAttachments = a.data(), info.pDepthAttachment = depthView ? &z : nullptr;
+    vkCmdBeginRenderingKHR(cmd,&info);
+}
+
+void RenderPass::setPipeline(const PipelinePtr& p, const Texture* const* extra, int count) {
+    if (additional || count) outputs(extra,count);
     if (!p || !p->error.empty()) throw std::runtime_error("쓸 수 없는 파이프라인" + (p ? ": " + p->error : std::string()));
     if (p == pipeline) return;
     pipeline = p;
@@ -1321,8 +1505,8 @@ void RenderPass::setDepthRange(float near, float far) {
     vkCmdSetViewport(cmd, 0, 1, &viewport);
 }
 
-void RenderPass::setScissor(int x, int y, int width, int height) {
-    const VkRect2D rect{{x, y}, {std::uint32_t(width), std::uint32_t(height)}};
+void RenderPass::setScissor(int x, int y, int w, int h) {
+    const VkRect2D rect{{x, y}, {std::uint32_t(w), std::uint32_t(h)}};
     vkCmdSetScissor(cmd, 0, 1, &rect);
 }
 

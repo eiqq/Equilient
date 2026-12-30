@@ -1,4 +1,5 @@
 #include "terrain.h"
+#include "scene_look.h"
 #include "gizmos.h"
 #include "profile.h"
 
@@ -71,14 +72,14 @@ struct Terrain::Ortho {
 
         // 여덟 모서리의 이동을 보면 회전과 격자 보정까지 한 번에 걸러진다.
         std::array<Double3, 8> box;
-        bool moved = std::abs(t.center.x - centerX) > slack || std::abs(t.center.z - centerZ) > slack;
+        bool shifted = std::abs(t.center.x - centerX) > slack || std::abs(t.center.z - centerZ) > slack;
         for (int i = 0; i < 8; i++) {
             const float x = ((i & 1 ? 1.f : -1.f) - p[12]) / p[0] - v[12];
             const float y = ((i & 2 ? 1.f : -1.f) - p[13]) / p[5] - v[13];
             const float z = ((i & 4 ? 1.f : 0.f) - p[14]) / p[10] - v[14];
             for (int a = 0; a < 3; a++) {
                 box[i][a] = view.position[a] + (x * v[a * 4] + y * v[a * 4 + 1] + z * v[a * 4 + 2]);
-                if (std::abs(box[i][a] - corners[i][a]) > 8) moved = true;
+                if (std::abs(box[i][a] - corners[i][a]) > 8) shifted = true;
             }
         }
         if (revision != world.biomeChanges || worldX != world.viewCenterX || worldZ != world.viewCenterZ) {
@@ -90,7 +91,7 @@ struct Terrain::Ortho {
                 for (int y = 0; y < t.height; y++, i += t.grid) touch(i, false);
             }
         }
-        if (!moved) return;
+        if (!shifted) return;
         PROFILE(" 직교 구역 고르기");
         corners = box, centerX = t.center.x, centerZ = t.center.z;
         if (slots.empty()) slots.resize(t.cells.size());
@@ -222,6 +223,7 @@ struct Terrain::Ortho {
                 pass.setVertexBuffer(0, t.vertexArena.page(int(p)));
                 pass.setVertexBuffer(1, {page.buffer->handle, 0, page.offset});
 #endif
+                if (t.tracking) t.bindStates(pass, int(p));
                 pass.drawIndexedIndirect({page.buffer->handle, page.offset, page.count * sizeof(VkDrawIndexedIndirectCommand)}, page.count);
             }
         }
@@ -281,9 +283,9 @@ Terrain::Built Terrain::build(const Job& job) {
     b.block = {mth::floor(job.eye[0]), mth::floor(job.eye[1]), mth::floor(job.eye[2])};
     try {
         if (!job.region) return b.order = farFirst(*job.centers, job.at, job.eye), b;
-        b.mesh = mesher.build(*job.region);
+        b.mesh = mesher.build(*job.region, job.states);
 #if MC >= 260400
-        for (int i = 0; i < 2; i++) b.groups[i] = groupByFacing(b.mesh.layers[std::size_t(i)], b.mesh.faces[std::size_t(i)]);
+        for (int i = 0; i < 2; i++) b.groups[i] = groupByFacing(b.mesh.layers[std::size_t(i)], b.mesh.faces[std::size_t(i)], b.mesh.states[std::size_t(i)]);
         const auto& water = b.mesh.layers[2];
         for (int axis = 0; axis < 3 && !water.empty() && !b.flat; axis++) {
             const float plane = (&cornersOf(water, b.mesh.faces[2], 0)[0].x)[axis];
@@ -291,15 +293,15 @@ Terrain::Built Terrain::build(const Job& job) {
             for (std::size_t i = 0; b.flat && i < b.mesh.faces[2]; i++)
                 for (const ShapeCorner& v : cornersOf(water, b.mesh.faces[2], i)) b.flat = b.flat && (&v.x)[axis] == plane;
         }
-        if (b.flat) b.groups[2] = groupByFacing(b.mesh.layers[2], b.mesh.faces[2]);
+        if (b.flat) b.groups[2] = groupByFacing(b.mesh.layers[2], b.mesh.faces[2], b.mesh.states[2]);
 #else
-        for (int i = 0; i < 2; i++) b.groups[i] = groupByFacing(b.mesh.layers[std::size_t(i)]);
+        for (int i = 0; i < 2; i++) b.groups[i] = groupByFacing(b.mesh.layers[std::size_t(i)], b.mesh.states[std::size_t(i)]);
         const auto& water = b.mesh.layers[2];
         for (int axis = 0; axis < 3 && !water.empty() && !b.flat; axis++) {
             const float plane = (&water[0].x)[axis];
             b.flat = std::all_of(water.begin(), water.end(), [&](const BlockVertex& v) { return (&v.x)[axis] == plane; });
         }
-        if (b.flat) b.groups[2] = groupByFacing(b.mesh.layers[2]);  // 잔잔한 물은 앞뒤 두 장이다. 정렬하지 않으니 불투명처럼 등진 쪽을 뺀다
+        if (b.flat) b.groups[2] = groupByFacing(b.mesh.layers[2], b.mesh.states[2]);  // 잔잔한 물은 앞뒤 두 장이다. 정렬하지 않으니 불투명처럼 등진 쪽을 뺀다
 #endif
         if (!water.empty() && !b.flat) b.order = farFirst(b.mesh.centers, job.at, job.eye);
     } catch (...) {
@@ -310,9 +312,9 @@ Terrain::Built Terrain::build(const Job& job) {
 
 // 축에 나란한 면을 바라보는 방향끼리 모은다. 묶음 안의 순서는 그대로라 겹친 면의 위아래가 바뀌지 않는다
 #if MC >= 260400
-std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockFace>& v, std::size_t quads) {
+std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockFace>& v, std::size_t quads, std::vector<std::uint32_t>& states) {
 #else
-std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockVertex>& v) {
+std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockVertex>& v, std::vector<std::uint32_t>& states) {
     const std::size_t quads = v.size() / 4;
 #endif
     std::vector<std::uint8_t> facing(quads, 6);
@@ -341,6 +343,13 @@ std::vector<Terrain::Group> Terrain::groupByFacing(std::vector<BlockVertex>& v) 
         at[i] = groups[i].first = next;
         next += groups[i].count;
         if (groups[i].count) out.push_back(groups[i]);
+    }
+    if (states.size() == quads*4 && out.size() >= 2) {
+        std::vector<std::uint32_t> sorted(states.size());
+        std::uint32_t nextState[7];
+        std::copy_n(at, 7, nextState);
+        for (std::size_t q = 0; q < quads; q++) std::copy_n(&states[4*q],4,&sorted[4*nextState[facing[q]]++]);
+        states.swap(sorted);
     }
     if (out.size() < 2) return out;  // 이미 한 묶음이다
 #if MC >= 260400
@@ -431,6 +440,12 @@ void Terrain::take(Built& b) {
 #else
         c.vertices[i] = vertexArena.upload(v.data(), std::uint32_t(v.size() / 4), false);
 #endif
+        if (tracking && c.vertices[i]) {
+            auto& states = b.mesh.states[i];
+            auto& page = statePage(c.vertices[i].page);
+            if (states.empty()) c.dirty = true;
+            else gfx.device.upload(page, c.vertices[i].offset * 16ull, states.data(), states.size()*4, false);
+        }
         c.groups[i] = std::move(b.groups[i]);
     }
 #if MC >= 260400
@@ -625,12 +640,12 @@ std::array<int, 3> Terrain::sideOf(const SectionPos& eye, const SectionPos& at) 
 void Terrain::resort(const Camera& camera) {
     if (visible.empty()) return;
     const std::array<int, 3> block{mth::floor(camera.position[0]), mth::floor(camera.position[1]), mth::floor(camera.position[2])};
-    const bool moved = block != sortedAt;
+    const bool fresh = block != sortedAt;
     sortedAt = block;
     const auto consider = [&](Cell& c, bool close) {
         if (!c.vertices[2] || c.flat || !c.centers || c.sortAsked != c.sortTaken) return;  // 이미 시켜 두었으면 그 답을 기다린다
         const std::array<int, 3> side = sideOf(center, c.at);
-        if (side == c.side && !(moved && (close || side[0] == 0 || side[1] == 0 || side[2] == 0))) return;
+        if (side == c.side && !(fresh && (close || side[0] == 0 || side[1] == 0 || side[2] == 0))) return;
         c.side = side;
         wanted.push_back({-1, std::size_t(&c - cells.data()), c.version, nullptr, c.at, camera.position, c.centers, ++c.sortAsked});  // 만드는 일보다 먼저
     };
@@ -787,7 +802,7 @@ void Terrain::update(World& world, const Camera& camera, double seconds, bool sm
         }
         c.dirty = false;
         const double dx = o[0] + 8, dy = o[1] + 8, dz = o[2] + 8;
-        Job job{dx * dx + dy * dy + dz * dz, i, ++c.version, world.snapshot(c.at), c.at, camera.position, nullptr, 0};
+        Job job{dx * dx + dy * dy + dz * dz, i, ++c.version, world.snapshot(c.at), c.at, camera.position, nullptr, 0, tracking};
         const int x = c.at.x * 16 + 8 - mth::floor(camera.position[0]), y = c.at.y * 16 + 8 - mth::floor(camera.position[1]), z = c.at.z * 16 + 8 - mth::floor(camera.position[2]);
         const bool atOnce = (priority != 0 && c.playerChanged) || (priority == 2 && double(x) * x + double(y) * y + double(z) * z < 768);
         (main && atOnce ? urgent : wanted).push_back(std::move(job));
@@ -848,10 +863,44 @@ void Terrain::update(World& world, const Camera& camera, double seconds, bool sm
     if (other) quadIndices = gfx.device.quadIndices(std::max(ortho[0].largest, ortho[1].largest));
 }
 
+gpu::Buffer& Terrain::statePage(int p) {
+    if (statePages.size() <= std::size_t(p)) statePages.resize(std::size_t(p)+1);
+    auto& page = statePages[p];
+    if (!page) {
+        const auto unit = MC >= 260400 ? 32 : 112;
+        page = gfx.device.createBuffer(16 * (vertexArena.page(p).length / unit), VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT);
+        gfx.device.zero(*page);
+    }
+    return *page;
+}
+
+void Terrain::trackStates(bool on) {
+    if (on == tracking) return;
+    if (!on) statePages.clear();
+    else for (auto& c : cells) {
+        for (const auto& p : c.vertices) if (p) statePage(p.page);
+        if (c.state == Cell::Compiled) c.dirty = true, touchViews(c,true);
+    }
+    tracking = on;
+}
+
+void Terrain::bindStates(gpu::RenderPass& pass, int p) const {
+    const auto& b = statePages[p];
+    pass.setUniform("FaceStates",{b->handle,0,b->size});
+}
+
+void Terrain::drawLayer(gpu::RenderPass& pass, int layer, const gpu::PipelinePtr& program) const {
+    if (batches[layer].empty()) return;
+    pass.setPipeline(program);
+    issue(pass,batches[layer]);
+}
+
 void Terrain::draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas, const gpu::SamplerInfo& sampler, const gpu::Texture& lightmap, const char* pipeline) const {
     const auto& list = batches[int(layer)];
     if (list.empty()) return;
-    pass.setPipeline(pipeline ? gfx.pipeline(pipeline) : pipelines[int(layer)]);
+    constexpr const char* stages[]{"solid","cutout","translucent"};
+    if (!gfx.scene || !gfx.scene->bind(pass, stages[int(layer)], {}))
+        pass.setPipeline(pipeline ? gfx.pipeline(pipeline) : pipelines[int(layer)]);
     gfx.bindDefaults(pass);
     pass.setUniform("TerrainUniform", uniform);
     pass.setTexture("Sampler0", atlas, sampler);
@@ -860,6 +909,7 @@ void Terrain::draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas
 }
 
 void Terrain::drawView(gpu::RenderPass& pass, View view, const gpu::PipelinePtr& solid, const gpu::PipelinePtr& cutout) const {
+    if (view != View::Main && !ortho) return;
     if (view != View::Main) return ortho[view == View::Secondary ? 0 : 1].draw(*this, pass, solid, cutout);
     for (int layer : {0, 1}) if (!batches[layer].empty()) {
         pass.setPipeline(layer == 0 ? solid : cutout);
@@ -880,6 +930,7 @@ void Terrain::issue(gpu::RenderPass& pass, const std::vector<Batch>& list) const
 #else
         pass.setVertexBuffer(0, vertexArena.page(b.page));
 #endif
+        if (tracking) bindStates(pass,b.page);
         pass.setIndexBuffer(b.order < 0 ? quadIndices : orderArena.page(b.order));
         pass.drawIndexedIndirect({commands.buffer, commands.offset + VkDeviceSize(b.first) * size, VkDeviceSize(b.count) * size}, b.count);
     }

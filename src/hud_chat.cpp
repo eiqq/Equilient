@@ -45,15 +45,24 @@ StyledText restrictedPrompt(GuiGraphics& g, int limit) {
 }
 }  // namespace
 
-bool Hud::filter(Component& text, const ChatInfo& info) {
+bool Hud::filter(Component& text, const ChatInfo& info, std::optional<HudInput::Tag>* tag) {
     ChatEdit edit;
     for (const auto& guest : guests) guest->filter(text, info, edit);
     if (edit.hide) return false;
+    if (edit.before.empty() && edit.after.empty() && !edit.replacement) return true;
+    if (tag && info.trust && std::string_view(info.trust) == "secure") {
+        auto& mark = tag->emplace();
+        mark.modified = true, mark.color = 0x606060;
+        auto original = text;
+        original.style.color = 0xaaaaaa;
+        mark.tooltip.emplace().extra = {Component::translatable("chat.tag.modified"), Component::literal("\n"), std::move(original)};
+    }
+    if (edit.replacement) text = std::move(*edit.replacement);
     if (!edit.before.empty() || !edit.after.empty()) {
         Component line;
-        if (!edit.before.empty()) line.extra.push_back(Component::literal(std::move(edit.before)));
+        for (auto it = edit.before.rbegin(); it != edit.before.rend(); ++it) line.extra.push_back(std::move(*it));
         line.extra.push_back(std::move(text));
-        if (!edit.after.empty()) line.extra.push_back(Component::literal(std::move(edit.after)));
+        for (auto& c : edit.after) line.extra.push_back(std::move(c));
         text = std::move(line);
     }
     return true;
@@ -64,7 +73,7 @@ void Hud::overlayChat(Component text) {
 }
 void Hud::addChat(Component text, std::optional<HudInput::Tag> tag, std::uint64_t id, ChatSource source, const ChatInfo* info) {
     if (addons::Controls::filters && source != ChatSource::Client &&
-        !filter(text, info ? *info : ChatInfo{source == ChatSource::Player ? "player" : "system"})) return;
+        !filter(text, info ? *info : ChatInfo{source == ChatSource::Player ? "player" : "system"}, &tag)) return;
     messages.push_back({std::move(text), std::move(tag), ticks, {}, id, source});
     while (messages.size() > std::size_t(chatLimit)) {
         if (chatReady) --chatReady, chatLines -= int(messages.front().lines.size());

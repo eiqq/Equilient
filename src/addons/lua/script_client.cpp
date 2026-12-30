@@ -24,7 +24,7 @@ View& view(lua_State* l) {  // 붙어 있는 화면. Lua 는 화면이 있는 �
 
 // ---- client ----
 int listen(lua_State* l) {
-    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", "press", "slot", "screen", "closed", "sound", "send", nullptr};
+    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", "press", "slot", "screen", "closed", "sound", "send", "tooltip", "item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "tab", "tab_chat", nullptr};
     const auto event = std::size_t(luaL_checkoption(l, 1, nullptr, kEvents));
     if (str(l, 1, 32) != kEvents[event]) return luaL_argerror(l, 1, "unknown event");
     auto& list = script(l).handlers[event];
@@ -33,6 +33,7 @@ int listen(lua_State* l) {
     lua_settop(l, 2);
     if (event == Script::World && list.empty() && view(l).at.watch) view(l).at.watch(true);
     list.push_back(luaL_ref(l, LUA_REGISTRYINDEX));
+    if (event == Script::Item || event == Script::Tooltip) script(l).art.reset();
     if (event >= Script::Press || event == Script::Leave) self(l).hooks();
     if (event == Script::Wheel || event == Script::Chat) {
         (event == Script::Wheel ? self(l).changes.wheel : self(l).changes.filter) = true;
@@ -40,13 +41,13 @@ int listen(lua_State* l) {
     }
     return 0;
 }
-int message(lua_State* l) { return self(l).tell(Component::literal(str(l, 1, 4096))), 0; }
+int message(lua_State* l) { return self(l).tell(styled(l, 1, 4096)), 0; }
 void show(lua_State* l, std::function<void(Hud&)> what) {
     if (self(l).shows.size() < 256) self(l).shows.push_back(std::move(what));  // 볼 화면이 없는 동안 끝없이 쌓이지 않게
 }
-int actionbar(lua_State* l) { return show(l, [c = Component::literal(str(l, 1, 1024))](Hud& hud) { hud.setOverlayMessage(c); }), 0; }
+int actionbar(lua_State* l) { return show(l, [c = styled(l, 1, 1024)](Hud& hud) { hud.setOverlayMessage(c); }), 0; }
 int title(lua_State* l) {
-    const Component main = Component::literal(str(l, 1, 1024)), sub = Component::literal(lua_isnoneornil(l, 2) ? std::string() : str(l, 2, 1024));
+    const Component main = styled(l, 1, 1024), sub = lua_isnoneornil(l, 2) ? Component{} : styled(l, 2, 1024);
     const int in = lua_isnoneornil(l, 3) ? 10 : whole(l, 3, 0, 1200), stay = lua_isnoneornil(l, 4) ? 70 : whole(l, 4, 0, 1200), out = lua_isnoneornil(l, 5) ? 20 : whole(l, 5, 0, 1200);
     return show(l, [=](Hud& hud) { hud.setTimes(in, stay, out), hud.setSubtitle(sub), hud.setTitle(main); }), 0;
 }

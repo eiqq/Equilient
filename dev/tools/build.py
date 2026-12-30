@@ -103,7 +103,7 @@ def link(n):
         objs.append(res)
     used = obj / 'app' / f'{n}.list'; parts = '\n'.join(map(str, objs))  # 파일을 지웠을 때도 다시 잇게
     if exe.exists() and exe.stat().st_mtime > max(o.stat().st_mtime for o in objs) and used.exists() and used.read_text(encoding='utf-8') == parts: print('그대로:', exe.as_posix()); return True
-    r = run(['/nologo', '/MT', *map(str, objs), f'/Fe{exe}', '/link', *(['/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup'] if n == 'client' else []), *(['/MANIFEST:NO'] if rc.exists() else []), 'dev/natives/SDL3.lib', 'delayimp.lib', '/DELAYLOAD:SDL3.dll', '/IGNORE:4199', f'/MAP:{exe}.map'])
+    r = run(['/nologo', '/MT', *map(str, objs), f'/Fe{exe}', '/link', *(['/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup'] if n == 'client' else []), *(['/MANIFEST:NO'] if rc.exists() else []), 'dev/natives/SDL3.lib', 'delayimp.lib', '/DELAYLOAD:SDL3.dll', '/IGNORE:4199', *([f'/MAP:{exe}.map'] if n == 'client' else [])])  # 주소 지도는 죽은 자리를 찾을 본체에만
     if r.returncode: print(f'== 링크 실패: {n}', *[l for l in r.stdout.splitlines() if 'error' in l][:8], sep='\n'); return False
     used.write_text(parts, encoding='utf-8'); print('빌드됨:', exe.as_posix()); return True
 with concurrent.futures.ThreadPoolExecutor(14) as pool: linked = list(pool.map(link, plan))

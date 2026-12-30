@@ -11,15 +11,29 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace mc {
 class ChatGuest;
+class GuiGraphics;
+class Pack;
+class World;
+class Entities;
+struct Component;
+struct Entity;
+struct HitResult;
+struct BlockPos;
+struct ItemStack;
+struct ItemLines;
 class Screen;
 struct SoundRequest;
+struct OptionHooks;
 class RenderContext;
-class SceneLook;
+struct SceneSource;
 struct ChatPlace;
+struct ChatInfo;
+struct Language;
 struct ScreenHost;
 }
 
@@ -33,12 +47,12 @@ struct Panel {
     int x = 0, y = 0, w = 0, h = 0;
 };
 struct Command {
-    std::string help, usage;
+    std::shared_ptr<const Component> help, usage;
     std::function<void(const std::string&)> run;
     std::function<std::vector<std::string>(const std::string&)> complete;
 };
 struct Departure {
-    enum Kind { Left, Kicked, Lost, Transfer, Failed } kind = Left;
+    enum Kind { Left, Kicked, Lost, Transfer, Failed, Tab } kind = Left;
     std::string address, target, reason;
     int attempt = 0;
 };
@@ -47,7 +61,18 @@ struct Reconnect {
     std::function<void()> connect;
     double delay() const;
 };
+enum class ChunkEvent { Load, Unload, Replace };
 struct Controls {
+    static inline bool watchHands = false;
+    static inline void (*tooltip)(GuiGraphics&, const ItemStack&, ItemLines&) = nullptr;
+    static inline void (*item)(GuiGraphics&, const ItemStack&, int, int, const char*) = nullptr;
+    static inline bool (*attack)(const HitResult&, const ItemStack&) = nullptr;
+    static inline bool (*use)(const HitResult&, const ItemStack&, int) = nullptr;
+    static inline void (*broken)(const BlockPos&, int) = nullptr;
+    static inline void (*entity)(const Entities&, const Entity&, bool) = nullptr;
+    static inline void (*chunk)(const World&, ChunkEvent, int, int) = nullptr;
+    static inline void (*block)(const World&, const BlockPos&, int, int) = nullptr;
+    static inline bool (*title)(const char*, Component*, int*) = nullptr;
     static inline void (*leaving)(const Departure&, Reconnect&) = nullptr;
     static inline bool (*press)(const std::string&, bool) = nullptr;
     static inline bool (*slot)(int, int, int) = nullptr;
@@ -67,6 +92,8 @@ struct Controls {
     static inline bool unsignedChat = false;  // 다음 접속부터 열쇠를 알리지 않는다. 열쇠가 없으면 서명도 없다
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
+    // 게임의 일에 끼어드는 것 모두. 뒤에 있는 탭이 도는 동안에는 비워 둔다 (tabs.cpp)
+    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, leaving, press, slot, screen, sound, particle, send, acting, lens, wheel); }
 };
 
 struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안에만 부른다
@@ -84,6 +111,24 @@ struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안
     int (*where)(const std::uint8_t uuid[16], double pos[3]);                    // 엔티티의 자리. 없으면 0
     int (*particle)(const void* wire, std::size_t size, const double pos[3], const double velocity[3], int force);  // 입자 하나 (ParticleTypes.STREAM_CODEC). 모양이 틀리면 0
     void (*lead)(int steps, double ahead, int most);                        // 이번 틱: 내가 탄, 서버가 움직이는 몹을 steps 틱에 나눠 옮기고 속도로 ahead 틱 앞을 그린다. 소식이 끊기면 most 틱까지 이어 간다
+};
+
+// 한 창의 접속들 (tabs.h)
+struct Tab {
+    int id = 0, unread = 0;
+    bool front = false;
+    const char* state = "";                   // connecting, playing, lost
+    std::string name, address, reason;        // reason: 끊긴 까닭
+};
+struct TabHost {
+    virtual ~TabHost() = default;
+    virtual std::vector<Tab> list() = 0;
+    virtual int open(const std::string& address) = 0;  // 빈 글이면 서버 목록에서 고르게 한다. 새 탭의 번호, 열 수 없으면 0
+    virtual bool show(int id) = 0;
+    virtual bool close(int id) = 0;
+    static inline TabHost* now = nullptr;                                       // 없으면 탭을 열 수 없는 곳이다 (런처, 시험)
+    static inline void (*event)(const char* kind, const Tab&) = nullptr;        // 듣는 애드온이 있을 때만
+    static inline void (*chat)(int id, const Component& text, const ChatInfo&, const std::string& sender, const Language*) = nullptr;
 };
 
 struct Key {  // 조작 설정에 더하는 키
@@ -104,8 +149,11 @@ struct Setting {  // 게임의 Equilient 설정에 더하는 줄. 화면과 저�
     Words unit{"", ""};                              // Slider 의 숫자 뒤에
     const char* key = nullptr;                       // KeyRow: keys 에 더한 어느 키. Toggle 에 적으면 게임 안에서 그 키로 켜고 끈다
     bool (*shown)(const Values& at) = nullptr;       // 언제 보이나. 없으면 늘
-    void (*open)(ScreenHost&, const std::filesystem::path& home, std::function<void()> back) = nullptr;
+    // ButtonRow 또는 KeyRow 로 여는 화면. back 은 닫을 때 (비었으면 게임으로). 명령어로 열면 hooks 가 없다
+    void (*open)(ScreenHost&, const std::filesystem::path& home, std::function<void()> back, const OptionHooks* hooks) = nullptr;
     const char* command = nullptr;                   // 같은 화면을 여는 클라이언트 명령어 (/ 제외)
+    std::string (*caption)() = nullptr;              // 있으면 줄의 이름 옆 단추에 지금 값을 적는다
+    void (*press)() = nullptr;                       // 게임 안에서 key 를 누를 때마다
 };
 
 enum Event { Join, Leave, Dimension };  // 월드에 들어왔다, 다시 설정하러 나갔다(다음 서버일 수 있다), 차원이 바뀌었다
@@ -121,12 +169,15 @@ struct Addon {
     std::vector<Setting> settings = {};
     const char* before = nullptr;                              // 애드온이 되기 전부터 쓰던 사람의 options.txt 에 있는 줄의 머리. 그 뒤가 0 이 아니면 켜 둔다
     std::set<std::string> without = {};                        // 되지 않는 마인크래프트 버전 (version.h 의 kVersions). 그 버전의 인스턴스에서는 켤 수 없다
-    std::unique_ptr<SceneLook> (*look)(RenderContext& gfx) = nullptr;   // 월드의 빛 (scene_look.h). 켠 것 가운데 하나만
+    std::unique_ptr<SceneSource> (*look)(RenderContext& gfx) = nullptr;   // 월드의 빛 (scene_look.h). 켠 것 가운데 하나만
+    void (*init)(const std::filesystem::path&) = nullptr;
 };
 struct Listed { explicit Listed(const Addon& a); };  // 애드온의 .cpp 에 static const Listed 하나를 두면 런처의 목록에 오른다
 
 // 빌드하지 않고 넣는 애드온: 인스턴스의 addons 폴더에 둔 .eqa 나 폴더 (docs/ADDONS.md). addon 이 가리키는 글은 읽은 쪽이 이것과 함께 들고 있다
 struct Package {
+    std::function<std::shared_ptr<Pack>()> resources;
+    bool top = false;
     std::vector<std::string> needs;
     std::function<void()> enable;
     Addon addon{"", {"", ""}, {"", ""}, {}, {}, nullptr};
@@ -147,6 +198,7 @@ struct Session {  // 서버 하나와 이어진 동안
     virtual void payload(const std::string& channel, const std::uint8_t* data, std::size_t size) = 0;  // 서버가 보낸 추가 신호(custom payload)
     virtual void tick() {}                                     // 틱의 끝마다. 월드에 있을 때만
     virtual void frame(double /*seconds*/) {}                  // 프레임마다
+    virtual void away(bool /*on*/) {}                          // 한 창에 접속이 여럿일 때: 다른 탭이 앞으로 나왔다, 이 접속이 다시 앞으로 왔다. 그동안에도 위의 것은 온다
 };
 
 }  // namespace mc::addons

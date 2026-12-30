@@ -33,6 +33,8 @@ public:
     // 렌더패스 밖에서 프레임마다: 바뀐 구역을 다시 만들게 시키고, 다 된 것을 올리고, 보이는 것을 고른다. smartCull: 가려진 구역을 뺀다 (관전자가 블록 속이면 끈다)
     void setFade(float seconds) { options.fadeSeconds = seconds; }
     void update(World& world, const Camera& camera, double seconds, bool smartCull = true, int priority = 0, bool sorting = true, const Camera* other = nullptr, const Camera* inner = nullptr);
+    void trackStates(bool on);
+    void drawLayer(gpu::RenderPass& pass, int layer, const gpu::PipelinePtr& program) const;
     enum class View { Main, Secondary, Outer };
     void drawView(gpu::RenderPass& pass, View view, const gpu::PipelinePtr& solid, const gpu::PipelinePtr& cutout) const;
     void draw(Layer layer, gpu::RenderPass& pass, const gpu::Texture& atlas, const gpu::SamplerInfo& sampler, const gpu::Texture& lightmap, const char* pipeline = nullptr) const;  // pipeline: 다른 셰이더로 (개선된 투명도)
@@ -86,6 +88,7 @@ private:
         Double3 eye;
         Centers centers;
         std::uint32_t turn = 0;
+        bool states = false;
         bool operator<(const Job& o) const { return distance > o.distance; }
     };
     struct Cell {
@@ -136,6 +139,10 @@ private:
     mutable std::uint32_t treeEpoch = 0;
     mutable std::vector<std::array<int,8>> tree;  // F3에서만 필요하다. 음수는 구역, 양수는 자식 가지
     gpu::Arena vertexArena, orderArena;
+    bool tracking = false;
+    std::vector<gpu::BufferPtr> statePages;
+    gpu::Buffer& statePage(int page);
+    void bindStates(gpu::RenderPass&, int page) const;
     std::vector<std::size_t> reached, visible;  // 가까운 것부터
     std::size_t resortAt = 0;                   // 정렬을 돌아가며 볼 차례
     SectionPos center{INT_MIN, INT_MIN, INT_MIN};
@@ -180,9 +187,9 @@ private:
     void work();
     Built build(const Job& job);
 #if MC >= 260400
-    static std::vector<Group> groupByFacing(std::vector<BlockFace>& layer, std::size_t faces);
+    static std::vector<Group> groupByFacing(std::vector<BlockFace>& layer, std::size_t faces, std::vector<std::uint32_t>& states);
 #else
-    static std::vector<Group> groupByFacing(std::vector<BlockVertex>& vertices);
+    static std::vector<Group> groupByFacing(std::vector<BlockVertex>& vertices, std::vector<std::uint32_t>& states);
 #endif
     std::size_t indexOf(int x, int y, int z) const;
     Cell* cellAt(int x, int y, int z);

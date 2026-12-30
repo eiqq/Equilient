@@ -585,6 +585,7 @@ void Play::waitForWorld(menus::LoadReason reason) {
 }
 
 bool Play::settled() const {
+    if (behind && session && session->chunksArriving()) return true;  // 그리지 않으니 지형을 기다릴 것이 없다
     if (!view.scene || !session || !session->chunksArriving()) return false;
     const Camera eye = view.game.camera(1);
     const int x = mth::floor(eye.position[0]), y = mth::floor(eye.position[1]), z = mth::floor(eye.position[2]);
@@ -744,6 +745,16 @@ void Play::keybinds(InteractionInput& in) {
     for (const auto& guest : view.hud.hud.guests) changed |= guest->keys(view.shell.options, view.hud.hud);
     if (changed) view.shell.save();
     for (const addons::Addon* a : addons::active()) for (const addons::Setting& s : a->settings) {  // 키로 켜고 끄는 애드온의 설정
+        if (s.kind == addons::Setting::KeyRow && s.key && s.open) {
+            for (const int id = keys.find(s.key); keys.consumeClick(id);) if (!ui.now() && !ui.overlay) {
+                OptionHooks hooks;
+                hooks.inGame = true, hooks.save = view.shell.save;
+                hooks.directory = view.shell.home / "resourcepacks";
+                hooks.back = [this] { view.ui.open(nullptr); };
+                s.open(ui.host, view.shell.home, hooks.back, &hooks);
+            }
+        }
+        if (s.press && s.key) for (const int id = keys.find(s.key); keys.consumeClick(id);) s.press();
         if (s.kind != addons::Setting::Toggle || !s.key) continue;
         for (const int id = keys.find(s.key); keys.consumeClick(id);) {
             int& on = view.shell.options.extras[s.id];
@@ -753,6 +764,10 @@ void Play::keybinds(InteractionInput& in) {
     }
     while (keys.consumeClick(k.swap)) if (!game.spectator()) in.swap++;
     while (keys.consumeClick(k.drop)) if (!game.spectator()) in.drop++;
+    if (addons::Controls::watchHands) {
+        in.realAttack = keys[k.attack].clicks;
+        in.realUse = keys[k.use].clicks;
+    }
     while (keys.consumeClick(k.attack)) in.attack++;
     while (keys.consumeClick(k.use)) in.use++;
     while (keys.consumeClick(k.pick)) in.pick++;
@@ -829,6 +844,10 @@ void Play::tick() try {
 #endif
         in.busy = me && view.play.rowing(*me);  // 입력과 손은 직전 탑승 틱의 노 젓기를 본다
         in.gameMaster = game.permission >= 2;  // 즉시 건설 능력은 Interaction이 패킷에서 읽는다
+        if (addons::Controls::watchHands) {
+            in.autoAttack = keys[k.attack].held && !keys[k.attack].down;
+            in.autoUse = keys[k.use].held && !keys[k.use].down;
+        }
         in.attackHeld = keys.isDown(k.attack), in.useHeld = keys.isDown(k.use), in.pickHeld = keys.isDown(k.pick), in.dropHeld = keys.isDown(k.drop), in.swapHeld = keys.isDown(k.swap);
         Effects* effects = view.scene ? view.scene->effects.get() : nullptr;
         if (session->state == State::Play && session->playerLoaded) {
@@ -900,6 +919,39 @@ double Play::SmoothTurn::step(double delta, double time) {
     last = next;
     remaining += d * time;
     return d * time;
+}
+
+void Play::away(std::shared_ptr<Baked> words) {
+    view.play.stopDestroy(view.ui.host.send);
+#if MC >= 260400
+    view.play.cancelUse(view.ui.host.send);
+#endif
+    if (extensions) extensions->away(true);
+    behind = true;
+    view.rest(std::move(words));
+}
+
+void Play::back() try {
+    behind = false;
+    if (view.game.environment) {
+        view.load(packs->list()), registries = view.game.registryEpoch;
+        spectate(view.game.cameraEntity());
+        view.ui.refresh();
+    }
+    unfocused = view.shell.millis(), lastTurn = std::chrono::steady_clock::now(), turnX = {}, turnY = {};
+    if (extensions) extensions->away(false);
+} catch (const std::exception& e) {
+    fail(e);
+}
+
+void Play::idle() try {
+    if (!session || ending) return;
+    view.sent += std::exchange(net->outgoing, 0), view.received += std::exchange(net->incoming, 0);
+    packs->poll();
+    if (packs->changed()) packs->apply([](const ServerPacks::List&) {});  // 받았다고 답한다. 읽는 것은 앞으로 올 때
+    if (view.game.environment) registries = view.game.registryEpoch;
+} catch (const std::exception& e) {
+    fail(e);
 }
 
 void Play::frame() try {

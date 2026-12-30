@@ -155,6 +155,9 @@ public:
     int effectiveDistance(int requested) const { return serverDistance > 0 && serverDistance < requested ? serverDistance : requested; }
     int chunkCapacity() const { return int(chunks.size()); }
     int loadedChunks() const { return chunkCount; }
+    template<class F> void eachChunk(F visit) const {
+        for (const auto& c : chunks) if (c && inRange(c->x, c->z)) visit(c->x, c->z);
+    }
     int viewCenterX = 0, viewCenterZ = 0;
     std::uint32_t biomeChanges = 0;  // 청크가 오가거나 바이옴이 바뀔 때마다 커진다. 그대로면 biome 의 답도 그대로다
 

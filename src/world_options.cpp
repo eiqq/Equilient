@@ -9,16 +9,13 @@ using namespace world_options_detail;
 using Action = std::function<void()>;
 Component tr(const char* key) { return Component::translatable(key); }
 
-// 컨테이너와 같은 UI 스레드에서 접속 하나를 처리한다. 같은 주소를 재사용해도 LOGIN에서 초기화한다.
 struct LevelOptions {
-    ScreenHost* owner = nullptr;
     int epoch = 0, difficulty = normalDifficulty;
     bool hardcore = false, locked = false;
 };
 LevelOptions& level(ScreenHost& host) {
-    static thread_local LevelOptions value;
-    if (value.owner != &host) value = {&host, host.game.epoch};
-    return value;
+    if (!host.levelOptions) host.levelOptions = std::make_shared<LevelOptions>(LevelOptions{host.game.epoch});
+    return *static_cast<LevelOptions*>(host.levelOptions.get());
 }
 
 class Area final : public ScrollArea {
@@ -319,7 +316,7 @@ bool worldOptionsPacket(ScreenHost& host, Screen* open, const Packet& packet) {
         case in::LOGIN: {
             Reader r(packet.body);
             r.i32();
-            level(host) = {&host, host.game.epoch, normalDifficulty, r.boolean(), false};
+            level(host) = {host.game.epoch, normalDifficulty, r.boolean(), false};
             break;
         }
         case in::RESPAWN: {

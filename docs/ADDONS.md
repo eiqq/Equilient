@@ -64,9 +64,11 @@ To remove an add-on, delete its folder or `.eqa` file. To remove its saved data 
 ```
 clock/                (or clock.eqa, a zip of the folder's contents)
   addon.json          required
-  main.lua            required, runs first
+  main.lua            runs first, optional in a resource pack
   other.lua           more scripts, also in subfolders; loaded with require
+  pictures/*.png      pictures for tooltips and g:image
   textures/*.png      pictures for g:image
+  resources/assets/   optional resource pack
   sounds/*.ogg        sounds for client.sound
 ```
 
@@ -76,13 +78,14 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `api` | yes | `1`, `2` or `3`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
+| `api` | yes | `1`, `2`, `3`, `4` or `5`. Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
 | `id` | yes | 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. Must differ from every other add-on of the instance and from the built-in ones. It names the saved settings and the saved data, so do not change it later. |
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
 | `version`, `author` | no | Short texts shown in grey in the launcher's list. |
 | `minecraft` | no | List of game versions the add-on is made for, for example `["26.4", "26.4.1"]`. In an instance of another version the add-on is refused. Without this field it runs on every version. |
 | `needs` | no | Up to 16 different ids of add-ons to start before this one. A missing, invalid or switched-off dependency or a circle prevents loading. The launcher updates the reason as you switch add-ons on and off. |
+| `resources` | no | `"top"` places this add-on's resources above packs chosen by the player. Leave out the field for the normal order. |
 | `keys` | no | List of keys, at most 32. See below. |
 | `settings` | no | List of settings, at most 64. See below. |
 
@@ -110,6 +113,12 @@ Settings:
 - `help` (any type) is the tooltip.
 
 Settings are saved in the instance's `options.txt` as `equilient.<addon id>.<setting id>`.
+
+### A resource pack in the package
+
+Put the root of the pack in `resources/`. For example, `crosshair` contains just `addon.json` and `resources/assets/minecraft/textures/gui/sprites/hud/crosshair.png`. A pack can also come with `main.lua`. Use the usual pack layout for models, item definitions, textures, sounds, languages, fonts, core shaders and post effects. `resources/pack.mcmeta` is optional. Pack filters and overlays work as in a pack the player chose.
+
+From bottom to top the client reads the game's files, ordinary add-on packs, the player's packs, add-ons with `"resources": "top"`, then server packs. In each group of add-ons, later ids win for files that replace one another. Switching off the add-on in the launcher also takes its pack away. These packs have no separate switch in the resource pack screen. Press `F3+T` to read the files again, including files inside a `.eqa`. The size and file limits above include `resources/`. Use the launcher's red message to find a bad package, path or metadata file.
 
 ## The script
 
@@ -139,13 +148,17 @@ General rules of the functions below:
 
 | Event | Arguments | When |
 | --- | --- | --- |
-| `"join"` | | The player entered a world or server. Also once after a reload inside a world. |
+| `"join"` | `returning` | The player entered a world or server. Also once after a reload inside a world. `returning` is `true` when the player only came back to an open tab. See “Tabs” below. |
 | `"leave"` | `info` | The player left, lost the connection or could not reconnect. Runs before `"stop"`. See “Leaving and reconnecting” below. |
 | `"dimension"` | `name` | The dimension changed, for example to `"minecraft:the_nether"`. |
 | `"tick"` | | 20 times per second while in a world. |
 | `"hud"` | `g` | The HUD is drawn. See "Drawing". |
 | `"world"` | `w` | The world is drawn. See "Drawing in the world". |
-| `"chat"` | `text`, `info` | A chat or system message arrived. Every handler gets the original plain text. Lines written by add-ons are skipped. See "Chat" below for the return value. |
+| `"chat"` | `text`, `info` | A chat or system message arrived. Handlers receive plain text and its styled parts. Lines written by add-ons are skipped. See "Chat" below for the return value. |
+| `"title"` | `kind, text, info` | A title, subtitle, action bar, time change or clear. |
+| `"tooltip"` | `stack, lines, info` | Change an item tooltip in place. |
+| `"item"` | `g, stack, where` | Draw over an item icon. The result is recorded. |
+| `"entities"`, `"block_entities"`, `"chunks"` | lists | Batched changes before `"tick"`. See "Changes in the world". |
 | `"wheel"` | `amount` | The wheel turned while playing with no screen open. The amount can be fractional. Return `true` to use it and keep the hotbar still. |
 | `"stop"` | | Save any remaining data here. Called on leaving a world, switching off, reloading or quitting. The usual time, memory and file limits apply. Joining again starts another session with the same script variables. |
 | `"key"` | `id`, `pressed` | One of the add-on's keys was pressed (`true`) or released (`false`). Works in play, over the HUD and in containers. Chat, other screens and text fields keep their keys private. |
@@ -161,7 +174,7 @@ end)
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | `"left"` for leaving on purpose, `"kicked"` for a disconnect sent by the server, `"lost"` for a broken connection, `"transfer"` for a move to another server, `"failed"` for an unsuccessful reconnect. |
+| `kind` | `"left"` for leaving on purpose, `"kicked"` for a disconnect sent by the server, `"lost"` for a broken connection, `"transfer"` for a move to another server, `"failed"` for an unsuccessful reconnect, `"tab"` when another tab came to the front and this one stays connected. |
 | `reason` | The text shown to the player, in plain text. Empty when there is no message. |
 | `address` | The server the player left. |
 | `target` | Where a transfer goes, otherwise an empty string. |
@@ -170,6 +183,46 @@ end)
 Return `{reconnect = seconds}` to offer another try after a kick, loss or failed attempt. Use 3 to 600 seconds. The longest wait requested by an enabled add-on wins. Return nothing to sit this one out. Each handler gets its own table. The client ignores requests after a voluntary exit, a transfer, a failed login, and the game's own messages for a ban, the whitelist, a name in use or a login elsewhere. Many servers write their own messages. Check `info.reason` for those, as the `reconnect` example does.
 
 The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only the same server and account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
+
+### Tabs
+
+The client can stay connected to several servers in one window, up to eight. One tab is in front. The others keep their connection, their world and their chat, without a picture or sound. An open chest, a death screen or a question from the server waits in its tab until the player comes back.
+
+```lua
+client.on("key", function(id, pressed)
+  if id ~= "next" or not pressed then return end
+  local all = tabs.list()
+  for i, tab in ipairs(all) do
+    if tab.front then return tabs.show(all[i % #all + 1].id) end
+  end
+end)
+
+client.on("tab_chat", function(id, text, info)
+  if info.sender and text:find(player.name(), 1, true) then client.sound("minecraft:entity.experience_orb.pickup") end
+end)
+```
+
+| Function | What it does |
+| --- | --- |
+| `tabs.open(address)` | Connects to a server in a new tab and returns the number of the tab. Without an address the player picks one from the server list. Works only while handling a key or a click, like `file.open()`. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose which one to use. Returns `nil` when a tab cannot be opened now. |
+| `tabs.list()` | The open tabs from left to right. Each has `id`, `name`, `address`, `state` (`"connecting"`, `"playing"` or `"lost"`), `front`, `unread` and, after a lost connection, `reason`. |
+| `tabs.show(id)` | Brings a tab to the front. Returns `false` when there is no such tab. |
+| `tabs.close(id)` | Leaves that server and removes the tab. Closing the front tab shows the one seen last. |
+
+| Event | Arguments | When it runs |
+| --- | --- | --- |
+| `"tab"` | `tab` | A tab changed. `tab` has the fields of `tabs.list()` and `kind`: `"opened"`, `"playing"`, `"shown"`, `"lost"` or `"closed"`. A tab that loses its connection behind the screen stays in the list. One in front makes way for the disconnect screen. |
+| `"tab_chat"` | `id`, `text`, `info` | A line of chat arrived in a tab behind the screen. `text` and `info` are the same as in `"chat"`. |
+
+Everything else, such as `player`, `world`, `server`, `input`, `client.chat` and all other events, is about the tab in front. When the player changes tabs, a script gets `"leave"` with `kind == "tab"` and `"stop"` for the old one, then `"join"` for the new one. Check the argument before sending a command on joining, or it will be sent again on every change:
+
+```lua
+client.on("join", function(returning)
+  if not returning then client.chat("/lobby") end
+end)
+```
+
+The first call of any of these functions turns on the tab bar at the top of the window. It shows in play when there are two or more tabs, and also over chat, containers, the pause menu, the death screen, the disconnect screen and the server list. Click a tab to show it. Click its cross or press the wheel to close it. The plus opens the server list in a new tab.
 
 ### Before the game acts
 
@@ -181,12 +234,17 @@ The new events below work while in a world. The client asks add-ons in order of 
 | `"slot"` | `slot, button, action` | A player action in an open inventory or container, before the items change or a packet goes out. Return `false` to cancel. Slots start at 1 as in `screen.slots()`. A click outside gives `nil`. |
 | `"screen"` | `info, s` | A game screen has been laid out, including a resize or reload. Add widgets now. On the first layout only, return `false` to refuse opening it. A refused server container is closed with the server too. |
 | `"closed"` | `info` | The screen went away. Laying it out again and refusing the first layout do not count as closing it. |
+| `"attack"` | `target, item` | Before a hit, swing or start of mining. Return `false` to cancel it. Holding the button on one block asks once. |
+| `"use"` | `target, item, hand` | Called in the order the game tries `"main"` and `"off"`. Return `false` to skip this hand and let the game try the next. |
+| `"break"` | `block` | After a local break. `block` holds `id, x, y, z` from before the change. This is a notification. |
 | `"sound"` | `info` | A sound is starting. `info` holds `id, category, x, y, z, volume, pitch, relative`. Loops get one call. Return `false` to skip the sound and subtitle, or a table such as `{volume = 0.3, pitch = 1, id = "minecraft:block.note_block.pling"}`. Each field is optional. Volume ranges from 0 to 1024 and pitch from 0.5 to 2. |
 | `"send"` | `text, command` | The player sends chat. A command has `command == true` and comes without its leading slash. Return `false` to cancel, or a replacement string. The same character filter, length, permissions and signing apply. A command stays a command. |
 
 The slot actions are `"click"`, `"shift"`, `"clone"`, `"drag"`, `"collect"`, `"drop"` and `"swap"`. Mouse buttons are 1 left, 2 middle and 3 right. Drop uses 0 for one and 1 for the stack. Swap gives the hotbar number 1 to 9, or 0 for the offhand. A drag checks the destinations before it sends anything.
 
 Calls to `input`, `screen.click`, `client.sound`, `client.chat` and `particle` skip their corresponding filters. A sign-in command skips add-ons altogether. The client checks the first word, ignoring case and any namespace. The reserved names are `login l log register reg changepassword changepass cp unregister unreg auth authme 2fa totp email recovery captcha pin premium password`.
+
+In `"attack"` and `"use"`, `target` is like `player.target()` or `nil` for air. `item` is the stack in that hand or `nil` for an empty hand. These checks run before the action is predicted or sent. Actions from `input` skip all three events.
 
 ### Adding to game screens
 
@@ -233,7 +291,7 @@ client.command("greet", {
 | Function or field | What it does |
 | --- | --- |
 | `client.command(name, options)` | Registers or replaces a local command. Use up to 64 names per add-on, each 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. The sign-in names above are reserved. Pass `nil` for the options to remove a command. |
-| `help`, `usage` | Optional tooltip and grey hint after the name, up to 1024 bytes each. |
+| `help`, `usage` | Optional styled tooltip and hint after the name, up to 1024 bytes each. |
 | `run(words, text)` | Required. Gets the words after the name, starting at 1, and that whole part as one string. An error puts a red line in chat. |
 | `complete(words, i)` | Optional. Gets the words up to the cursor and the number of the word being completed. Runs when the text or cursor changes. Return a list of up to 100 strings of up to 64 characters. Tab uses the same popup as server commands. |
 
@@ -281,7 +339,7 @@ end)
 | --- | --- | --- |
 | `client.on(event, fn)` | | See above. |
 | `client.open{...}` | screen or nil | Opens a screen of this add-on. See "Screens". |
-| `client.text(key, ...)` | string | Looks up game or resource pack text in the player's language. For example, `client.text("chat.type.text", "Steve", "Hi")` gives `"<Steve> Hi"` in English. Up to 32 strings, numbers or booleans. |
+| `client.text(key, ...)` | string | Looks up game or resource pack text in the player's language. For example, `client.text("chat.type.text", "Steve", "Hi")` gives `"<Steve> Hi"` in English. Up to 32 arguments, each a styled text, a number or a boolean. The result is plain text. |
 | `client.message(text)` | | Adds a line to the chat that only this player sees. It is not sent to the server. |
 | `client.chat(text)` | boolean | Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending. |
 | `client.picture(w, h)` | picture | Makes a transparent picture to draw on the HUD. See "Pictures". |
@@ -296,6 +354,42 @@ end)
 | `client.version()` | string, string | The version of Equilient and of Minecraft, for example `"0.1.0"`, `"26.4.1"`. |
 | `client.copy(text)` | | Puts text on the clipboard. Use it inside the add-on's `key` event, a player `click` or `key` in its own screen, or a widget callback triggered by a click or key, including buttons and list rows on game screens. Other calls raise an error. There is no function to read the clipboard. |
 | `client.log(...)` | | Same as `print`. |
+
+### Items and tooltips
+
+An item table has `id`, `name`, `count` and, for items that wear out, `damage` and `maxDamage`. Keep the table you received to read its components later. A string such as `"minecraft:apple"` gives the default stack.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `item.component(stack, id)` | value or nil | Reads one component, including defaults, changes and removals. Values are strings, numbers, booleans and tables. Text components give plain text. For example, `item.component("apple", "minecraft:food").nutrition` is 4. |
+| `item.components(stack)` | list | Names of the components on this stack. |
+| `item.tagged(stack, id)` | boolean | Tests the server's item tags, for example `item.tagged(stack, "minecraft:swords")`. |
+| `item.redraw()` | | Drops this add-on's recorded item drawings. Use it when a setting or another value used by the drawing changes. |
+
+`client.on("tooltip", function(stack, lines, info) ... end)` runs for an item's tooltip. `info.advanced` follows F3+H. `info.shift` tells whether Shift is down. `info.slot` starts at 1, or is `nil` away from a slot. `info.screen` uses the names of the `"screen"` event. Drawing a picture with `g:item` alone does not open a tooltip.
+
+Read a line as `lines[i].text`. Use `table.insert`, `table.remove` or assignment to change the list. Moving an entry without changing its text keeps the original formatting, including the game's own styles. A later handler sees the edited list. These are the entries you can put in it.
+
+| Entry | What appears |
+| --- | --- |
+| `"Hello"` or `{{text="Hi", color=0xffcc55}}` | A line of plain or styled text. |
+| `{item = stack, count = 3}` | An item table or id. The count is optional. |
+| `{items = {"apple", false, {id="stone", count=5}}, columns = 9}` | A grid with counts. Use `false` for an empty place. Columns range from 1 to 16. The default is 9. |
+| `{image = "pictures/x.png", w = 16, h = 16}` | A PNG in the package. Width and height are 1 to 256 each. |
+| `{bar = 0.4, color = 0x55ff55, w = 60}` | A fraction from 0 to 1. Width is 1 to 512. |
+
+A tooltip has room for 256 lines and 256 item cells. One new line of text can use 4096 bytes. The client keeps the result while the screen, stack, slot, Shift and advanced setting stay the same. Return `true` to refresh while it stays open, at most once per tick.
+
+```lua
+client.on("tooltip", function(stack, lines, info)
+  if info.shift then table.insert(lines, stack.id) end
+  if stack.maxDamage then
+    table.insert(lines, {bar = 1 - stack.damage / stack.maxDamage})
+  end
+end)
+```
+
+`client.on("item", function(g, stack, where) ... end)` draws after the count and durability bar. `where` is `"hotbar"` (including the offhand), `"slot"` or `"cursor"`. The top left of the 16 by 16 icon is (0, 0). Drawing is clipped to four extra pixels on each side. There are 64 drawing calls and 1024 bytes of text per recording. The game replays the result for the same stack and place until it changes, you call `item.redraw()` or the script reloads. It keeps up to 512 recordings per add-on, discarding the oldest first. `g:smooth()` does not request new item drawings.
 
 ### player
 
@@ -322,7 +416,7 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `player.look(yaw, pitch)` | boolean | Turns to these angles in degrees, using the same controls as the mouse. Yaw wraps around and must be between -1000000 and 1000000. Pitch must be between -90 and 90. |
 | `player.item(slot)` | table or nil | The item in a slot: `{id = "minecraft:diamond_sword", name = "Diamond Sword", count = 1, damage = 5, maxDamage = 1561}`. `damage` and `maxDamage` exist only for items that wear out; the uses left are `maxDamage - damage`. `slot` is `"mainhand"`, `"offhand"`, `"head"`, `"chest"`, `"legs"`, `"feet"` or a number from 1 to 36 (1 to 9 is the hotbar). `nil` for an empty slot. |
 | `player.effects()` | list | `{{id = "minecraft:speed", duration = 600, beneficial = true}, ...}`. `duration` in ticks, -1 for no end. |
-| `player.target()` | table or nil | What the crosshair is on, within reach: `{type = "block", id = "minecraft:stone", x = 1, y = 64, z = -3}` or `{type = "entity", id = "minecraft:cow", name = "Cow"}`. |
+| `player.target()` | table or nil | A block has `type = "block"`, `id`, `x, y, z` and `side` (`"down"`, `"up"`, `"north"`, `"south"`, `"west"` or `"east"`). An entity has `type = "entity"`, `id`, `name`, `number` and `named` (a custom name). Air gives `nil`. |
 
 ### world and server
 
@@ -350,6 +444,46 @@ Block coordinates round down. For example, -0.2 is in block -1. Single-block que
 
 The last add-on to set a language or brand wins. Giving it back restores the previous choice or the client's own value. An add-on can set these in `main.lua` before the first connection.
 
+### Changes in the world
+
+Each of these events runs at most once per tick, when there is news. Each list has at most 4096 entries. The rest follow on later ticks. Each pending list holds up to 65536 entries. These events include what is already loaded after joining, changing dimension or reloading the script.
+
+| Event | Arguments | Entries |
+| --- | --- | --- |
+| `"entities"` | `added, removed` | Additions have the fields of `world.entities()`. Removals have `number, id, name, x, y, z` from the last sighting. The player is excluded. |
+| `"block_entities"` | `added, removed` | `{id, x, y, z}` for a chest, sign, spawner or other block entity. The id is the block entity type. |
+| `"chunks"` | `loaded, unloaded, changed` | `{x, z}` in chunk coordinates. A loaded chunk appears once in `changed` when the server or the player changes blocks in it. |
+
+A chunk starts at `x * 16, z * 16` in block coordinates. The `minimap` example uses these events to update the parts of the picture in view.
+
+### Styled text
+
+Where you write a message, title, item tooltip, label, widget hint or drawing, you can give a string or a list of parts. Editable field contents become plain text. Use plain strings for data such as outgoing chat, command names, ids and file names.
+
+```lua
+client.message({
+  "Found ",
+  {key = "block.minecraft.stone", color = 0x99ddff},
+  {text = "  [copy]", underlined = true, copy = "minecraft:stone",
+   hover = {item = "minecraft:stone"}}
+})
+```
+
+| Part or field | Meaning |
+| --- | --- |
+| `"Hi"` or `{text = "Hi"}` | Literal text. |
+| `{key = "chat.type.text", with = {"Alex", "Hi"}}` | A translation in the player's language. Each argument can be styled text. |
+| `color`, `font` | RGB as `0xrrggbb` and a font id such as `"minecraft:default"`. |
+| `bold`, `italic`, `underlined`, `strikethrough`, `obfuscated` | Optional booleans. |
+| `hover` | Styled text, an item table or `{item = "minecraft:apple"}`. |
+| `copy`, `suggest`, `run`, `url` | At most one click action. Copy text, put text in the chat field, run a command beginning with `/` or open an HTTP or HTTPS link. |
+
+Click actions work where the game handles clicks on text. Links go through the usual link question. A command goes through the same checks as a click in chat. Writing the text does not run the action. Each list has 1 to 128 parts. A whole text can have 256 parts and lists together, nested up to eight levels. Field strings count towards the byte limit of the place where you use them. The client checks repeated translation arguments before expanding them and rejects a text estimated to use more than 65536 bytes.
+
+### Titles and the action bar
+
+`client.on("title", function(kind, text, info) ... end)` receives `"title"`, `"subtitle"`, `"actionbar"`, `"times"` or `"clear"`. Return `false` to hide the change, including a clear. For the first three, `text` is plain and `info.parts` has the styled parts. Return styled text to replace it. For the other two `text` is `nil`. On `"times"`, read `info.fadeIn`, `info.stay` and `info.fadeOut` and return any of them in a table, for example `{stay = 80}`. Each time is 0 to 1200 ticks. Later handlers see replacements. Titles sent with `client.title` and `client.actionbar` skip the event.
+
 ### Chat
 
 The normal signing rules also apply to messages and commands submitted or changed by an add-on. `chat.sign(false)` stops signing from the next connection on.
@@ -362,8 +496,9 @@ The second argument of a `"chat"` handler is a table. Only the fields the client
 | `sender`, `uuid` | The sender's name and UUID when available. |
 | `trust` | `"secure"`, `"modified"` or `"not_secure"` for player chat. |
 | `overlay` | `true` for a message shown above the hotbar. |
+| `parts` | The line split into styled parts with displayed text, colors and supported actions. The client omits sign-in commands, file links, insertions, page changes, entity hovers, dialogs and custom server actions. |
 
-Return `false` to hide a message or `{before = "[", after = "]"}` to add text around it. Both fields are optional, each up to 1024 bytes. Returning nothing leaves it alone. The original keeps its hover and click actions. Hiding wins over adding text. These changes affect only what is shown. Logging and messages to the server are unchanged.
+Return `false` to hide a message or `{before = "[", after = "]"}` to add text around it. Return `{text = {{text = "Changed", bold = true}}}` to replace it. All three fields take styled text. Each end can use 1024 bytes and a replacement 4096 bytes, with 8192 bytes of edits per message. The next handler sees the replaced body and its parts. The ends are added after the handlers finish. An untouched body keeps the game's hover and click actions. Hiding wins. Edited secure player chat gets the game's modified mark with the original in its tooltip. Logging and messages to the server are unchanged.
 
 | Function | Result | What it does |
 | --- | --- | --- |
@@ -564,9 +699,39 @@ Register `client.on("world", function(w) ... end)` to draw at world positions. T
 
 Use `w` only during the handler. Up to 1024 shapes and labels together and 8192 bytes of text per drawing, with at most 1024 bytes per label. Width and scale range from 0.01 to 32. Colours default to white.
 
+## Coming from Fabric
+
+Java mods do not run in Equilient. Write the client part of the mod in Lua. These are the closest places to start.
+
+| Fabric API | Equilient |
+| --- | --- |
+| ClientTickEvents | `"tick"` |
+| ClientPlayConnectionEvents | `"join"`, `"leave"`, `"tab"` |
+| ClientPlayNetworking | `net.on`, `net.send` |
+| ClientReceiveMessageEvents | `"chat"`, `info.parts`, `before`, `text`, `after` |
+| ClientSendMessageEvents | `"send"` |
+| ClientCommands | `client.command` |
+| KeyMappingHelper | `keys` in `addon.json`, `"key"`, `key.down`, `s:key` |
+| ScreenEvents | `"screen"`, `"closed"`, `client.open` |
+| HudElementRegistry | `"hud"`, `hud.replace` |
+| LevelRenderEvents | `"world"` |
+| ItemTooltipCallback | `"tooltip"` |
+| ExtractItemDecorationsCallback | `"item"`, `item.redraw` |
+| AttackEntityCallback, AttackBlockCallback | `"attack"` with `target.type` |
+| UseEntityCallback, UseBlockCallback, UseItemCallback | `"use"` with `target` and `hand` |
+| ClientPlayerBlockBreakEvents | `"break"` after a local break |
+| ClientEntityEvents | `"entities"` |
+| ClientChunkEvents | `"chunks"` |
+| ClientBlockEntityEvents | `"block_entities"` |
+| ResourceLoader | `resources/` and F3+T |
+
+There is no counterpart to mixins, registering new blocks or items, or installing a custom renderer. Use the events to change a supported decision, a resource pack to change existing models and textures, and `"world"`, `"hud"` and `"item"` to draw extra information.
+
 ## What is not possible
 
-- A script can read its package, require modules of enabled add-ons and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.open()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, connect to an address of its choice, choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
+- Scripts can edit the local appearance of chat and titles, cancel a hit or skip a hand. They cannot undo a completed break, change the server's world or forge another player's chat. A bundled pack can change the look and sound of existing content while the add-on is enabled.
+
+- A script can read its package, require modules of enabled add-ons and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.open()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, connect to an address without the player's consent, choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
 - It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
 - `tostring` of a table or function does not show its memory address. A script can add its own controls to some game screens and refuse some of them. It can close a dismissible game menu. It cannot inspect game widgets or drafts, prevent pausing, disconnecting or quitting. Only the built-in key picker uses Escape to clear a binding. The `send` event gets submitted messages and commands except the sign-in commands above. A player can paste into a field on an add-on screen or a multi-line field over a game screen. A single-line field over a game screen still blocks paste.
 
@@ -578,4 +743,6 @@ Install only add-ons you trust. An add-on can read incoming chat, the address of
 
 Zip the contents of the add-on's folder, so that `addon.json` is at the top of the zip and not inside another folder, and rename the file to `name.eqa`. Others choose it with `Add add-on...` on the launcher's `Edit` screen, drag it onto that screen, or put it into their instance's `addons` folder. A `.eqa` file and a folder work the same way; a folder is easier to edit.
 
-Ten complete add-ons are in `examples/addons`. `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates a few columns per tick and shows entities as dots (M). `mount_hud` moves the mount's health and keeps food and experience visible. `zoom` uses C and the wheel. `chat_log` saves daily files and opens a searchable list with H. `sorter` sorts with R, a button or `/sort name`, `/sort count` or `/sort type`. `locks` uses K over a slot and shares its locks with `sorter`. It groups storage locks by container type. It blocks picking items while backpack or hotbar slots are locked, and loading a saved toolbar while hotbar slots are locked. `quiet` lists recent sounds and particle filters with `/quiet`. `reconnect` increases the wait after each failure. Adjust the first wait, extra wait and attempt limit in its settings. Use `/reconnect` to edit words that stop retries, one per line.
+Fourteen complete add-ons are in `examples/addons`. `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates changed chunks and newly visible edges and shows entities as dots (M). `mount_hud` moves the mount's health and keeps food and experience visible. `zoom` uses C and the wheel. `chat_log` saves daily files and opens a searchable list with H. `sorter` sorts with R, a button or `/sort name`, `/sort count` or `/sort type`. `locks` uses K over a slot and shares its locks with `sorter`. It groups storage locks by container type. It blocks picking items while backpack or hotbar slots are locked, and loading a saved toolbar while hotbar slots are locked. `quiet` lists recent sounds and particle filters with `/quiet`. `reconnect` increases the wait after each failure. Adjust the first wait, extra wait and attempt limit in its settings. Use `/reconnect` to edit words that stop retries, one per line.
+
+`tooltips` adds food values, durability, contents and ids. `durability` marks worn items with a number or color. `gentle` protects villagers, named pets, item frames, paintings and armor stands until you sneak. `crosshair` is a resource pack alone.

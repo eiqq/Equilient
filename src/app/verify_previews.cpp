@@ -657,7 +657,7 @@ static void screens(const fs::path& home) {
     }
     host.open(nullptr);
     bool back = false;
-    addons::previews().settings[0].open(host, home, [&] { back = true; });
+    addons::previews().settings[0].open(host, home, [&] { back = true; }, nullptr);
     click(320,340);
     check(back, "설정의 완료 단추");
     host.open(nullptr);
@@ -707,6 +707,9 @@ int main() try {
     SetConsoleOutputCP(CP_UTF8);
     SetDllDirectoryW(L"dev\\natives");
     addons::enable({"previews"});
+    std::vector<fs::path> old;  // 브라우저가 쥐고 있어 지난번에 못 지운 것
+    for (const auto& e : fs::directory_iterator("build")) if (e.path().filename().string().rfind("preview-check-", 0) == 0) old.push_back(e.path());
+    for (const auto& p : old) { std::error_code busy; fs::remove_all(p, busy); }
     const auto home = fs::absolute(fs::path("build") / ("preview-check-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64())));
     fs::create_directories(home);
 #if MC >= 260400

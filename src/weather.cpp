@@ -1,4 +1,5 @@
 #include "weather.h"
+#include "scene_look.h"
 
 #include "random.h"
 #include "vertices.h"
@@ -146,7 +147,8 @@ void RainAndSnow::prepare(const World& world, const Registries& registries, cons
 
 void RainAndSnow::draw(gpu::RenderPass& pass, const Mat4& view, const gpu::Texture& lightmap, const char* oit) const {
     if (rain + snow == 0) return;
-    pass.setPipeline(gfx.pipeline(oit ? "oit_weather_" + std::string(oit) : "weather"));
+    if (!gfx.scene || oit || !gfx.scene->bind(pass,"weather","weather"))
+        pass.setPipeline(gfx.pipeline(oit ? "oit_weather_" + std::string(oit) : "weather"));
     gfx.bindDefaults(pass);
     pass.setUniform("DynamicTransforms", gfx.transforms(view));
     pass.setTexture("Sampler2", lightmap, {true, true, false, false, 1, 0});

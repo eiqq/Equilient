@@ -1196,7 +1196,11 @@ class Creative final : public Screen {
         int x = left + t.x, y = top + (t.top ? -28 : 132);
 #if MC >= 260400
         auto& w = tabCells[i];
-        w.draw(g, mx, my, partial);
+        if (addons::Controls::tooltip) {
+            auto old = std::exchange(w.tooltip, {});
+            w.draw(g, mx, my, partial);
+            w.tooltip = std::move(old);
+        } else w.draw(g, mx, my, partial);
         if (i != selected && w.hovered) g.cursor = 11;
 #else
         if (i != selected && mx > x && my > y && mx < x + 26 && my < y + 32) g.cursor = 11;
@@ -1253,6 +1257,7 @@ class Creative final : public Screen {
             if (splitting) preview.count = remaining;
             drawItem(g, shown, cx, cy, ctx, partial);
             g.itemDecorations(shown, cx, cy, inv.cooldownPercent(shown, partial));
+            if (auto draw = addons::Controls::item) draw(g, shown, cx, cy, "cursor");
         }
     }
     void drawSlot(GuiGraphics& g, ItemContext& ctx, int i, float partial, bool splitting, int& remaining) {
@@ -1284,6 +1289,7 @@ class Creative final : public Screen {
         ctx.cooldown = inv.cooldownPercent(*displayed);
         drawItem(g, *displayed, x, y, ctx, partial);
         g.itemDecorations(*displayed, x, y, inv.cooldownPercent(*displayed, partial), std::move(count));
+        if (auto draw = addons::Controls::item) draw(g, *displayed, x, y, "slot");
     }
     void tooltip(GuiGraphics& g, int x, int y) {
 #if MC >= 260400
@@ -1298,7 +1304,7 @@ class Creative final : public Screen {
             bool advanced = containers::advanced(host);
 #if MC < 260400
             if (hasBundleTooltip(s)) {
-                drawItemTooltip(g, s, x, y, advanced, reg, bundle);
+                drawItemTooltip(g, s, x, y, advanced, reg, bundle, spot);
                 return;
             }
 #endif
@@ -1330,14 +1336,20 @@ class Creative final : public Screen {
             }
             for (std::size_t i = 1; i < lines.size(); ++i) add(lines[i]);
 #if MC >= 260400
-            drawItemTip(g, s, itemTip(g, s, result), x, y, around, host.byKeys() ? -1 : bundle);
+            drawItemTip(g, s, itemTip(g, s, result), x, y, around, host.byKeys() ? -1 : bundle, spot);
 #else
             auto* style = s.component("minecraft:tooltip_style");
+            if (addons::Controls::tooltip) return showItemLines(g,s,result,x,y,1,{},-1,spot,advanced);
             g.deferTooltip(std::move(result), x, y, style ? style->text : "", true, true);
 #endif
             return;
         }
 #if MC >= 260400  // 탭의 설명은 탭이 스스로 보인다
+        if (addons::Controls::tooltip) for (int i=0; i<int(tabCells.size()); ++i) if (visible(i) && tabCells[i].highlighted()) {
+            const auto& t = book->tabs[i];
+            return showItemLines(g,t.icon,{visualOrder(flatten(t.title,g.language))},x,y,0,
+                host.byKeys() ? std::optional<GuiRect>(tabCells[i].box) : std::nullopt);
+        }
         if (inventory() && spot == 46) {
             cells[46].hovered = !host.byKeys();
             cells[46].tooltip = Component::translatable("inventory.binSlot");
@@ -1348,6 +1360,7 @@ class Creative final : public Screen {
             auto& t = book->tabs[i];
             int dx = x - left - t.x, dy = y - top - t.y();
             if (dx >= 2 && dx < 25 && dy >= 2 && dy < 31) {
+                if (addons::Controls::tooltip) return showItemLines(g,t.icon,{visualOrder(flatten(t.title,g.language))},x,y,0);
                 g.deferTooltip({visualOrder(flatten(t.title, g.language))}, x, y);
                 return;
             }

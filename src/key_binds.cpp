@@ -204,7 +204,7 @@ void KeyBinds::click(int key) {
 }
 
 bool KeyBinds::consumeClick(int i) {
-    if (i < 0 || i >= size()) return false;
+    if (asleep || i < 0 || i >= size()) return false;
     if (mappings[i].clicks) return --mappings[i].clicks, true;
     if (!taps.empty()) for (auto& t : taps) if (t.first == i) {
         t = taps.back(), taps.pop_back();
@@ -214,7 +214,7 @@ bool KeyBinds::consumeClick(int i) {
 }
 
 bool KeyBinds::tap(int i, const void* source, bool once) {
-    if (i < 0 || i >= size() || taps.size() >= 4096) return false;
+    if (asleep || i < 0 || i >= size() || taps.size() >= 4096) return false;
     const auto next = std::make_pair(i, source);
     if (!once || std::find(taps.begin(), taps.end(), next) == taps.end()) taps.push_back(next);
     return true;
@@ -224,6 +224,7 @@ void KeyBinds::cancel(const void* source) {
 }
 
 void KeyBinds::releaseAll() {
+    if (asleep) return;
     taps.clear();
     for (auto& m : mappings) {
         if (!m.canToggle) m.clicks = 0;
@@ -233,10 +234,12 @@ void KeyBinds::releaseAll() {
 }
 
 void KeyBinds::releaseHeld() {
+    if (asleep) return;
     blocked.clear();
     for (auto& m : mappings) if (!m.toggle) m.down = false;
 }
 void KeyBinds::restoreToggleStatesOnScreenClosed() {
+    if (asleep) return;
     for (auto& m : mappings) {
         if (m.restore && m.toggle && m.released && m.key > 0) m.down = !m.down;
         m.released = false;
@@ -244,10 +247,11 @@ void KeyBinds::restoreToggleStatesOnScreenClosed() {
 }
 
 void KeyBinds::resetToggleKeys() {
-    for (auto& m : mappings) if (m.canToggle) m.down = false;
+    if (!asleep) for (auto& m : mappings) if (m.canToggle) m.down = false;
 }
 
 void KeyBinds::setAll(const bool* keyboard, int count) {
+    if (asleep) return;
     for (auto& m : mappings) if (m.key > 0 && m.key < count && !m.toggle) m.down = keyboard[m.key];
     for (int key : blocked) set(key, false);
 }

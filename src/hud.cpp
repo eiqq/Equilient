@@ -154,6 +154,7 @@ void Hud::hotbar(GuiGraphics& g, const HudInput& in) {
         g.item(s.stack, left, y - 19, ctx);
         if (pop > 0) g.pop();
         g.itemDecorations(s.stack, left, y - 19, s.cooldown);
+        if (auto draw = addons::Controls::item) draw(g, s.stack, left, y - 19, "hotbar");
     };
     if (auto part = custom ? layer(g, in, HudParts::Hotbar, bar, true) : Layer{})
         for (int i = 0; i < 9; ++i) slot(in.hotbar[i], x - 88 + i * 20, i + 1);
@@ -267,9 +268,20 @@ void Hud::tick(const HudInput& in) {
         heldDisplay = styledName(heldName, stack);
     }
 }
-void Hud::setTitle(Component text) { title = std::move(text); titleTime = fadeIn + stay + fadeOut; }
-void Hud::setSubtitle(Component text) { subtitle = std::move(text); }
+void Hud::setTitle(Component text) {
+    if (addons::Controls::title && !addons::Controls::title("title", &text, nullptr)) return;
+    title = std::move(text); titleTime = fadeIn + stay + fadeOut;
+}
+void Hud::setSubtitle(Component text) {
+    if (addons::Controls::title && !addons::Controls::title("subtitle", &text, nullptr)) return;
+    subtitle = std::move(text);
+}
 void Hud::setTimes(int a, int b, int c) {
+    if (auto filter = addons::Controls::title) {
+        int times[] = {a,b,c};
+        if (!filter("times", nullptr, times)) return;
+        a = times[0], b = times[1], c = times[2];
+    }
     if (a >= 0) fadeIn = a;
     if (b >= 0) stay = b;
     if (c >= 0) fadeOut = c;
@@ -277,6 +289,7 @@ void Hud::setTimes(int a, int b, int c) {
 }
 void Hud::clearTitles() { title.reset(); subtitle.reset(); titleTime = 0; }
 void Hud::setOverlayMessage(Component text, bool animate) {
+    if (addons::Controls::title && !addons::Controls::title("actionbar", &text, nullptr)) return;
     action = std::move(text);
     animateAction = animate;
     actionTime = 60;

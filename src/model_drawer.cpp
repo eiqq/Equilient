@@ -1,4 +1,5 @@
 #include "model_drawer.h"
+#include "scene_look.h"
 
 #include "text_objects.h"
 
@@ -179,6 +180,8 @@ Mat4 ModelDrawer::glint(float scale) const {
 }
 
 void ModelDrawer::item(Features& out, const ItemStack& stack, const ItemRender& item, const EntityPose& pose, int light, int overlay) {
+    struct Restore { Features& f; int value; ~Restore() { f.material = value; } } restore{out, out.material};
+    if (out.scene) out.material = out.scene->material("item",0,stack.item);
     const QuadWriter writer(Mat4{});
     target = &out;
     for (const ItemLayer& l : item.layers) {
@@ -374,7 +377,10 @@ void ModelDrawer::crack(Features& out, int state, std::int64_t seed, const Float
     type.sort = true;
     type.vertexSize = 28;
     const Mat4 pose = Mat4().translate(origin[0], origin[1], origin[2]);
+    const int previous = out.material;
+    if (out.scene) out.material = out.scene->material("block", state);
     auto& bytes = out.submit(clear ? Features::BreakingOverlay : Features::Solid, Features::BlockModel, distanceSqOf(pose, {0.5f, 0.5f, 0.5f})).vertices(type);
+    out.material = previous;
     struct Vertex { Float3 at; std::uint32_t color; std::array<float, 2> uv; int light; };
     static_assert(sizeof(Vertex) == 28);
     for (const ModelPart* p : parts)

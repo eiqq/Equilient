@@ -20,6 +20,14 @@ std::string words(lua_State* l, const char* name, std::size_t limit = 1024) {
     lua_pop(l, 1);
     return text;
 }
+Component caption(lua_State* l, const char* name, std::size_t& bytes, int limit = 1024) {
+    if (!option(l, 2, name)) return {};
+    std::size_t n;
+    auto out = styled(l, -1, limit, &n);
+    bytes += n;
+    lua_pop(l, 1);
+    return out;
+}
 bool flag(lua_State* l, const char* name, bool value) {
     if (!option(l, 2, name)) return value;
     luaL_checktype(l, -1, LUA_TBOOLEAN);
@@ -59,13 +67,15 @@ struct Rows final : SelectionList {
 struct Steps final : Slider {
     using Slider::Slider;
     double low = 0, high = 1, step = 1, current = 0;
-    std::string label, unit;
+    Component label, unit;
     void set(double v) {
         current = std::clamp(low + std::round((v - low) / step) * step, low, high);
         value = (current - low) / (high - low);
         char digits[48];
         std::snprintf(digits, sizeof digits, "%.8g", current);
-        message = Component::literal((label.empty() ? "" : label + ": ") + digits + unit);
+        message = label;
+        message.extra.push_back(Component::literal((label.text.empty() && label.extra.empty() ? std::string{} : ": ") + digits));
+        message.extra.push_back(unit);
     }
     bool key(const KeyPress& e) override {
         if (!adjusting || (e.key != 79 && e.key != 80)) return Slider::key(e);
@@ -203,7 +213,7 @@ public:
             const auto mouse = [&](lua_State* l) { return lua_pushinteger(l, x), lua_pushinteger(l, y), 2; };
             paint(g, events[Draw], mouse);
             if (quit) return;
-            if (!title.text.empty()) g.centeredText(title, width / 2, 12, 0xffffffff);
+            if (!title.text.empty() || !title.extra.empty()) g.centeredText(title, width / 2, 12, 0xffffffff);
             WidgetScreen::draw(g, x, y, partial);
             if (events[Over] >= 0) g.nextStratum(), paint(g, events[Over], mouse);
         });
@@ -300,13 +310,13 @@ void change(lua_State* l, Page& p, Child& child) {
     auto& w = *child.widget;
     const bool active = flag(l, "active", w.active), visible = flag(l, "visible", w.visible);
     if (option(l, 2, "tooltip")) {
-        luaL_checktype(l, -1, LUA_TSTRING);
-        auto text = str(l, -1, 1024);
+        std::size_t size;
+        auto text = styled(l, -1, 1024, &size);
         lua_pop(l, 1);
-        if (p.bytes - child.tip + text.size() > 65536) luaL_error(l, "too much widget text");
-        p.bytes = p.bytes - child.tip + text.size(), child.tip = text.size();
-        if (text.empty()) w.tooltip.reset();
-        else w.tooltip = Component::literal(std::move(text));
+        if (p.bytes - child.tip + size > 65536) luaL_error(l, "too much widget text");
+        p.bytes = p.bytes - child.tip + size, child.tip = size;
+        if (!size) w.tooltip.reset();
+        else w.tooltip = std::move(text);
         if (child.kind == Bind) {
             auto& b = static_cast<Binding&>(w);
             b.hint = w.tooltip, b.refresh(b.selecting);
@@ -314,21 +324,21 @@ void change(lua_State* l, Page& p, Child& child) {
     }
     if (option(l, 2, "text")) {
         if (child.kind == Bind) luaL_error(l, "a key button shows the binding");
-        luaL_checktype(l, -1, LUA_TSTRING);
-        auto text = str(l, -1, child.kind == Multi ? 65536 : child.kind == Field ? 16384 : 1024);
+        std::size_t size;
+        auto text = styled(l, -1, child.kind == Multi ? 65536 : child.kind == Field ? 16384 : 1024, &size);
         lua_pop(l, 1);
-        if (p.bytes - child.length + text.size() > 65536) luaL_error(l, "too much widget text");
-        p.bytes = p.bytes - child.length + text.size(), child.length = text.size();
+        if (p.bytes - child.length + size > 65536) luaL_error(l, "too much widget text");
+        p.bytes = p.bytes - child.length + size, child.length = size;
         if (child.kind == Field || child.kind == Multi) {
             p.mute = true;
-            static_cast<EditBox&>(w).setValue(text);
+            static_cast<EditBox&>(w).setValue(plain(text, p.owner->owner.view()->at.ui.language));
             p.mute = false;
         } else if (child.kind == Slide) {
             auto& bar = static_cast<Steps&>(w);
             bar.label = std::move(text), bar.set(bar.current);
         } else {
-            if (child.kind == Choice || child.kind == Toggle) static_cast<CycleButton&>(w).valueOnly = text.empty();
-            w.message = Component::literal(std::move(text));
+            if (child.kind == Choice || child.kind == Toggle) static_cast<CycleButton&>(w).valueOnly = !size;
+            w.message = std::move(text);
         }
     }
     if (child.kind == List) {
@@ -381,9 +391,8 @@ template<Kind kind> int widget(lua_State* l) {
             return std::make_unique<Binding>(host, box, i);
         }
         if constexpr (kind == Multi) {
-            const auto hint = words(l, "hint");
-            p.bytes += hint.size();
-            auto w = std::make_unique<MultiLineEditBox>(host, box, Component::literal(hint));
+            const auto hint = caption(l, "hint", p.bytes);
+            auto w = std::make_unique<MultiLineEditBox>(host, box, hint);
             w->setMaxLength(number(l, "max", 1, 16384, 4096));
             w->maxLines = number(l, "lines", 1, 1024, 0);
             w->showLimit = false;
@@ -392,9 +401,8 @@ template<Kind kind> int widget(lua_State* l) {
         if constexpr (kind == Field) {
             auto w = std::make_unique<EditBox>(host, box);
             w->setMaxLength(number(l, "max", 1, 4096, 256));
-            const auto hint = words(l, "hint");
-            if (!hint.empty()) w->hint = Component::literal(hint);
-            p.bytes += hint.size();
+            auto hint = caption(l, "hint", p.bytes);
+            if (!hint.text.empty() || !hint.extra.empty()) w->hint = std::move(hint);
             return w;
         }
         if constexpr (kind == Toggle || kind == Choice) {
@@ -406,10 +414,10 @@ template<Kind kind> int widget(lua_State* l) {
                 const auto count = lua_rawlen(l, -1);
                 if (count < 2 || count > 128) luaL_error(l, "expected 2 to 128 choices");
                 for (std::size_t i = 1; i <= count; ++i) {
-                    lua_rawgeti(l, -1, lua_Integer(i)), luaL_checktype(l, -1, LUA_TSTRING);
-                    auto text = str(l, -1, 256);
-                    p.bytes += text.size();
-                    items.push_back(Component::literal(std::move(text)));
+                    lua_rawgeti(l, -1, lua_Integer(i));
+                    std::size_t n;
+                    items.push_back(styled(l, -1, 256, &n));
+                    p.bytes += n;
                     lua_pop(l, 1);
                 }
                 lua_pop(l, 1);
@@ -423,8 +431,7 @@ template<Kind kind> int widget(lua_State* l) {
             w->low = real(l, "min", -1e6, 1e6, 0), w->high = real(l, "max", -1e6, 1e6, 100);
             if (w->high - w->low < 1e-6) luaL_error(l, "max must exceed min");
             w->step = real(l, "step", 1e-6, w->high - w->low, std::min(1., w->high - w->low));
-            w->unit = words(l, "unit", 32), w->current = w->low;
-            p.bytes += w->unit.size();
+            w->unit = caption(l, "unit", p.bytes, 32), w->current = w->low;
             return w;
         }
         if constexpr (kind == List) {
@@ -505,7 +512,7 @@ int open(lua_State* l) {
     if (!room(s, ui)) return lua_pushnil(l), 1;
     auto next = std::make_unique<Page>(ui, s);
     lua_settop(l, 1), lua_pushvalue(l, 1);
-    next->title = Component::literal(words(l, "title", 256)), next->background = flag(l, "background", true);
+    next->title = caption(l, "title", next->bytes, 256), next->background = flag(l, "background", true);
     static const char* const names[] = {"layout", "draw", "over", "click", "release", "drag", "scroll", "key", "close"};
     for (int i = 0; i < Count; ++i) next->events[i] = callback(l, 1, names[i]);
     handle(l, kPage, next->serial);

@@ -105,8 +105,8 @@ Renderer::Renderer(std::shared_ptr<Baked> b, Game& g, const Options& o, const st
     lightmap = gfx.device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, 16, 16, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     gfx.device.clear(*lightmap, 1, 1, 1, 1);
     try {
-        look = addons::look(gfx);
-    } catch (const std::exception& e) { look.reset(), problems.push_back(e.what()); }
+        source = addons::look(gfx), sceneData = data;
+    } catch (const std::exception& e) { source.reset(), problems.push_back(e.what()); }
     std::vector<std::uint8_t> red(16 * 16 * 4, 255);  // OverlayTexture: 위 여덟 줄은 맞았을 때의 빨강, 아래는 흰빛
     for (int i = 0; i < 256; i++) {
         std::uint8_t* c = &red[std::size_t(i) * 4];
@@ -419,6 +419,15 @@ void Renderer::drawMixed(const gpu::TexturePtr& color, const gpu::TexturePtr& de
 }
 #endif
 
+void Renderer::updateLook(int w, int h, std::string& notice) {
+    if (!source) return;
+    const bool tracked = look && look->states;
+    look = source->update(w,h,game,options,sceneData,notice);
+    if (terrain && tracked != bool(look && look->states)) terrain->trackStates(!tracked);
+    useLook = false;
+    assets->entities.look = nullptr;
+}
+
 void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds) {
     gpu::Device& device = gfx.device;
     const float partial = time.world;
@@ -437,6 +446,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         const bool vanillaVertex = gfx.untouched({"core/terrain.vsh", "include/globals.glsl", "include/projection.glsl", "include/terrainglobals.glsl"});
         terrain = std::make_unique<Terrain>(gfx, world, assets->mesher, assets->blocks.atlas.width, assets->blocks.atlas.height,
                                             Terrain::Options{viewDistance, options.chunkSectionFadeInTime, vanillaVertex});
+        if (look && look->states) terrain->trackStates(true);
         terrain->rebuilt = [this](SectionPos at, std::int64_t started) { if (!transient.empty()) transient.rebuilt(at, started); };
     }
     terrain->setFade(options.chunkSectionFadeInTime);
@@ -513,8 +523,10 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     if (look) {
         frame.emplace(SceneFrame{gfx, *color, *depth, camera, dome && world.dimension().skyLight ? &*dome : nullptr, f, fluid,
                                  game.weather.thunderLevel(), time.delta, world.skyLight(bx, by, bz), epoch, *terrain, features, assets->blocks.texture(), *lightmap, options});
+        frame->seconds = seconds, frame->partial = partial, frame->interaction = interaction;
+        frame->brightness = env.number("visual/sky_light_factor",partial);
         useLook = look->prepare(*frame);
-        assets->entities.look = useLook ? look.get() : nullptr;
+        assets->entities.look = useLook ? look : nullptr;
     }
     updateLightmap();
     gfx.projection = gfx.uniform(Std140().mat4(camera.projection));
@@ -522,13 +534,16 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     auto unit = [](float x, float y, float z) { const float k = 1 / std::sqrt(x * x + y * y + z * z); return Float3{x * k, y * k, z * k}; };
     gfx.lighting = gfx.uniform(Std140().vec3(unit(0.2f, 1, -0.7f)).vec3(world.dimension().netherShade ? unit(-0.2f, -1, 0.7f) : unit(-0.2f, 1, 0.7f)));
 
+    const bool split = useLook && look->separate;
+    const bool improved = options.improvedTransparency && !(useLook && look->sorted);
     const bool insideBlock = game.spectator() && game.blocks[world.block(bx, by, bz)].is(BlockFacts::SolidRender);
-    { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates, !options.improvedTransparency, useLook ? look->view : nullptr, useLook ? look->inner : nullptr); }
+    { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates, !improved, useLook ? look->view : nullptr, useLook ? look->inner : nullptr); }
     if (debug && debug->enabled(DebugScreen::Id::ChunkRenderStats)) drawnSections = terrain->drawn(camera);
 
     const int skyDarken = int(15.0f - env.number("gameplay/sky_light_level", 1));
     features.clear();
-    assets->drawer.improved = options.improvedTransparency;
+    features.scene = useLook && (look->programs || look->states) ? look : nullptr;
+    assets->drawer.improved = improved;
     assets->drawer.moving.begin({&world, &game.blocks, &assets->blockModels, &assets->tints, &assets->blocks.texture(), options.ao, options.cutoutLeaves});
     features.overlay = overlay.get();
     assets->drawer.begin(seconds, options.glintSpeed);
@@ -561,6 +576,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     assets->entities.gizmos = hitboxes ? &gizmos : nullptr;
     assets->entities.lineWidth = std::max(2.5f, width / 1920 * 2.5f), assets->entities.fov = seen.fov, assets->entities.aspect = width / height;
     { PROFILE("엔티티"); assets->entities.submit(features, camera, time, *terrain, level, skyDarken); }
+    features.material = 0;
     { PROFILE("블록 엔티티"); assets->blockEntities.submit(features, camera, partial, *terrain, level); }
     for (const auto& [at, stage] : game.cracks) {
         const BlockPos p = World::unpacked(at);
@@ -573,9 +589,9 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
                              {float(p.x - eye[0]) + float(shift[0]), float(p.y - eye[1]) + float(shift[1]), float(p.z - eye[2]) + float(shift[2])}, stage);
     }
     if (!transient.empty()) transient.submit(features, camera, world, game.blocks, assets->blockModels, assets->drawer, assets->blocks.texture(), assets->tints, options.ao, options.cutoutLeaves, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-    if (interaction && self) outliner.submit(features, assets->drawer, game, *interaction, camera, width, hit, self->hidden, options.highContrastBlockOutline, options.improvedTransparency);
+    if (interaction && self) outliner.submit(features, assets->drawer, game, *interaction, camera, width, hit, self->hidden, options.highContrastBlockOutline, improved);
     if (extra) { PROFILE("입자"); extra(features, camera, partial); }
-    { PROFILE("정점 올리기"); assets->drawer.upload(), features.prepare(options.improvedTransparency, useLook), gizmos.prepare(); }
+    { PROFILE("정점 올리기"); assets->drawer.upload(), features.prepare(improved, split), gizmos.prepare(); }
     { PROFILE("비"); rain->prepare(world, game.registries, camera, gameTime, partial, rainLevel, options.weatherRadius, game.seaLevel); }
     border->prepare(game.border, camera, partial, distance, far, seconds);
     const Float4 cloudColor = env.get("visual/cloud_color", partial);
@@ -591,12 +607,15 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     device.mark("올리기, 모델 펴기");
     const gpu::Texture& surfaceLight = useLook ? look->light(*frame) : *lightmap;
     if (useLook) look->before(*frame);
+    gfx.scene = useLook && look->programs ? look : nullptr;
+
     // 바닐라는 하늘을 먼저 칠하고 땅으로 덮는다. 불투명한 땅은 섞지 않고 덮어쓰므로, 땅을 먼저 그리고 아직 빈 픽셀에만 하늘을 칠해도 그림이 같다. 가려질 하늘을 셈하지 않는다 (팩의 하늘은 무거울 수 있다).
     // 그다음의 엔티티와 글자는 섞을 수 있으니 하늘 뒤에 그린다
 #if MC >= 260400
     const gpu::SamplerInfo nearest{false, false, false, false, 1, 0};
-    const bool mixed = options.improvedTransparency;
-    if (options.improvedFog) {  // LevelRenderer.addSkyPass: 땅의 안개가 이 그림을 본다
+    const bool mixed = improved;
+    const bool foggy = options.improvedFog && !gfx.scene;  // 쉐이더팩은 하늘과 안개를 스스로 그린다
+    if (foggy) {  // LevelRenderer.addSkyPass: 땅의 안개가 이 그림을 본다
         fit(apart.sky, VK_FORMAT_R8G8B8A8_UNORM, *color);
         gpu::RenderPass pass(device, {{apart.sky.get(), f.color}});
         if (dome && f.renderSky) sky->render(pass, camera.view, *dome);
@@ -613,23 +632,23 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         features.draw(Features::Mask, pass, gfx, camera.view);
     }
     device.mark("하늘, 구름, 물막이");
-    const std::string ground = options.improvedFog ? mixed ? "_fog_clouds" : "_fog" : "", water = ground + (masked ? "_mask" : "");  // Pipelines.java 의 이름
-    const bool skyLast = used.skyLast = !options.improvedFog && plainGround && sky->canFollow;
+    const std::string ground = foggy ? mixed ? "_fog_clouds" : "_fog" : "", water = ground + (masked ? "_mask" : "");  // Pipelines.java 의 이름
+    const bool skyLast = used.skyLast = !foggy && plainGround && sky->canFollow && !(useLook && look->customSky);
     used.faint = false;
     std::optional<std::array<float, 4>> fresh = f.color;
 #else
-    const bool skyLast = used.skyLast = plainGround && sky->canFollow;
+    const bool skyLast = used.skyLast = plainGround && sky->canFollow && !(useLook && look->customSky);
     used.faint = false;
     std::optional<std::array<float, 4>> fresh = std::array<float, 4>{f.color[0], f.color[1], f.color[2], 0};
 #endif
     std::optional<float> freshDepth = 0.0f;
 #if MC >= 260400
-    if (dome && f.renderSky && !skyLast && !options.improvedFog) {
+    if (dome && f.renderSky && !skyLast && !foggy) {
 #else
     if (dome && f.renderSky && !skyLast) {
 #endif
         gpu::RenderPass pass(device, {{color.get(), std::exchange(fresh, std::nullopt)}}, {depth.get(), std::exchange(freshDepth, std::nullopt)});
-        sky->render(pass, camera.view, *dome);
+        sky->render(pass, camera.view, *dome, false, useLook && look->customSky ? &f.color : nullptr);
         device.mark("하늘");
     }
     const gpu::SamplerInfo chunkSampler{true, true, false, false, options.anisotropy(), 1000};
@@ -656,22 +675,33 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
             device.mark("하늘");
         }
     };
-    if (useLook) {
+    const bool late = useLook && look->late;
+    const bool splitHand = split && (late || look->splitHand);
+    const auto drawHands = [&](bool keep, bool rest, SceneLook::HandPart part = SceneLook::Whole) {
+        if (!self) return;
+        PROFILE("손");
+        auto* saved = gfx.scene;
+        if (useLook && look->programs) gfx.scene = look, look->hand = true, look->rest = rest, look->handPart = part;
+        self->draw(gfx, camera, view, level, skyDarken, time.player, *color, *depth, *lightmap, *overlay, keep, firstPerson);
+        if (gfx.scene) look->hand = look->rest = false, look->handPart = SceneLook::Whole, gfx.scene = saved;
+    };
+    if (split) {
         {
             gpu::RenderPass pass(device, {{color.get(), std::exchange(fresh, std::nullopt)}}, {depth.get(), std::exchange(freshDepth, std::nullopt)});
             drawGround(pass);
             draw(pass, Features::Opaque, Features::Surfaces);
             draw(pass, Features::DepthModels, Features::Surfaces);
         }
+        if (splitHand) drawHands(true, false, SceneLook::SolidHand);
         look->after(*frame);
     }
     {
         gpu::RenderPass pass(device, {{color.get(), fresh}}, {depth.get(), freshDepth});
-        if (!useLook) drawGround(pass);
-        draw(pass, Features::Opaque, useLook ? Features::Details : Features::All);
+        if (!split) drawGround(pass);
+        draw(pass, Features::Opaque, split ? Features::Details : Features::All);
         gizmos.draw(Features::Opaque, pass, gfx);
 #if MC >= 260400
-        if (dome && f.renderSky && options.improvedFog) {  // blitSky: 아직 아무것도 없는 자리에만
+        if (dome && f.renderSky && foggy) {  // blitSky: 아직 아무것도 없는 자리에만
             pass.setPipeline(gfx.pipeline("blit_sky"));
             gfx.bindDefaults(pass);
             pass.setTexture("InSampler", *apart.sky, nearest);
@@ -679,13 +709,13 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
             device.mark("하늘 옮기기");
         }
 #endif
-        if (!options.improvedTransparency) {
+        if (!improved) {
         draw(pass, Features::Clear);
         gizmos.draw(Features::Clear, pass, gfx);
         draw(pass, Features::ClearItems);
         device.mark("엔티티");
 #if MC >= 260400
-        if (useLook) lend(pass);  // 빛을 합성한 뒤에는 새 패스다
+        if (split) lend(pass);  // 빛을 합성한 뒤에는 새 패스다
         terrain->draw(Layer::Translucent, pass, assets->blocks.texture(), chunkSampler, *lightmap, ("translucent_terrain_multidraw" + water).c_str());
 #else
         terrain->draw(Layer::Translucent, pass, assets->blocks.texture(), chunkSampler, *lightmap);
@@ -698,7 +728,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         device.mark("구름, 비");
         }
     }
-    if (options.improvedTransparency) {
+    if (improved) {
         PROFILE("개선된 투명도");
 #if MC >= 260400
         drawMixed(color, depth, camera, {true, true, false, false, options.anisotropy(), 1000}, cloudy, water);
@@ -713,6 +743,10 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         device.mark("개선된 투명도");
     }
 
+    gfx.scene = nullptr;
+    if (splitHand) drawHands(true, false, SceneLook::ClearHand);
+    else if (late) drawHands(true, false);  // 팩의 후처리는 손까지 그린 그림을 본다
+    if (useLook) look->translucent(*frame);
     if (!features.empty(Features::Outlines)) {  // 발광 테두리: 따로 그려서 테만 남긴 다음 화면에 얹는다
         if (!outline || outline->width != color->width || outline->height != color->height) outline = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, color->width, color->height, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
         {
@@ -722,12 +756,14 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         if (post.has("minecraft:entity_outline")) post.apply("minecraft:entity_outline", color, depth, {{"minecraft:entity_outline", {outline, nullptr}}});
     }
 
-    if (!features.empty(Features::OnTop)) {
+    const auto drawTop = [&] {
+        if (features.empty(Features::OnTop)) return;
         gpu::RenderPass pass(device, {{color.get(), {}}});
         pass.setTexture("Sampler1", *overlay, {true, true, false, false, 1, 0});
         pass.setTexture("Sampler2", *lightmap, {true, true, false, false, 1, 0});
         features.draw(Features::OnTop, pass, gfx, camera.view);
-    }
+    };
+    if (!late) drawTop();
 
     PROFILE("후처리와 손");
     if (!effectsReady || requested != game.postEffects || lastSpectated != spectated) {
@@ -742,10 +778,24 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         lastEffects.swap(effects);
     }
     const bool keep = !lastEffects.empty();
-    gizmos.drawTop(gfx, *color, *depth, *lightmap, keep);
-    if (self) {
-        PROFILE("손");
-        self->draw(gfx, camera, view, level, skyDarken, time.player, *color, *depth, *lightmap, *overlay, keep, firstPerson);
+    if (!late) {
+        gizmos.drawTop(gfx, *color, *depth, *lightmap, keep);
+        if (!splitHand) drawHands(keep, false);
+    }
+    if (late) {  // 팩의 그림이 끝났다. 팩이 맡지 않은 것을 그 위에 얹는다
+        look->finish(*frame);
+        gfx.scene = look, look->rest = true;
+        {
+            gpu::RenderPass pass(device, {{color.get(), {}}}, {depth.get(), {}});
+            for (const auto stage : {Features::Opaque, Features::DepthModels, Features::Clear, Features::ClearItems, Features::LateClear}) {
+                draw(pass, stage);
+                if (stage == Features::Opaque || stage == Features::Clear) gizmos.draw(stage, pass, gfx);
+            }
+            border->draw(pass);
+        }
+        look->rest = false, gfx.scene = nullptr;
+        if (std::exchange(look->left, false)) drawHands(true, true);
+        drawTop(), gizmos.drawTop(gfx, *color, *depth, *lightmap, true);
     }
     if (!features.empty(Features::Outlines)) {
         gpu::RenderPass pass(device, {{color.get(), {}}});
@@ -754,7 +804,8 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         pass.setTexture("InSampler", *outline, {});
         pass.draw(3);
     }
-    for (const auto& id : lastEffects) post.apply(id, color, depth);
+    if (useLook && !late) look->finish(*frame);
+    for (const auto& id : lastEffects) post.apply(id, color, depth);  // 서버의 화면 효과는 팩의 그림 위에
     device.mark("테두리, 손, 후처리");
 }
 

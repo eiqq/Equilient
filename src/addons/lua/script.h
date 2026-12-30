@@ -39,6 +39,8 @@ class View;
 extern Running* runningHead;
 class Page;
 struct Colors;
+struct Changes;
+struct Art;
 using Clock = std::chrono::steady_clock;
 inline double seconds() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 struct Transition {
@@ -66,8 +68,8 @@ struct Adjustments {
 };
 using Drawing = std::vector<std::function<void(GuiGraphics&)>>;
 struct DrawingBudget {
-    std::uint64_t letters = 0, tiled = 0;
-    std::size_t calls = 0;
+    std::uint64_t letters = 0, tiled = 0, retained = 0;
+    std::size_t calls = 0, maxCalls = kDraws, maxLetters = 65536;
     Clock::time_point start = Clock::now();
 };
 struct Picture {  // client.picture 가 만든 그림. Lua 의 userdata 안에 점들과 함께 있어 메모리 한도에 든다. Lua 는 그 속을 보지 못한다
@@ -83,7 +85,7 @@ struct Mark {  // 세계에 그릴 것 하나 (world 의 w)
     std::uint32_t color, fill;  // fill: Box 를 채울 색. 0 이면 테두리만
     float size;                 // 선의 굵기, 글의 크기
     bool top;                   // 벽에 가려지지 않는다
-    std::string text;
+    StyledText text;
 };
 
 struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프로그램이 끝날 때까지 있다
@@ -150,7 +152,7 @@ struct ScreenLock {
 };
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Tab, TabChat, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -167,7 +169,7 @@ public:
     Page *page = nullptr, *layer = nullptr;
     struct Local {
         int run = LUA_NOREF, complete = LUA_NOREF;
-        std::string help, usage;
+        std::shared_ptr<const Component> help, usage;
         std::uint64_t order = 0;
         bool warned = false;
     };
@@ -184,7 +186,12 @@ public:
     void closeScreen();
     void forget(int ref) { if (ref >= 0) luaL_unref(L, LUA_REGISTRYINDEX, ref); }
     struct Canvas* canvas = nullptr; // hud 를 다루는 중이면 그리는 곳
-    int pen = LUA_NOREF;             // hud 에 넘기는 g
+    int pen = LUA_NOREF;
+    std::shared_ptr<Changes> changes;
+    std::shared_ptr<Art> art;
+    unsigned redraw = 0;
+    bool drawingItem = false, redrawNext = false, refreshTooltip = false;
+    int stacks = LUA_NOREF;             // hud 에 넘기는 g
     std::vector<Mark>* sketch = nullptr;  // world 를 다루는 중이면 그린 것이 쌓이는 곳
     int brush = LUA_NOREF;           // world 에 넘기는 w
     bool through = false, smooth = false;  // w:through, w:smooth
@@ -340,9 +347,25 @@ void openHud(lua_State* l);     // hud 에 넘기는 g
 void openShapes(lua_State* l);  // world 에 넘기는 w, client.picture
 void openAct(lua_State* l);     // input, screen, file, 그리고 player 와 client 에서 플레이어 대신 하는 것
 void openFiles(lua_State* l);
+void openTabs(lua_State* l);    // tabs (script_tabs.cpp)
+void tabEvent(const char* kind, const Tab& tab);
+void tabChat(int id, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);
+void pushChat(lua_State* l, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);  // script_hud.cpp: "chat" 이 받는 text 와 info
 void openControls(lua_State* l);
 void openScreens(lua_State* l);
 void openHooks(lua_State* l);
+void openItems(lua_State* l);
+void watchWorld(Script* s);
+void batches(Script& s);
+void pushTarget(lua_State* l, const HitResult& hit);
+void remember(lua_State* l, const ItemStack& stack);
+ItemStack stackAt(lua_State* l, int index);
+std::size_t stackBytes(const ItemStack&);
+void decorateItem(GuiGraphics&, const ItemStack&, int x, int y, const char* where);
+void tooltip(GuiGraphics&, const ItemStack&, ItemLines&);
+Component styled(lua_State* l, int index, std::size_t limit, std::size_t* size = nullptr);
+void parts(lua_State* l, const Component& text, const Language* language);
+bool titleEvent(const char* kind, Component* text, int* times);
 bool decorate(ScreenHost&, Screen&, const Panel&, std::shared_ptr<Screen>&);
 bool validId(const std::string& id);
 bool active(const Running& r);

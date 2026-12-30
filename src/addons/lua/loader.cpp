@@ -146,6 +146,10 @@ void manifest(Loaded& p, const Pack& files, const std::string& version) {
     }
     if (!j.is(Type::Object)) bad("must be an object {...}", "{...} 여야 합니다");
     if (const int api = whole(need(j, "api"), "\"api\"", 1, 1000000); api > kApi) bad("needs a newer Equilient (api " + std::to_string(api) + ")", "더 새로운 Equilient가 있어야 합니다 (api " + std::to_string(api) + ")");
+    if (const Json* order = j.find("resources")) {
+        if (!order->is(Type::String) || order->string() != "top") bad("resources", "expected top", "top 만 쓸 수 있습니다");
+        p.top = true;
+    }
     const std::string id = text(need(j, "id"), "\"id\"");
     if (!named(id, kId) || device(id)) bad("\"id\" must be 1 to 32 of a-z, 0-9, _ and -: " + id, "\"id\" 는 a-z, 0-9, _, - 로 1~32자여야 합니다: " + id);
     p.addon.id = keep(p, id);
@@ -198,6 +202,27 @@ std::shared_ptr<Pack> Loaded::open() const {
     return Pack::fromZip({std::istreambuf_iterator<char>(in), {}}, true);
 }
 
+bool hasResources(const Pack& files, bool required) {
+    constexpr std::string_view root = "resources/assets/";
+    bool assets = false;
+    files.list(root, [&](const std::string& path) {
+        if (path.back() == '/') return;
+        auto name = path.substr(root.size());
+        const auto slash = name.find('/');
+        if (!slash || slash == name.npos || path.find("/../") != name.npos || name.find("//") != name.npos ||
+            !validNamespace(name.substr(0, slash)) || !validPath(name.substr(slash + 1)))
+            bad("resources", "invalid asset path", "잘못된 자원 경로입니다");
+        assets = true;
+    });
+    if (required && !assets) bad("resources", "missing assets", "assets 가 없습니다");
+    if (assets && files.has("resources/pack.mcmeta")) try {
+        if (!Json::parse(*files.read("resources/pack.mcmeta")).is(Type::Object)) throw std::runtime_error("metadata");
+    } catch (const std::exception&) {
+        bad("resources/pack.mcmeta", "invalid metadata", "팩 정보가 올바르지 않습니다");
+    }
+    return assets;
+}
+
 std::shared_ptr<Loaded> one(const fs::path& at, const std::string& version) {
     auto p = std::make_shared<Loaded>();
     p->path = at, p->file = at.filename().u8string();
@@ -205,7 +230,15 @@ std::shared_ptr<Loaded> one(const fs::path& at, const std::string& version) {
     try {
         const auto files = p->open();
         measure(*files), manifest(*p, *files, version);
-        if (!files->has("main.lua")) bad("main.lua", "the file is missing", "파일이 없습니다");
+        if (hasResources(*files, p->top)) {
+            p->resources = [raw = p.get()] {
+                auto opened = raw->open();
+                measure(*opened);
+                hasResources(*opened, true);
+                return opened->subtree("resources/");
+            };
+        } else if (!files->has("main.lua")) bad("main.lua", "the file is missing", "파일이 없습니다");
+        if (!files->has("main.lua")) return p;
     } catch (const Bad& e) {
         p->problem = e.what();
     } catch (const std::exception&) {

@@ -141,7 +141,7 @@ std::vector<WindowEvent> Window::poll() {
 }
 
 void Window::grabMouse(bool on) {
-    if (grabbed == on) return;
+    if (asleep || grabbed == on) return;
     grabbed = on, skip = skip || on;
     const auto [w, h] = points();
     mouseX = float(w / 2), mouseY = float(h / 2);
@@ -152,8 +152,12 @@ void Window::grabMouse(bool on) {
 
 std::pair<float, float> Window::mouse() const { return {mouseX, mouseY}; }
 
-const bool* Window::keyboard(int& count) const { return SDL_GetKeyboardState(&count); }
+const bool* Window::keyboard(int& count) const {
+    static const bool none[1]{};
+    return asleep ? count = 1, none : SDL_GetKeyboardState(&count);
+}
 bool Window::pressed(int key) const {
+    if (asleep) return false;
     if (acting.count(key)) return true;
     if (!focus || !key) return false;
     if (key < 0) return key >= -32 && (SDL_GetMouseState(nullptr, nullptr) & (1u << (-key - 1)));
@@ -163,7 +167,7 @@ bool Window::pressed(int key) const {
 }
 
 void Window::textInput(bool on) {
-    if (typing == on) return;
+    if (asleep || typing == on) return;
     typing = on;
     if (hidden) return;
     if (on) SDL_StartTextInput(window), SDL_ClearComposition(window);
@@ -171,6 +175,7 @@ void Window::textInput(bool on) {
 }
 
 void Window::textArea(int x, int y, int w, int h) {
+    if (asleep) return;
     if (const std::array<int, 4> next{x, y, std::max(1, w), std::max(1, h)}; next != area) {
         area = next;
         const SDL_Rect r{area[0], area[1], area[2], area[3]};
@@ -272,7 +277,7 @@ void Window::raise() {
 }
 
 void Window::cursor(int next) {
-    if (next == shape || hidden) return;
+    if (asleep || next == shape || hidden) return;
     static SDL_Cursor* made[SDL_SYSTEM_CURSOR_COUNT]{};
     SDL_Cursor*& c = made[shape = next];
     if (!c) c = SDL_CreateSystemCursor(SDL_SystemCursor(next));
@@ -280,7 +285,7 @@ void Window::cursor(int next) {
 }
 
 void Window::showCursor(bool on) {
-    if (hidden) return;
+    if (asleep || hidden) return;
     if (on) SDL_ShowCursor();
     else SDL_HideCursor();
 }
