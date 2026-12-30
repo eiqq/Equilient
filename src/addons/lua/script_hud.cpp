@@ -316,7 +316,8 @@ bool View::down(const std::string& id, bool& known) const {
     return known = false;
 }
 
-bool View::frame(int, bool) {
+bool View::frame(int scale, bool seen) {
+    if (on.film) film(scale, seen);
     bool changed = std::exchange(invalidated, false);
     if (partsBudget) partsBudget.reset();
     if (changed && !replacements.empty()) {

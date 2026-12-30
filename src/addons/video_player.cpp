@@ -1,13 +1,13 @@
 #include "video_player.h"
-#include "../../log.h"
+#include "../log.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
 #include <wrl.h>
-#include "../../../third_party/webview2/WebView2.h"
-#include "../../../third_party/webview2/WebView2EnvironmentOptions.h"
+#include "../../third_party/webview2/WebView2.h"
+#include "../../third_party/webview2/WebView2EnvironmentOptions.h"
 
 #include <atomic>
 #include <cstdio>
@@ -35,15 +35,17 @@ constexpr char kPage[] = R"page(<!doctype html><meta charset="utf-8"><meta name=
 const q = new URLSearchParams(location.search), say = s => chrome.webview.postMessage(s);
 let player;
 function onYouTubeIframeAPIReady() {
-  player = new YT.Player('p', {width: '100%', height: '100%', videoId: q.get('v'), host: 'https://www.youtube-nocookie.com', playerVars: {autoplay: 1, playsinline: 1, rel: 0, fs: 0, disablekb: 1, start: +q.get('start')},
+  player = new YT.Player('p', {width: '100%', height: '100%', videoId: q.get('v'), host: 'https://www.youtube-nocookie.com', playerVars: {autoplay: 1, playsinline: 1, rel: 0, fs: 0, disablekb: 1, start: +q.get('start'), ...(q.get('cc') ? {cc_load_policy: 1, cc_lang_pref: q.get('cc')} : {})},
     events: {onReady: e => { e.target.setVolume(+q.get('volume')); e.target.playVideo(); }, onStateChange: e => say('state ' + e.data), onError: e => say('error ' + e.data)}});
 }
 chrome.webview.addEventListener('message', e => {
   if (!player || !player.setVolume) return;
   if (e.data == 'show') player.playVideo();
   else if (e.data == 'hide') player.pauseVideo();
+  else if (e.data.startsWith('seek ')) player.seekTo(+e.data.slice(5), true);
   else player.setVolume(+e.data), setTimeout(() => say('volume ' + player.getVolume()), 200);
 });
+setInterval(() => player && player.getCurrentTime && say('time ' + player.getCurrentTime()), 250);
 </script><script src="https://www.youtube.com/iframe_api" onerror="say('error load')"></script>
 )page";
 
@@ -68,6 +70,8 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
     std::atomic<int> heard{-1};
     std::atomic<int> error{0};
     std::atomic<bool> prepared{false};
+    std::atomic<double> at_{-1};       // 페이지가 알려 준 자리(초)와 그때
+    std::atomic<ULONGLONG> heardAt{0};
     std::mutex lock;  // 아래 셋
     std::vector<std::function<void()>> jobs;
     std::string clicked;
@@ -168,7 +172,9 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             const std::string s = message.get();
             if (s == "state 1") self->state = State::Playing, self->say(self->volume);  // 켜지는 동안 바꾼 음량까지
             else if (s.compare(0, 7, "volume ") == 0) self->heard = std::atoi(s.c_str() + 7);
+            else if (s == "state 2") self->state = State::Paused;
             else if (s == "state 0") self->state = State::Ended;
+            else if (s.compare(0, 5, "time ") == 0) self->at_ = std::atof(s.c_str() + 5), self->heardAt = GetTickCount64();
             else if (s.compare(0, 6, "error ") == 0) self->error = std::atoi(s.c_str() + 6), self->state = State::Failed;
             return S_OK;
         }).Get(), &token);
@@ -217,7 +223,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
     void say(int percent) { if (view) view->PostWebMessageAsString(std::to_wstring(percent).c_str()); }
 
     void close() {
-        turn++, heard = -1;
+        turn++, heard = -1, at_ = -1;
         view.Reset();
         if (window) DestroyWindow(std::exchange(window, nullptr));  // 창부터 치운다. 브라우저가 다 닫히기를 기다리지 않는다
         if (controller) controller->Close();
@@ -233,14 +239,14 @@ VideoPlayer::~VideoPlayer() {
     if (d->working) d->ask([i = d.get()] { i->leaving = true; });
 }
 
-void VideoPlayer::play(const std::string& id, int start, int volume) {
+void VideoPlayer::play(const std::string& id, int start, int volume, const std::string& captions) {
     if (id.size() != 11 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != id.npos) {
         stop(), d->state = State::Failed;
         return;
     }
     d->prepared = false, d->error = 0;
     d->state = State::Opening, d->heard = -1, d->loud = volume;
-    d->ask([i = d.get(), volume, address = L"https://" + std::wstring(kHost) + L"/player.html?v=" + std::wstring(id.begin(), id.end()) + L"&start=" + std::to_wstring(start) + L"&volume=" + std::to_wstring(volume)] {
+    d->ask([i = d.get(), volume, address = L"https://" + std::wstring(kHost) + L"/player.html?v=" + std::wstring(id.begin(), id.end()) + L"&start=" + std::to_wstring(start) + L"&volume=" + std::to_wstring(volume) + L"&cc=" + std::wstring(captions.begin(), captions.end())] {
         i->close();
         i->volume = volume, i->address = address;
         i->open();
@@ -261,6 +267,14 @@ void VideoPlayer::setVolume(int percent) {
     if (std::exchange(d->loud, percent) != percent) d->ask([i = d.get(), percent] { i->volume = percent, i->say(percent); });
 }
 int VideoPlayer::heard() const { return d->heard; }
+void VideoPlayer::seek(double seconds) {
+    d->at_ = seconds, d->heardAt = GetTickCount64();
+    d->ask([i = d.get(), seconds] { if (i->view) i->view->PostWebMessageAsString((L"seek " + std::to_wstring(seconds)).c_str()); });
+}
+double VideoPlayer::time() const {  // 페이지는 1초에 네 번 알려 준다. 그 사이는 흐른 만큼 더한다
+    const double at = d->at_;
+    return at < 0 || d->state != State::Playing ? at : at + double(std::min<ULONGLONG>(GetTickCount64() - d->heardAt, 500)) / 1000;
+}
 std::string VideoPlayer::takeLink() {
     const std::lock_guard<std::mutex> hold(d->lock);
     return std::exchange(d->clicked, {});

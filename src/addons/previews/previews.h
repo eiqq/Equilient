@@ -2,7 +2,7 @@
 #include "../chat_guest.h"
 #include "../../gui.h"
 #include "link_previews.h"
-#include "video_player.h"
+#include "../video_player.h"
 
 namespace mc::addons {
 

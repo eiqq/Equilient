@@ -1,6 +1,6 @@
 // 유튜브 플레이어가 정말 켜지고, 재생되고, 닫히는지. 인터넷이 있어야 해서 check.py 에는 넣지 않는다. 창은 화면 밖에 둔다
 //   verify_video [영상 번호]
-#include "../addons/previews/video_player.h"
+#include "../addons/video_player.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -8,6 +8,7 @@
 #include <objbase.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #pragma comment(lib, "gdi32.lib")
@@ -40,16 +41,29 @@ int main(int argc, char** argv) {
         VideoPlayer p(window, "third_party/webview2/WebView2Loader.dll", std::filesystem::absolute("build/video/browser"));
         p.place(100, 100, 640, 360, true);
         ULONGLONG t = GetTickCount64();
-        p.play(argc > 1 ? argv[1] : "dQw4w9WgXcQ", 43, 3);
+        p.play(argc > 1 ? argv[1] : "dQw4w9WgXcQ", 43, 0);  // 제작자가 옆에서 게임을 한다
         check(until(p, {State::Playing, State::Failed}, 25000) && p.state() == State::Playing, "재생된다");
         std::printf("     %llu ms\n", GetTickCount64() - t);
         const auto hears = [&](int percent) {
             for (t = GetTickCount64(); p.heard() != percent && GetTickCount64() - t < 4000;) until(p, {}, 50);
             return p.heard() == percent;
         };
-        check(hears(3), "처음 정한 음량으로 나온다");
+        check(hears(0), "처음 정한 음량으로 나온다");
         p.setVolume(1);
         check(hears(1), "재생하는 중에 바꿔도 바로 먹는다");
+        until(p, {}, 600);
+        const double at = p.time();
+        until(p, {}, 1000);
+        check(at >= 43 && at < 75 && p.time() > at + .6 && p.time() < at + 1.6, "지금 자리를 알고 흐른다");
+        p.seek(120), until(p, {}, 2500);
+        check(p.time() >= 120 && p.time() < 124, "자리를 옮긴다");
+        p.place(100, 100, 640, 360, false);
+        check(until(p, {State::Paused}, 3000), "숨기면 멈춘다");
+        const double stopped = p.time();
+        until(p, {}, 700);
+        check(std::abs(p.time() - stopped) < .3, "멈춘 동안 자리가 그대로다");
+        p.place(100, 100, 640, 360, true);
+        check(until(p, {State::Playing}, 3000), "보이면 이어진다");
         // 게임을 붙잡는 시간. 부르는 스레드가 기다린 것만 잰다
         const auto cost = [&](const char* what, const auto& call) {
             LARGE_INTEGER a, b, f;

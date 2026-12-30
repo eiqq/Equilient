@@ -3162,6 +3162,34 @@ static void richText(Desktop& d, lua::Script& a, lua::Script& b) {
     w.host.open(nullptr);
 }
 
+static void videos(Desktop& d, addons::Link& link, lua::Script& a) {  // 플레이어를 정말로 켜는 것은 dev/tools/cinema_live.py
+    auto& w=d.w;
+    check(ask(a,R"lua(
+        for _,t in ipairs{{},{id="short"},{id="aaaaaaaaaa!"},{id="aaaaaaaaaaa",start=-1},{id="aaaaaaaaaaa",volume=101},{id="aaaaaaaaaaa",captions="k o"}} do
+          if pcall(video.play,t) then return "played" end
+        end
+        return not pcall(video.thumbnail,"x") and not pcall(video.play) and video.play{id="aaaaaaaaaaa"}==nil
+    )lua")=="true","video: 잘못된 인자, 창이 없으면 nil");
+    w.place.window=&w;
+    w.feed.hud.guests=addons::chat(w.place);
+    auto& v=w.view("kit");
+    const auto answer=[&](bool yes) { for (int y=100;y<340 && d.now;y+=8) d.click(yes?240:400,y); };
+    check(ask(a,"v=video.play{id='aaaaaaaaaaa',start=5} return v:state()=='asking' and v:time()==nil and getmetatable(v)==false")=="true","처음에는 묻는다");
+    v.frame(2,true);
+    check(d.now && std::string_view(d.now->panel().name)=="confirm","본체가 묻는 창");
+    d.draw(), answer(false);
+    check(!d.now && w.options.get("videoAllowed.kit").empty() && ask(a,"return v:state()=='stopped' and video.play{id='aaaaaaaaaaa'}==nil")=="true","아니요: 게임을 끌 때까지 다시 묻지 않는다");
+    v.on.noVideo=false;
+    ask(a,"v=video.play{id='aaaaaaaaaaa'}"), v.frame(2,true), answer(true);
+    check(!d.now && w.options.get("videoAllowed.kit")=="true" && ask(a,"return v:state()")=="loading","예: 그 인스턴스에 적어 둔다");
+    check(ask(a,"local old=v v=video.play{id='bbbbbbbbbbb',captions='ko',volume=0} v:volume(10) v:seek(3) return v:state()=='loading' and old:state()=='stopped' and not pcall(v.volume,v,101) and not pcall(v.place,v,0,0,0,9)")=="true","다음부터는 묻지 않고, 새 것이 앞의 것을 끝낸다");
+    check(ask(a,"v:stop() return v:state()")=="stopped","v:stop");
+    ask(a,"v=video.play{id='aaaaaaaaaaa'}"), link.event(addons::Leave);
+    check(!v.on.film,"서버를 떠나면 끝난다");
+    link.event(addons::Join);
+    w.place.window=nullptr;
+    w.feed.hud.guests=addons::chat(w.place);
+}
 static void roundFour() {
     using C=addons::Controls;
     Bytes plain;
@@ -3190,6 +3218,7 @@ static void roundFour() {
     reset();
     richText(d,w.script("kit"),w.script("probe"));
     faces(d,w.script("kit"));
+    videos(d,link,w.script("kit"));
     auto& a=w.script("kit");
     ask(a,"for _,k in ipairs({'item','tooltip','attack','use','break','block_entities','entities'}) do client.on(k,function() end) end");
     for (int i=a.errors;i<lua::kErrors;i++) ask(a,"error('off')");

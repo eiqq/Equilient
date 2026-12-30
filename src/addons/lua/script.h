@@ -43,6 +43,8 @@ class Page;
 struct Colors;
 struct Changes;
 struct Art;
+struct Film;    // script_video.cpp
+struct Thumbs;
 using Clock = std::chrono::steady_clock;
 inline double seconds() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 struct Transition {
@@ -123,6 +125,9 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     std::size_t sent = 0;                    // 이 1초에 서버로 보낸 양
     Clock::time_point sentAt;
     unsigned ticks = 0;                      // 지나간 틱. 세계에 그린 것과 그림은 틱마다 한 번만 새로 한다
+    std::shared_ptr<Film> film;              // video.play. 서버를 떠나거나 다시 읽거나 꺼지면 끝난다
+    std::shared_ptr<Thumbs> thumbs;          // video.thumbnail
+    bool noVideo = false;                    // 플레이어가 영상을 거절했다. 게임을 끌 때까지
     KeyBinds* keys = nullptr;                // input 이 누른 키가 있는 곳. 붙은 화면이 있는 동안에만
     std::set<int> holds;                     // input.hold 로 누르고 있는 동작 (KeyBinds 의 번호)
     std::set<int> taps;                      // 움직임을 한 번 읽을 때까지
@@ -302,6 +307,7 @@ private:
     unsigned marked = ~0u;
     std::shared_ptr<Colors> colors;        // world.color 가 알아낸 것 (script_world.cpp). 처음 물을 때 생긴다
     void upload(Picture& p);
+    void film(int scale, bool seen);  // script_video.cpp
     void uploads(Script& s);  // client.picture 가운데 그릴 것과 바뀐 것
     Drawing drawn;
     struct Replacement {
@@ -355,6 +361,7 @@ void openShapes(lua_State* l);  // world 에 넘기는 w, client.picture
 void openAct(lua_State* l);     // input, screen, file, 그리고 player 와 client 에서 플레이어 대신 하는 것
 void openFiles(lua_State* l);
 void openTabs(lua_State* l);    // tabs (script_tabs.cpp)
+void openVideo(lua_State* l);   // video (script_video.cpp)
 void tabEvent(const char* kind, const Tab& tab);
 void tabChat(int id, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);
 void pushChat(lua_State* l, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);  // script_hud.cpp: "chat" 이 받는 text 와 info

@@ -10,7 +10,7 @@
 
 namespace mc::addons::lua {
 
-constexpr int kApi = 7;
+constexpr int kApi = 8;
 constexpr std::size_t kPackages = 256, kFiles = 4096;
 constexpr std::uint64_t kPackageBytes = 64u << 20, kManifestBytes = 256u << 10, kScriptBytes = 1u << 20;  // 펴기 전에 본다
 

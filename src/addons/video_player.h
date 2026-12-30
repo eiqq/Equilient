@@ -15,8 +15,10 @@ public:
     ~VideoPlayer();
     VideoPlayer(const VideoPlayer&) = delete;
 
-    enum class State { Closed, Opening, Playing, Ended, Failed };
-    void play(const std::string& id, int start, int volume);  // 유튜브의 영상 번호, 시작할 초, 0-100
+    enum class State { Closed, Opening, Playing, Paused, Ended, Failed };
+    void play(const std::string& id, int start, int volume, const std::string& captions = {});  // 유튜브의 영상 번호, 시작할 초, 0-100, 자막의 언어 (없으면 유저의 설정대로)
+    void seek(double seconds);
+    double time() const;                           // 지금 자리(초). 아직 모르면 -1
     void place(int x, int y, int w, int h, bool visible);  // 창 안의 픽셀. 안 보이면 멈춘다
     void setVolume(int percent);                   // 재생하는 중에도. 같은 값이면 아무 일도 하지 않는다
     int heard() const;                             // 플레이어가 그렇게 했다고 답한 음량. 아직이면 -1

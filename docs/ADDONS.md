@@ -78,7 +78,7 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `api` | yes | A number from `1` to `7`. Use `7` for `w:image`, `client.now`, `client.focused` and the event `focus`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
+| `api` | yes | A number from `1` to `8`. Use `8` for `video`. Use `7` for `w:image`, `client.now`, `client.focused` and the event `focus`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
 | `id` | yes | 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. Must differ from every other add-on of the instance and from the built-in ones. It names the saved settings and the saved data, so do not change it later. |
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
@@ -704,6 +704,40 @@ Register `client.on("world", function(w) ... end)` to draw at world positions. T
 
 Use `w` only during the handler. Up to 1024 shapes and labels together and 8192 bytes of text per drawing, with at most 1024 bytes per label. Width and scale range from 0.01 to 32. Colours default to white.
 
+### Videos
+
+Needs `"api": 8`. A YouTube video runs in YouTube's own embedded player, which lies on top of the game window. It cannot be drawn in the world. Put `video.thumbnail` there with `w:image` instead.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `video.play{id = , start = , volume = , captions = }` | video or nil | Starts a video. `id` is the 11 characters after `v=` in a YouTube link. `start` is in seconds. `volume` is 0 to 100, default 100, and is multiplied by the game's master volume. `captions` turns captions on in a language such as `"ko"`. One video plays at a time, and a new one ends the old one. `nil` outside a world and when the player has refused videos. |
+| `v:place(x, y, w, h)` | | Where the player lies, in GUI pixels as in `g:fill`. The video loads after the first call. It takes at least 200 x 200 pixels of the window. |
+| `v:seek(seconds)`, `v:volume(n)`, `v:stop()` | | Jumps, sets the volume, ends the video. |
+| `v:time()` | number or nil | The position in seconds. `nil` until the video has loaded. |
+| `v:state()` | string, integer | `"asking"`, `"loading"`, `"playing"`, `"paused"`, `"ended"`, `"failed"` or `"stopped"`. After `"failed"` the second value is the error number of YouTube's player, if there is one. 101 and 150 mean that the video may not be embedded. |
+| `video.thumbnail(id)` | string or nil | The small picture of a video (320 x 180), for `g:image` and `w:image`. `nil` while it loads and when there is none. Call it each time you draw. |
+
+- The first `video.play` of an add-on asks the player. The answer "yes" is kept for that instance, "no" until the game is closed.
+- The video is visible while playing, in chat, in containers and in add-on screens. Behind other menus, with F1 and in a minimized window it is hidden and pauses. Afterwards it goes on where it stopped, so a video that is watched together needs a `v:seek`.
+- It ends when the player leaves the server or goes to another tab, and when the add-on is reloaded.
+
+A server sends the id and the time at which the video began:
+
+```lua
+local v, began
+net.on("mycinema:play", function(data)
+  local id
+  id, began = string.unpack(">s2d", data)
+  v = video.play{id = id, start = math.max(0, client.now() - began)}
+  if v then v:place(8, 8, 240, 135) end
+end)
+client.on("tick", function()
+  if not v or v:state() ~= "playing" then return end
+  local now = client.now() - began
+  if math.abs(v:time() - now) > 2 then v:seek(now) end
+end)
+```
+
 ## Coming from Fabric
 
 Java mods do not run in Equilient. Write the client part of the mod in Lua. These are the closest places to start.
@@ -736,7 +770,7 @@ There is no counterpart to mixins, registering new blocks or items, or installin
 
 - Scripts can edit the local appearance of chat and titles, cancel a hit or skip a hand. They cannot undo a completed break, change the server's world or forge another player's chat. A bundled pack can change the look and sound of existing content while the add-on is enabled.
 
-- A script can read its package, require modules of enabled add-ons and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.open()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, connect to an address without the player's consent, choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
+- A script can read its package, require modules of enabled add-ons and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.open()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, connect to an address without the player's consent (only `video.thumbnail` loads small pictures from YouTube without asking), choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
 - It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
 - `tostring` of a table or function does not show its memory address. A script can add its own controls to some game screens and refuse some of them. It can close a dismissible game menu. It cannot inspect game widgets or drafts, prevent pausing, disconnecting or quitting. Only the built-in key picker uses Escape to clear a binding. The `send` event gets submitted messages and commands except the sign-in commands above. A player can paste into a field on an add-on screen or a multi-line field over a game screen. A single-line field over a game screen still blocks paste.
 

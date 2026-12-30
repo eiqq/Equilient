@@ -207,7 +207,7 @@ void Running::leave() {
     const bool was = std::exchange(joined, false);
     if (was && script) script->stop(false);
     changes.zoom = changes.fov = changes.mouse = {};
-    release(), says.clear(), sends.clear(), puffs.clear(), look.reset(), refresh(false);
+    film.reset(), release(), says.clear(), sends.clear(), puffs.clear(), look.reset(), refresh(false);
 }
 
 void Running::start() {
@@ -297,6 +297,7 @@ void Script::stop(bool end) {
     off |= disabled;
     owner.release();
     if (end || off) {
+        owner.film.reset();
         const bool restore = language || !owner.changes.language.empty();
         owner.changes = {};
         owner.says.clear(), owner.sends.clear(), owner.puffs.clear(), owner.look.reset();
@@ -318,7 +319,7 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
     lua_newtable(l), lua_pushstring(l, owner.package.addon.id), lua_pushcclosure(l, safe<module>, 2), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
-    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l), openHooks(l), openItems(l), openTabs(l);
+    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l), openHooks(l), openItems(l), openTabs(l), openVideo(l);
 }
 
 std::string Script::file(const std::string& path, std::uint64_t most) const {
