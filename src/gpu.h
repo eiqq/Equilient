@@ -171,6 +171,7 @@ public:
     void drain();     // 다른 스레드에 맡긴 제출이 모두 끝나기를 기다린다. 거기서 난 오류는 여기나 다음 submit 에서 던진다
     void waitIdle();
     void trim();      // 큰 그림을 올리느라 늘어난 임시 메모리를 돌려준다. 팩을 읽은 뒤에
+    bool hurry = false;     // 이 프로그램을 끄는 참이다: 뒤에서 만들던 파이프라인(buildAsync)이 남았으면 기다리지 않고 바로 끝낸다. 드라이버 안에서 도는 것은 멈출 수가 없다
     bool threaded = false;  // 제출과 화면 내보내기를 다른 스레드가 하게 한다. 그동안 다음 프레임을 만들 수 있다
 
     struct Impl;

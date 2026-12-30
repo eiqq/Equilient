@@ -77,8 +77,8 @@ int wmain(int argc, wchar_t** argv) try {
     Options options;  // 비교 사진을 찍은 dev/test-client 의 설정
     options.renderDistance = 8, options.clouds = Options::Clouds::Off, options.bobView = false, options.entityDistanceScaling = 5, options.lang = "ko_kr";
     for (const auto& [name, value] : sets) options.set(name, value);
-    gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0);
     const ShaderCompiler compiler("dev/natives/shaderc.dll");
+    gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0);
     const auto baked = std::make_shared<Baked>(device, compiler, packs, options, "data", "dev/natives");
     std::unique_ptr<Renderer> made;
     // 그릴 시각. 장면은 멈춰 있으므로 부분 틱은 대개 1 이다

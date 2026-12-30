@@ -3,6 +3,7 @@
 #include "image.h"
 #include "json.h"
 #include "log.h"
+#include "pipeline_cache.h"
 
 #include <set>
 
@@ -59,17 +60,20 @@ PostEffects::PostEffects(RenderContext& context, const Resources& all) : gfx(con
             problems.push_back(id + ": " + e.what());
         }
     }
-    warmer = std::async(std::launch::async, [this] {
+    if (stages.empty()) return;
+    for (const auto& [key, stage] : stages) warm->stages.push_back(stage);
+    warm->files = gfx.shaders;
+    gpu::buildAsync(gfx.device, warm, [warm = warm, &device = gfx.device, &compiler = gfx.shaderCompiler()] {
         const int before = GetThreadPriority(GetCurrentThread());  // 빌려 쓰는 스레드라 되돌려 놓는다
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        for (const auto& [key, stage] : stages)
-            if (!stop) try { build(*stage); } catch (const std::exception&) {}  // 쓸 때 다시 해 보고 알린다
+        for (const auto& stage : warm->stages)
+            if (!warm->stop) try { build(*stage, device, warm->files, compiler); } catch (const std::exception&) {}  // 쓸 때 다시 해 보고 알린다
         SetThreadPriority(GetCurrentThread(), before);
     });
 }
 
-const gpu::PipelinePtr& PostEffects::build(Stage& s) const {
-    std::call_once(s.once, [&] { s.made = gfx.build(s.info); });
+const gpu::PipelinePtr& PostEffects::build(Stage& s, gpu::Device& device, const ShaderFiles& files, const ShaderCompiler& compiler) {
+    std::call_once(s.once, [&] { s.made = device.createPipeline(s.info, files, compiler); });
     return s.made;
 }
 
@@ -88,7 +92,7 @@ bool PostEffects::ready(const std::string& id, Chain& chain) {
     if (chain.ready || chain.broken) return chain.ready;
     try {
         for (Pass& pass : chain.passes) {
-            if (const auto& made = build(*pass.stage); !made->error.empty()) throw std::runtime_error(made->error);
+            if (const auto& made = build(*pass.stage, gfx.device, gfx.shaders, gfx.shaderCompiler()); !made->error.empty()) throw std::runtime_error(made->error);
             for (Input& in : pass.inputs) if (!in.image.empty()) in.texture = picture(in.image);
         }
         chain.ready = true;

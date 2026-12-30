@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <thread>
 
 namespace mc {
 int guiPipelineOrder(std::string_view name);
@@ -155,8 +156,8 @@ std::vector<GuiRenderer::Draw> guiItemFixture(int scale, int foil) {
 
 // 바닐라 팩 전용. 장치에서 다시 읽어 같은 그림의 네 경로를 원본 알파와 대조한다.
 int guiGpuCheck(const Resources& resources) {
-    gpu::Device device(true);
     const ShaderCompiler compiler("dev/natives/shaderc.dll");
+    gpu::Device device(true);
     RenderContext gfx(device, compiler, resources);
     loadItems("data/item_components.tsv");
     const Blocks states("data/blocks.tsv");
@@ -300,6 +301,25 @@ int guiGpuCheck(const Resources& resources) {
         expect(pack.apply("t:dot", color, depth), "그림을 쓰는 것");
         const auto pixels = device.read(*color);
         expect(std::equal(dot.rgba.begin(), dot.rgba.end(), pixels.begin()), "그린 색 " + std::to_string(pixels[0]) + " " + std::to_string(pixels[1]) + " " + std::to_string(pixels[2]));
+        // 만드는 데 몇 초 걸리는 셰이더를 뒤에서 만드는 동안 팩을 버려도(서버를 나갔다) 기다리지 않는가
+        const auto slow = home / "slow/assets/t";
+        std::filesystem::create_directories(slow / "post_effect"), std::filesystem::create_directories(slow / "shaders/post");
+        {
+            std::ofstream json(slow / "post_effect/slow.json"), code(slow / "shaders/post/slow.fsh", std::ios::binary);
+            json << R"({"passes": [{"vertex_shader": "minecraft:core/)" << (MC >= 260400 ? "screentriangle" : "screenquad") << R"(", "fragment_shader": "t:post/slow", "output": "minecraft:main", "inputs": [{"sampler_name": "In", "target": "minecraft:main"}]}]})";
+            code << "#version 330\n#extension GL_ARB_separate_shader_objects : require\nuniform sampler2D InSampler;\nlayout(location = 0) in vec2 texCoord;\nlayout(location = 0) out vec4 fragColor;\nvoid main() {\n    vec4 c = vec4(" << std::chrono::steady_clock::now().time_since_epoch().count() % 1000003 << ".0);\n";
+            for (int i = 0; i < 1500; i++) code << "    c = sin(c * " << i % 97 << ".5 + texture(InSampler, c.xy + texCoord * " << i << ".0)) + cos(c.wzyx);\n";
+            code << "    fragColor = c;\n}\n";
+        }
+        const Resources heavy({Pack::open("dev/ref/vanilla"), Pack::open(home / "slow", true)});
+        auto slowGfx = std::make_unique<RenderContext>(device, compiler, heavy);
+        auto dropped = std::make_unique<PostEffects>(*slowGfx, heavy);
+        const auto now = [] { return std::chrono::steady_clock::now(); };
+        for (const auto until = now() + std::chrono::milliseconds(300); now() < until;) std::this_thread::yield();
+        const auto leaving = now();
+        dropped.reset(), slowGfx.reset();
+        const double waited = std::chrono::duration<double>(now() - leaving).count();
+        expect(waited < 0.3, "버릴 때 기다린 시간 " + std::to_string(waited));
         device.waitIdle(), std::filesystem::remove_all(home);
     }
     std::printf("GUI GPU %d프레임, 픽셀 채널 %d개, 오류 %d개, Vulkan 지적 %d개\n", frames, checked, errors, device.validationMessages());

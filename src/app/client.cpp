@@ -285,11 +285,11 @@ int wmain(int argc, wchar_t** argv) try {
     }
     window.show(maximized);
     if (away) SetWindowPos(static_cast<HWND>(window.handle()), HWND_BOTTOM, -4000, -4000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    const ShaderCompiler compiler("dev/natives/shaderc.dll");  // 장치보다 먼저 둔다: 장치는 없어질 때 뒤에서 만들던 셰이더를 기다리는데, 그것이 이것을 쓴다
     gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0, Window::vulkanExtensions(), addons::on("shaders"));
     device.threaded = true;
     if (const auto gpu = device.info(); logOpened()) logFile("Using graphics backend Vulkan, using drivers: %s", gpu.driver.c_str()), logFile("Using graphics device: %s (%s)", gpu.name.c_str(), gpu.vendor.c_str());
     gpu::Swapchain screen(device, window.createSurface(device.instance()));
-    const ShaderCompiler compiler("dev/natives/shaderc.dll");
     Display display(window, options, saveOptions);
     window.quitShortcuts(options.get("quitShortcuts") != "false");
 
@@ -939,6 +939,7 @@ int wmain(int argc, wchar_t** argv) try {
     if (const auto& p = window.placement; !plain && !scripted) std::ofstream(sizeFile) << p.width << ' ' << p.height << ' ' << p.maximized << '\n';
     device.waitIdle();
     logFile("Stopping!");
+    device.hurry = true;
     return 0;
 } catch (const install::Cancelled&) {
     return 0;

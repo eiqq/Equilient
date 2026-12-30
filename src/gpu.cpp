@@ -30,6 +30,8 @@
 #include <unordered_map>
 
 extern "C" __declspec(dllimport) int __stdcall SetThreadPriority(void*, int);
+extern "C" __declspec(dllimport) void* __stdcall GetCurrentProcess();
+extern "C" __declspec(dllimport) int __stdcall TerminateProcess(void*, unsigned);
 
 namespace mc::gpu {
 namespace {
@@ -523,6 +525,7 @@ static void settle(Device& device) {
 
 Device::~Device() {
     if (!d->device) return;
+    if (hurry && std::any_of(d->jobs.begin(), d->jobs.end(), [](const Impl::Job& j) { return j.worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready; })) std::fflush(nullptr), TerminateProcess(GetCurrentProcess(), 0);
     d->jobs.clear();
     d->quads.reset();
     d->lines.reset();

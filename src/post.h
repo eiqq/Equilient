@@ -3,7 +3,6 @@
 #include "render_context.h"
 
 #include <atomic>
-#include <future>
 #include <mutex>
 
 namespace mc {
@@ -13,7 +12,7 @@ public:
     // 팩에 적힌 것만 읽는다. 파이프라인은 뒤에서 하나씩 만들고, 그 전에 쓰게 되면 그때 만든다. 그림(textures/effect)은 바닐라처럼 처음 쓸 때 읽는다 (ShaderManager.getOrLoadPostChain):
     // 효과가 수십 개이고 그림이 수백 MB 인 서버 팩이 있다. 모두 만들고 나서 들어가면 서버가 기다려 주지 않는다
     PostEffects(RenderContext& context, const Resources& resources);
-    ~PostEffects() { stop = true; }
+    ~PostEffects() { warm->stop = true; }
 
     std::vector<std::string> problems;       // 읽지 못한 것
     bool has(const std::string& id) const { return chains.count(fullId(id)) != 0; }
@@ -44,9 +43,13 @@ private:
     Chain load(const std::string& id, const std::string& json);
     bool ready(const std::string& id, Chain& chain);  // 쓸 수 있게 마저 한다. 만들 수 없는 것이면 거짓
     const gpu::TexturePtr& picture(const std::string& file);
-    const gpu::PipelinePtr& build(Stage& s) const;
-    std::atomic<bool> stop = false;
-    std::future<void> warmer;  // 맨 뒤에 둔다: 없어질 때 하던 것 하나를 마칠 때까지 기다리므로, 위의 것과 컴파일러가 그때까지 살아 있다
+    static const gpu::PipelinePtr& build(Stage& s, gpu::Device& device, const ShaderFiles& files, const ShaderCompiler& compiler);
+    struct Warm {  // 뒤의 스레드가 쥐는 것. 서버를 나가거나 팩을 바꿀 때 아무도 그 스레드를 기다리지 않는다: 셰이더 하나에 40초가 걸리는 서버 팩이 있다
+        std::vector<std::shared_ptr<Stage>> stages;
+        ShaderFiles files;
+        std::atomic<bool> stop = false;
+    };
+    const std::shared_ptr<Warm> warm = std::make_shared<Warm>();
 };
 
 }  // namespace mc
