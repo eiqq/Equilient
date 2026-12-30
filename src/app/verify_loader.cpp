@@ -1,5 +1,6 @@
 // 빌드 없이 넣는 애드온 (src/addons/lua): 꾸러미와 addon.json, 켜고 끄기, 키와 설정, 가두기, 시간과 메모리의 한도, Lua 에 내준 것 모두
 // 창 없이 build/loader_check 안에서 해 본다. 예제(examples/addons)도 읽어 돌려 본다
+#include "../skins.h"
 #include "../addons/addons.h"
 #include "../menu_screens.h"
 #include "../sound.h"
@@ -134,7 +135,7 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     };
     folder("a_notjson", "{nope");
     folder("b_noapi", R"({"id": "noapi", "name": "x"})");
-    folder("c_newapi", R"({"api": 6, "id": "newapi", "name": "x"})");
+    folder("c_newapi", "{\"api\": " + std::to_string(lua::kApi + 1) + ", \"id\": \"newapi\", \"name\": \"x\"}");
     folder("d_badid", R"({"api": 1, "id": "Bad Id", "name": "x"})");
     folder("e_device", R"({"api": 1, "id": "con", "name": "x"})");
     folder("f_noname", R"({"api": 1, "id": "noname"})");
@@ -162,8 +163,9 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     put(at / ".hidden/addon.json", "{");
     put(at / "notes.txt", "x");
     put(at / "plain/readme.txt", "x");
+    const std::string tooNew = "addon.json: needs a newer Equilient (api " + std::to_string(lua::kApi + 1) + ")";
     const std::pair<const char*, const char*> kWant[] = {
-        {"a_notjson", "addon.json: not valid JSON"}, {"b_noapi", "addon.json: \"api\" is missing"}, {"c_newapi", "addon.json: needs a newer Equilient (api 6)"},
+        {"a_notjson", "addon.json: not valid JSON"}, {"b_noapi", "addon.json: \"api\" is missing"}, {"c_newapi", tooNew.c_str()},
         {"d_badid", "addon.json: \"id\" must be 1 to 32"}, {"e_device", "addon.json: \"id\" must be"}, {"f_noname", "addon.json: \"name\" is missing"},
         {"g_wrongmc", "addon.json: made for Minecraft 1.8, this is " MC_NAME}, {"h_badkey", "there is no key key.keyboard.nosuchkey"},
         {"i_badset", "\"type\" must be toggle, slider or choice"}, {"j_nomain", "main.lua: the file is missing"}, {"k_biglua", "main.lua: larger than 1 MB"},
@@ -2978,6 +2980,46 @@ static void nativeItems(Desktop& d, lua::Script& a) {
     inv.close(w.host.send);
 }
 
+// 글 속의 얼굴: 접속자 목록의 프로필을 담아 두어 나간 뒤에도 남는다
+static void faces(Desktop& d, lua::Script& a) {
+    auto& w=d.w;
+    auto& hud=w.feed.hud;
+    const Uuid id{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+    const std::string text=lua::uuidText(id);
+    check(lua::uuidFrom(text)==id && !lua::uuidFrom("Alex") && !lua::uuidFrom("01020304-0506-0708-090a-0b0c0d0e0fzz") && !lua::uuidFrom("0102030400506-0708-090a-0b0c0d0e0f10"),"UUID 읽기");
+    auto& one=w.game.players[id];
+    one.id=id;
+    one.profile=parseSnbt(R"({id:[I;16909060,84281096,151653132,219025168],name:"Robin",properties:[{name:"textures",value:"c2tpbg=="}]})");
+    const auto face=[&](const std::string& part) {  // 채팅의 맨 아래 줄에 있는 얼굴
+        ask(a,"client.message({"+part+",' hi'})");
+        w.frame();  // 보일 것은 다음 프레임에 나온다
+        w.line(0);
+        std::optional<FontDescription> found;
+        if (const StyledText* line=hud.visibleChatLine(0)) for (const StyledRun& run:*line) if (run.style.font && run.style.font->kind==FontDescription::PlayerSprite) found=*run.style.font;
+        return found;
+    };
+    w.frame();  // 앞의 검사가 남긴 줄
+    for (const std::string& who:{std::string("Robin"),text}) {
+        const auto f=face("{player='"+who+"'}");
+        check(f && f->kind==FontDescription::PlayerSprite && f->hat && snbt(f->profile)==snbt(one.profile),"목록에 있는 사람의 스킨을 담는다: "+who);
+    }
+    const auto bare=face("{player='Robin',hat=false,hover='x',color=0xff0000}");
+    check(bare && !bare->hat,"겉 레이어 없이, 다른 꾸밈과 함께");
+    w.game.players.erase(id);
+    const auto gone=face("{player='"+text+"'}");
+    check(gone && uuidOf(gone->profile)==id && !gone->profile.find("properties"),"목록에 없으면 UUID 만");
+    const auto named=face("{player='Robin'}");
+    check(named && named->profile.string("name")=="Robin" && !named->profile.find("id"),"목록에 없으면 이름만");
+    check(ask(a,"for _,bad in ipairs{{player=''},{player=1},{player=('x'):rep(37)},{player='Robin',hat=1}} do if pcall(client.message,{bad}) then return false end end return true")=="true","틀린 얼굴 조각");
+    check(ask(a,"return client.text('options.generic_value',{{player='Robin'}},'B')~=nil")=="true","번역의 인자로도");
+    ask(a,"client.on('chat',function(t,i) returned=i.parts return {text=i.parts,before={{player='"+text+"'},' '}} end)");
+    hud.addChat(Component::head(id),{},0,Hud::ChatSource::Server);
+    w.line(0);
+    int count=0;
+    if (const StyledText* line=hud.visibleChatLine(0)) for (const StyledRun& run:*line) count+=run.style.font && run.style.font->kind==FontDescription::PlayerSprite;
+    check(count==2 && ask(a,"return returned[1].player")==text,"받은 얼굴 조각을 그대로 되돌려 준다: "+std::to_string(count));
+}
+
 static void richText(Desktop& d, lua::Script& a, lua::Script& b) {
     using C=addons::Controls;
     auto& w=d.w;
@@ -3120,6 +3162,7 @@ static void roundFour() {
     nativeItems(d,w.script("kit"));
     reset();
     richText(d,w.script("kit"),w.script("probe"));
+    faces(d,w.script("kit"));
     auto& a=w.script("kit");
     ask(a,"for _,k in ipairs({'item','tooltip','attack','use','break','block_entities','entities'}) do client.on(k,function() end) end");
     for (int i=a.errors;i<lua::kErrors;i++) ask(a,"error('off')");

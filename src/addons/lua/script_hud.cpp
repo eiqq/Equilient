@@ -134,21 +134,9 @@ int face(lua_State* l) {
     auto* feed = c.view.at.feed;
     if (!feed || !c.view.on.joined) return 0;
     HudInput::Player p;
-    bool known = false;
-    const auto& players = c.view.at.ui.game.players;
-    if (who.size() == 36) {
-        const char* hex = who.data();
-        for (int i = 0; i < 16; ++i) {
-            if ((i == 4 || i == 6 || i == 8 || i == 10) && *hex++ != '-') break;
-            if (std::from_chars(hex, hex + 2, p.uuid[i], 16).ptr != hex + 2) break;
-            hex += 2;
-            if (i == 15) known = players.count(p.uuid) != 0;
-        }
-    } else for (const auto& [id, player] : players) if (who == player.profile.string("name")) {
-        p.uuid = id, known = true;
-        break;
-    }
-    return add(l, c, [=](GuiGraphics& g) {
+    const auto* one = listed(c.view.at.ui.game, who);
+    if (one) p.uuid = one->first;
+    return add(l, c, [=, known = one != nullptr](GuiGraphics& g) {
         if (known && feed->head) feed->head(g, p, x, y, side, 0xffffffff);
         else for (float u : {.125f, .625f}) g.blit("minecraft:textures/entity/player/wide/steve.png", x, y, x+side, y+side, u, u+.125f, .125f, .25f);
     });
@@ -352,6 +340,24 @@ std::string uuidText(const Uuid& id) {
         out += hex[id[i] >> 4], out += hex[id[i] & 15];
     }
     return out;
+}
+std::optional<Uuid> uuidFrom(const std::string& text) {
+    Uuid id{};
+    if (text.size() != 36) return {};
+    const char* hex = text.data();
+    for (int i = 0; i < 16; ++i, hex += 2) {
+        if ((i == 4 || i == 6 || i == 8 || i == 10) && *hex++ != '-') return {};
+        if (std::from_chars(hex, hex + 2, id[i], 16).ptr != hex + 2) return {};
+    }
+    return id;
+}
+const std::pair<const Uuid, packet::PlayerInfo>* listed(const Game& game, const std::string& who) {
+    if (const auto id = uuidFrom(who)) {
+        const auto it = game.players.find(*id);
+        return it == game.players.end() ? nullptr : &*it;
+    }
+    for (const auto& one : game.players) if (who == one.second.profile.string("name")) return &one;
+    return nullptr;
 }
 ChatGuest::Tail View::said(const Said&, bool, int, std::int64_t) { return {}; }
 

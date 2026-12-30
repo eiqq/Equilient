@@ -2,6 +2,7 @@
 #include "../../chat_link.h"
 #include "../../item_codec.h"
 #include "../../screen.h"
+#include "../../skins.h"
 #include "../../widgets.h"
 
 namespace mc::addons::lua {
@@ -59,7 +60,7 @@ struct TextReader {
             values.type = Nbt::List;
             for (std::size_t j=1; j<=n; ++j) {
                 lua_rawgeti(l,t,j);
-                bool direct = !parts && lua_istable(l,-1) && (option(l,-1,"key") || option(l,-1,"text"));
+                bool direct = !parts && lua_istable(l,-1) && (option(l,-1,"key") || option(l,-1,"text") || option(l,-1,"player"));
                 if (direct) lua_pop(l,1);
                 values.list.push_back(read(-1,depth+1,parts || direct));
                 lua_pop(l,1);
@@ -72,7 +73,22 @@ struct TextReader {
             put("extra",list(i,true));
             return out;
         }
-        if (option(l,i,"key")) {
+        if (option(l,i,"player")) {  // 그 사람의 얼굴. 접속자 목록에 있으면 지금의 프로필(스킨)을 글에 담아, 나간 뒤에도 그대로 남긴다
+            const auto who = word(-1);
+            lua_pop(l,1);
+            if (who.empty() || who.size()>36) luaL_error(l,"expected a player name or uuid");
+            const auto* one = listed(script(l).owner.view()->at.ui.game,who);
+            const auto id = uuidFrom(who);
+            Nbt profile = compound();
+            if (one && one->second.profile.type==Nbt::Compound) profile = one->second.profile;
+            else if (id) profile = Component::head(*id).object->profile;
+            else profile.fields.emplace_back("name",stringTag(who));
+            put("object",stringTag("player")), put("player",std::move(profile));
+            if (option(l,i,"hat")) {
+                luaL_checktype(l,-1,LUA_TBOOLEAN);
+                put("hat",numberTag(lua_toboolean(l,-1),Nbt::Byte)), lua_pop(l,1);
+            }
+        } else if (option(l,i,"key")) {
             auto key = word(-1);
             lua_pop(l,1);
             if (key.empty()) luaL_error(l,"empty translation key");
@@ -90,7 +106,7 @@ struct TextReader {
             }
             put("translate",stringTag(std::move(key)));
         } else {
-            if (!option(l,i,"text")) luaL_error(l,"part needs text or key");
+            if (!option(l,i,"text")) luaL_error(l,"part needs text, key or player");
             put("text",stringTag(word(-1))), lua_pop(l,1);
         }
         if (option(l,i,"color")) {
@@ -178,6 +194,11 @@ void writeParts(lua_State* l, const Component& text, const Language& lang, int d
         for (const auto& [field,attr] : flags)
             if (style.*attr) lua_pushboolean(l,*(style.*attr)),lua_setfield(l,-2,field);
         if (style.font && style.font->kind == FontDescription::Resource) set(l,"font",style.font->id);
+        if (style.font && style.font->kind == FontDescription::PlayerSprite) {  // 되돌려 주면 같은 얼굴이 된다
+            const Nbt& who = style.font->profile;
+            set(l,"player",who.find("id") ? uuidText(uuidOf(who)) : who.string("name"));
+            if (!style.font->hat) lua_pushboolean(l,false),lua_setfield(l,-2,"hat");
+        }
         if (const auto& e=style.clickEvent) for (const auto& c : clicks) if (e->string("action")==c.action) {
             auto v = e->string(c.key);
             if (v.size()>4096 || (c.field==std::string_view("url") && !link(v))) continue;

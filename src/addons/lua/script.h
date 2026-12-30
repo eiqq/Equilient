@@ -16,12 +16,14 @@
 #include <set>
 
 namespace mc {
+class Game;
 class KeyBinds;
 class Screen;
 struct ItemStack;
 struct Options;
 }
 
+namespace mc::packet { struct PlayerInfo; }
 namespace mc::addons::lua {
 
 constexpr int kCallMs = 100, kLoadMs = 2000;  // 본체가 한 번 부를 때와 처음 읽을 때 쓸 수 있는 시간
@@ -373,6 +375,8 @@ Script* peer(const std::string& id);
 void clearCommands(ScreenHost&);
 int module(lua_State* l);
 std::string uuidText(const Uuid& id);
+std::optional<Uuid> uuidFrom(const std::string& text);
+const std::pair<const Uuid, packet::PlayerInfo>* listed(const Game& game, const std::string& who);  // 접속자 목록에서 이름이나 UUID 로 찾은 사람
 inline bool option(lua_State* l, int index, const char* name) {
     index = lua_absindex(l, index);
     lua_pushstring(l, name);
