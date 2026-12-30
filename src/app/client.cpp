@@ -894,9 +894,10 @@ int wmain(int argc, wchar_t** argv) try {
         shell.presentMode = screen.mode();
 
         // ---- 프레임 상한 (FramerateLimitTracker). 창이 없는 시험은 초당 60장까지 ----
+        // 월드가 없으면 60이다. 접속이 있어도 서버가 설정 단계로 돌려보냈으면(다른 서버로 옮기며 팩을 받는 동안) 월드가 없다: 빈 화면을 초당 수천 장 그리지 않는다
         const double idle = seconds() - touched;
         const bool afk = options.get("inactivityFpsLimit") == "\"afk\"";
-        shell.frameLimit = window.resting() || (afk && idle > 600) ? 10 : afk && idle > 60 ? std::min(options.maxFps, 30) : play ? options.maxFps : 60;
+        shell.frameLimit = window.resting() || (afk && idle > 600) ? 10 : afk && idle > 60 ? std::min(options.maxFps, 30) : play && play->joined() ? options.maxFps : 60;
         const int limit = free ? 0 : scripted ? 60 : shell.frameLimit >= 260 ? 0 : shell.frameLimit;
         if (limit) {
             due = std::max(due + 1.0 / limit, seconds());

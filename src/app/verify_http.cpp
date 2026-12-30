@@ -5,7 +5,9 @@
 #include <ws2tcpip.h>
 
 #include "../connection.h"
+#include "../gen/packet_ids.h"
 #include "../http.h"
+#include "../session.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -63,6 +65,47 @@ bool ends(bool broken) {
     } catch (const ConnectionClosed& e) { right = e.reset == broken; }
     server.join();
     return got && right;
+}
+
+// 주 스레드가 서버 팩을 읽느라 손을 놓고 있어도 살아 있느냐는 물음에 답하는가 (Session::reading). 답이 없으면 서버가 30초쯤에 끊는다
+bool answersWhileBusy() {
+    using namespace packets;
+    const SOCKET door = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int n = sizeof a;
+    if (bind(door, reinterpret_cast<sockaddr*>(&a), n) || listen(door, 1) || getsockname(door, reinterpret_cast<sockaddr*>(&a), &n)) return false;
+    bool configuring = false, playing = false;
+    std::thread server([&] {
+        const SOCKET s = accept(door, nullptr, nullptr);
+        const DWORD patience = 2000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&patience), sizeof patience);
+        Bytes in;
+        const auto say = [&](int id, const Writer& body = {}) {
+            const Bytes packet = Writer().varint(id).raw(body.data.data(), body.data.size()).data, all = Writer().varint(int(packet.size())).raw(packet.data(), packet.size()).data;
+            send(s, reinterpret_cast<const char*>(all.data()), int(all.size()), 0);
+        };
+        const auto hears = [&](int id, std::int64_t number) {  // 그 답이 올 때까지. 다른 것은 흘려보낸다
+            const Bytes want = Writer().varint(9).u8(id).i64(number).data;
+            for (char part[4096];;) {
+                if (std::search(in.begin(), in.end(), want.begin(), want.end()) != in.end()) return true;
+                const int got = recv(s, part, sizeof part, 0);
+                if (got <= 0) return false;
+                in.insert(in.end(), part, part + got);
+            }
+        };
+        say(login_in::LOGIN_FINISHED, Writer().uuid(Uuid{}).utf("Busy").varint(0).u8(0));
+        say(configuration_in::KEEP_ALIVE, Writer().i64(0x1122334455667788));
+        configuring = hears(configuration_out::KEEP_ALIVE, 0x1122334455667788);
+        say(configuration_in::FINISH_CONFIGURATION), say(play_in::KEEP_ALIVE, Writer().i64(0x0102030405060708));
+        playing = hears(play_out::KEEP_ALIVE, 0x0102030405060708);
+        closesocket(s), closesocket(door);
+    });
+    Connection c("127.0.0.1", ntohs(a.sin_port));
+    Session session(c, "127.0.0.1", ntohs(a.sin_port), {"Busy", {}, ""});
+    while (session.state == State::Login) session.poll(5000);  // 여기까지만 하고 손을 놓는다
+    server.join();
+    return configuring && playing;
 }
 
 // 다른 줄 알고 두는 것
@@ -163,6 +206,7 @@ int main(int argc, char** argv) try {
         if (!wrong.empty() && known != std::end(kKnown)) std::printf("  알고 있음: %s · %s\n", known->first, known->second);
         else if (!wrong.empty()) bad++, std::printf("다름: %s · %s\n", name.substr(0, 90).c_str(), wrong.c_str());
     }
+    if (!answersWhileBusy()) bad++, std::puts("다름: 바쁜 동안 서버의 물음에 답하지 않음");
     for (const bool broken : {false, true}) if (!ends(broken)) bad++, std::printf("다름: 연결이 %s\n", broken ? "끊김" : "닫힘");
     std::printf("경우 %d개, 다른 것 %d개, 바닐라에서는 안 되는데 우리는 되는 것 %d개\n", count, bad, easier);
     return bad != 0 || count == 0;

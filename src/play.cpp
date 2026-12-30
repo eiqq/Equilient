@@ -948,7 +948,7 @@ void Play::back() try {
 
 void Play::idle() try {
     if (!session || ending) return;
-    view.sent += std::exchange(net->outgoing, 0), view.received += std::exchange(net->incoming, 0);
+    view.sent += net->outgoing.exchange(0), view.received += std::exchange(net->incoming, 0);
     packs->poll();
     if (packs->changed()) packs->apply([](const ServerPacks::List&) {});  // 받았다고 답한다. 읽는 것은 앞으로 올 때
     if (view.game.environment) registries = view.game.registryEpoch;
@@ -958,7 +958,7 @@ void Play::idle() try {
 
 void Play::frame() try {
     if (!session || ending) return;
-    view.sent += std::exchange(net->outgoing, 0), view.received += std::exchange(net->incoming, 0);
+    view.sent += net->outgoing.exchange(0), view.received += std::exchange(net->incoming, 0);
     packs->poll();
     Game& game = view.game;
     const bool newWorld = game.environment && registries != game.registryEpoch;

@@ -1,9 +1,30 @@
 #include "render_context.h"
 
+#include "log.h"
+
 #include <algorithm>
 #include <execution>
+#include <mutex>
+#include <random>
 
 namespace mc {
+
+// NVIDIA 610.74: 드라이버가 셰이더 컴파일러를 처음 깨울 때 스레드 여럿이 겹치면 그 안에서 죽는다 (400번에 11번. dev/기록/진행_20261230.md).
+// 드라이버의 캐시에 있는 것을 만들어서는 깨지 않으므로, 전에 없던 셰이더를 먼저 혼자 만든다.
+// 이것이 없으면 켤 때는 멀쩡하다가 기본 셰이더를 바꾸거나 화면 효과를 넣은 서버 팩을 읽는 순간에 게임이 꺼진다
+static void wakeCompiler(gpu::Device& device, const ShaderCompiler& compiler) {
+    static std::once_flag once;
+    std::call_once(once, [&] {
+        std::random_device dice;
+        ShaderFiles files;
+        files.sources[int(Stage::Vertex)]["wake"] = "#version 330\nvoid main() { gl_Position = vec4(0.0); }\n";
+        files.sources[int(Stage::Fragment)]["wake"] = "#version 330\n#extension GL_ARB_separate_shader_objects : require\nlayout(location = 0) out vec4 color;\nvoid main() { color = vec4(" +
+            std::to_string(dice()) + ".0, " + std::to_string(dice()) + ".0, 0.0, 1.0); }\n";
+        gpu::PipelineInfo info = gpu::PipelineInfo::get("minecraft:post_template");
+        info.name = info.vertexShader = info.fragmentShader = "wake", info.uniforms.clear();
+        if (const auto made = device.createPipeline(info, files, compiler); !made->error.empty()) logWarn("%s", made->error.c_str());
+    });
+}
 
 RenderContext::RenderContext(gpu::Device& dev, const ShaderCompiler& c, const Resources& r)
     : device(dev), shaders(ShaderFiles::load(r)), compiler(c), resources(r) {
@@ -13,9 +34,8 @@ RenderContext::RenderContext(gpu::Device& dev, const ShaderCompiler& c, const Re
     for (const auto& i : gpu::PipelineInfo::all())
         if (i.kind != "post") infos.push_back(&i);
     std::vector<gpu::PipelinePtr> made(infos.size());
-    // 드라이버가 컴파일러를 처음 준비할 때 여러 스레드가 한꺼번에 들어가면 그 안에서 죽기도 한다 (NVIDIA 610.74, 캐시가 비었을 때 백 번에 한 번). 하나는 먼저 혼자 만든다
-    made[0] = build(*infos[0]);
-    std::transform(std::execution::par, infos.begin() + 1, infos.end(), made.begin() + 1, [&](const gpu::PipelineInfo* i) { return build(*i); });
+    wakeCompiler(device, compiler);
+    std::transform(std::execution::par, infos.begin(), infos.end(), made.begin(), [&](const gpu::PipelineInfo* i) { return build(*i); });
     for (std::size_t i = 0; i < infos.size(); i++) {
         if (!made[i]->error.empty()) problems.push_back(infos[i]->name + ": " + made[i]->error);
         const std::string& name = infos[i]->name;

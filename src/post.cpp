@@ -2,8 +2,13 @@
 
 #include "image.h"
 #include "json.h"
+#include "log.h"
 
 #include <set>
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 
 namespace mc {
 namespace {
@@ -43,22 +48,59 @@ Float4 colorOf(const Json& j) {
 
 }  // namespace
 
-PostEffects::PostEffects(RenderContext& context, const Resources& resources) : gfx(context) {
+PostEffects::PostEffects(RenderContext& context, const Resources& all) : gfx(context), resources(all) {
     constexpr std::string_view kDir = "post_effect/", kJson = ".json";
     for (const std::string& file : resources.list("post_effect", kJson)) {
         const auto [ns, path] = splitId(file);
         const std::string id = ns + ":" + path.substr(kDir.size(), path.size() - kDir.size() - kJson.size());
         try {
-            Chain chain = load(id, *resources.read(file), resources);
-            if (!chain.error.empty()) problems.push_back(id + ": " + chain.error);
-            else chains.emplace(id, std::move(chain));
+            chains.emplace(id, load(id, *resources.read(file)));
         } catch (const std::exception& e) {
             problems.push_back(id + ": " + e.what());
         }
     }
+    warmer = std::async(std::launch::async, [this] {
+        const int before = GetThreadPriority(GetCurrentThread());  // 빌려 쓰는 스레드라 되돌려 놓는다
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        for (const auto& [key, stage] : stages)
+            if (!stop) try { build(*stage); } catch (const std::exception&) {}  // 쓸 때 다시 해 보고 알린다
+        SetThreadPriority(GetCurrentThread(), before);
+    });
 }
 
-PostEffects::Chain PostEffects::load(const std::string& id, const std::string& text, const Resources& resources) {
+const gpu::PipelinePtr& PostEffects::build(Stage& s) const {
+    std::call_once(s.once, [&] { s.made = gfx.build(s.info); });
+    return s.made;
+}
+
+const gpu::TexturePtr& PostEffects::picture(const std::string& file) {
+    gpu::TexturePtr& t = pictures[file];
+    if (t) return t;
+    const auto png = resources.read(file);
+    const auto image = png ? Image::decode(png->data(), png->size()) : std::nullopt;
+    if (!image) throw std::runtime_error("그림이 없음: " + file);
+    t = gfx.device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, image->width, image->height, 0);
+    gfx.device.upload(*t, image->rgba.data(), image->width, image->height);
+    return t;
+}
+
+bool PostEffects::ready(const std::string& id, Chain& chain) {
+    if (chain.ready || chain.broken) return chain.ready;
+    try {
+        for (Pass& pass : chain.passes) {
+            if (const auto& made = build(*pass.stage); !made->error.empty()) throw std::runtime_error(made->error);
+            for (Input& in : pass.inputs) if (!in.image.empty()) in.texture = picture(in.image);
+        }
+        chain.ready = true;
+    } catch (const std::exception& e) {
+        chain.broken = true;
+        logWarn("Failed to load post chain: %s: %s", id.c_str(), e.what());
+    }
+    return chain.ready;
+}
+
+
+PostEffects::Chain PostEffects::load(const std::string& id, const std::string& text) {
     const Json json = Json::parse(text);
     Chain chain;
     if (const Json* targets = json.find("targets"))
@@ -80,11 +122,7 @@ PostEffects::Chain PostEffects::load(const std::string& id, const std::string& t
                 in.linear = i.boolean("bilinear", false);
                 if (const Json* location = i.find("location")) {
                     const auto [ns, path] = splitId(location->string());
-                    const auto png = resources.read(ns + ":textures/effect/" + path + ".png");
-                    const auto image = png ? Image::decode(png->data(), png->size()) : std::nullopt;
-                    if (!image) throw std::runtime_error("그림이 없음: textures/effect/" + path + ".png");
-                    in.texture = gfx.device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, image->width, image->height, 0);
-                    gfx.device.upload(*in.texture, image->rgba.data(), image->width, image->height);
+                    in.image = ns + ":textures/effect/" + path + ".png";
                 } else {
                     in.target = fullId(i.at("target").string());
                     in.depth = i.boolean("use_depth_buffer", false);
@@ -105,16 +143,18 @@ PostEffects::Chain PostEffects::load(const std::string& id, const std::string& t
         const bool plain = info.vertexShader == "minecraft:core/screenquad" && info.fragmentShader == "minecraft:post/blit" && gfx.untouched({"core/screenquad.vsh", "post/blit.fsh"});
 #endif
         pass.copies = plain && pass.output == kMain && pass.inputs.size() == 1 &&
-                      !pass.inputs[0].texture && !pass.inputs[0].depth && !pass.inputs[0].linear && pass.inputs[0].target != kMain && pass.uniforms.size() == 1 && pass.uniforms[0].second.data == ones;
-        pass.pipeline = gfx.build(info);
-        if (!pass.pipeline->error.empty()) return chain.error = pass.pipeline->error, chain;
+                      pass.inputs[0].image.empty() && !pass.inputs[0].depth && !pass.inputs[0].linear && pass.inputs[0].target != kMain && pass.uniforms.size() == 1 && pass.uniforms[0].second.data == ones;
+        std::string key = info.vertexShader + '\n' + info.fragmentShader;
+        for (const auto& u : info.uniforms) key += '\n' + u.name + '\n' + std::to_string(u.type);
+        if (auto& stage = stages[key]; stage) pass.stage = stage;
+        else pass.stage = stage = std::make_shared<Stage>(), stage->info = std::move(info);
         chain.passes.push_back(std::move(pass));
     }
     for (std::size_t i = 0; i < chain.passes.size(); i++) {  // 베낀 뒤에 그 그림을 또 쓰는 것이 있으면 맞바꿀 수 없다
         Pass& copy = chain.passes[i];
         for (std::size_t k = i + 1; copy.copies && k < chain.passes.size(); k++) {
             const Pass& later = chain.passes[k];
-            copy.copies = later.output != copy.inputs[0].target && std::none_of(later.inputs.begin(), later.inputs.end(), [&](const Input& in) { return !in.texture && in.target == copy.inputs[0].target; });
+            copy.copies = later.output != copy.inputs[0].target && std::none_of(later.inputs.begin(), later.inputs.end(), [&](const Input& in) { return in.image.empty() && in.target == copy.inputs[0].target; });
         }
     }
     return chain;
@@ -126,7 +166,7 @@ bool PostEffects::mainOnly(const std::string& id) const {
     const auto valid = [&](const auto& name) { return name == kMain || it->second.targets.count(name); };
     for (const Pass& pass : it->second.passes) {
         if (!valid(pass.output)) return false;
-        for (const auto& input : pass.inputs) if (!input.texture && !valid(input.target)) return false;
+        for (const auto& input : pass.inputs) if (input.image.empty() && !valid(input.target)) return false;
     }
     return true;
 }
@@ -137,10 +177,10 @@ void PostEffects::forget(const std::string& id) {
             it = c->second.targets[it->first].persistent ? c->second.images.erase(it) : std::next(it);
 }
 
-void PostEffects::apply(const std::string& id, const gpu::TexturePtr& color, const gpu::TexturePtr& depth,
+bool PostEffects::apply(const std::string& id, const gpu::TexturePtr& color, const gpu::TexturePtr& depth,
                         const std::map<std::string, std::pair<gpu::TexturePtr, gpu::TexturePtr>>& external) {
     const auto found = chains.find(fullId(id));
-    if (found == chains.end()) return;
+    if (found == chains.end() || !ready(found->first, found->second)) return false;
     Chain& chain = found->second;
     gpu::Device& device = gfx.device;
 
@@ -185,7 +225,7 @@ void PostEffects::apply(const std::string& id, const gpu::TexturePtr& color, con
         for (const auto& [name, block] : p.uniforms) uniforms.emplace_back(name, gfx.uniform(block));
 
         gpu::RenderPass pass(device, {{out.color.get()}}, {out.depth.get()});
-        pass.setPipeline(p.pipeline);
+        pass.setPipeline(p.stage->made);
         gfx.bindDefaults(pass);
         pass.setUniform("SamplerInfo", samplerInfo);
         for (const auto& [name, slice] : uniforms) pass.setUniform(name, slice);
@@ -193,6 +233,7 @@ void PostEffects::apply(const std::string& id, const gpu::TexturePtr& color, con
         pass.draw(3);
     }
     gfx.projection = before;
+    return true;
 }
 
 }  // namespace mc

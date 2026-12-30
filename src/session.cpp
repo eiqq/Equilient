@@ -197,9 +197,9 @@ void Session::handleLogin(int id, Reader r) {
 #if MC >= 260400
             r.take(r.remaining() - 1);  // 프로필과 접속 번호. 맨 끝이 켤 것
             applyOptions(r.u8(), login_out::LOGIN_ACKNOWLEDGED);
-            net.startReading(prepare);
+            net.startReading(reading());
 #else
-            net.startReading(prepare);
+            net.startReading(reading());
             net.send(login_out::LOGIN_ACKNOWLEDGED);
 #endif
             state = State::Configuration;
@@ -217,10 +217,21 @@ void Session::handleLogin(int id, Reader r) {
     }
 }
 
+// 받는 스레드에서 패킷마다. 살아 있느냐는 물음에는 여기서 바로 답한다 (바닐라의 handleKeepAlive 도 주 스레드를 기다리지 않는다):
+// 서버는 30초쯤 답이 없으면 끊는데, 무거운 서버 팩을 읽는 동안 주 스레드는 그보다 오래 멈추기도 한다
+std::function<void(Packet&)> Session::reading() {
+    return [&net = net, prepare = prepare, now = State::Configuration](Packet& p) mutable {
+        const bool playing = now == State::Play;
+        if (p.id == (playing ? int(play_in::KEEP_ALIVE) : int(config_in::KEEP_ALIVE))) net.send(playing ? int(play_out::KEEP_ALIVE) : int(config_out::KEEP_ALIVE), Writer().raw(p.body.data(), p.body.size()));
+        if (p.id == (playing ? int(play_in::START_CONFIGURATION) : int(config_in::FINISH_CONFIGURATION))) now = playing ? State::Configuration : State::Play;  // 이다음에 오는 것부터 다른 단계의 번호다
+        if (prepare) prepare(p);
+    };
+}
+
 void Session::handleConfiguration(int id, Reader r) {
     switch (id) {
         case config_in::DISCONNECT: throw Disconnected("서버가 내보냄: " + printable(r), readTag(r));
-        case config_in::KEEP_ALIVE: return net.send(config_out::KEEP_ALIVE, Writer().i64(r.i64()));
+        case config_in::KEEP_ALIVE: return;  // 받는 스레드가 이미 답했다 (reading)
         case config_in::PING: return net.send(config_out::PONG, Writer().i32(r.i32()));
         case config_in::COOKIE_REQUEST: return cookie(config_out::COOKIE_RESPONSE, r);
         case config_in::STORE_COOKIE: return storeCookie(r);
@@ -290,7 +301,7 @@ void Session::enterConfiguration() {
 void Session::handlePlay(int id, Reader r) {
     switch (id) {
         case play_in::DISCONNECT: throw Disconnected("서버가 내보냄: " + printable(r), readTag(r));
-        case play_in::KEEP_ALIVE: return net.send(play_out::KEEP_ALIVE, Writer().i64(r.i64()));
+        case play_in::KEEP_ALIVE: return;
         case play_in::PING: return net.send(play_out::PONG, Writer().i32(r.i32()));
         case play_in::COOKIE_REQUEST: return cookie(play_out::COOKIE_RESPONSE, r);
         case play_in::STORE_COOKIE: return storeCookie(r);

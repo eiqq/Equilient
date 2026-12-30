@@ -5,7 +5,9 @@
 #include "../hud.h"
 #include "../item_codec.h"
 #include "../model_drawer.h"
+#include "../post.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -264,6 +266,34 @@ int guiGpuCheck(const Resources& resources) {
         } catch (const std::exception& e) {
             errors++, std::printf("GUI GPU 짝 없는 테두리 다음 것을 그리다 멈춤: %s\n", e.what());
         }
+    }
+    // 화면 효과는 처음 쓸 때 마저 만든다 (PostEffects::ready). 바닐라의 것이 모두 되고, 팩의 그림을 읽고, 못 읽는 것은 그 효과만 조용히 빠지는가
+    {
+        const auto home = std::filesystem::temp_directory_path() / ("mc_verify_effects_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())), files = home / "assets/t";
+        std::filesystem::remove_all(home), std::filesystem::create_directories(files / "post_effect"), std::filesystem::create_directories(files / "textures/effect");
+        Image dot;
+        dot.width = dot.height = 1, dot.rgba = {10, 200, 60, 255};
+        dot.save(files / "textures/effect/dot.png");
+        for (const std::string name : {"dot", "missing"})
+            std::ofstream(files / "post_effect" / (name + ".json")) << R"({"passes": [{"vertex_shader": "minecraft:core/)" << (MC >= 260400 ? "screentriangle" : "screenquad")
+                << R"(", "fragment_shader": "minecraft:post/blit", "output": "minecraft:main", "inputs": [{"sampler_name": "In", "location": "t:)" << name
+                << R"(", "width": 1, "height": 1, "bilinear": false}], "uniforms": {"BlitConfig": [{"name": "ColorModulate", "type": "vec4", "value": [1, 1, 1, 1]}]}}]})";
+        const Resources with({Pack::open(home, true)});
+        const auto color = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, 32, 32, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT), depth = device.createTexture(VK_FORMAT_D32_SFLOAT, 32, 32, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        device.clear(*color, 1, 1, 1, 1), device.clearDepth(*depth, 0);
+        const auto expect = [&](bool ok, const std::string& what) { checked++; if (!ok) errors++, std::printf("GUI GPU 화면 효과가 다름: %s\n", what.c_str()); };
+        PostEffects vanilla(gfx, resources), pack(gfx, with);
+        int all = 0;
+        for (const std::string& file : resources.list("post_effect", ".json")) {
+            const std::string name = splitId(file).second, id = name.substr(name.find('/') + 1, name.size() - name.find('/') - 6);
+            expect(vanilla.apply(id, color, depth, {{"minecraft:entity_outline", {color, depth}}}), id), all++;
+        }
+        expect(all >= 5 && vanilla.problems.empty() && pack.problems.empty(), "효과의 수 " + std::to_string(all));
+        expect(!pack.apply("t:missing", color, depth) && !pack.apply("t:missing", color, depth) && !pack.apply("t:none", color, depth), "그림이 없는 것");
+        expect(pack.apply("t:dot", color, depth), "그림을 쓰는 것");
+        const auto pixels = device.read(*color);
+        expect(std::equal(dot.rgba.begin(), dot.rgba.end(), pixels.begin()), "그린 색 " + std::to_string(pixels[0]) + " " + std::to_string(pixels[1]) + " " + std::to_string(pixels[2]));
+        device.waitIdle(), std::filesystem::remove_all(home);
     }
     std::printf("GUI GPU %d프레임, 픽셀 채널 %d개, 오류 %d개, Vulkan 지적 %d개\n", frames, checked, errors, device.validationMessages());
     return errors || device.validationMessages() ? 1 : 0;

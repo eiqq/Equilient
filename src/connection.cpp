@@ -121,6 +121,7 @@ Connection::~Connection() {
 }
 
 void Connection::send(int id, const Writer& body) {
+    const std::lock_guard guard(sending);  // 암호는 보낸 차례대로 이어진다
     outgoing++;
     Writer packet;
     packet.varint(id).raw(body.data.data(), body.data.size());

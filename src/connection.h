@@ -43,14 +43,15 @@ public:
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
 
-    void send(int id, const Writer& body = {});
+    void send(int id, const Writer& body = {});  // 여러 스레드에서 불러도 된다
     bool receive(Packet& out, int timeoutMs);  // 시간 안에 온 것이 없으면 false, 끊기면 ConnectionClosed
     // 로그인이 끝나면(압축과 암호가 더는 바뀌지 않을 때) 부른다. 그때부터 받기, 암호와 압축 풀기, prepare 를 따로 도는 스레드가 한다 (바닐라의 Netty 스레드)
     void startReading(std::function<void(Packet&)> prepare);
     void setCompression(int bytes) { packing = unpacking = bytes; }
     std::int64_t takeReceivedBytes() { return receivedBytes.exchange(0); }
     bool timedOut() const { return std::chrono::steady_clock::now() - heard.load() > std::chrono::seconds(30); }
-    int outgoing = 0, incoming = 0;     // 오간 패킷의 수. 묶음은 하나로 센다. F3 이 가져가며 비운다
+    std::atomic<int> outgoing = 0;
+    int incoming = 0;                   // 오간 패킷의 수. 묶음은 하나로 센다. F3 이 가져가며 비운다
     void encrypt(const Bytes& secret);  // 이다음에 오가는 것부터 모두 암호로 (Connection.setEncryptionKey)
     // 26.4 부터는 받는 쪽과 보내는 쪽을 따로 켠다 (setInboundEncryptionKey, setupInboundCompression 들)
     void unseal(const Bytes& key, const Bytes& vector);
@@ -64,6 +65,7 @@ private:
     int packing = -1, unpacking = -1;  // 보낼 때와 받을 때의 압축. 음수면 안 한다
     Bytes in;            // 받았지만 아직 자르지 않은 바이트 (암호는 풀려 있다)
     std::unique_ptr<StreamCipher> sealing, opening;
+    std::mutex sending;
     std::size_t at = 0;
     std::atomic<std::int64_t> receivedBytes = 0;
 

@@ -112,6 +112,7 @@ private:
     void handle(const Packet& packet);
     void handleLogin(int id, Reader r);
     void authorize(Reader& r);
+    std::function<void(Packet&)> reading();
     void handleConfiguration(int id, Reader r);
     void handlePlay(int id, Reader r);
     void pushPack(Reader r);
