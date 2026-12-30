@@ -159,7 +159,7 @@ bool adopt(const std::filesystem::path& from, const std::filesystem::path& folde
     if (const fs::path name = from.filename(); name.empty() || name == "." || name == "..") return false;  // 아래의 next 가 폴더의 부모가 되어 통째로 지워진다
     const fs::path to = folder / from.filename(), next = folder / (L"." + from.filename().wstring());  // 점으로 시작하는 것은 읽는 쪽이 건너뛴다
     if (fs::equivalent(from, to, none)) return true;  // 그 폴더에 있던 것을 끌어다 놓았다
-    std::uintmax_t size = 0;
+    std::uintmax_t size = whole ? 0 : fs::file_size(from, none);
     bool linked = false;  // 정션과 심볼릭 링크. 베끼는 쪽은 따라가서 꾸러미 밖의 폴더를 통째로 가져온다
     if (whole) for (const auto& f : fs::recursive_directory_iterator(from, none)) {
         const fs::file_type type = f.symlink_status(none).type();
@@ -173,7 +173,7 @@ bool adopt(const std::filesystem::path& from, const std::filesystem::path& folde
         fs::remove_all(next);
         fs::copy(from, next, fs::copy_options::recursive);  // 다 베낀 다음에 바꿔 놓는다. 같은 이름의 것만 바뀐다
         if (fs::is_directory(to) && !Instances::recycle(to)) throw std::runtime_error("recycle");  // 사람이 고치던 폴더일 수 있다
-        fs::remove(to);
+        if (whole) fs::remove(to);  // 파일은 옮기면서 덮는다. 먼저 지우면 못 옮겼을 때 둘 다 없다
         fs::rename(next, to);
     } catch (const std::exception&) {
         fs::remove_all(next, none);

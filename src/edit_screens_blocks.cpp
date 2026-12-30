@@ -475,6 +475,7 @@ class CommandForm final : public Form {
     std::string last;
     CycleButton *output = nullptr, *trigger = nullptr, *blockMode = nullptr, *condition = nullptr;
     Commands* commands;
+    Commands::Result shown;  // 지금 뜬 목록. 서버가 명령 표를 새로 보내면 commands 의 것은 비워지므로 제 것으로 쥔다
     unsigned revision = 0;
     bool cycling = false, applying = false;
     int offset = 0, current = 0, lastX = 0, lastY = 0, usageX = 0, usageWidth = 0;
@@ -531,10 +532,10 @@ class CommandForm final : public Form {
         else send(out::SET_COMMAND_BLOCK, Writer().i64(World::packed(pos)).utf(value(0)).varint(modeId)
                                           .u8((track ? 1 : 0) | (conditional ? 2 : 0) | (automatic ? 4 : 0)));
     }
-    int count() const { return int(commands->result.suggestions.size()); }
+    int count() const { return int(shown.suggestions.size()); }
     void select(int i) {
         current = (i + count()) % count();
-        const auto& data = commands->result;
+        const auto& data = shown;
         const auto& text = data.suggestions[current].text;
         auto result = original;
         result.replace(data.start, data.end - data.start, utf16(text));
@@ -544,7 +545,7 @@ class CommandForm final : public Form {
     }
     void use() {
         auto& box = *inputs[0];
-        const auto& r = commands->result;
+        const auto& r = shown;
         const auto replace = utf16(r.suggestions[current].text);
         auto next = original;
         next.replace(r.start, r.end - r.start, replace);
@@ -563,7 +564,7 @@ class CommandForm final : public Form {
         cycling = false;
         offset = current = lastX = lastY = 0;
         usage.clear();
-        const auto& r = commands->result;
+        const auto& r = shown = commands->result;
         if (r.pending) return;
         auto left = [&](int start, int w) {
             return std::max(0, std::min(box.screenX(start), box.screenX(0) + box.innerWidth() - w));
@@ -574,7 +575,7 @@ class CommandForm final : public Form {
             usageWidth = std::max(usageWidth, host.font->width(usage.back()));
         }
         usageX = left(r.usageStart, usageWidth);
-        if (r.suggestions.empty()) return;
+        if (r.suggestions.empty() || !host.options.autoSuggestions) return;
         original = utf16(value(0));
         if (r.start < 0 || r.end < r.start || r.end > int(original.size())) return;
         int w = 0;
@@ -674,7 +675,7 @@ public:
             if (offset + rows < count()) for (int i = l; i < r; i += 2) g.fill(i, popup.bottom(), i + 1, popup.bottom() + 1, 0xffffffff);
         }
         bool hover = false;
-        const auto& list = commands->result.suggestions;
+        const auto& list = shown.suggestions;
         for (int i = 0; i < rows; ++i) {
             const int top = 71 + i * 12, index = i + offset;
             g.fill(l, top, r, top + 12, shade);

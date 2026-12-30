@@ -19,7 +19,7 @@ Clouds::Clouds(RenderContext& context, const Resources& resources) : gfx(context
     const auto image = png ? Image::decode(png->data(), png->size()) : std::nullopt;
     if (!image) return;
     width = image->width, height = image->height;
-    auto empty = [&](int x, int y) { return image->rgba[std::size_t(y * width + x) * 4 + 3] < 10; };
+    auto empty = [&](int x, int y) { return x >= width || image->rgba[std::size_t(y * width + x) * 4 + 3] < 10; };
     cells.resize(std::size_t(width) * std::size_t(height));
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++)

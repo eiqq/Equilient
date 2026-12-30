@@ -29,7 +29,8 @@ public class Matrices {
             put(new Matrix4f().setOrtho(0, w, h, 0, 11000, 1000, true));
             Quaternionf b = new Quaternionf().rotationYXZ(x, y, z);
             put(q.slerp(b, t, new Quaternionf()));
-            put(q.transform(new Vector3f(x, y, z)).x);
+            Vector3f turned = q.transform(new Vector3f(x, y, z));
+            put(turned.x, turned.y, turned.z);
             // 디스플레이 엔티티가 쓰는 순서: 옮기고, 돌리고, 변환을 곱하고, 뒤집고, 줄인다
             PoseStack p = new PoseStack();
             p.translate(x, y, z);

@@ -578,7 +578,7 @@ int Entities::root(const Entity& e) const {
 
 // 우리는 내 몸을 모두의 틱이 끝난 다음에 움직인다 (PlayerControl::tick). 바닐라에서는 내가 움직인 뒤에 나를 탄 것이 따라온다 (ClientLevel.tickPassenger)
 void Entities::carry(const Entity& vehicle, int depth) {
-    for (std::size_t i = 0; depth < 16 && i < vehicle.passengers.size(); i++)
+    for (std::size_t i = 0; depth < kRiders && i < vehicle.passengers.size(); i++)
         if (Entity* p = find(vehicle.passengers[i]); p && p->vehicle == vehicle.id) place(*p, vehicle, i), carry(*p, depth + 1);
 }
 
@@ -605,7 +605,7 @@ void Entities::tick(bool running, int simulationDistance) {
     std::function<bool(const Entity&, int)> hasPlayer = [&](const Entity& e, int depth) {
         if (e.type == kPlayer) return true;
         for (const int id : e.passengers)
-            if (const Entity* p = find(id); p && depth < 16 && hasPlayer(*p, depth + 1)) return true;
+            if (const Entity* p = find(id); p && depth < kRiders && hasPlayer(*p, depth + 1)) return true;
         return false;
     };
     // 탄 엔티티는 태운 것 다음에
@@ -627,7 +627,7 @@ void Entities::tick(bool running, int simulationDistance) {
             place(e, *v, std::size_t(std::find(v->passengers.begin(), v->passengers.end(), e.id) - v->passengers.begin()));
         }
         for (const int id : e.passengers)
-            if (Entity* p = find(id); p && p->vehicle == e.id && depth < 16) visit(*p, depth + 1);
+            if (Entity* p = find(id); p && p->vehicle == e.id && depth < kRiders) visit(*p, depth + 1);
     };
     for (std::size_t i = 0; i < order.size(); i++)
         if (Entity& e = *order[i]; e.vehicle < 0 && (running || hasPlayer(e, 0))) visit(e, 0);

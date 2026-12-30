@@ -6,10 +6,13 @@
 #endif
 #if MC == 260300
 #define MC_NAME "26.3"
+#define MC_DATA 5023  // jar 의 version.json 에 적힌 world_version
 #elif MC == 260400
 #define MC_NAME "26.4"
+#define MC_DATA 5136
 #elif MC == 260401
 #define MC_NAME "26.4.1"
+#define MC_DATA 5141
 #else
 #error "모르는 버전"
 #endif

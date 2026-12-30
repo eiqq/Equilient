@@ -32,10 +32,10 @@ int traced(lua_State* l) {  // 오류가 난 자리에서: 글에 지나온 길�
 
 int print(lua_State* l) {  // 로그에 적는다
     std::string line;
-    for (int i = 1, n = lua_gettop(l); i <= n; i++) {
+    for (int i = 1, n = lua_gettop(l); i <= n && line.size() < 4000; i++) {  // 적는 것은 4,000자까지다 (Running::log)
         std::size_t size = 0;
         const char* text = luaL_tolstring(l, i, &size);
-        line.append(i > 1, '\t').append(text, size);
+        line.append(i > 1, '\t').append(text, std::min<std::size_t>(size, 4000));
         lua_pop(l, 1);
     }
     return script(l).owner.log(line), 0;

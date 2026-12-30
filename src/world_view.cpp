@@ -142,12 +142,12 @@ WorldView::~WorldView() {
     if (scene) shell.device.waitIdle();
 }
 
-void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra) {
+void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra, bool mine) {
     for (int attempt = 0;; ++attempt) {
         try {
             build(extra);
         } catch (const std::exception& e) {
-            if (!extra.empty() || attempt == 2 || !shell.dropPacks || !shell.dropPacks()) throw;
+            if ((!extra.empty() && !mine) || attempt == 2 || !shell.dropPacks || !shell.dropPacks()) throw;
             logWarn("Caught error loading resourcepacks, trying again with fewer: %s", e.what());
             continue;
         }
@@ -173,7 +173,7 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
         for (std::size_t i = 1; i <= extra.size(); i++) names += ", server/" + std::to_string(i);
         logFile("Reloading ResourceManager: %s", names.c_str());
     }
-    if (!same) shell.baked.reset(), shell.baked = std::make_shared<Baked>(shell.device, shell.compiler, std::move(all), shell.options, "data", "dev/natives");
+    if (!same) ui.host.language = nullptr, shell.baked.reset(), shell.baked = std::make_shared<Baked>(shell.device, shell.compiler, std::move(all), shell.options, "data", "dev/natives");
     scene = std::make_unique<Scene>(*this);
     if (!same) logInfo("Resource packs loaded in %lld ms", static_cast<long long>(shell.millis() - start));
     const Renderer::Parts a = scene->renderer.parts();
@@ -224,7 +224,7 @@ void WorldView::rest(std::shared_ptr<Baked> words) {
 }
 
 void WorldView::reload(std::vector<std::shared_ptr<Pack>> extra) {
-    whenCovered([this, extra = std::move(extra)] { load(extra); });
+    whenCovered([this, extra = std::move(extra)] { load(extra, true); });
 }
 
 void WorldView::whenCovered(std::function<void()> action) {

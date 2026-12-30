@@ -480,7 +480,7 @@ public:
         for (auto& [id,t]:pack.targets) if (t.mip) device.mipmaps(*buffers.at(id).front);
     }
     void translucent(const SceneFrame& f) override {
-        capture(f);
+        if (programs || std::any_of(steps.begin(),steps.end(),[](const Step& s){return s.stage==Pass::After;})) capture(f);  // 읽을 것이 없으면 finish 가 덮는다
         if (auto it=buffers.find("translucentDepth");it!=buffers.end()) device.copy(f.depth,*it->second.front);
         run(f,Pass::After);
     }

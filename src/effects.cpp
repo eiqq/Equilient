@@ -887,7 +887,7 @@ void Effects::tick() {
     auto visit=[&](auto& self,const Entity& e,int depth)->void {
         if (e.lastTick != game.entities.tickNumber) return;
         b.tickEntity(e);
-        if (depth<16) for (int id:e.passengers) {
+        if (depth<Entities::kRiders) for (int id:e.passengers) {
             const Entity* passenger=game.entities.find(id);
             if (passenger && passenger->vehicle==e.id) self(self,*passenger,depth+1);
         }

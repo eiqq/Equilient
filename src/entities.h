@@ -223,6 +223,7 @@ public:
     template <class F> void eachActor(F f) const { for (std::size_t i = 0; i < actors.size(); i++) f(static_cast<const Entity&>(*actors[i])); }  // 디스플레이 셋만 뺀 것. 부딪히지도 겨눠지지도 않아서 그런 것을 찾을 때는 볼 까닭이 없다
     std::size_t size() const { return all.size(); }
     int root(const Entity& e) const;                       // Entity.getRootVehicle 의 번호. 같으면 서로 부딪히지도 밀지도 않는다
+    static constexpr int kRiders = 256;  // 바닐라는 끝까지 간다. 고리는 SET_PASSENGERS 에서 막으므로 스택이 넘치지 않을 만큼만
     void carry(const Entity& vehicle, int depth = 0);      // 틱 밖에서 움직인 것(내 몸)을 탄 것들이 따라온다
     const Registries& registry() const { return registries; }
 

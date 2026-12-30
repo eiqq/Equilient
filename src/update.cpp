@@ -80,7 +80,7 @@ void sweep(const fs::path& exe) {
     std::error_code none;
     for (const auto& e : fs::directory_iterator(exe.parent_path(), none)) {
         const std::wstring name = e.path().filename().wstring(), mine = exe.filename().wstring();
-        if (name.compare(0, mine.size() + 4, mine + L".old") == 0 || name == mine + L".new") fs::remove(e.path(), none);  // 아직 쓰는 것은 다음에
+        if ((name.compare(0, mine.size() + 4, mine + L".old") == 0 && name.size() <= mine.size() + 5) || name == mine + L".new") fs::remove(e.path(), none);  // 아직 쓰는 것은 다음에
     }
 }
 

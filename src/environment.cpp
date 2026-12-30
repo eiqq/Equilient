@@ -178,9 +178,10 @@ Environment::Environment(const Registries& reg, int dimensionType, bool weatherH
             }
         }
     }
+    const auto need = [](const Nbt* n) -> const Nbt& { if (!n) throw ProtocolError("시간표가 이상함"); return *n; };
     for (const int id : ids) {
-        const Nbt& line = *reg.value(kTimeline, id);
-        const Nbt* tracks = line.find("tracks");
+        const Nbt* line = reg.value(kTimeline, id);
+        const Nbt* tracks = line ? line->find("tracks") : nullptr;
         if (!tracks) continue;
         for (const auto& [attribute, t] : tracks->fields) {
             const std::string name = splitId(attribute).second;
@@ -190,9 +191,11 @@ Environment::Environment(const Registries& reg, int dimensionType, bool weatherH
             Nbt wrapped = t;  // 수정자만 빌려 읽는다
             wrapped.fields.emplace_back("argument", Nbt{});
             track.op = t.find("modifier") ? parseEntry(a->second.kind == Kind::MoonPhase ? Kind::Float : a->second.kind, wrapped).op : Op::Override;
-            for (const Nbt& f : t.find("keyframes")->list) track.frames.emplace_back(f.i32("ticks"), parse(a->second.kind, track.op, *f.find("value")));
+            for (const Nbt& f : need(t.find("keyframes")).list) track.frames.emplace_back(f.i32("ticks"), parse(a->second.kind, track.op, need(f.find("value"))));
+            if (track.frames.empty()) throw ProtocolError("키프레임이 없는 시간표");
             if (const Nbt* ease = t.find("ease")) {
                 if (const Nbt* b = ease->find("cubic_bezier")) {
+                    if (b->list.size() != 4) throw ProtocolError("곡선의 수가 넷이 아님");
                     track.curved = true;
                     for (std::size_t i = 0; i < 4; i++) track.bezier[i] = float(b->list[i].number());
                 } else {
@@ -200,8 +203,8 @@ Environment::Environment(const Registries& reg, int dimensionType, bool weatherH
                     // ponytail: 바닐라 시간표에는 linear, constant, cubic_bezier 만 나온다. 데이터팩이 다른 이징을 쓰면 직선으로 보인다 → EasingType 표를 옮기면 됨
                 }
             }
-            track.period = line.i32("period_ticks");
-            track.clock = reg.id("minecraft:world_clock", line.string("clock"));
+            track.period = line->i32("period_ticks");
+            track.clock = reg.id("minecraft:world_clock", line->string("clock"));
             timelines[name].push_back(std::move(track));
         }
     }

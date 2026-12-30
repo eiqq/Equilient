@@ -65,6 +65,7 @@ struct Hooks {
     std::vector<int> tradePrice;
     int tradeTurn = 0;  // 거래 목록이 온 횟수. 오면 단추를 다시 만든다 (26.4)
     std::array<std::array<ItemStack,9>,9> hotbars;
+    std::array<std::array<Nbt,9>,9> hotbarTags;  // 파일에 적힌 그대로. 이 서버가 모르는 아이템도 다른 줄을 저장할 때 잃지 않는다 (Hotbar.items)
     std::filesystem::path hotbarFile;
     bool barsLoaded = false;
     std::function<void(Component)> hotbarSaved;

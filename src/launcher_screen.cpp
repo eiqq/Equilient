@@ -125,6 +125,7 @@ class LauncherScreen final : public WidgetScreen {
     void scan() {  // addon.json 만 읽는다
         packs = addons::packages(one().home / "addons", version, off);
         std::stable_sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return _stricmp(a->addon.name.now(), b->addon.name.now()) < 0; });
+        if (extras) extras->setCount(int(addons::all().size() + packs.size()));  // 그사이 폴더에서 지웠을 수 있다
     }
     const addons::Package* pack(int row) const { return std::size_t(row) < addons::all().size() ? nullptr : packs[std::size_t(row) - addons::all().size()].get(); }
     void toggle(int row) {
@@ -254,7 +255,6 @@ class LauncherScreen final : public WidgetScreen {
                     version = kVersions[i];
                     if (mode == Mode::Edit) {
                         scan();
-                        extras->setCount(int(addons::all().size() + packs.size()));
                         extras->selected = extras->hoveredRow = -1;
                     }
                     if (untouched) name->setValue(hooks.instances->fresh(version));

@@ -205,7 +205,9 @@ void Play::wire() {
     std::string idText;
     constexpr char hex[] = "0123456789abcdef";
     for (auto b : profile.id.value_or(offlineUuid(profile.name))) idText += hex[b >> 4], idText += hex[b & 15];
-    hooks.hotbarFile = view.shell.home / ("hotbar_" + idText + ".nbt");
+    hooks.hotbarFile = view.shell.home / "hotbar.nbt";  // 바닐라의 자리. 12/31 까지의 판은 계정마다 따로 두었다
+    std::error_code none;
+    if (const auto old = view.shell.home / ("hotbar_" + idText + ".nbt"); !std::filesystem::exists(hooks.hotbarFile, none)) std::filesystem::rename(old, hooks.hotbarFile, none);
     hooks.hotbarSaved = [this](Component c) { view.hud.hud.setOverlayMessage(std::move(c)); };
     view.ui.playable = true;
     view.ui.fallback = [this] { return instead(); };
@@ -318,7 +320,13 @@ void Play::receive(double seconds) try {
             }
             else hud.addChat(std::move(m.text), std::move(m.tag), m.id, m.player ? Hud::ChatSource::Player : Hud::ChatSource::Server);
         };
-        secure->blocked = [this](const Uuid& id) { return menus::hidden(menus, id); };
+        std::shared_future<account::Blocklist> barred;  // 마이크로소프트 계정에서 차단한 사람 (PlayerSocialManager.startOnlineMode)
+        if (!who.token.empty()) barred = background([token = who.token] {
+            try { return account::blocklist(token, account::send); } catch (const std::exception&) { return account::Blocklist(); }  // 못 받으면 아무도 막지 않는다
+        }).share();
+        secure->blocked = [this, barred](const Uuid& id) {  // 바닐라는 첫 말을 목록이 올 때까지 붙잡지만 우리는 기다리지 않는다
+            return menus::hidden(menus, id) || (barred.valid() && barred.wait_for(std::chrono::seconds(0)) == std::future_status::ready && barred.get().contains(id));
+        };
         if (!who.token.empty() && who.id && !addons::Controls::unsignedChat) profileKeys = std::make_shared<signing::ProfileKeys>(*who.id);
         session->information = [this] { return optionClientInformation(view.shell.options, view.game.textFiltering); };
         session->onPacket = [this](State state, const Packet& p) { packet(state, p); };
@@ -524,8 +532,9 @@ void Play::packet(State state, const Packet& p) {
         case in_::EXPLODE: {
             Reader r(p.body);
             const auto boom = mc::packet::Explode::read(r, game.registries);
-            if (Entity* me = game.entities.find(game.playerId); me && boom.knockback)
-                for (std::size_t i = 0; i < 3; i++) me->motion[i] += (*boom.knockback)[i];
+            const auto& push = boom.knockback;  // 유한하지 않으면 버린다 (Entity.push)
+            if (Entity* me = game.entities.find(game.playerId); me && push && std::isfinite((*push)[0]) && std::isfinite((*push)[1]) && std::isfinite((*push)[2]))
+                for (std::size_t i = 0; i < 3; i++) me->motion[i] += (*push)[i];
             break;
         }
 #endif
@@ -937,7 +946,9 @@ void Play::away(std::shared_ptr<Baked> words) {
 void Play::back() try {
     behind = false;
     if (view.game.environment) {
-        view.load(packs->list()), registries = view.game.registryEpoch;
+        try { view.ui.applyPacks(packs->list()); }  // 뒤에 있는 동안 온 팩은 여기서 처음 읽는다
+        catch (const std::exception& e) { logWarn("The server resource pack could not be used: %s", e.what()), packs->pop({}), view.load(); }
+        registries = view.game.registryEpoch;
         spectate(view.game.cameraEntity());
         view.ui.refresh();
     }

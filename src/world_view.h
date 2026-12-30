@@ -74,7 +74,7 @@ public:
         explicit Scene(WorldView& v);  // shell.baked 로
     };
     std::unique_ptr<Scene> scene;
-    void load(const std::vector<std::shared_ptr<Pack>>& extra = {});
+    void load(const std::vector<std::shared_ptr<Pack>>& extra = {}, bool mine = false);  // extra: 서버가 준 팩. mine: 못 읽으면 내 팩부터 끈다. 아니면 서버 팩의 탓으로 보고 던진다
     void build(const std::vector<std::shared_ptr<Pack>>& extra);  // load 의 몸통. 팩이 잘못되면 던진다
     void reload(std::vector<std::shared_ptr<Pack>> extra);  // 노는 중에: 바닐라처럼 로고로 덮고 나서 읽는다
     void whenCovered(std::function<void()> action);

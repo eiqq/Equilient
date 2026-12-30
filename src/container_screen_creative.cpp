@@ -1,4 +1,5 @@
 #include "container_screen.h"
+#include "version.h"
 #include "log.h"
 #include "gen/packet_ids.h"
 #include "item_tooltip.h"
@@ -584,6 +585,7 @@ containers::Hooks& hotbarData(ScreenHost& host) {
             if (!row || row->list.size() != 9) continue;
             for (int j = 0; j < 9; ++j) {
                 auto& slot = row->list[j];
+                h.hotbarTags[i][j] = slot;
                 if (!slot.find("id")) continue;
                 auto stack = itemFromNbt(slot);
                 // 다른 서버에서만 등록된 항목은 불러올 수 없다.
@@ -605,8 +607,9 @@ void saveBars(const containers::Hooks& h) {
     for (int i = 0; i < 9; ++i) {
         writeString(out.u8(Nbt::List), std::to_string(i));
         out.u8(Nbt::Compound).i32(9);
-        for (auto& s : h.hotbars[i]) tagBody(out, Inventory::storedItem(s));
+        for (const Nbt& t : h.hotbarTags[i]) tagBody(out, t.type == Nbt::Compound ? t : Inventory::storedItem({}));
     }
+    writeString(out.u8(Nbt::Int), "DataVersion"), out.i32(MC_DATA);  // 없으면 바닐라가 1.12 때의 것으로 알고 고쳐 읽는다
     out.u8(Nbt::End);
     auto temp = h.hotbarFile;
     temp += ".tmp";
@@ -1952,7 +1955,7 @@ void creativeHotbar(ScreenHost& host, int index, bool load) {
         if (load) {
             inv.item(i) = saved[i];
             sendSlot(host, i + 36, saved[i]);
-        } else saved[i] = inv.item(i);
+        } else saved[i] = inv.item(i), h.hotbarTags[index][i] = Inventory::storedItem(saved[i]);
     }
     if (!load) {
         try { saveBars(h); }

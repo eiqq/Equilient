@@ -84,7 +84,7 @@ public:
         const auto& key = settings.selected;
         const bool on = opts.extra("shaders") && !key.empty();
         try {
-            if (trial && std::chrono::steady_clock::now() - *trial > std::chrono::minutes(1)) settings.trying(false), trial.reset();
+            if (trial && !work && std::chrono::steady_clock::now() - *trial > std::chrono::minutes(1)) settings.trying(false), trial.reset();
             if (settings.recovered == "*") notice = phrase("The game closed with the shaders on, so they are off now. You can turn them on again in the options.", "쉐이더를 켠 채 게임이 꺼져서 쉐이더를 껐습니다. 설정에서 다시 켤 수 있습니다."), settings.recovered.clear();
             if (settings.selected.empty() && !opts.extra("shaders")) settings.selected = "*", settings.save(false);  // 끈 것을 다시 켜면 기본부터
             if (!settings.recovered.empty()) notice = phrase("The game closed while using this shader pack, so Basic is on instead: ", "이 쉐이더팩을 쓰다가 게임이 꺼져서 기본으로 바꿨습니다: ") + std::exchange(settings.recovered, {});
@@ -95,10 +95,11 @@ public:
             if (work && work->ready.load()) {
                 auto result=std::move(work);
                 auto& r=*result;
+                auto made=std::move(r.build);  // 결과는 다음 컴파일까지 남는다. 쓰지 않을 것도 여기서 놓는다
                 settings.compiling=false;
                 if (on && !r.stop.load() && r.revision == settings.revision && r.dimension == dim && requested == r.revision) {
                     require(r.error.empty(),r.error);
-                    active = create(gfx,std::move(r.build),&game);
+                    active = create(gfx,std::move(made),&game);
                     activeDimension=dim;
                     settings.trying(true),trial=std::chrono::steady_clock::now();  // 컴파일이 오래 걸렸어도 그리기 시작한 때부터 1분
                     logInfo("shaders/%s: ready in %.1f s",key.c_str(),std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count());

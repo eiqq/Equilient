@@ -1354,6 +1354,7 @@ void PackPanel::filesDropped(const std::vector<std::string>& files) {  // PackSe
     ask(tr("pack.dropConfirm"), literal(names), [this, files](bool yes) {
         if (!yes) return;
         std::string rejected;
+        bool failed = false;
         for (const auto& f : files) {
             const auto from = fs::u8path(f);
             std::error_code error;
@@ -1364,7 +1365,9 @@ void PackPanel::filesDropped(const std::vector<std::string>& files) {  // PackSe
             }
             fs::create_directories(hooks.directory, error);
             fs::copy(from, hooks.directory / from.filename(), fs::copy_options::recursive | fs::copy_options::overwrite_existing, error);
+            failed |= bool(error);  // 켜 둔 팩은 읽는 중이라 새 판으로 덮이지 않는다
         }
+        if (failed && hooks.copyFailed) hooks.copyFailed(hooks.directory.u8string());
         scan(), filter();
         if (!rejected.empty()) ask(tr("pack.dropRejected.title"), Component::translatable("pack.dropRejected.message", {literal(rejected)}), [](bool) {});
     });

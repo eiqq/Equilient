@@ -16,11 +16,11 @@ int main(int argc, char** argv) try {
     const int count = argc > 2 ? std::stoi(argv[2]) : 3000;
     gpu::Device device(true);
     const ShaderCompiler compiler(argv[1]);
-    MeshBank bank(device, compiler);
     LegacyRandom random(26);
     auto real = [&](float scale) { return (random.nextFloat() * 2 - 1) * scale; };
-    std::deque<QuadMesh> meshes;
+    std::deque<QuadMesh> meshes;  // bank 보다 먼저 둔다: bank 는 없어질 때 메시에 적어 둔 자리를 지운다
     std::deque<std::vector<Quad>> quads;
+    MeshBank bank(device, compiler);
     for (int m = 0; m < 40; m++) {
         meshes.emplace_back(), quads.emplace_back();
         for (int n = 1 + random.nextInt(m % 3 ? 20 : 700); n-- > 0;) {

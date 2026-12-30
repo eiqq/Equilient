@@ -197,7 +197,7 @@ HitResult clip(const Game& game, Double3 from, Double3 to, RayBlock block, RayFl
             if (hit.type != HitResult::Miss) return hit;
             // 모서리를 지날 때는 Z, Y, X 순으로 한 축씩만 넘어간다.
             const std::size_t i = t[0] < t[1] ? (t[0] < t[2] ? 0 : 2) : (t[1] < t[2] ? 1 : 2);
-            if (t[i] > 1) break;
+            if (!(t[i] <= 1)) break;  // 좌표가 NaN 이어도 끝난다
             p[i] += sign[i], t[i] += dt[i];
         }
     }

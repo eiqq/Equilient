@@ -37,12 +37,14 @@ void keep(const fs::path& old) {
         const fs::path to = old.parent_path() / (date + std::to_string(i) + ".log"), packed = to.wstring() + L".gz";
         if (fs::exists(to, ec) || fs::exists(packed, ec)) continue;
         fs::rename(old, to, ec);
-        if (!ec && file.st_size < 64 << 20) std::thread([to, packed] {
-            std::error_code gone;
-            std::ifstream in(to, std::ios::binary);
-            const Bytes text(std::istreambuf_iterator<char>(in), {}), all = compress(Packing::Gzip, text.data(), text.size());
-            in.close();
-            try { if (!all.empty()) store(packed, all.data(), all.size()), fs::remove(to, gone); } catch (const std::exception&) {}
+        if (!ec && file.st_size < 64 << 20) std::thread([to, packed, size = std::size_t(file.st_size)] {
+            try {
+                std::error_code gone;
+                std::ifstream in(to, std::ios::binary);
+                const Bytes text(std::istreambuf_iterator<char>(in), {}), all = compress(Packing::Gzip, text.data(), text.size());
+                in.close();
+                if (!all.empty() && text.size() == size) store(packed, all.data(), all.size()), fs::remove(to, gone);  // 다 읽었을 때만
+            } catch (const std::exception&) {}
         }).detach();
         return;
     }

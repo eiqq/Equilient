@@ -18,7 +18,7 @@ std::uint32_t idHash(const Uuid& id) {
 
 bool hasPlayer(const Entity& e, const Entities& entities, int depth = 0) {
     if (entityType(e.type).name == "minecraft:player") return true;
-    if (depth < 16) for (int id : e.passengers)
+    if (depth < Entities::kRiders) for (int id : e.passengers)
         if (const Entity* p = entities.find(id); p && hasPlayer(*p, entities, depth + 1)) return true;
     return false;
 }

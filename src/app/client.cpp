@@ -430,6 +430,7 @@ int wmain(int argc, wchar_t** argv) try {
         h.save = saveOptions;
         h.reload = [&] { addonPacks = true, prunePacks(), choosePacks(), reload = true; };
         h.directory = home / "resourcepacks";
+        h.copyFailed = [&](std::string where) { now().toasts.packCopyFailure(std::move(where)); };
         h.openFolder = [folder = h.directory] {
             fs::create_directories(folder);
             ShellExecuteW(nullptr, L"open", fs::absolute(folder).c_str(), nullptr, nullptr, SW_SHOWNORMAL);

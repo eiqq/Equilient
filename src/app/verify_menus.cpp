@@ -355,6 +355,26 @@ struct Compare {
         cases[name].add(before == differences);
     }
 };
+// 제안이 떠 있는 동안 서버가 명령 표를 새로 보내도 (OP 를 주거나 데이터팩을 다시 읽을 때) 뜬 목록에서 고를 수 있다
+void commandWindow(Fixture& f) {
+    Writer table;  // 뿌리와 낱말 둘
+    table.varint(3).u8(0).varint(2).varint(1).varint(2).u8(5).varint(0).utf("say").u8(5).varint(0).utf("seed").varint(0);
+    const auto resend = [&] { f.commands.readTree(Reader(table.data), f.game.registries); };
+    std::vector<std::string> saved;
+    const auto before = std::exchange(f.host.send, [&](int, const Writer& w) { Reader r(w.data); r.varint(), saved.push_back(r.utf()); });
+    const bool automatic = f.options.autoSuggestions;
+    for (bool shown : {true, false}) {  // 자동 제안을 꺼 두면 목록이 뜨지 않는다
+        f.options.autoSuggestions = shown, resend();
+        const auto screen = edit::commandMinecart(f.host, 391, {}, &f.commands);
+        screen->layout(500, 300);
+        screen->typed('s'), resend();
+        if (shown) screen->key({81, 1073741905});  // 목록의 다음 것. 목록이 없으면 다른 칸으로 옮겨 간다
+        if (shown) screen->key({43, 9});
+        screen->key({40, 13});
+    }
+    f.host.send = before, f.options.autoSuggestions = automatic;
+    if (saved != std::vector<std::string>{"seed", "s"}) throw std::runtime_error("command window: " + (saved.empty() ? "nothing" : saved.front()));
+}
 int verify(const char* packList, const char* path, bool keys = false) {  // keys: 모든 화면을 키보드로 연 것 (oracle.sh Menus dev/packs.txt build/menus/keys.tsv keys)
     std::ifstream packs(std::filesystem::u8path(packList)), file(std::filesystem::u8path(path));
     if (!packs || !file) throw std::runtime_error("missing packs or oracle");
@@ -420,6 +440,7 @@ int verify(const char* packList, const char* path, bool keys = false) {  // keys
     if (ids.size() != (keys ? 1 : 3) || !ids.count(0) || end != v.frames.total || !frame.empty()) throw std::runtime_error("incomplete oracle");
     for (auto& name : split("confirm tab link trusted pack required death respawn hardcore pause paused message disconnected terrain waiting completed advancements stats book page write sign hanging notice choice cancel grid links list form editform scroll focus command multi locked wait loaded title lectern test instance structure jigsaw block minecart w21 w101 custom registered sleep accept decline reject stay clear config values social hide item tree", ' '))
         if (coverage[name].size() != (keys ? 1 : 24)) throw std::runtime_error("missing case " + name);
+    commandWindow(*f);
     return v.differences ? 1 : 0;
 }
 }  // namespace

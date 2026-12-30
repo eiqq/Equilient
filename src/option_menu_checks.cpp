@@ -2,6 +2,7 @@
 #include "http.h"
 #include "widgets.h"
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -125,6 +126,25 @@ void verifyLobbyMenus(mc::ScreenHost& base) {
     check(opts.resourcePacks == std::vector<std::string>{"vanilla", "programmer_art", "high_contrast"}, "저장 순서");
     check(opts.incompatibleResourcePacks == std::vector<std::string>{"programmer_art"}, "호환 경고 동의");
     check(returned == 1 && saved == 1 && reloads == 1, "적용 횟수");
+    {   // 끌어다 놓은 팩을 베끼지 못하면 알린다. 읽기 전용이라 덮을 수 없는 zip
+        namespace fs = std::filesystem;
+        const fs::path at = "build/lobby/menu-drop";
+        fs::remove_all(at);
+        fs::create_directories(at / "to");
+        for (const char* name : {"to/taken.zip", "taken.zip", "new.zip"}) std::ofstream(at / name) << "x";
+        fs::permissions(at / "to/taken.zip", fs::perms::owner_read);
+        const auto directory = std::exchange(hooks.directory, at / "to");
+        int told = 0;
+        hooks.copyFailed = [&](std::string) { ++told; };
+        page(OptionPage::Packs);
+        for (const char* name : {"new.zip", "taken.zip"}) {
+            screen->filesDropped({(at / name).u8string()});
+            click(240, 224);
+        }
+        check(told == 1 && fs::is_regular_file(at / "to/new.zip"), "끌어다 놓은 팩을 베끼지 못했다고 알리기");
+        fs::permissions(at / "to/taken.zip", fs::perms::all);
+        hooks.directory = directory, hooks.copyFailed = {};
+    }
     page(OptionPage::Packs);
     click(345, 70);
     escape();

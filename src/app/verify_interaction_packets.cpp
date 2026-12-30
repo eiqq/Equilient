@@ -5,7 +5,10 @@
 #include "../gen/packet_ids.h"
 #include "../item_tooltip.h"
 #include "../option_screens.h"
+#include "../version.h"
 
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace mc;
@@ -58,6 +61,44 @@ int main() try {
     creative.reset();
     play.handle({in::SET_CURSOR_ITEM, stack.data});
     check(!inv.carried().empty(), "normal cursor");
+
+    {   // 이 서버가 모르는 아이템이 든 단축바는 다른 단축바를 저장해도 남는다
+        auto& bars = containers::hooks(host).hotbarFile = std::filesystem::temp_directory_path() / "equilient_hotbar_check.nbt";
+        auto key = [](Writer& w, int type, std::string_view s) -> Writer& { return w.u8(type).u16(int(s.size())).raw(s.data(), s.size()); };
+        Writer w;
+        key(w.u8(Nbt::Compound).u16(0), Nbt::List, "0").u8(Nbt::Compound).i32(9);
+        key(w, Nbt::String, "id").u16(11).raw("other:thing", 11);
+        for (int i = 0; i < 10; ++i) w.u8(0);
+        std::ofstream(bars, std::ios::binary).write(reinterpret_cast<const char*>(w.data.data()), std::streamsize(w.data.size()));
+        inv.item(4) = stone;
+        creativeHotbar(host, 1, false);
+        std::ifstream file(bars, std::ios::binary);
+        Bytes data(std::istreambuf_iterator<char>{file}, {});
+        file.close();
+        std::filesystem::remove(bars);
+        Reader r(data);
+        r.u8(), r.u16();
+        const Nbt tag = Nbt::read(r, Nbt::Compound);
+        const Nbt *first = tag.find("0"), *second = tag.find("1");
+        check(first && first->list.size() == 9 && first->list[0].string("id") == "other:thing", "unknown hotbar item kept");
+        check(second && second->list.size() == 9 && second->list[4].string("id") == stone.item && tag.i32("DataVersion") == MC_DATA, "hotbar saved");
+        inv.item(4) = {};
+    }
+    for (int length : {10, 50, 51}) {  // 50자가 넘는 이름의 아이템을 모루에 올려도 이름을 바꾸겠다고 하지 않는다
+        Writer w;
+        w.varint(1).varint(g.registries.id("minecraft:menu", "anvil")).u8(Nbt::String).u16(1).raw("a", 1);
+        inv.handle({in::OPEN_SCREEN, w.data});
+        inv.slot(0) = stone;
+        inv.slot(0).components["minecraft:custom_name"] = parseSnbt('"' + std::string(std::size_t(length), 'n') + '"');
+        sent.clear();
+        const auto anvil = containerScreen(host);
+        anvil->layout(500, 300);
+        check(sent.size() == (length > 50 ? 0u : 1u) && (sent.empty() || sent[0].id == out::RENAME_ITEM), "anvil name");
+        inv.slot(1) = stone;
+        inv.performed();
+        check(sent.size() == (length > 50 ? 0u : 1u), "anvil second slot");
+        inv.close(host.send);
+    }
 
     entity(2, "horse");
     entity(3, "item");
@@ -127,6 +168,13 @@ int main() try {
     chunk.i32(0).i32(0).varint(0).varint(8).i64(0);
     for (int i = 0; i < 7; ++i) chunk.varint(0);
     g.world.handle(in::LEVEL_CHUNK_WITH_LIGHT, Reader(chunk.data));
+    for (int i = 100; i < 140; ++i) {  // 높이 쌓아 태워도 맨 위까지 따라온다
+        entity(i, "armor_stand").pos = {8, 2, 8};
+        if (i > 100) g.handle(State::Play, {in::SET_PASSENGERS, Writer().varint(i - 1).varint(1).varint(i).data});
+    }
+    g.entities.find(100)->pos[0] = 9;
+    g.entities.tick(true, 10);
+    check(g.entities.find(139)->pos[0] == 9 && g.entities.find(139)->pos[1] > g.entities.find(138)->pos[1], "tall stack of riders");
     input.hit->type = HitResult::Block;
     input.hit->pos = {1, 1, 1};
     for (auto* name : {"minecraft:command_block", "minecraft:structure_block", "minecraft:jigsaw",

@@ -20,6 +20,7 @@ struct OptionHooks {
     std::vector<VideoMode> videoModes;
     std::function<void(const std::string&)> changed; // 설정을 바꾼 직후, options.txt의 키
     std::filesystem::path directory = "resourcepacks";
+    std::function<void(std::string)> copyFailed;  // 끌어다 놓은 팩을 그 폴더에 베끼지 못했다
     // 기본 팩의 pack.mcmeta와 pack.png는 Resources의 이름공간 밖에 있다.
     std::shared_ptr<Pack> basePack;
     std::vector<std::shared_ptr<Pack>> enabledPacks;  // 언어 메타데이터, 낮은 우선순위부터

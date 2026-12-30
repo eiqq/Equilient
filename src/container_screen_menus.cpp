@@ -166,7 +166,7 @@ struct MenuControls final : WidgetScreen {
 
     EditBox* edit = nullptr;
     std::optional<std::string> sentName;
-    std::string originalName;
+    std::string originalName, told;  // told: 칸이 자르기 전의 이름
     int basePrice = 0;
     Cycle icons[3];
 
@@ -308,7 +308,7 @@ void MenuControls::syncName() {
             basePrice = std::max(0,basePrice-1);
     }
     if (!inputChanged) {
-        rename(edit->value());
+        rename(told);
         return;
     }
     originalName.clear();
@@ -316,7 +316,11 @@ void MenuControls::syncName() {
     if (edit->editable && host.language) {
         for (const auto& part : flatten(itemName(last[0]),*host.language)) originalName += widgets::utf8(part.text);
     }
+    // 칸은 50자로 자르지만 듣는 쪽에는 받은 그대로를 넘긴다 (EditBox.setValue). 자른 것으로 셈하면 긴 이름의 아이템을 넣기만 해도 이름을 바꾸겠다고 서버에 알린다
+    auto tell = std::exchange(edit->responder, nullptr);
     edit->setValue(originalName);
+    edit->responder = std::move(tell);
+    rename(originalName);
 #if MC >= 260400
     if (edit->editable && !host.byKeys() && m.wantFocus) m.wantFocus(edit);
 #else
@@ -325,6 +329,7 @@ void MenuControls::syncName() {
 }
 
 void MenuControls::rename(const std::string& value) {
+    told = value;
     const auto& first = inv.slot(0);
     if (first.empty()) return;
     auto* custom = first.component("minecraft:custom_name");
