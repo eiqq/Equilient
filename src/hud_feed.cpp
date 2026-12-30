@@ -221,6 +221,7 @@ void HudFeed::tick() {
 
     HudInput last = std::move(in);
     in = {};
+    in.millis = last.millis;  // 26.4 부터 다친 뒤의 하트를 틱에서 셈한다 (Hud.tickPlayerHealth). 시각이 0 이면 "아까 체력"이 늘 0 이라 깜빡이는 하트가 비어 보인다
     waypoints.tick(game.entities);
     in.onlineMode = online, in.head = head, in.hardcore = hardcore;
     static const int kAbsorption = entityField("Player.DATA_PLAYER_ABSORPTION_ID"), kAir = entityField("Entity.DATA_AIR_SUPPLY_ID");

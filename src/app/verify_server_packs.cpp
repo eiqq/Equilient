@@ -2,6 +2,7 @@
 #include "../server_packs.h"
 #include "../server_list.h"
 
+#include <fstream>
 #include <cstdio>
 #include <thread>
 
@@ -125,6 +126,27 @@ void packs() {
     check(loaded.empty() && replies.empty(), "pop before reload");
 }
 
+void vacuum() {  // DownloadCacheCleaner: 같은 팩의 옛 판부터, 그다음 오래 안 쓴 것부터 지워 스무 개만 남긴다
+    namespace fs = std::filesystem;
+    const auto root = fs::path("build/server_packs") / ("downloads-" + std::to_string(steady_clock::now().time_since_epoch().count()));
+    const auto put = [&](const std::string& name, int age) {  // age: 며칠 전에 썼나
+        fs::create_directories((root / name).parent_path()), std::ofstream(root / name) << name;
+        fs::last_write_time(root / name, fs::file_time_type::clock::now() - std::chrono::hours(24 * age));
+    };
+    ServerPacks::vacuum(root);  // 폴더가 없어도 된다
+    put("log.json", 99);
+    for (int i = 0; i < 4; i++) put("same/" + std::to_string(i), i);  // 팩 하나의 네 판. 0 이 가장 새것
+    for (int i = 0; i < 21; i++) put("pack" + std::to_string(i) + "/file", 10 + i);
+    ServerPacks::vacuum(root, 25);
+    check(fs::exists(root / "same/3"), "nothing to remove at the limit");
+    ServerPacks::vacuum(root);
+    int left = 0;
+    for (const auto& f : fs::recursive_directory_iterator(root)) left += f.is_regular_file();
+    check(left == 21 && fs::exists(root / "log.json") && fs::exists(root / "same/0") && !fs::exists(root / "same/1") && !fs::exists(root / "same/3") && fs::exists(root / "pack18/file") &&
+          !fs::exists(root / "pack19") && !fs::exists(root / "pack20"), "old packs are removed as in vanilla");
+    fs::remove_all(root);
+}
+
 void servers() {
     namespace fs = std::filesystem;
     fs::create_directories("build/server_packs");
@@ -152,6 +174,7 @@ void servers() {
 
 int main() try {
     zips(), packs();
+    vacuum();
     servers();
     return std::puts("server packs OK"), 0;
 } catch (const std::exception& e) {

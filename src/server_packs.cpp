@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <fstream>
+#include <map>
 
 namespace mc {
 namespace {
@@ -70,13 +71,37 @@ ServerPacks::Fetch ServerPacks::downloader(const Account& who, const std::filesy
             in.seekg(0);
             return in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size())) && sha1Hex(bytes) == hash;
         };
-        if (!p.hash.empty() && cached(p.hash)) return openPack(dir / p.hash);
+        const auto used = [&](const fs::path& file) {  // 다시 쓴 것은 새것으로 친다: 오래 안 쓴 것부터 지운다 (HttpUtil.updateModificationTime)
+            std::error_code ignored;
+            fs::last_write_time(file, fs::file_time_type::clock::now(), ignored);
+            return openPack(file);
+        };
+        if (!p.hash.empty() && cached(p.hash)) return used(dir / p.hash);
         const Bytes data = httpGet(p.url, headers, limit, report);
         const auto hash = sha1Hex(data);
         if (!p.hash.empty() && p.hash != hash) throw std::runtime_error("리소스팩의 SHA-1 이 다름");
         if (!cached(hash)) store(dir / hash, data.data(), data.size());  // 받는 사이에 같은 인스턴스의 다른 창이 먼저 놓았을 수 있다
-        return openPack(dir / hash);
+        return used(dir / hash);
     };
+}
+
+void ServerPacks::vacuum(const std::filesystem::path& downloads, std::size_t most) {  // DownloadCacheCleaner.vacuumCacheDir
+    namespace fs = std::filesystem;
+    struct File { fs::path path; fs::file_time_type time; int older = 0; };  // older: 같은 폴더(같은 팩)에 이보다 새것이 몇 개인가
+    std::vector<File> all;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(downloads, ec), end; !ec && it != end; it.increment(ec))
+        if (it.depth() > 0 && it->symlink_status().type() == fs::file_type::regular) all.push_back({it->path(), it->last_write_time()});
+    if (all.size() <= most) return;
+    std::stable_sort(all.begin(), all.end(), [](const File& a, const File& b) { return a.time > b.time; });
+    std::map<fs::path, int> seen;
+    for (File& f : all) f.older = seen[f.path.parent_path()]++;
+    std::reverse(all.begin(), all.end());  // 같은 팩의 옛 판부터, 그다음 오래 안 쓴 것부터
+    std::stable_sort(all.begin(), all.end(), [](const File& a, const File& b) { return a.older > b.older; });
+    for (std::size_t i = 0; i < all.size() - most; i++) {
+        if (!fs::remove(all[i].path, ec) && ec) logWarn("Failed to delete cache file %s", all[i].path.u8string().c_str());  // 다른 창이 쓰는 중이다
+        else if (all[i].older == 0) fs::remove(all[i].path.parent_path(), ec);  // 비었을 때만 지워진다
+    }
 }
 
 struct ServerPacks::Entry {

@@ -12,6 +12,7 @@ public:
     using Reply = std::function<void(const Uuid&, Session::PackReply)>;
     using Fetch = std::function<std::shared_ptr<Pack>(const Session::PackPush&, const HttpProgress&)>;
     static Fetch downloader(const Account&, const std::filesystem::path& home);
+    static void vacuum(const std::filesystem::path& downloads, std::size_t most = 20);  // 받아 둔 팩을 이만큼만 남긴다. 게임을 켤 때 부른다
 
     ServerPacks(Reply send, Fetch fetch) : send(std::move(send)), fetch(std::move(fetch)) {}
     ~ServerPacks();

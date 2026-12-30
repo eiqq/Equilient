@@ -1361,7 +1361,8 @@ static void mount(Bench& w) {
     entities.find(1)->vehicle = 3;
     horse.jumpScale = .5f, horse.attributes["minecraft:max_health"] = 32;
     horse.data[entityField("LivingEntity.DATA_HEALTH_ID")] = 19.f;
-    w.feed.tick();
+    w.feed.input(0, 123456, 0, false), w.feed.tick();
+    check(w.feed.seen().millis == 123456, "HUD 의 틱이 시각을 안다 (26.4 부터 다친 뒤의 하트를 틱에서 셈한다)");
 }
 static void spyglass(Bench& w) {
     w.play.inventory.item(0) = newItemStack("minecraft:spyglass");

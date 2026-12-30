@@ -18,6 +18,7 @@
 #include "../install.h"
 #include "../lobby_screens.h"
 #include "../play.h"
+#include "../server_packs.h"
 #include "../tabs.h"
 #include "../profile.h"
 #include "../server_ping.h"
@@ -314,6 +315,7 @@ int wmain(int argc, wchar_t** argv) try {
     bool addonPacks = true, haveAddonPacks = false;
     std::function<void()> choosePacks;
     bool reload = false;
+    if (!plain) ServerPacks::vacuum(home / "downloads");  // 바닐라도 켤 때 한 번 치운다 (DownloadQueue 의 생성자)
     Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted && !GetEnvironmentVariableA("MC_SOUND", nullptr, 0), saveOptions, [&] { addonPacks = true, prunePacks(), choosePacks(), reload = true; }};
     choosePacks = [&] {
         shell.packs = vanilla;
