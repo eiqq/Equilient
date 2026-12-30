@@ -329,13 +329,13 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
     int typeOfHolder = -1;
     EntityExtract around;  // 엔티티 바깥에서 오는 것 (액자의 모델, 그림이 걸린 칸의 밝기, 낚싯줄의 끝...)
     around.world = &a.game.world, around.blocks = &a.game.blocks, around.entities = &a.game.entities, around.registries = &a.game.registries, around.blockModels = &a.blockModels, around.maps = maps, around.camera = &camera;
-    around.lineWidth = lineWidth, around.fov = fov, around.aspect = double(aspect), around.firstPerson = !eyes || eyes->type == CameraType::FirstPerson;
+    around.lineWidth = lineWidth, around.fov = fov, around.aspect = double(aspect), around.firstPerson = !eyes || eyes->firstPerson(a.game);
     around.drawer = &a.drawer, around.itemModels = &a.itemModels, around.holder = &holder, around.registryEpoch = a.game.registryEpoch, around.cameraId = watching ? watching->id : -1;
     const Camera* secondary = look ? look->view : nullptr;
     a.game.entities.each([&](const Entity& e) {
         const float partial = a.game.running() || frozen(e) ? time.entity : time.player;
         const Double3 at = e.at(partial);
-        if (&e != watching ? eyes && e.id == a.game.playerId : !eyes || !eyes->shouldRender(a.game, e, camera, viewScale)) return;  // 1인칭에서는 보고 있는 몸을 그리지 않는다
+        if (eyes ? !eyes->shouldRender(a.game, e, camera, viewScale) : &e == watching) return;  // 1인칭에서는 보고 있는 몸을 그리지 않는다
         if (!visible(e, at, camera, terrain, partial, viewScale) &&
             (!secondary || !visible(e, at, *secondary, terrain, partial, viewScale))) return;
         if (gizmos) gizmos->entity(a.game, e, partial, viewOf(e.id));

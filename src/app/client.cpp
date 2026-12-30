@@ -10,6 +10,7 @@
 #include "../account.h"
 #include "../log.h"
 #include "../addons/addons.h"
+#include "../display.h"
 #include "../launcher_screen.h"
 #include "../version.h"
 #include "../picture_file.h"
@@ -289,8 +290,7 @@ int wmain(int argc, wchar_t** argv) try {
     if (const auto gpu = device.info(); logOpened()) logFile("Using graphics backend Vulkan, using drivers: %s", gpu.driver.c_str()), logFile("Using graphics device: %s (%s)", gpu.name.c_str(), gpu.vendor.c_str());
     gpu::Swapchain screen(device, window.createSurface(device.instance()));
     const ShaderCompiler compiler("dev/natives/shaderc.dll");
-    const auto fullscreen = [&] { window.setFullscreen(options.fullscreen, options.exclusiveFullscreen, options.fullscreenResolution); };
-    if (options.fullscreen) fullscreen();
+    Display display(window, options, saveOptions);
     window.quitShortcuts(options.get("quitShortcuts") != "false");
 
     // Options.loadSelectedResourcePacks: 없어진 팩과, 이제 맞지 않는데 쓰겠다고 하지 않은 팩은 목록에서 뺀다
@@ -411,6 +411,16 @@ int wmain(int argc, wchar_t** argv) try {
         r.seed = Clock::now().time_since_epoch().count();
         sampling = sound.play(std::move(r));
     };
+    display.follow = [&](const std::string& key) {  // 바뀐 설정을 화면과 소리에 옮긴다
+        if (key == "quitShortcuts") window.quitShortcuts(options.get(key) != "false");
+        else if (key.compare(0, 14, "soundCategory_") == 0) now().volumes();
+        else if (key == "guiScale") now().ui.refresh();
+        else if (key == "forceUnicodeFont" || key == "japaneseGlyphVariants") now().load(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>()), now().ui.refresh();
+        else {  // LevelExtractor.allChanged
+            static const std::set<std::string> kTerrain{"ao", "biomeBlendRadius", "cutoutLeaves", "renderDistance"};
+            if (kTerrain.count(key) && now().scene) now().scene->renderer.reloadTerrain();
+        }
+    };
     // ---- 설정 화면이 시키는 일 ----
     auto optionHooks = [&](std::function<void()> back, bool inGame) {
         OptionHooks h;
@@ -436,15 +446,8 @@ int wmain(int argc, wchar_t** argv) try {
         };
         if (now().scene) h.audioDevices = now().scene->sound.devices();
         h.changed = [&](const std::string& key) {
-            if (key == "fullscreen" || key == "exclusiveFullscreen" || key == "fullscreenResolution") fullscreen();
-            else if (key == "quitShortcuts") window.quitShortcuts(options.get(key) != "false");
-            else if (key.compare(0, 14, "soundCategory_") == 0) now().volumes(), sample(key.substr(14));
-            else if (key == "guiScale") now().ui.refresh();
-            else if (key == "forceUnicodeFont" || key == "japaneseGlyphVariants") now().load(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>()), now().ui.refresh();
-            else {  // LevelExtractor.allChanged
-                static const std::set<std::string> kTerrain{"ao", "biomeBlendRadius", "cutoutLeaves", "renderDistance"};
-                if (kTerrain.count(key) && now().scene) now().scene->renderer.reloadTerrain();
-            }
+            display.changed(key);
+            if (key.compare(0, 14, "soundCategory_") == 0) sample(key.substr(14));
         };
         return h;
     };
@@ -570,7 +573,7 @@ int wmain(int argc, wchar_t** argv) try {
         lobby->load();
         if (!plain) lobby->ui.global = [&](int key, bool) {
             static const int kFull = options.keys.find("key.fullscreen"), kShot = options.keys.find("key.screenshot");
-            if (key == options.keys[kFull].key) return options.fullscreen = !options.fullscreen, fullscreen(), saveOptions(), true;
+            if (key == options.keys[kFull].key) return display.toggle(), true;
             if (key == options.keys[kShot].key) return shot = true;
             return false;
         };
@@ -731,6 +734,7 @@ int wmain(int argc, wchar_t** argv) try {
             e.dx = float(spin / spinRate / 0.15 / PlayerControl::mouseScale(options.mouseSensitivity)), e.dy = float(std::sin(spun * 2) * double(e.dx) * 0.3);
             window.pretend(std::move(e));
         }
+        display.frame();
         std::vector<WindowEvent> events = window.poll();
         const double cpu = scripted ? cpuMillis() : 0;
         for (const WindowEvent& e : events) quit = quit || e.kind == WindowEvent::Quit;
@@ -927,7 +931,7 @@ int wmain(int argc, wchar_t** argv) try {
                 const auto it = words->entries.find("title.multiplayer.other");
                 title += " - " + (it == words->entries.end() ? std::string("Multiplayer (3rd-party Server)") : it->second);
             }
-            if (title != titled) window.setTitle(titled = title);
+            if (title = display.title(title); title != titled) window.setTitle(titled = title);
             reported = shown;
         }
     }

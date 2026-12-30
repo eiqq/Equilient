@@ -1,6 +1,7 @@
 #include "login.h"
 #include "app_name.h"
 #include "crypto.h"
+#include "encode.h"
 #include "json.h"
 #include "words.h"
 
@@ -52,18 +53,6 @@ std::string inQuotes(std::string_view s) {  // JSON 의 글자. 토큰은 ASCII 
         out += c;
     }
     return out += '"';
-}
-
-std::string base64url(const std::uint8_t* data, std::size_t n) {
-    static const char* const kLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    std::string out;
-    for (std::size_t i = 0; i < n; i += 3) {
-        const unsigned v = data[i] << 16 | (i + 1 < n ? data[i + 1] << 8 : 0) | (i + 2 < n ? data[i + 2] : 0);
-        out += kLetters[v >> 18], out += kLetters[v >> 12 & 63];
-        if (i + 1 < n) out += kLetters[v >> 6 & 63];
-        if (i + 2 < n) out += kLetters[v & 63];
-    }
-    return out;
 }
 
 HttpReply ask(const Transport& send, const Request& r) {
@@ -179,7 +168,7 @@ bool Player::fresh() const { return !token.empty() && expires - std::int64_t(std
 std::string challenge(const std::string& verifier) {
     std::uint8_t hash[32];
     if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, PUCHAR(verifier.data()), ULONG(verifier.size()), hash, sizeof hash) != 0) throw Error(Why::Service);
-    return base64url(hash, sizeof hash);
+    return base64(hash, sizeof hash, Base64::Url);
 }
 
 std::string page(const std::string& client, const std::string& redirect, const std::string& state, const std::string& verifier) {
@@ -293,7 +282,7 @@ void SignIn::run(std::function<Player()> work) {
 
 SignIn::SignIn(const std::string& client, const std::function<void(const std::string&)>& browse, Transport send) {
     const auto back = std::make_shared<Loopback>();
-    const auto secret = [] { const Bytes b = randomBytes(32); return base64url(b.data(), b.size()); };
+    const auto secret = [] { const Bytes b = randomBytes(32); return base64(b.data(), b.size(), Base64::Url); };
     const std::string verifier = secret(), once = secret();
     state->step = 0;
     browse(page(client, back->address(), once, verifier));

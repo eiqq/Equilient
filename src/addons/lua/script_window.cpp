@@ -1,0 +1,96 @@
+// Lua 의 window: 전체 화면과 모니터 (docs/ADDONS.md 의 The game window). 창은 본체(src/display.cpp)가 다루고 여기서는 시키기만 한다
+#include "script.h"
+
+namespace mc::addons::lua {
+namespace {
+
+WindowHost::Mode named(lua_State* l, int index) {
+    luaL_checktype(l, index, LUA_TSTRING);
+    return WindowHost::Mode(luaL_checkoption(l, index, nullptr, WindowHost::kModes));
+}
+std::optional<bool> toggle(lua_State* l, int index) {  // 참, 거짓, nil
+    luaL_checkany(l, index);
+    if (lua_isnil(l, index)) return std::nullopt;
+    luaL_checktype(l, index, LUA_TBOOLEAN);
+    return lua_toboolean(l, index) != 0;
+}
+void asked(lua_State* l, const char* what) {  // 창이 갑자기 바뀌지 않게, 플레이어가 방금 시킨 일일 때만
+    const Script& s = script(l);
+    if (!s.inKey && !s.inClick && !s.runningCommand) luaL_error(l, "%s requires a key, a click or a command", what);
+}
+
+int mode(lua_State* l) {
+    auto* const host = WindowHost::now;
+    if (!lua_gettop(l)) return lua_pushstring(l, WindowHost::kModes[host ? host->mode() : WindowHost::Windowed]), 1;
+    const auto next = named(l, 1);
+    asked(l, "window.mode");
+    if (host) host->mode(next);
+    return 0;
+}
+int start(lua_State* l) {
+    luaL_checkany(l, 1);
+    const auto next = lua_isnil(l, 1) ? std::nullopt : std::optional(named(l, 1));
+    if (WindowHost::now) WindowHost::now->start(script(l).owner.package.addon.id, next);
+    return 0;
+}
+
+int monitors(lua_State* l) {
+    lua_newtable(l);
+    if (!WindowHost::now) return 1;
+    const auto text = [&](const char* key, const std::string& value) { lua_pushlstring(l, value.data(), value.size()), lua_setfield(l, -2, key); };
+    int n = 0;
+    for (const Monitor& m : WindowHost::now->monitors()) {
+        lua_createtable(l, 0, 6);
+        text("id", m.id), text("name", m.name);
+        lua_pushinteger(l, m.width), lua_setfield(l, -2, "width"), lua_pushinteger(l, m.height), lua_setfield(l, -2, "height");
+        lua_pushnumber(l, double(m.rate)), lua_setfield(l, -2, "rate");
+        lua_pushboolean(l, m.current), lua_setfield(l, -2, "current");
+        lua_rawseti(l, -2, ++n);
+    }
+    return 1;
+}
+int monitor(lua_State* l) {
+    auto* const host = WindowHost::now;
+    if (!lua_gettop(l)) {
+        const std::string id = host ? host->monitor() : "";
+        return id.empty() ? lua_pushnil(l) : (void)lua_pushlstring(l, id.data(), id.size()), 1;
+    }
+    const std::string id = lua_isnil(l, 1) ? "" : str(l, 1, 256);
+    asked(l, "window.monitor");
+    return lua_pushboolean(l, host && host->monitor(id)), 1;
+}
+
+int grab(lua_State* l) {
+    auto& r = script(l).owner;
+    r.changes.window.grab = toggle(l, 1).value_or(false);
+    return r.refresh(false), 0;
+}
+int minimize(lua_State* l) {
+    auto& r = script(l).owner;
+    r.changes.window.minimize = toggle(l, 1);
+    return r.refresh(false), 0;
+}
+int title(lua_State* l) {
+    luaL_checkany(l, 1);
+    auto& r = script(l).owner;
+    r.changes.window.title = lua_isnil(l, 1) ? "" : str(l, 1, 256);
+    return r.refresh(false), 0;
+}
+
+int size(lua_State* l) {
+    const auto [w, h] = WindowHost::now ? WindowHost::now->size() : std::pair(0, 0);
+    return lua_pushinteger(l, w), lua_pushinteger(l, h), 2;
+}
+int flash(lua_State*) {
+    if (WindowHost::now) WindowHost::now->flash();
+    return 0;
+}
+
+}  // namespace
+
+void openWindow(lua_State* l) {
+    library(l, "window", {{"mode", safe<mode>}, {"start", safe<start>}, {"monitors", safe<monitors>}, {"monitor", safe<monitor>}, {"grab", safe<grab>}, {"minimize", safe<minimize>},
+                          {"title", safe<title>}, {"size", safe<size>}, {"flash", safe<flash>}});
+}
+
+}  // namespace mc::addons::lua

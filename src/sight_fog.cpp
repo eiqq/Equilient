@@ -38,6 +38,7 @@ Sight::Fog Sight::fog(const FogInput& in, float partial) {
         if (in.local) return effect(key);
         return watched < observed.size() ? observed[watched].effects[std::size_t(key)] : none;
     };
+    f.blinded = camera(Effect::Blindness).present || camera(Effect::Darkness).present;
     Float3 color;
     if (in.fluid == Fluid::Lava || in.fluid == Fluid::PowderSnow) {
         const auto& medium = fixedFog[in.fluid == Fluid::PowderSnow ? 0 : camera(Effect::FireResistance).present ? 2 : 1];
@@ -109,8 +110,12 @@ Sight::Lightmap Sight::lightmap(const LightInput& in) const {
     const float dark = blend(Effect::Darkness, 1) * in.darknessScale;
     const float pulse = dark > 0 ? std::max(0.0f, mth::cos((float(in.tickCount) - 1) * kPi * 0.025f) * (0.45f * dark)) * in.darknessScale : 0.0f;
     const float night = has(Effect::NightVision) ? nightVision(1) : has(Effect::ConduitPower) ? waterVision() : 0.0f;
-    return {sky, in.flicker + 1.4f, night, pulse, bossDarkening(1), std::max(0.0f, in.gamma - dark),
-            in.blockTint, in.skyColor, in.ambientColor, in.nightColor};
+    // 더하는 빛은 빛이 전혀 없는 칸에도 있는 주변 빛을 흰색으로 끌어올린다. 밝기 설정처럼 어둠 효과가 걸린 만큼 물러난다
+    const float light = std::max(0.0f, in.light - dark);
+    Float3 ambient = in.ambientColor;
+    for (float& v : ambient) v = mth::lerp(light, v, 1.0f);
+    return {sky, in.flicker + 1.4f, night, pulse, bossDarkening(1) * (1 - light), std::max(0.0f, in.gamma - dark),
+            in.blockTint, in.skyColor, ambient, in.nightColor};
 }
 
 }  // namespace mc

@@ -250,7 +250,12 @@ Sight::Fog Renderer::fog(const Camera& c, Fluid fluid, float partial, float delt
         const Nbt* biome = game.registries.value("minecraft:worldgen/biome", game.world.biome(x, y, z));
         in.precipitation = biome && biome->i32("has_precipitation"), in.skyLight = game.world.skyLight(x, y, z);
     }
-    return game.sight.fog(in, partial);
+    Sight::Fog f = game.sight.fog(in, partial);
+    const ViewTweaks& tweaks = game.tweaks;
+    if (tweaks.fog != 1 && !f.blinded)  // 물속처럼 카메라 뒤에서 시작하는 안개는 카메라로 당긴다
+        for (float* v : {&f.start, &f.end, &f.renderStart, &f.renderEnd, &f.sky, &f.cloud}) *v = *v < 0 ? *v / tweaks.fog : *v * tweaks.fog;
+    if (tweaks.fogColor) for (std::size_t i = 0; i < 3; i++) f.color[i] = (*tweaks.fogColor)[i];
+    return f;
 }
 
 Float3 Renderer::skyColor(float partial) const {
@@ -259,12 +264,12 @@ Float3 Renderer::skyColor(float partial) const {
     return game.sight.skyColor({last[0], last[1], last[2]}, {now[0], now[1], now[2]}, partial);
 }
 
-void Renderer::updateLightmap() {  // 틱마다 한 번, 부분 틱은 언제나 1 이다
-    if (!lightmapDirty) return;
-    lightmapDirty = false;
+void Renderer::updateLightmap() {  // 틱마다 한 번, 부분 틱은 언제나 1 이다. 애드온이 더하는 빛은 서서히 바뀌므로 달라질 때마다
+    if (!lightmapDirty && lightmapLight == game.tweaks.light) return;
+    lightmapDirty = false, lightmapLight = game.tweaks.light;
     Environment& env = *game.environment;
     Sight::LightInput in;
-    in.skyFactor = env.number("visual/sky_light_factor", 1), in.flicker = flicker, in.gamma = options.gamma, in.darknessScale = options.darknessEffectScale;
+    in.skyFactor = env.number("visual/sky_light_factor", 1), in.flicker = flicker, in.gamma = options.gamma, in.darknessScale = options.darknessEffectScale, in.light = game.tweaks.light;
     if (const Entity* me = game.entities.find(game.playerId)) in.tickCount = me->age;
     in.blockTint = env.rgb("visual/block_light_tint", 1), in.skyColor = env.rgb("visual/sky_light_color", 1), in.ambientColor = env.rgb("visual/ambient_light_color", 1), in.nightColor = env.rgb("visual/night_vision_color", 1);
     const Sight::Lightmap l = game.sight.lightmap(in);
@@ -486,7 +491,8 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     camera.updateFrustum();
     if (fov < options.fov) camera.projection = Mat4::perspective(fov, width / height, 0.05f, far);
     seen = {camera, fov};
-    if (self) camera.projection = view.levelProjection(camera.projection, options);
+    const ViewTweaks& tweaks = game.tweaks;
+    if (self && !tweaks.detached()) camera.projection = view.levelProjection(camera.projection, options);
     const Double3& eye = camera.position;
     const int bx = mth::floor(eye[0]), by = mth::floor(eye[1]), bz = mth::floor(eye[2]);
     const std::int64_t gameTime = game.clocks.gameTime;
@@ -498,7 +504,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     { PROFILE("안개"); f = fog(camera, fluid, partial, time.delta); }
     const float rainLevel = game.weather.rainLevel();
     std::optional<SkyState> dome;
-    if ((f.renderSky || look) && game.skybox != "none") {
+    if ((f.renderSky || look) && game.skybox != "none" && !tweaks.hidden[ViewTweaks::Sky]) {
         SkyState& s = dome.emplace();
         s.box = game.skybox == "end" ? SkyState::Box::End : SkyState::Box::Overworld;
         s.sunAngle = env.number("visual/sun_angle", partial) * kDegToRad;
@@ -536,7 +542,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
 
     const bool split = useLook && look->separate;
     const bool improved = options.improvedTransparency && !(useLook && look->sorted);
-    const bool insideBlock = game.spectator() && game.blocks[world.block(bx, by, bz)].is(BlockFacts::SolidRender);
+    const bool insideBlock = (game.spectator() || tweaks.detached()) && game.blocks[world.block(bx, by, bz)].is(BlockFacts::SolidRender);
     { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates, !improved, useLook ? look->view : nullptr, useLook ? look->inner : nullptr); }
     if (debug && debug->enabled(DebugScreen::Id::ChunkRenderStats)) drawnSections = terrain->drawn(camera);
 
@@ -556,7 +562,8 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     level.sunAngle = env.number("visual/sun_angle", 1), level.moonPhase = int(env.number("visual/moon_phase", 1));
     if (maps) maps->beginFrame(features);
     assets->entities.hideHud = self && self->hidden;
-    const bool firstPerson = !eyes || eyes->type == CameraType::FirstPerson;
+    const bool firstPerson = !eyes || eyes->firstPerson(game);
+    if (self) self->noHands = tweaks.hidden[ViewTweaks::Hand];
     hit = interaction ? interaction->target(time.player) : HitResult{};
     assets->entities.pickId = hit.entity;
     assets->blockEntities.firstPerson = firstPerson;
@@ -589,13 +596,13 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
                              {float(p.x - eye[0]) + float(shift[0]), float(p.y - eye[1]) + float(shift[1]), float(p.z - eye[2]) + float(shift[2])}, stage);
     }
     if (!transient.empty()) transient.submit(features, camera, world, game.blocks, assets->blockModels, assets->drawer, assets->blocks.texture(), assets->tints, options.ao, options.cutoutLeaves, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-    if (interaction && self) outliner.submit(features, assets->drawer, game, *interaction, camera, width, hit, self->hidden, options.highContrastBlockOutline, improved);
+    if (interaction && self && !tweaks.hidden[ViewTweaks::Outline]) outliner.submit(features, assets->drawer, game, *interaction, camera, width, hit, self->hidden, options.highContrastBlockOutline, improved);
     if (extra) { PROFILE("입자"); extra(features, camera, partial); }
     { PROFILE("정점 올리기"); assets->drawer.upload(), features.prepare(improved, split), gizmos.prepare(); }
-    { PROFILE("비"); rain->prepare(world, game.registries, camera, gameTime, partial, rainLevel, options.weatherRadius, game.seaLevel); }
+    { PROFILE("비"); rain->prepare(world, game.registries, camera, gameTime, partial, tweaks.hidden[ViewTweaks::Weather] ? 0 : rainLevel, options.weatherRadius, game.seaLevel); }
     border->prepare(game.border, camera, partial, distance, far, seconds);
     const Float4 cloudColor = env.get("visual/cloud_color", partial);
-    bool cloudy = options.clouds != Options::Clouds::Off && cloudColor[3] > 0;
+    bool cloudy = options.clouds != Options::Clouds::Off && cloudColor[3] > 0 && !tweaks.hidden[ViewTweaks::Clouds];
     if (cloudy) { PROFILE("구름"); clouds.prepare(cloudColor, options.clouds == Options::Clouds::Fancy, env.number("visual/cloud_height", partial), options.cloudRange, eye[0], eye[1], eye[2], gameTime, partial); }
     if (cloudy) {  // 구름이 화면 밖이면 그리지 않는다. 걸음에 흔들린 마지막 투영으로 본다
         Camera last = camera;

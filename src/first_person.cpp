@@ -109,7 +109,7 @@ void FirstPerson::draw(RenderContext& gfx, const Camera& camera, const FirstPers
         head.depthFar = view.depthFar;
         s.extract(head, a.game.world, a.game.blocks, a.blockModels, blocks);
     }
-    if (!firstPerson || s.sleeping || s.spectator || hidden) {
+    if (!firstPerson || s.sleeping || s.spectator || hidden || noHands) {
         if (!s.block && !(firstPerson && !s.sleeping && !s.spectator && (s.onFire || s.eyeInWater)) && !activating() && !hud.crosshairScale) return;
         if (activating()) f.player.context[0] = level;
         return hud.render3dHud(gfx, {a.drawer.models, a.itemModels, overlay, lightmap, callbacks}, a.options, camera, color, depth, f, hands, effects);

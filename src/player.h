@@ -10,6 +10,7 @@ namespace mc {
 class PlayerControl : private PhysicsWorld {
 public:
     PlayerControl(Game& game, const std::filesystem::path& data);
+    static constexpr float kTurn = 0.15f;              // 마우스 거리 1 이 도는 각도
     void turn(double dx, double dy);                   // Entity.turn. 마우스 거리에 감도를 곱한 값
     const PlayerPhysics& body() const { return physics; }
     bool shiftDown() const { return life == game.lives && (lastKeys & PlayerPhysics::Shift); }

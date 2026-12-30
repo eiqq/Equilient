@@ -175,6 +175,12 @@ struct Check {
             const auto l = s.lightmap(b);
             check(l.skyFactor,l.blockFactor,l.nightVision,l.darknessScale,l.bossDarkening,l.brightness,
                   l.blockTint,l.skyColor,l.ambientColor,l.nightColor);
+            b.light = 1;  // 애드온의 camera.light
+            const auto lit = s.lightmap(b);
+            const float left = std::max(0.0f, 1 - s.blend(Sight::Effect::Darkness, 1) * b.darknessScale);
+            for (int j = 0; j < 3; ++j) if (std::abs(lit.ambientColor[j] - mth::lerp(left, b.ambientColor[j], 1.0f)) > 1e-6f) throw std::runtime_error("더한 빛");
+            if (std::abs(lit.bossDarkening - l.bossDarkening * (1 - left)) > 1e-6f || lit.darknessScale != l.darknessScale) throw std::runtime_error("더한 빛과 어둠");
+            b.light = 0;
             b.previousSkyFactor = oldFactor;
             oldFactor = b.skyFactor;
             expect(s.lightmap(b).skyFactor);

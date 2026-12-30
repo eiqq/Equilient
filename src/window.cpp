@@ -21,7 +21,7 @@ Window::Window(const std::filesystem::path& natives, const std::string& title, i
     // RenderSystem.initBackendSystem
     for (const auto& [name, value] : {std::pair{"SDL_NO_SIGNAL_HANDLERS", "1"}, {"SDL_QUIT_ON_LAST_WINDOW_CLOSE", "0"}, {"SDL_MOUSE_FOCUS_CLICKTHROUGH", "1"}, {"SDL_ENABLE_SCREEN_KEYBOARD", "0"}, {"SDL_IME_IMPLEMENTED_UI", "composition"}})
         SDL_SetHint(name, value);
-    if constexpr (MC < 260400) SDL_SetHint("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");  // 26.4 는 정하지 않는다: 독차지한 전체 화면은 초점을 잃으면 최소화된다
+    minimizeWhenLeft({});
     if (!SDL_Init(SDL_INIT_VIDEO)) throw sdlError("Could not start SDL");
     if (app) {
         const SDL_DisplayID display = SDL_GetPrimaryDisplay();
@@ -247,9 +247,38 @@ std::string Window::Mode::id() const {
     return out + "\"refresh_rate\":" + shown + "}";
 }
 
-void Window::setFullscreen(bool on, bool exclusive, const std::string& wanted) {
+namespace {
+struct Screen {
+    SDL_DisplayID display;
+    Monitor monitor;
+};
+std::vector<Screen> screens(SDL_DisplayID current) {
+    std::vector<Screen> out;
+    int n = 0;
+    SDL_DisplayID* const all = SDL_GetDisplays(&n);
+    for (int i = 0; all && i < n; i++) {
+        const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(all[i]);
+        const char* name = SDL_GetDisplayName(all[i]);
+        if (!mode || !name) continue;
+        const auto same = std::count_if(out.begin(), out.end(), [&](const Screen& s) { return s.monitor.name == name; });
+        out.push_back({all[i], {name + (same ? " #" + std::to_string(same + 1) : std::string()), name, mode->w, mode->h, mode->refresh_rate, all[i] == current}});
+    }
+    SDL_free(all);
+    return out;
+}
+}  // namespace
+
+std::vector<Monitor> Window::monitors() const {
+    std::vector<Monitor> out;
+    for (Screen& s : screens(SDL_GetDisplayForWindow(window))) out.push_back(std::move(s.monitor));
+    return out;
+}
+
+void Window::setFullscreen(bool on, bool exclusive, const std::string& wanted, const std::string& monitor) {
     if (hidden) return;
-    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    const SDL_DisplayID here = SDL_GetDisplayForWindow(window);
+    SDL_DisplayID display = here;
+    if (on && !monitor.empty()) for (const Screen& s : screens(here)) if (s.monitor.id == monitor) display = s.display;
     SDL_DisplayMode found{};
     bool alone = false;
     if (const SDL_DisplayMode* now = SDL_GetDesktopDisplayMode(display); on && exclusive && now) {
@@ -258,9 +287,25 @@ void Window::setFullscreen(bool on, bool exclusive, const std::string& wanted) {
         alone = SDL_GetClosestFullscreenDisplayMode(display, found.w, found.h, found.refresh_rate, true, &found);
     }
     SDL_SetWindowFullscreenMode(window, alone ? &found : nullptr);
+    if (display != here) {  // 테두리 없는 전체 화면은 창이 있는 모니터에 선다. 창으로 돌아올 때는 있던 자리로
+        if (int x = 0, y = 0; !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) && SDL_GetWindowPosition(window, &x, &y)) home = {x, y};
+        SDL_SetWindowPosition(window, int(SDL_WINDOWPOS_CENTERED_DISPLAY(display)), int(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
+    }
     SDL_SetWindowFullscreen(window, on);
     SDL_SyncWindow(window);
-    SDL_SetWindowMouseGrab(window, alone);
+    if (const auto back = on ? std::nullopt : std::exchange(home, std::nullopt)) SDL_SetWindowPosition(window, back->first, back->second);
+    holdMouse();
+}
+
+void Window::holdMouse() { SDL_SetWindowMouseGrab(window, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) && (confined || SDL_GetWindowFullscreenMode(window))); }
+
+void Window::confine(bool on) {
+    if (std::exchange(confined, on) != on && !hidden) holdMouse();
+}
+
+void Window::minimizeWhenLeft(std::optional<bool> on) {
+    // auto: 독차지한 화면에서만 최소화한다. 26.4 부터의 바닐라가 정하지 않고 두는 것과 같다
+    SDL_SetHint("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", on.value_or(MC >= 260400) ? "auto" : "0");
 }
 
 bool Window::resting() const {
@@ -271,6 +316,7 @@ bool Window::resting() const {
 
 void Window::quitShortcuts(bool on) { SDL_SetHint("SDL_WINDOWS_CLOSE_ON_ALT_F4", on ? "1" : "0"); }
 void* Window::handle() const { return SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr); }
+void Window::flash() { if (!hidden && !focus) SDL_FlashWindow(window, SDL_FLASH_UNTIL_FOCUSED); }
 void Window::raise() {
     if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
     SDL_RaiseWindow(window);

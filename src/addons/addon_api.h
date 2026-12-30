@@ -2,6 +2,8 @@
 // 애드온과 본체 사이의 창구. 애드온마다 이 폴더 안에 자기 폴더(gcb, previews ...)가 있다 (제작자: "그냥 에드온 프로젝트 폴더를 유지하고 엑세스하기 편하게 분리해두는느낌"). 되도록 본체의 속을 모른 채 이것만 쓴다
 // 본체와 함께 빌드해 함께 나간다 (제작자: "런처 버전따라가는게 맞음"). 새 애드온은 폴더를 만들면 되고, 폴더를 지우면 없어진다. 본체의 다른 파일은 고치지 않는다 (README.md)
 // 세계의 자료는 바닐라의 패킷에 적히는 모양 그대로다. 글은 모두 UTF-8
+#include "../monitor.h"
+#include "../view_tweaks.h"
 #include "../words.h"
 
 #include <cstddef>
@@ -9,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -86,14 +89,15 @@ struct Controls {
         Action() { acting = true; }
         ~Action() { acting = prior; }
     };
-    struct Lens { double magnification = 1, mouse = 1; };
+    struct Lens { double magnification = 1, mouse = 1; ViewTweaks view; };
     static inline Lens (*lens)(double seconds) = nullptr;
+    static inline bool (*turn)(double yaw, double pitch) = nullptr;  // 마우스로 시점을 돌린다 (도). 참이면 몸은 돌지 않는다
     static inline bool (*wheel)(double amount) = nullptr;
     static inline bool unsignedChat = false;  // 다음 접속부터 열쇠를 알리지 않는다. 열쇠가 없으면 서명도 없다
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
     // 게임의 일에 끼어드는 것 모두. 뒤에 있는 탭이 도는 동안에는 비워 둔다 (tabs.cpp)
-    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, leaving, press, slot, screen, sound, particle, send, acting, lens, wheel); }
+    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, leaving, press, slot, screen, sound, particle, send, acting, lens, turn, wheel); }
 };
 
 struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안에만 부른다
@@ -129,6 +133,29 @@ struct TabHost {
     static inline TabHost* now = nullptr;                                       // 없으면 탭을 열 수 없는 곳이다 (런처, 시험)
     static inline void (*event)(const char* kind, const Tab&) = nullptr;        // 듣는 애드온이 있을 때만
     static inline void (*chat)(int id, const Component& text, const ChatInfo&, const std::string& sender, const Language*) = nullptr;
+};
+
+// 게임 창 (display.h)
+struct WindowHost {
+    enum Mode { Windowed, Borderless, Exclusive };
+    static constexpr const char* kModes[] = {"windowed", "borderless", "exclusive", nullptr};  // Mode 의 이름. Lua 와 options.txt 에서
+    virtual ~WindowHost() = default;
+    virtual Mode mode() const = 0;
+    virtual void mode(Mode next) = 0;                                        // F11 이나 비디오 설정에서 바꾼 것과 같다. 창은 다음 프레임에 바뀐다
+    virtual void start(const std::string& addon, std::optional<Mode>) = 0;   // 이 애드온이 켜져 있는 동안 게임은 이 모양으로 열린다. 비면 마지막 모양 그대로
+    virtual std::vector<Monitor> monitors() const = 0;
+    virtual std::string monitor() const = 0;                                 // 전체 화면에 쓰려고 골라 둔 것. 비었으면 창이 있는 곳
+    virtual bool monitor(const std::string& id) = 0;                         // 그런 모니터가 없으면 거짓
+    struct Habits {                        // 애드온이 켜져 있는 동안의 버릇
+        bool grab = false;                 // 테두리 없는 전체 화면에서도 마우스를 가둔다
+        std::optional<bool> minimize;      // 독차지한 화면을 떠나면 최소화한다. 비면 게임대로
+        std::string title;                 // 창의 제목. 비면 게임대로
+    };
+    virtual void habits(const Habits&) = 0;
+    virtual std::pair<int, int> size() const = 0;                            // 픽셀
+    virtual void flash() = 0;                                                // 창이 뒤에 있으면 작업 표시줄에서 깜박인다
+    virtual void option(const std::string& name, const std::string& value) = 0;  // 게임 설정. 다음 프레임에 바뀌고 저장된다. value 는 Options::valid 가 준 것
+    static inline WindowHost* now = nullptr;                                 // 없으면 게임 창이 없는 곳이다 (시험)
 };
 
 struct Key {  // 조작 설정에 더하는 키

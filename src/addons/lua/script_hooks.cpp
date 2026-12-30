@@ -298,7 +298,7 @@ void Running::hooks() {
     Controls::attack = nullptr, Controls::use = nullptr, Controls::broken = nullptr;
     Controls::leaving = nullptr;
     Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr;
-    Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr;
+    Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr, Controls::turn = nullptr;
     TabHost::event = nullptr, TabHost::chat = nullptr;
     for (auto* r = runningHead; r; r = r->next) {
         if (!r->stale && r->view() && r->script && r->script->wants(Script::Leave)) Controls::leaving = leaving;
@@ -318,6 +318,7 @@ void Running::hooks() {
         if (s.wants(Script::ScreenEvent) || s.wants(Script::Closed)) Controls::screen = decorate;
         if (s.wants(Script::Sound)) Controls::sound = sound;
         if (s.wants(Script::Send)) Controls::send = send;
+        if (s.wants(Script::Turn)) Controls::turn = turned;
         if (!r->particles.empty()) Controls::particle = factor;
     }
     Controls::watchHands = Controls::attack || Controls::use || Controls::broken;

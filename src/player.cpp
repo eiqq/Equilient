@@ -68,7 +68,7 @@ double PlayerControl::mouseScale(double sensitivity) {
 void PlayerControl::turn(double dx, double dy) {
     Entity* me = game.entities.find(game.playerId);
     if (!me) return;
-    const float pitch = float(dy) * 0.15f, yaw = float(dx) * 0.15f;
+    const float pitch = float(dy) * kTurn, yaw = float(dx) * kTurn;
     me->xRot = std::clamp(me->xRot + pitch, -90.0f, 90.0f), me->yRot += yaw;
     me->oldXRot = std::clamp(me->oldXRot + pitch, -90.0f, 90.0f), me->oldYRot += yaw;
     if (me->vehicle < 0) return;

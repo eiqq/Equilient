@@ -3,6 +3,7 @@
 //   가두기: 파일, 운영 체제, 디버그 라이브러리가 없고 (lua_library.cpp), 글이 아닌 코드는 읽지 않고, 시간과 메모리에 한도가 있다
 //   본체의 포인터는 Lua 에 주지 않는다. 내준 함수는 이 상태의 주인(Script)을 통해서만 본체에 닿는다
 #include "loader.h"
+#include "../../crypto.h"
 #include "../../gui.h"
 #include "../../hud.h"
 #include "../../../third_party/lua/lua.h"
@@ -34,6 +35,8 @@ constexpr std::size_t kSendBytes = 256u << 10, kBlock = 64u << 10;  // 1초에 �
 constexpr int kPicture = 512, kPictures = 8, kScanSide = 128, kFound = 4096, kIds = 64;
 constexpr std::uintmax_t kStored = 64u << 20;                         // file 로 둘 수 있는 양
 constexpr std::size_t kWrite = 1u << 20, kRead = 16u << 20;           // 1초에 file 로 쓸 수 있는 양 (save 와 같다) · 한 번에 읽을 수 있는 양
+constexpr std::size_t kData = 1u << 20;                               // crypto 와 bytes 가 한 번에 다루는 양
+constexpr int kRay = 256;                                             // world.ray 의 길이
 constexpr int kWrites = 16, kStoredFiles = 1024, kSaid = 20;          // 1초에 쓰는 횟수 · 파일의 수 · 1초에 보내는 채팅
 
 class Script;
@@ -55,6 +58,7 @@ struct Transition {
         const double t = std::clamp((now - start) / duration, 0., 1.);
         return from + (to - from) * (smooth ? t * t * (3 - 2 * t) : t);
     }
+    bool resting(double rest, double now) const { return to == rest && now >= start + duration; }  // 아무것도 하지 않는다
 };
 struct Adjustments {
     struct Part {
@@ -65,10 +69,16 @@ struct Adjustments {
     std::array<Part, HudParts::Count> parts{};
     bool hud = false, wheel = false, filter = false, unsignedChat = false;
     int history = 100, sent = 100;
+    WindowHost::Habits window;
     std::string language, brand;
     std::uint64_t languageOrder = 0, brandOrder = 0;
-    Transition zoom, fov, mouse;
-    bool automatic = true;
+    struct Camera {  // script_camera.cpp. 월드를 떠나면 처음으로 돌아간다
+        Transition zoom, fov, mouse, light{0, 0}, fog;
+        bool automatic = true;    // 줌만큼 마우스를 늦춘다
+        ViewTweaks view;          // 서서히 바뀌지 않는 것들. 빛과 안개의 거리는 위의 값을 쓴다
+        std::uint64_t order = 0;  // 카메라의 자리를 정한 차례. 애드온이 여럿이면 나중 것이 이긴다
+        bool resting(double now) const;
+    } camera;
 };
 using Drawing = std::vector<std::function<void(GuiGraphics&)>>;
 struct DrawingBudget {
@@ -119,6 +129,8 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     std::vector<std::string> says;                           // client.chat. 채팅을 받는 도중에 보내지 않게 미룬다
     std::optional<int> look;
     std::set<std::string> channels, sounds;  // net.on 으로 듣는 것 · 소리 장치에 맡긴 파일
+    const std::set<std::string>* audience = nullptr;  // 앞에 있는 접속의 서버가 듣는다고 알린 채널
+    bool setup = false;                      // 월드에 들어가기 앞의 접속 설정 단계에서 온 신호를 다루는 중이다
     std::size_t lines = 0;                   // 로그에 적은 줄
     int played = 0;                          // 이 1초에 낸 소리
     Clock::time_point since;
@@ -145,6 +157,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     std::map<std::string, Rule> particles;
     void updateHud(Hud& hud);
     void leave();
+    void carryCamera();                                    // 틱의 처음에: 놓아 둔 카메라의 지난 자리. 죽었으면 놓는다
 
     View* view() const { return views.empty() ? nullptr : views.back(); }
     void release();                                        // input 이 누르고 있던 것을 모두 뗀다
@@ -163,7 +176,7 @@ struct ScreenLock {
 };
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Tab, TabChat, Focus, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Tab, TabChat, Focus, Turn, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -354,7 +367,7 @@ bool flush(Script& s, bool now);                                                
 bool pushItem(lua_State* l, const ItemStack& stack, const Language* language);      // script_world.cpp: player.item 이 주는 표. 빈 칸이면 쌓지 않고 거짓
 std::uint32_t tint(lua_State* l, int index, std::uint32_t otherwise = 0xffffffff);  // script_hud.cpp: 색 인자. 0xRRGGBB 는 불투명
 Picture* picture(lua_State* l, int index);                                           // script_shapes.cpp: client.picture 의 그림이면 그것, 아니면 nullptr
-void openClient(lua_State* l);  // client, net, key, camera, particle, setting, save, json
+void openClient(lua_State* l);  // client, net, key, particle, setting, save, json
 void openWorld(lua_State* l);   // player, world, server
 void openHud(lua_State* l);     // hud 에 넘기는 g
 void openShapes(lua_State* l);  // world 에 넘기는 w, client.picture
@@ -362,10 +375,18 @@ void openAct(lua_State* l);     // input, screen, file, 그리고 player 와 cli
 void openFiles(lua_State* l);
 void openTabs(lua_State* l);    // tabs (script_tabs.cpp)
 void openVideo(lua_State* l);   // video (script_video.cpp)
+void openWindow(lua_State* l);  // window (script_window.cpp)
+void openOptions(lua_State* l); // options (script_options.cpp)
+void openCrypto(lua_State* l);  // crypto (script_crypto.cpp)
+void openBytes(lua_State* l);   // bytes (script_bytes.cpp)
+Data data(lua_State* l, int index);  // script_bytes.cpp: 바이트 인자. 1 MB 까지
 void tabEvent(const char* kind, const Tab& tab);
 void tabChat(int id, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);
 void pushChat(lua_State* l, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);  // script_hud.cpp: "chat" 이 받는 text 와 info
 void openControls(lua_State* l);
+void openCamera(lua_State* l);  // camera (script_camera.cpp)
+Controls::Lens lens(double now);  // 애드온들의 camera 를 모은 것. Controls::lens 가 부른다
+bool turned(double yaw, double pitch);  // "turn" 을 듣는 애드온이 있으면 Controls::turn
 void openScreens(lua_State* l);
 void openHooks(lua_State* l);
 void openItems(lua_State* l);

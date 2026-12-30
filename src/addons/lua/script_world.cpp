@@ -395,6 +395,28 @@ int players(lua_State* l) {  // 접속자 목록(Tab)에 보이는 그대로
     return 1;
 }
 
+int ray(lua_State* l) {  // 어디서 어디로든. 겨눈 것(player.target)과 달리 손이 닿는 거리를 따지지 않는다
+    const Here at(l);
+    Double3 from, way;
+    for (int i = 0; i < 3; i++) from[std::size_t(i)] = range(l, i + 1, -3e7, 3e7), way[std::size_t(i)] = range(l, i + 4, -1e6, 1e6);
+    const double length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), far = range(l, 7, 0, kRay);
+    if (!(length > 0)) return luaL_argerror(l, 4, "a direction is expected");
+    bool collision = false, fluids = false;
+    if (!lua_isnoneornil(l, 8)) {
+        luaL_checktype(l, 8, LUA_TTABLE);
+        if (option(l, 8, "collision")) luaL_checktype(l, -1, LUA_TBOOLEAN), collision = lua_toboolean(l, -1) != 0, lua_pop(l, 1);
+        if (option(l, 8, "fluids")) luaL_checktype(l, -1, LUA_TBOOLEAN), fluids = lua_toboolean(l, -1) != 0, lua_pop(l, 1);
+    }
+    script(l).check(l);
+    if (!at.me) return 0;
+    Double3 to;
+    for (std::size_t i = 0; i < 3; i++) to[i] = from[i] + way[i] * far / length;
+    const HitResult hit = clip(at.game, from, to, collision ? RayBlock::Collider : RayBlock::Outline, fluids ? RayFluid::Any : RayFluid::None);
+    pushTarget(l, hit);
+    for (const double v : hit.type == HitResult::Miss ? to : hit.location) lua_pushnumber(l, v);
+    return 4;
+}
+
 }  // namespace
 
 // 세계가 바뀌는 동안에는 값만 모으고, 틱에서 한꺼번에 알린다.
@@ -664,7 +686,7 @@ void openWorld(lua_State* l) {
                           {"grounded", ask<grounded>}, {"attack", ask<attack>}, {"selected", ask<selected>}, {"item", ask<item>}, {"effects", ask<effects>}, {"target", ask<target>}});
     library(l, "world", {{"time", ask<worldTime>}, {"weather", ask<weather>}, {"dimension", ask<dimension>}, {"biome", ask<biome>},
                          {"block", ask<block>}, {"state", ask<state>}, {"top", ask<top>}, {"color", ask<color>}, {"light", ask<light>},
-                         {"scan", ask<scan>}, {"entities", ask<entities>}, {"entity", ask<entity>}});
+                         {"scan", ask<scan>}, {"entities", ask<entities>}, {"entity", ask<entity>}, {"ray", ask<ray>}});
     library(l, "server", {{"address", ask<address>}, {"ping", ask<ping>}, {"players", ask<players>}});
 }
 

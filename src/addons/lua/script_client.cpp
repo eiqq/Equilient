@@ -25,7 +25,7 @@ View& view(lua_State* l) {  // 붙어 있는 화면. Lua 는 화면이 있는 �
 
 // ---- client ----
 int listen(lua_State* l) {
-    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", "press", "slot", "screen", "closed", "sound", "send", "tooltip", "item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "tab", "tab_chat", "focus", nullptr};
+    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", "press", "slot", "screen", "closed", "sound", "send", "tooltip", "item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "tab", "tab_chat", "focus", "turn", nullptr};
     const auto event = std::size_t(luaL_checkoption(l, 1, nullptr, kEvents));
     if (str(l, 1, 32) != kEvents[event]) return luaL_argerror(l, 1, "unknown event");
     auto& list = script(l).handlers[event];
@@ -117,9 +117,20 @@ int send(lua_State* l) {
     std::string name = channel(l), data = str(l, 2, 32767);
     if (const auto now = Clock::now(); now - on.sentAt >= std::chrono::seconds(1)) on.sentAt = now, on.sent = 0;
     const std::size_t cost = data.size() + 2048;  // 작은 것도 패킷 하나다. 틱마다 64개씩 큰 것을 보내면 1초에 40 MB 가 나간다
-    const bool can = on.joined && on.sends.size() < 64 && on.sent + cost <= kSendBytes;
+    const bool can = (on.joined || on.setup) && on.sends.size() < 64 && on.sent + cost <= kSendBytes;
     if (can) on.sent += cost, on.sends.emplace_back(std::move(name), std::move(data));
     return lua_pushboolean(l, can), 1;
+}
+int canSend(lua_State* l) {
+    const std::string name = channel(l);
+    const auto* heard = self(l).audience;
+    return lua_pushboolean(l, heard && heard->count(name)), 1;
+}
+int channels(lua_State* l) {
+    lua_newtable(l);
+    lua_Integer n = 0;
+    if (const auto* heard = self(l).audience) for (const std::string& name : *heard) lua_pushlstring(l, name.data(), name.size()), lua_rawseti(l, -2, ++n);
+    return 1;
 }
 int hear(lua_State* l) {
     Script& s = script(l);
@@ -134,7 +145,7 @@ int hear(lua_State* l) {
     return 0;
 }
 
-// ---- key, camera, particle, setting ----
+// ---- key, particle, setting ----
 int resetKey(lua_State* l) {
     luaL_checktype(l, 1, LUA_TSTRING);
     if (lua_gettop(l) != 1) return luaL_error(l, "key.reset expects one key");
@@ -161,10 +172,6 @@ int down(lua_State* l) {
     bool known = false;
     const bool held = view(l).down(id, known);
     return known ? (lua_pushboolean(l, held), 1) : luaL_argerror(l, 1, "this add-on has no such key (addon.json)");
-}
-int camera(lua_State* l) {
-    if (lua_isnoneornil(l, 1)) return lua_pushinteger(l, self(l).camera + 1), 1;
-    return self(l).look = whole(l, 1, 1, 3) - 1, 0;
 }
 int particle(lua_State* l) {
     Running::Puff p{str(l, 1, 128), {}, {}};
@@ -326,9 +333,8 @@ void openClient(lua_State* l) {
     library(l, "client", {{"on", safe<listen>}, {"message", safe<message>}, {"actionbar", safe<actionbar>}, {"title", safe<title>}, {"sound", safe<sound>}, {"screen", safe<screen>},
                           {"time", safe<time>}, {"now", safe<now>}, {"focused", safe<front>}, {"date", safe<date>}, {"fps", safe<fps>}, {"language", safe<language>}, {"version", safe<version>}, {"copy", safe<copy>}});
     lua_getglobal(l, "client"), lua_getglobal(l, "print"), lua_setfield(l, -2, "log"), lua_pop(l, 1);
-    library(l, "net", {{"send", safe<send>}, {"on", safe<hear>}});
+    library(l, "net", {{"send", safe<send>}, {"on", safe<hear>}, {"can_send", safe<canSend>}, {"channels", safe<channels>}});
     library(l, "key", {{"down", safe<down>}, {"reset", safe<resetKey>}});
-    library(l, "camera", {{"view", safe<camera>}});
     library(l, "save", {{"get", safe<saveGet>}, {"set", safe<saveSet>}});
     library(l, "json", {{"encode", safe<jsonEncode>}, {"decode", safe<jsonDecode>}});
     library(l, nullptr, {{"particle", safe<particle>}, {"setting", safe<setting>}});

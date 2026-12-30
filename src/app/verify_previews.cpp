@@ -663,6 +663,7 @@ static void screens(const fs::path& home) {
     host.open(nullptr);
     OptionHooks hooks;
     hooks.directory = home / "resourcepacks";
+    hooks.save = [] {};  // 정하지 않으면 지금 폴더에 options.txt 를 적는다
     host.open(optionScreen(host, OptionPage::Equilient, hooks));
     click(310,176);
     check(title() == "imgurpreview.screen.config", "실제 애드온 옵션에서 설정으로");

@@ -255,7 +255,7 @@ bool BlockOutline::allowed(const Game& g, const HitResult& hit, const ItemStack&
 }
 
 void BlockOutline::draw(Features& out, const Blocks& blocks, int shapeId, const Float3& origin, const Double3& shift,
-                        float width, bool afterTerrain, bool highContrast, bool improvedTransparency) {
+                        float width, bool afterTerrain, bool highContrast, bool improvedTransparency, std::uint32_t tint, float wide) {
     if (shape != shapeId) {
         collectEdges(blocks.shape(shapeId),edges);
         shape = shapeId;
@@ -287,8 +287,8 @@ void BlockOutline::draw(Features& out, const Blocks& blocks, int shapeId, const 
     static const PipelineName secondary(MC >= 260400 ? "lines" : "secondary_block_outline"), biased("lines_depth_bias"),
                               clear("lines_translucent"), noWrite("lines_translucent_no_depth_write");
     if (highContrast) stroke(secondary,0xff000000u,7.f);
-    stroke(highContrast ? biased : improvedTransparency ? noWrite : clear, highContrast ? std::uint32_t(-11010079) : 102u<<24,
-           std::max(2.5f,width/1920.f*2.5f));
+    stroke(highContrast ? biased : improvedTransparency ? noWrite : clear, tint ? tint : highContrast ? std::uint32_t(-11010079) : 102u<<24,
+           std::max(2.5f,width/1920.f*2.5f)*wide);
 }
 
 bool BlockOutline::submit(Features& out, ModelDrawer& drawer, const Game& g, const Interaction& interaction,
@@ -309,7 +309,7 @@ bool BlockOutline::submit(Features& out, ModelDrawer& drawer, const Game& g, con
     const auto& eye = camera.position;
     const bool full = (held->item == "minecraft:light" || held->item == "minecraft:scaffolding") && held->item == g.blocks.type(state).name;
     draw(out,g.blocks,full ? 1 : f.outline,{float(p.x-eye[0]),float(p.y-eye[1]),float(p.z-eye[2])},
-         f.shapeOffset ? blockOffset(f,p.x,p.y,p.z) : Double3{},width,drawer.translucent(state),highContrast,improvedTransparency);
+         f.shapeOffset ? blockOffset(f,p.x,p.y,p.z) : Double3{},width,drawer.translucent(state),highContrast,improvedTransparency,g.tweaks.outline,g.tweaks.outlineWidth);
     return !edges.empty();
 }
 }  // namespace mc

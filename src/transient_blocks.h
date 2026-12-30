@@ -71,7 +71,7 @@ public:
     bool spectator(const Game&, BlockPos, int state) const;
     bool allowed(const Game&, const HitResult&, const ItemStack& mainHand, bool hidden = false) const;
     void draw(Features&, const Blocks&, int shapeId, const Float3& origin, const Double3& offset, float width,
-              bool afterTerrain, bool highContrast, bool improvedTransparency = false);
+              bool afterTerrain, bool highContrast, bool improvedTransparency = false, std::uint32_t tint = 0, float wide = 1);  // tint, wide: ViewTweaks
     bool submit(Features&, ModelDrawer&, const Game&, const Interaction&, const Camera&, float width, const HitResult& hit,
                 bool hidden, bool highContrast, bool improvedTransparency = false);
 private:

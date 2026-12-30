@@ -33,6 +33,7 @@ public:
               const gpu::Texture& lightmap, const gpu::Texture& overlay, bool keepDepth, bool firstPerson);
 
     bool hidden = false;  // F1
+    bool noHands = false;  // 애드온이 손만 감췄다 (ViewTweaks). 눈앞의 불과 물은 그대로다
     void crosshair(int scale) { hud.crosshairScale = scale; }
 
 private:

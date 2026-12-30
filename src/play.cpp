@@ -23,6 +23,7 @@ namespace {
 namespace in_ = packets::play_in;
 namespace out_ = packets::play_out;
 namespace config = packets::configuration_in;
+namespace config_out = packets::configuration_out;
 
 namespace fs = std::filesystem;
 
@@ -292,7 +293,7 @@ void Play::receive(double seconds) try {
         packs = std::make_unique<Packs>(*session, view);
         packs->connecting = stage ? stage->now() : nullptr;
         extensions = std::make_unique<addons::Link>(addons::Bridge{view.game, view.shell.options.keys,
-            [this](const Bytes& body) { net->send(out_::CUSTOM_PAYLOAD, Writer().raw(body.data(), body.size())); }, [this] { return view.ui.now() != nullptr; }, [this] { return int(view.eyes.type); },
+            [this](const Bytes& body) { net->send(session->state == State::Configuration ? int(config_out::CUSTOM_PAYLOAD) : int(out_::CUSTOM_PAYLOAD), Writer().raw(body.data(), body.size())); }, [this] { return view.ui.now() != nullptr; }, [this] { return int(view.eyes.type); },
             [this](int camera) {
                 const bool first = view.eyes.type == CameraType::FirstPerson;
                 view.eyes.type = CameraType(camera);
@@ -813,7 +814,7 @@ void Play::tick() try {
     game.entities.context.keys = moves;
     game.entities.context.rotateWithMinecart = view.shell.options.rotateWithMinecart;
     game.fovEffectScale = view.shell.options.fovEffectScale;
-    game.firstPerson = view.eyes.type == CameraType::FirstPerson;
+    game.firstPerson = view.eyes.firstPerson(game);
     game.drawingBow = view.play.usingItem() && view.play.activeItem().item == "minecraft:bow" ? view.play.useDuration() - view.play.useRemaining() : 0;
     game.ready = session->playerLoaded;
     if (joined()) {
@@ -998,11 +999,11 @@ void Play::frame() try {
         baseZoom *= std::pow(goal / baseZoom, 1 - std::exp(-18 * dt));
         if (std::abs(baseZoom / goal - 1) < .001) baseZoom = goal;
     }
-    game.zoom = baseZoom;
+    game.zoom = baseZoom, game.tweaks = {};
     double sensitivity = baseZoom;
     if (addons::Controls::lens) {
-        const auto lens = addons::Controls::lens(std::chrono::duration<double>(frameTime.time_since_epoch()).count());
-        game.zoom *= lens.magnification;
+        auto lens = addons::Controls::lens(std::chrono::duration<double>(frameTime.time_since_epoch()).count());
+        game.zoom *= lens.magnification, game.tweaks = std::move(lens.view);
         sensitivity /= lens.mouse;
     }
     if ((o.smoothCamera || view.ui.turnX != 0 || view.ui.turnY != 0) && view.shell.window.mouseGrabbed() && view.shell.window.focused()) {
@@ -1010,10 +1011,12 @@ void Play::frame() try {
         double dx = view.ui.turnX * k, dy = view.ui.turnY * k;
         if (o.smoothCamera) {
             dx = turnX.step(dx, dt * k), dy = turnY.step(dy, dt * k);
-        } else if (view.eyes.type == CameraType::FirstPerson && game.scoping) dx /= 8, dy /= 8;
+        } else if (view.eyes.firstPerson(game) && game.scoping) dx /= 8, dy /= 8;
         dx /= sensitivity, dy /= sensitivity;
         tutorial.mouse(dx, dy);
-        if (dx != 0 || dy != 0) control.turn(o.invertXMouse ? -dx : dx, o.invertYMouse ? -dy : dy);
+        if (o.invertXMouse) dx = -dx;
+        if (o.invertYMouse) dy = -dy;
+        if ((dx != 0 || dy != 0) && !(addons::Controls::turn && addons::Controls::turn(dx * PlayerControl::kTurn, dy * PlayerControl::kTurn))) control.turn(dx, dy);
     }
 } catch (const std::exception& e) {
     fail(e);

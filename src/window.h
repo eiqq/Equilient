@@ -2,7 +2,9 @@
 // 창과 키보드·마우스·글자 입력 (SDL3, 바닐라와 같은 DLL. com.mojang.blaze3d.platform.Window, SDLEventHandler, TextInputManager)
 #include "gpu.h"
 #include "image.h"
+#include "monitor.h"
 
+#include <optional>
 #include <set>
 
 struct SDL_Window;
@@ -59,10 +61,15 @@ public:
     void show(bool maximized = false);                           // 만든 창은 이것을 부를 때까지 보이지 않는다. 작업 표시줄이 처음 본 아이콘을 기억하므로 아이콘부터 단다
     struct Mode { int width, height, red, green, blue; float rate; std::string id() const; };  // id 는 options.txt 의 fullscreenResolution (VideoMode.write)
     std::vector<Mode> modes() const;       // 지금 있는 모니터가 되는 것
-    void setFullscreen(bool on, bool exclusive = false, const std::string& mode = {});  // exclusive: 모니터를 독차지한다. mode: 그때의 해상도, 비면 지금 것
+    // exclusive: 모니터를 독차지한다. mode: 그때의 해상도, 비면 지금 것. monitor: Monitor::id. 비었거나 뽑아 갔으면 창이 있는 곳
+    void setFullscreen(bool on, bool exclusive = false, const std::string& mode = {}, const std::string& monitor = {});
+    std::vector<Monitor> monitors() const;
+    void confine(bool on);                 // 테두리 없는 전체 화면에서도 마우스가 다른 모니터로 나가지 않게 한다. 독차지한 화면에서는 늘 그렇다
+    void minimizeWhenLeft(std::optional<bool> on);  // 독차지한 전체 화면에서 다른 창으로 가면 최소화한다. 비면 그 버전의 바닐라대로
     bool resting() const;                  // 최소화했거나, 독차지한 전체 화면에서 다른 창으로 갔다 (FramerateLimitTracker 의 WINDOW_ICONIFIED)
     void quitShortcuts(bool on);           // Alt+F4 로 끌 수 있는가
     void raise();                          // 앞으로 데려온다
+    void flash();                          // 뒤에 있으면 작업 표시줄에서 깜박인다. 앞으로 오면 그친다
     void* handle() const;                  // HWND
     void cursor(int shape);                // GuiGraphics::cursor
     void showCursor(bool on);              // 26.4: 키보드로 화면을 다루는 동안 감춘다
@@ -75,6 +82,9 @@ private:
     std::vector<WindowEvent> pretended;
     std::set<int> acting;                  // 대본이 누르고 있는 키
     std::array<int, 4> area{};
+    std::optional<std::pair<int, int>> home;  // 다른 모니터에서 전체 화면이 된 동안: 창으로 돌아올 자리
+    bool confined = false;
+    void holdMouse();
     bool grabbed = false, focus = true, hidden = false, typing = false, skip = true;  // skip: 다음에 온 자리는 기준으로만 삼는다 (ignoreFirstMove)
     float mouseX = 0, mouseY = 0;
     int shape = 0;

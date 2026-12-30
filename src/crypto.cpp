@@ -27,22 +27,98 @@ Bytes randomBytes(std::size_t n) {
     return out;
 }
 
+namespace {
+Bytes hashed(BCRYPT_ALG_HANDLE algorithm, Digest kind, Data key, Data data) {
+    static constexpr std::size_t kSizes[] = {16, 20, 32, 48, 64};
+    Bytes out(kSizes[int(kind)]);
+    check(BCryptHash(algorithm, raw(key.at), ULONG(key.size), raw(data.at), ULONG(data.size), out.data(), ULONG(out.size())), "해시");
+    return out;
+}
+
+struct Key {
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    Key() = default;
+    Key(const Key&) = delete;
+    ~Key() { if (handle) BCryptDestroyKey(handle); }
+};
+struct Aes : Key {
+    Aes(BCRYPT_ALG_HANDLE algorithm, Data key) { check(BCryptGenerateSymmetricKey(algorithm, &handle, nullptr, 0, raw(key.at), ULONG(key.size), 0), "AES 열쇠"); }
+};
+struct Rsa : Key {
+    explicit Rsa(const Bytes& der) {
+        CERT_PUBLIC_KEY_INFO* info = nullptr;
+        DWORD size = 0;
+        if (!CryptDecodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, der.data(), DWORD(der.size()), CRYPT_DECODE_ALLOC_FLAG, nullptr, &info, &size)) throw std::runtime_error("서버의 공개 키를 읽을 수 없음");
+        const BOOL ok = CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, info, 0, nullptr, &handle);
+        LocalFree(info);
+        if (!ok) throw std::runtime_error("서버의 공개 키를 쓸 수 없음");
+    }
+};
+struct Gcm : BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
+    Gcm(Data nonce, std::uint8_t* tag, Data extra) {
+        BCRYPT_INIT_AUTH_MODE_INFO(*this);
+        pbNonce = raw(nonce.at), cbNonce = ULONG(nonce.size), pbTag = tag, cbTag = ULONG(kSealTag), pbAuthData = raw(extra.at), cbAuthData = ULONG(extra.size);
+    }
+};
+}  // namespace
+
+Bytes digest(Digest kind, Data data) {
+    const BCRYPT_ALG_HANDLE algorithms[] = {BCRYPT_MD5_ALG_HANDLE, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_SHA384_ALG_HANDLE, BCRYPT_SHA512_ALG_HANDLE};
+    return hashed(algorithms[int(kind)], kind, {}, data);
+}
+Bytes hmac(Digest kind, Data key, Data data) {
+    const BCRYPT_ALG_HANDLE algorithms[] = {BCRYPT_HMAC_MD5_ALG_HANDLE, BCRYPT_HMAC_SHA1_ALG_HANDLE, BCRYPT_HMAC_SHA256_ALG_HANDLE, BCRYPT_HMAC_SHA384_ALG_HANDLE, BCRYPT_HMAC_SHA512_ALG_HANDLE};
+    return hashed(algorithms[int(kind)], kind, key, data);
+}
+
+Bytes seal(Data key, Data nonce, Data data, Data extra) {
+    Bytes out(data.size + kSealTag);
+    const Aes aes(BCRYPT_AES_GCM_ALG_HANDLE, key);
+    Gcm mode(nonce, out.data() + data.size, extra);
+    ULONG done = 0;
+    check(BCryptEncrypt(aes.handle, raw(data.at), ULONG(data.size), &mode, nullptr, 0, out.data(), ULONG(data.size), &done, 0), "AES-GCM");
+    return out;
+}
+std::optional<Bytes> unseal(Data key, Data nonce, Data data, Data extra) {
+    if (data.size < kSealTag) return std::nullopt;
+    Bytes out(data.size - kSealTag);
+    const Aes aes(BCRYPT_AES_GCM_ALG_HANDLE, key);
+    Gcm mode(nonce, raw(data.at + out.size()), extra);
+    ULONG done = 0;
+    if (BCryptDecrypt(aes.handle, raw(data.at), ULONG(out.size()), &mode, nullptr, 0, out.data(), ULONG(out.size()), &done, 0) < 0) return std::nullopt;
+    return out;
+}
+
+Bytes encrypt(Data key, Data vector, Data data) {
+    Bytes out((data.size / kBlockSize + 1) * kBlockSize), chain(vector.at, vector.at + vector.size);  // chain: CNG 가 고쳐 쓴다
+    const Aes aes(BCRYPT_AES_CBC_ALG_HANDLE, key);
+    ULONG done = 0;
+    check(BCryptEncrypt(aes.handle, raw(data.at), ULONG(data.size), nullptr, chain.data(), ULONG(chain.size()), out.data(), ULONG(out.size()), &done, BCRYPT_BLOCK_PADDING), "AES-CBC");
+    return out;
+}
+std::optional<Bytes> decrypt(Data key, Data vector, Data data) {
+    if (!data.size || data.size % kBlockSize) return std::nullopt;
+    Bytes out(data.size), chain(vector.at, vector.at + vector.size);
+    const Aes aes(BCRYPT_AES_CBC_ALG_HANDLE, key);
+    ULONG done = 0;
+    if (BCryptDecrypt(aes.handle, raw(data.at), ULONG(data.size), nullptr, chain.data(), ULONG(chain.size()), out.data(), ULONG(out.size()), &done, BCRYPT_BLOCK_PADDING) < 0) return std::nullopt;
+    return out.resize(done), out;
+}
+
 Bytes rsaEncrypt(const Bytes& publicKey, const Bytes& data) {
-    CERT_PUBLIC_KEY_INFO* info = nullptr;
-    DWORD size = 0;
-    if (!CryptDecodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, publicKey.data(), DWORD(publicKey.size()), CRYPT_DECODE_ALLOC_FLAG, nullptr, &info, &size)) throw std::runtime_error("서버의 공개 키를 읽을 수 없음");
-    BCRYPT_KEY_HANDLE key = nullptr;
-    const BOOL ok = CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, info, 0, nullptr, &key);
-    LocalFree(info);
-    if (!ok) throw std::runtime_error("서버의 공개 키를 쓸 수 없음");
+    const Rsa key(publicKey);
     ULONG n = 0;
-    NTSTATUS status = BCryptEncrypt(key, raw(data.data()), ULONG(data.size()), nullptr, nullptr, 0, nullptr, 0, &n, BCRYPT_PAD_PKCS1);
+    check(BCryptEncrypt(key.handle, raw(data.data()), ULONG(data.size()), nullptr, nullptr, 0, nullptr, 0, &n, BCRYPT_PAD_PKCS1), "RSA");
     Bytes out(n);
-    if (status >= 0) status = BCryptEncrypt(key, raw(data.data()), ULONG(data.size()), nullptr, nullptr, 0, out.data(), n, &n, BCRYPT_PAD_PKCS1);
-    BCryptDestroyKey(key);
-    check(status, "RSA");
+    check(BCryptEncrypt(key.handle, raw(data.data()), ULONG(data.size()), nullptr, nullptr, 0, out.data(), n, &n, BCRYPT_PAD_PKCS1), "RSA");
     out.resize(n);
     return out;
+}
+bool rsaVerify(const Bytes& publicKey, Data data, Data signature) {
+    const Rsa key(publicKey);
+    Bytes sum = digest(Digest::Sha256, data);
+    BCRYPT_PKCS1_PADDING_INFO padding{BCRYPT_SHA256_ALGORITHM};
+    return BCryptVerifySignature(key.handle, &padding, sum.data(), ULONG(sum.size()), raw(signature.at), ULONG(signature.size), BCRYPT_PAD_PKCS1) >= 0;
 }
 
 std::string signedHex(const std::uint8_t (&sha1)[20]) {

@@ -1,5 +1,5 @@
 // 창: 가운데에 뜨는가, 마지막 크기를 기억하는가. 보이지 않는 데스크톱을 따로 만들어 거기에 띄운다
-#include "../window.h"
+#include "../display.h"
 
 #include <cstdio>
 #include <windows.h>
@@ -12,7 +12,7 @@ int main() try {
     const HDESK away = CreateDesktopW(L"equilient-check", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
     if (!away || !SetThreadDesktop(away)) throw std::runtime_error("데스크톱을 만들지 못함");
     int bad = 0, count = 0;
-    const auto check = [&](bool ok, const char* what) { count++, bad += !ok, ok ? 0 : std::printf("틀림: %s\n", what); };
+    const auto check = [&](bool ok, const std::string& what) { count++, bad += !ok, ok ? 0 : std::printf("틀림: %s\n", what.c_str()); };
     const auto client = [](Window& w) {
         const HWND h = static_cast<HWND>(w.handle());
         RECT r{};
@@ -46,6 +46,40 @@ int main() try {
         check(is(w, grown[2], grown[3], false), "전체 화면의 크기는 적지 않는다");
         w.setFullscreen(false), settle(w);
         check(is(w, grown[2], grown[3], false) && client(w)[2] == grown[2], "전체 화면에서 나온다");
+
+        // 옵션과 애드온이 함께 쓰는 길 (display.h)
+        const auto all = w.monitors();
+        check(!all.empty() && std::count_if(all.begin(), all.end(), [](const Monitor& m) { return m.current; }) == 1 && !all[0].id.empty() && all[0].width > 0 && all[0].rate > 0, "모니터의 목록");
+        Options options;
+        options.fullscreen = false;
+        int saved = 0;
+        std::string followed;
+        Display display(w, options, [&] { saved++; });
+        display.follow = [&](const std::string& name) { followed += name + ";"; };
+        const auto covers = [&] { settle(w); const auto now = client(w); return now[2] == mw && now[3] == mh; };
+        check(display.mode() == Display::Windowed && addons::WindowHost::now == &display, "창으로 시작한다");
+        display.mode(Display::Borderless);
+        check(options.fullscreen && !options.exclusiveFullscreen && display.mode() == Display::Borderless && !covers() && !saved, "애드온이 시킨 것은 다음 프레임까지 미룬다");
+        display.frame();
+        check(covers() && saved == 1, "테두리 없는 전체 화면");
+        display.frame();
+        check(saved == 1, "바뀐 것이 없으면 다시 적지 않는다");
+        display.toggle();
+        check(!options.fullscreen && client(w)[2] == grown[2] && saved == 2, "F11 로 창으로 돌아온다");
+        check(!display.monitor("그런 모니터는 없다") && display.monitor().empty() && display.monitor(all[0].id) && display.monitor() == all[0].id, "있는 모니터만 고른다");
+        display.toggle();
+        check(covers(), "고른 모니터에서 전체 화면이 된다");
+        display.toggle(), settle(w);
+        check(client(w)[2] == grown[2] && options.get("equilient.monitor") == all[0].id, "고른 모니터를 기억하고 창으로 돌아온다");
+        display.habits({true, true, "제목"}), display.toggle(), settle(w);
+        check(covers() && display.title("원래") == "제목", "마우스를 가두고 제목을 바꾼 채로");
+        display.habits({}), display.toggle(), settle(w);
+        check(display.title("원래") == "원래", "버릇을 물린다");
+        const int before = saved;
+        display.option("gamma", "1.0"), display.option("renderDistance", "7"), display.option("gamma", "0.25");
+        check(options.get("renderDistance") != "7" && followed.empty(), "설정도 다음 프레임에");
+        display.frame();
+        check(options.renderDistance == 7 && options.get("gamma") == "0.25" && followed == "gamma;renderDistance;" && saved == before + 1, "한꺼번에 바꾸고 한 번 적는다: " + followed);
     }
     {
         Window w("dev/natives", "check", 900, 500);

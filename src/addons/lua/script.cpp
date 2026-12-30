@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <sstream>
 
 namespace mc::addons::lua {
 Running* runningHead = nullptr;
@@ -69,8 +70,12 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
     Running& on;
     const Host& host;
     Link(Running& r, const Host& h) : on(r), host(h) {}
+    std::set<std::string> audience;                    // 이 서버가 듣는 채널 (minecraft:register)
     bool inside = false, asleep = false, met = false;  // 월드에 있다 · 다른 탭이 앞에 있다 · 이 접속의 join 을 이미 알렸다
-    ~Link() override { if (!asleep) on.leave(); }
+    ~Link() override {
+        if (!asleep) on.leave();
+        if (on.audience == &audience) on.audience = nullptr;
+    }
     void away(bool yes) override {
         if (yes) on.leave();
         asleep = yes;
@@ -86,11 +91,11 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         flush();
     }
     void sync() {
-        on.screen = host.screen() != 0, on.camera = host.camera();
+        on.screen = host.screen() != 0, on.camera = host.camera(), on.audience = &audience;
         if (on.screen) on.release();
     }
     void flush() {
-        for (const auto& [channel, data] : std::exchange(on.sends, {})) if (on.joined) host.send(channel.c_str(), data.data(), data.size());
+        for (const auto& [channel, data] : std::exchange(on.sends, {})) if (on.joined || on.setup) host.send(channel.c_str(), data.data(), data.size());
         if (const auto to = std::exchange(on.look, std::nullopt)) host.look(*to);
         for (const std::string& text : std::exchange(on.says, {}))
             if (const View* v = on.view(); v && on.joined && v->at.ui.say) v->at.ui.say(text);
@@ -107,6 +112,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         sync();
         if (Script* s = on.script.get(); s && what == addons::Dimension) {
             s->changes.reset(), s->art.reset(), watchWorld(s);
+            on.changes.camera.view.attach();
             const std::string name = on.view() ? on.view()->at.ui.game.world.dimension().name : std::string();
             s->fire(Script::Dimension, [&](lua_State* l) { return lua_pushlstring(l, name.data(), name.size()), 1; });
         }
@@ -114,19 +120,26 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         if (what == addons::Leave) on.leave();
     }
     void payload(const std::string& channel, const std::uint8_t* data, std::size_t size) override {
+        if (const bool gone = channel == "minecraft:unregister"; gone || channel == "minecraft:register") {
+            std::istringstream names(std::string(data, data + size));
+            for (std::string name; std::getline(names, name, '\0');) if (gone) audience.erase(name); else if (audience.size() < 1024) audience.insert(name);
+            if (!asleep) sync();
+            return;
+        }
         Script* s = on.script.get();
         if (!s || asleep) return;
         const auto heard = s->listeners.find(channel);
         if (heard == s->listeners.end()) return;
-        sync();
+        sync(), on.setup = !inside;
         const auto since = Clock::now();
-        for (std::size_t i = 0; i < heard->second.size() && !s->off; i++)
-            s->call([&](lua_State* l) { lua_rawgeti(l, LUA_REGISTRYINDEX, heard->second[i]), lua_pushlstring(l, reinterpret_cast<const char*>(data), size), lua_call(l, 1, 0); }, Script::left(since));
-        flush();
+        for (std::size_t i = 0; i < heard->second.size() && !s->off; i++) s->call([&](lua_State* l) {
+            lua_rawgeti(l, LUA_REGISTRYINDEX, heard->second[i]), lua_pushlstring(l, reinterpret_cast<const char*>(data), size), lua_pushstring(l, on.setup ? "configuration" : "play"), lua_call(l, 2, 0);
+        }, Script::left(since));
+        flush(), on.setup = false;
     }
     void tick() override {
         if (asleep) return;
-        sync(), on.due = true, on.ticks++, on.actions = 0;
+        sync(), on.due = true, on.ticks++, on.actions = 0, on.carryCamera();
         if (Script* s = on.script.get()) {
             if (std::exchange(on.greet, false)) on.announce(), s->fire(Script::Join, [](lua_State* l) { return lua_pushboolean(l, 0), 1; });
             if (std::exchange(s->redrawNext, false)) ++s->redraw;
@@ -206,7 +219,7 @@ void Running::release() {
 void Running::leave() {
     const bool was = std::exchange(joined, false);
     if (was && script) script->stop(false);
-    changes.zoom = changes.fov = changes.mouse = {};
+    changes.camera = {};
     film.reset(), release(), says.clear(), sends.clear(), puffs.clear(), look.reset(), refresh(false);
 }
 
@@ -319,7 +332,7 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
     lua_newtable(l), lua_pushstring(l, owner.package.addon.id), lua_pushcclosure(l, safe<module>, 2), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
-    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l), openHooks(l), openItems(l), openTabs(l), openVideo(l);
+    openClient(l), openWorld(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openScreens(l), openHooks(l), openItems(l), openTabs(l), openVideo(l), openCamera(l), openWindow(l), openOptions(l), openCrypto(l), openBytes(l);
 }
 
 std::string Script::file(const std::string& path, std::uint64_t most) const {

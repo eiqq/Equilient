@@ -37,7 +37,6 @@ private:
     friend class ServerPing;
     std::weak_ptr<ServerList> source;  // 접속할 때 뜬 사본의 변경을 원래 목록에도 반영한다
     std::uint64_t request = 0;  // 순서를 바꾸거나 같은 주소가 여러 번 있어도 답을 찾는다
-    static std::optional<Bytes> decodeBase64(std::string_view encoded);
     friend class ServerList;
 };
 

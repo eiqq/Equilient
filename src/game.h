@@ -8,6 +8,7 @@
 #include "scoreboard.h"
 #include "session.h"
 #include "sight.h"
+#include "view_tweaks.h"
 #include "world.h"
 #include "world_border.h"
 
@@ -71,6 +72,7 @@ public:
     int drawingBow = 0;          // 활을 당긴 틱
     bool scoping = false;        // 망원경을 보는 중
     double zoom = 1;             // 줌 키로 당긴 배율. 바닐라에는 없다
+    ViewTweaks tweaks;           // 애드온의 camera 가 화면에 시키는 것
     bool firstPerson = true;
     const PlayerPhysics* playerPhysics = nullptr;  // 직접 움직이는 동안의 수중 판정과 받친 블록
     int food = 20;

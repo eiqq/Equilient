@@ -104,10 +104,12 @@ public:
         Float4 color{};
         float start = 0, end = 0, renderStart = 0, renderEnd = 0, sky = 0, cloud = 0;
         bool renderSky = false;
+        bool blinded = false;  // 실명이나 어둠 효과가 만든 안개다
     };
     struct LightInput {
         float skyFactor = 1, flicker = 0, gamma = 0, darknessScale = 1;  // Renderer::flicker, Options::gamma·darknessEffectScale
         int tickCount = 0;  // 월드 시간이 아닌 내 개체의 나이
+        float light = 0;    // 애드온이 더하는 빛 (ViewTweaks)
         float previousSkyFactor = -1;  // 두 원값이 있으면 번개 적용 뒤 보간. 없으면 skyFactor는 보간이 끝난 값
         Float3 blockTint{}, skyColor{}, ambientColor{}, nightColor{};
     };

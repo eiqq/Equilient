@@ -1,6 +1,7 @@
 #include "skins.h"
 
 #include "connection.h"
+#include "encode.h"
 #include "http.h"
 #include "json.h"
 
@@ -10,19 +11,6 @@
 
 namespace mc {
 namespace {
-
-std::string base64(std::string_view in) {
-    std::string out;
-    unsigned bits = 0;
-    int have = 0;
-    for (const char c : in) {
-        const int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' || c == '-' ? 62 : c == '/' || c == '_' ? 63 : -1;
-        if (v < 0) continue;
-        bits = bits << 6 | unsigned(v);
-        if ((have += 6) >= 8) out += char(bits >> (have -= 8) & 255);
-    }
-    return out;
-}
 
 bool allowed(const std::string& url) {  // authlib TextureUrlChecker
     const std::size_t scheme = url.find("://");
@@ -98,7 +86,9 @@ const Skins::Parsed& Skins::parse(const std::string& value) {
     Parsed& p = it->second;
     if (!fresh) return p;
     try {
-        const Json json = Json::parse(base64(value));
+        const auto text = unbase64(value);
+        if (!text) throw JsonError("base64 가 아님");
+        const Json json = Json::parse({reinterpret_cast<const char*>(text->data()), text->size()});
         const Json* all = json.find("textures");
         auto url = [&](const char* kind) {
             const Json* t = all ? all->find(kind) : nullptr;

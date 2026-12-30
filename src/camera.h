@@ -15,9 +15,9 @@ struct Camera {
     Quat rotation;             // 카메라 방향 -> 세계 방향
     Mat4 view, projection;
 
-    void look(const Double3& eye, float yawDegrees, float pitchDegrees) {
+    void look(const Double3& eye, float yawDegrees, float pitchDegrees, float rollDegrees = 0) {  // roll: 바닐라에는 없다. 오른쪽으로 기울면 양수
         position = eye, yaw = yawDegrees, pitch = pitchDegrees;
-        rotation = Quat::yxz(kPi - yaw * kDegToRad, -pitch * kDegToRad, 0);
+        rotation = Quat::yxz(kPi - yaw * kDegToRad, -pitch * kDegToRad, -rollDegrees * kDegToRad);
         view = Mat4::rotation(rotation.conjugate());
     }
     // 투영까지 정한 뒤에 부른다

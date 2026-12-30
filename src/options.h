@@ -4,6 +4,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -49,6 +50,10 @@ struct Options {
     bool load(const std::string& path = "options.txt");
     bool save(const std::string& path = "options.txt") const;
     std::string get(const std::string& name) const;
+    static std::vector<std::string> names();  // 아는 것 모두
+    struct Range { double least = 0, most = 0; std::vector<std::string> choices; };  // choices: 글로 된 것이 가질 수 있는 값 (options.txt 의 모양)
+    static std::optional<Range> range(const std::string& name);  // 켜고 끄는 것이면 없다
+    static std::optional<std::string> valid(const std::string& name, const std::string& value);  // 게임이 받는 값이면 options.txt 에 적히는 모양. 범위 밖이면 없다 (set 은 그럴 때 처음 값으로 되돌린다)
     void set(const std::string& name, const std::string& value);
     void applyPreset(const std::string& name, bool anisotropyIssues = false, const std::function<void(const std::string&)>& changed = {});
 private:

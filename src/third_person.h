@@ -11,6 +11,7 @@ class ThirdPerson {
 public:
     CameraType type = CameraType::FirstPerson;
     void cycle() { type = CameraType((int(type) + 1) % 3); }
+    bool firstPerson(const Game& game) const { return type == CameraType::FirstPerson && !game.tweaks.detached(); }
     // Game::tick 직전, 물리 자세가 바뀌기 전의 눈높이를 한 번만 읽는다.
     void tick(const Game& game, const PlayerPhysics* physics = nullptr);
     Camera setup(const Game& game, float partial) const;

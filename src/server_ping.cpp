@@ -1,4 +1,5 @@
 #include "server_ping.h"
+#include "encode.h"
 #include "connection.h"
 #include "gen/packet_ids.h"
 
@@ -456,7 +457,7 @@ struct ServerPing::Queue {
                     if (f->string().compare(0, prefix.size(), prefix) == 0) {
                         auto encoded = f->string().substr(prefix.size());
                         encoded.erase(std::remove(encoded.begin(), encoded.end(), '\n'), encoded.end());
-                        if (auto bytes = ServerData::decodeBase64(encoded)) {
+                        if (auto bytes = unbase64(encoded)) {
                             info.hasIcon = true;
                             info.data.icon = std::move(*bytes);
                             if (!info.data.decodeIcon()) info.data.icon.clear();

@@ -78,7 +78,7 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `api` | yes | A number from `1` to `9`. Use `9` for `picture` in `video.play`. Use `8` for `video`. Use `7` for `w:image`, `client.now`, `client.focused` and the event `focus`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
+| `api` | yes | A number from `1` to `10`. Use `10` for `window`, `options`, `crypto`, `bytes`, `world.ray`, `net.can_send`, `net.channels`, the event `turn` and every camera function other than `view`, `zoom` and `fov`. Use `9` for `picture` in `video.play`. Use `8` for `video`. Use `7` for `w:image`, `client.now`, `client.focused` and the event `focus`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
 | `id` | yes | 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. Must differ from every other add-on of the instance and from the built-in ones. It names the saved settings and the saved data, so do not change it later. |
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
@@ -233,6 +233,7 @@ The new events below work while in a world. The client asks add-ons in order of 
 | --- | --- | --- |
 | `"press"` | `id, pressed` | A control in play, with no screen open. The id is the one in Controls, for example `"key.attack"`, `"key.use"`, `"key.drop"`, `"key.hotbar.3"` or `"key.togglePerspective"`. Return `false` on a press to swallow the press, its repeats and its release. Escape and unbound buttons are private. Use `"key"` for your own bindings. |
 | `"slot"` | `slot, button, action` | A player action in an open inventory or container, before the items change or a packet goes out. Return `false` to cancel. Slots start at 1 as in `screen.slots()`. A click outside gives `nil`. |
+| `"turn"` | `yaw, pitch` | The player turns the view with the mouse. The arguments are the degrees to turn, after sensitivity. Return `false` to keep the player's head still. Runs up to once per frame, so keep it short. |
 | `"screen"` | `info, s` | A game screen has been laid out, including a resize or reload. Add widgets now. On the first layout only, return `false` to refuse opening it. A refused server container is closed with the server too. |
 | `"closed"` | `info` | The screen went away. Laying it out again and refusing the first layout do not count as closing it. |
 | `"attack"` | `target, item` | Before a hit, swing or start of mining. Return `false` to cancel it. Holding the button on one block asks once. |
@@ -437,6 +438,7 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `world.scan(x1, y1, z1, x2, y2, z2, ids, limit)` | list | Matching blocks such as `{x = 1, y = 64, z = -3, id = "minecraft:chest"}`. Both corners are included, in either order. Up to 128 blocks along each axis, 1 to 64 full ids and 1 to 4096 results (default 4096). Unloaded sections and unknown ids are skipped. |
 | `world.entities()` | list | All entities the client knows except this player. Each entry has `number`, `id`, `name`, `x`, `y`, `z`, `yaw`, `pitch`, `invisible`, `sneaking` and, for living entities, `health`. |
 | `world.entity(number)` | table or nil | One of those entities, with `maxHealth` when known and `mainhand`, `offhand`, `head`, `chest`, `legs`, `feet` and other equipment slots when occupied. Each item has the same fields as `player.item`. The number is only good while that entity is present. |
+| `world.ray(x, y, z, dx, dy, dz, distance, options)` | target, x, y, z | The first block along a line from a point in a direction, up to 256 blocks away, and the exact point where the line stops. `target` is like `player.target()` or `nil`. `options` can hold `fluids = true` to stop at water and lava, and `collision = true` to test the shape you bump into instead of the one you point at. Entities do not stop it. |
 | `server.address()` | string | The address the player connected to, as typed. |
 | `server.language(code)` | | Changes the language reported to the server, for example `"ko_kr"`. Use up to 16 ASCII letters, digits, underscores or hyphens. Start with a letter and end with a letter or digit. A change in a world is sent at once, with up to 16 calls per second. The screen language stays the same. Pass `nil` to give it back. |
 | `server.brand(text)` | | Sets the brand sent on the next connection. Use 1 to 64 printable characters or `nil` to give it back. F3 shows what was sent on the current connection. |
@@ -586,10 +588,66 @@ For servers that talk to their own client add-on through plugin channels.
 
 | Function | Result | Meaning |
 | --- | --- | --- |
-| `net.send(channel, data)` | boolean | Sends `data` (a string of bytes, at most 32767) to the server on `channel`. `false` while not in a world, or when more than about 256 KB (or 125 small messages) were sent within one second. |
-| `net.on(channel, fn)` | | Calls `fn(data)` when the server sends on `channel`. The client announces the channel to the server with `minecraft:register`. |
+| `net.send(channel, data)` | boolean | Sends `data` (a string of bytes, at most 32767) to the server on `channel`. `false` while not in a world, unless it answers a message from the `"configuration"` phase, or when more than about 256 KB (or 125 small messages) were sent within one second. |
+| `net.on(channel, fn)` | | Calls `fn(data, phase)` when the server sends on `channel`. The client announces the channel to the server with `minecraft:register`. `phase` is `"play"`, or `"configuration"` for messages before the player enters the world. A handler can answer those with `net.send`. |
+| `net.can_send(channel)` | boolean | Whether the server has said that it listens on `channel`. Some plugins, mostly on proxies, never say so. |
+| `net.channels()` | list | All channels the server listens on. |
 
 A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The `minecraft:` namespace cannot be used. Plugin messages go only to the server the player is already on.
+
+### Bytes
+
+Plugin messages are strings of bytes. These functions read and write them the way Minecraft and Java do.
+
+| Function | Result | Meaning |
+| --- | --- | --- |
+| `bytes.pack(types, ...)` | string | Writes values one after another. `types` is a list of words separated by spaces. |
+| `bytes.unpack(types, data, start)` | values, next | Reads them back. Positions count from 1, as in `string.sub`. The last result is the position after what was read, which can be the next `start`. Raises an error when the data ends too early. |
+| `bytes.compress(data, kind)` | string | Compresses with `"zlib"` (default), `"gzip"` or `"raw"` deflate. |
+| `bytes.decompress(data, kind, limit)` | string or nil | The reverse. `nil` when the data is damaged or larger than `limit` bytes, by default 1 MB and at most 16 MB. |
+| `bytes.base64(data, url)` | string | Base64. With `url = true` it uses `-` and `_` and no `=`. |
+| `bytes.unbase64(text)` | string or nil | Reads both kinds. |
+| `bytes.hex(data)`, `bytes.unhex(text)` | string, string or nil | Two hexadecimal digits for each byte. |
+
+| Type | Value |
+| --- | --- |
+| `bool` | `true` or `false` |
+| `byte`, `ubyte`, `short`, `ushort`, `int`, `long` | Whole numbers of 1, 1, 2, 2, 4 and 8 bytes, highest byte first |
+| `float`, `double` | Numbers of 4 and 8 bytes |
+| `varint`, `varlong` | Whole numbers in Minecraft's variable length |
+| `text` | A string with its length in front (`FriendlyByteBuf.writeUtf`) |
+| `bytes` | Bytes with their length in front (`writeByteArray`) |
+| `rest` | Everything that is left |
+| `uuid` | A UUID as text |
+| `pos` | A block position: three values `x, y, z` |
+| `nbt` | A compound or other tag as a table. Only for `bytes.unpack` |
+
+```lua
+net.on("myserver:quest", function(data)
+  local id, title, x, y, z = bytes.unpack("varint text pos", data)
+  client.message(title .. " at " .. x .. " " .. y .. " " .. z)
+  net.send("myserver:quest", bytes.pack("varint bool", id, true))
+end)
+```
+
+### Encryption
+
+For servers that encrypt what they send to their own add-on. Keys and results are strings of bytes. One call takes up to 1 MB.
+
+| Function | Result | Meaning |
+| --- | --- | --- |
+| `crypto.random(n)` | string | 1 to 65536 random bytes that are safe to use as a key. Do not use `math.random` for that. |
+| `crypto.hash(kind, data)` | string | `kind` is `"md5"`, `"sha1"`, `"sha256"`, `"sha384"` or `"sha512"`. |
+| `crypto.hmac(kind, key, data)` | string | The same with a key. |
+| `crypto.keypair()` | private, public | A new X25519 key pair, 32 bytes each. |
+| `crypto.agree(private, public)` | string or nil | The 32 bytes both sides get from their own private and the other's public key. `nil` for an unusable public key. Hash the result before using it as a key. |
+| `crypto.seal(key, nonce, data, extra)` | string | AES-GCM. `key` is 16, 24 or 32 bytes and `nonce` 12 bytes. The result ends with the 16 byte tag. `extra` is optional and is protected against changes without being sent along. Never use a nonce twice with one key. |
+| `crypto.open(key, nonce, data, extra)` | string or nil | The reverse. `nil` when the key is wrong or something was changed. |
+| `crypto.encrypt(key, iv, data)`, `crypto.decrypt(key, iv, data)` | string, string or nil | AES-CBC with padding, Java's `AES/CBC/PKCS5Padding`. `iv` is 16 bytes. Prefer `seal` for something new. |
+| `crypto.rsa(public, data)` | string | Encrypts a short message for the owner of an RSA key, Java's `RSA/ECB/PKCS1Padding`. |
+| `crypto.verify(public, data, signature)` | boolean | Whether the owner of that RSA key signed `data`, Java's `SHA256withRSA`. |
+
+An RSA public key is what Java's `PublicKey.getEncoded()` returns. For an X25519 key, take the last 32 bytes of that, and put `bytes.unhex("302a300506032b656e032100")` in front of yours to send it the same way. These functions only calculate. They cannot reach the player's account or signing keys.
 
 ### Other functions
 
@@ -598,12 +656,6 @@ A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The 
 | `key.down(id)` | boolean | For an add-on key, follows the same rules as the `key` event. For a game control such as `"key.forward"`, gives `true` only for a player's own press while playing with no screen open. Holds from `input` and latched toggles do not count. |
 | `key.reset(id)` | | Restores the default binding of a key declared by this add-on and saves it in Controls. Game controls and other add-ons' keys cannot be changed. |
 | `key.name(id)` | string | The button name from Controls for a key of this add-on or a game key such as `"key.jump"`. |
-| `camera.view()` | 1, 2 or 3 | 1 first person, 2 from behind, 3 from the front. |
-| `camera.view(n)` | | Switches the view, like F5. |
-| `camera.zoom(factor, options)` | | Zooms from the present value to `factor` (1 to 100). Defaults to `{time = 0.25, ease = "smooth", sensitivity = true}`. Use `1` to return. |
-| `camera.zoom()` | number | This add-on's present zoom, including any transition in progress. |
-| `camera.fov(factor, options)` | | Multiplies the field of view by 0.1 to 2 in projection space. Values above 1 widen the view. Takes `time` and `ease`, defaults to immediate and leaves the mouse alone. |
-| `camera.fov()` | number | This add-on's present field of view factor. |
 | `particles.hide(id, on)` | | Hide new particles of this type. Use a Minecraft id such as `"minecraft:smoke"` or `"*"` for all. Any add-on hiding one wins. |
 | `particles.scale(id, factor)` | | Multiply the stored size of new particles by 0.1 to 4. All matching factors multiply, including `"*"`. The combined factor stays between 0.000001 and 1000000. Effects that draw at a fixed size can ignore the stored size. Both kinds of rule last until changed, stopped or reloaded. Pass `nil` to withdraw one. Up to 1024 ids per add-on. |
 | `particle(name, x, y, z, vx, vy, vz)` | | Shows one particle at a position with a velocity (default 0). Only simple particles work, for example `"minecraft:flame"`, `"minecraft:heart"`, `"minecraft:happy_villager"`; ones that need extra data (dust colours, block particles) do nothing. At most 256 per tick. |
@@ -613,7 +665,99 @@ A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The 
 | `json.encode(value)` | string | Turns a value into JSON text. A table whose keys are exactly 1..n becomes a list, any other table must have only string keys. Functions, tables that contain themselves, `nan` and `inf` raise an error. |
 | `json.decode(text)` | value | The reverse. `null` becomes `nil`. Raises an error if the text is not JSON. |
 
-Camera changes combine with other add-ons, the built-in zoom and a spyglass. They end on leaving the world or stopping the add-on. The client handles each frame. Set `time` in seconds from 0 to 60 and `ease` to `"smooth"` or `"linear"`. With `sensitivity = true`, zooming in divides mouse movement by the zoom. Use `false` for no change or a number from 0.001 to 10 as a multiplier.
+### Camera
+
+| Function | Result | Meaning |
+| --- | --- | --- |
+| `camera.view()` | 1, 2 or 3 | 1 first person, 2 from behind, 3 from the front. |
+| `camera.view(n)` | | Switches the view, like F5. |
+| `camera.zoom(factor, options)` | | Zooms from the present value to `factor` (1 to 100). Defaults to `{time = 0.25, ease = "smooth", sensitivity = true}`. Use `1` to return. |
+| `camera.zoom()` | number | This add-on's present zoom, including any transition in progress. |
+| `camera.fov(factor, options)` | | Multiplies the field of view by 0.1 to 2 in projection space. Values above 1 widen the view. Takes `time` and `ease`, defaults to immediate and leaves the mouse alone. |
+| `camera.fov()` | number | This add-on's present field of view factor. |
+| `camera.light(amount, options)` | | Lights up dark places. `0` leaves the game alone and `1` is full brightness everywhere. The brightness setting does not change. The Darkness effect still makes it dark. |
+| `camera.light()` | number | This add-on's present amount. |
+| `camera.fog(factor, options)` | | Multiplies the distance to the fog by 0.01 to 1000, also in water, lava and powder snow. `1` is normal. `options` can also hold `color = 0xRRGGBB`. Fog from Blindness and Darkness stays as it is. |
+| `camera.fog()` | number | This add-on's present factor. |
+| `camera.place(x, y, z, yaw, pitch, roll)` | | Takes the camera off the player and puts it there. Without `yaw` and `pitch` it keeps looking the same way. `roll` is optional, from -180 to 180. `camera.place(nil)` puts it back. |
+| `camera.turn(yaw, pitch)` | | Turns a placed camera by these degrees at once. Made for the `"turn"` event. |
+| `camera.follow(number)` | boolean | Looks through the eyes of an entity from `world.entities()`. `false` when it is not there. `camera.follow(nil)` puts the camera back. |
+| `camera.placed()` | boolean | `true` while this add-on has the camera off the player. Death, a change of dimension and the loss of a followed entity end that. |
+| `camera.pos()` | x, y, z, yaw, pitch | Where the camera is now, in every view. |
+| `camera.show(part, on)` | | Hides or shows `"hand"`, `"outline"` (the lines around the block you point at), `"clouds"`, `"weather"` (falling rain and snow) or `"sky"`. |
+| `camera.outline(color, width)` | | The colour of those lines, `0xRRGGBB` or `0xAARRGGBB`, and a factor for their width from 0.1 to 16. `camera.outline(nil)` gives them back. |
+
+`camera.zoom`, `camera.fov`, `camera.light` and `camera.fog` take `time` in seconds from 0 to 60 and `ease`, `"smooth"` or `"linear"`, in `options`. The client handles each frame. With `sensitivity = true`, zooming in divides mouse movement by the zoom. Use `false` for no change or a number from 0.001 to 10 as a multiplier.
+
+While the camera is away, the player's body is visible, and the hand and the crosshair are not. The server is told nothing: the player stands where they stood, still walks with the movement keys, and `player.target()` is what the player points at. Place the camera on every `"tick"` for a smooth flight; the client fills in the frames between. From a `"hud"` or `"world"` handler it goes there at once. Death and a change of dimension put it back.
+
+All of this ends on leaving the world or stopping the add-on. Between add-ons, the zooms, fields of view and fog factors multiply, the brightest light wins, one add-on is enough to hide a part, and the camera is where the last call put it. Zoom also combines with the built-in zoom and a spyglass.
+
+This add-on flies the camera around while the player stands still. It needs a key with the id `fly`.
+
+```lua
+local flying = false
+local moves = {["key.forward"] = true, ["key.back"] = true, ["key.left"] = true, ["key.right"] = true, ["key.jump"] = true, ["key.sneak"] = true}
+
+client.on("key", function(id, pressed)
+  if id ~= "fly" or not pressed then return end
+  flying = not flying
+  if flying then camera.place(camera.pos()) else camera.place(nil) end
+end)
+
+client.on("press", function(id) if flying and moves[id] then return false end end)
+client.on("turn", function(yaw, pitch)
+  if not flying then return end
+  camera.turn(yaw, pitch)
+  return false
+end)
+
+client.on("tick", function()
+  flying = flying and camera.placed()  -- death or a new dimension ended it
+  if not flying then return end
+  local function axis(plus, minus) return (key.down(plus) and 0.6 or 0) - (key.down(minus) and 0.6 or 0) end
+  local x, y, z, yaw = camera.pos()
+  local ahead, left, a = axis("key.forward", "key.back"), axis("key.left", "key.right"), math.rad(yaw)
+  camera.place(x + left * math.cos(a) - ahead * math.sin(a), y + axis("key.jump", "key.sneak"), z + left * math.sin(a) + ahead * math.cos(a))
+end)
+
+client.on("leave", function() flying = false end)
+```
+
+### The game window
+
+| Function | Result | Meaning |
+| --- | --- | --- |
+| `window.mode()` | string | `"windowed"`, `"borderless"` or `"exclusive"`. The last two are full screen. |
+| `window.mode(name)` | | Changes it, as F11 or the video settings would. The choice is saved. |
+| `window.start(name)` | | The mode the game opens in from now on, whatever it was closed in. It counts while this add-on is switched on. `nil` takes it back. |
+| `window.monitors()` | list | The monitors, each with `id`, `name`, `width`, `height` and `rate`. `current` is `true` for the one the window is on. |
+| `window.monitor(id)` | boolean | The monitor to use for full screen. The choice is saved. `false` when there is no such monitor. `nil` goes back to the one the window is on, which is also used while the chosen one is unplugged. |
+| `window.monitor()` | string or nil | The id chosen before. |
+| `window.grab(on)` | | Keeps the mouse on this monitor in borderless full screen too. Exclusive full screen always does. |
+| `window.minimize(on)` | | Whether exclusive full screen is minimized when the player switches to another window. `nil` leaves it to the game. |
+| `window.title(text)` | | The title of the window. `nil` gives it back. |
+| `window.size()` | width, height | The inside of the window in pixels. |
+| `window.flash()` | | Flashes the game in the taskbar until the player comes back. Does nothing while the window is in front. |
+
+`window.mode(name)` and `window.monitor(id)` need the player to have asked for it: call them while handling a key, a click in your own screen or your own command. The window changes with the next frame. `grab`, `minimize` and `title` last until the add-on stops or is loaded again. When add-ons disagree, `true` wins.
+
+```lua
+client.command("borderless", {run = function()
+  window.mode(window.mode() == "borderless" and "windowed" or "borderless")
+end})
+```
+
+### Game settings
+
+| Function | Result | Meaning |
+| --- | --- | --- |
+| `options.get(name)` | boolean, number or string | A setting of the game. |
+| `options.set(name, value)` | | Changes it, as the options screen would. Takes effect with the next frame and is saved. Raises an error for a value the game does not accept. |
+| `options.range(name)` | least, most | The limits of a number. For a setting with a fixed set of words, the list of them instead. `nil` for one that is only on or off. |
+| `options.names()` | list | The names of all settings a script can use. |
+
+Names and values are those of `options.txt`, for example `gamma` (brightness, 0 to 1), `fov` (-1 to 1, where 0 is 70 degrees), `renderDistance`, `guiScale`, `maxFps`, `renderClouds` (`"false"`, `"fast"` or `"true"`) and `soundCategory_music`. Keys, resource packs, the language and full screen have their own functions and are not in the list. The player's choice is gone once you change it, so keep the old value if you want to put it back.
 
 ### Files
 
@@ -773,6 +917,14 @@ Java mods do not run in Equilient. Write the client part of the mod in Lua. Thes
 | ClientChunkEvents | `"chunks"` |
 | ClientBlockEntityEvents | `"block_entities"` |
 | ResourceLoader | `resources/` and F3+T |
+| ClientPlayNetworking.canSend, getSendable | `net.can_send`, `net.channels` |
+| ClientConfigurationNetworking | `net.on` with `phase == "configuration"` |
+| FriendlyByteBuf | `bytes.pack`, `bytes.unpack` |
+| javax.crypto, MessageDigest, Base64, Inflater | `crypto`, `bytes` |
+| LevelRenderEvents.BEFORE_BLOCK_OUTLINE | `camera.outline`, `camera.show("outline", false)` |
+| Minecraft.options | `options` |
+| Window | `window` |
+| Mixins on Camera, LightTexture and FogRenderer | `camera.place`, `camera.light`, `camera.fog` |
 
 There is no counterpart to mixins, registering new blocks or items, or installing a custom renderer. Use the events to change a supported decision, a resource pack to change existing models and textures, and `"world"`, `"hud"` and `"item"` to draw extra information.
 

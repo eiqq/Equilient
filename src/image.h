@@ -21,6 +21,7 @@ struct Image {
 // out 의 크기만큼 정확히 풀려야 참
 bool inflateZlib(const std::uint8_t* in, std::size_t size, std::vector<std::uint8_t>& out);
 bool inflateRaw(const std::uint8_t* in, std::size_t size, std::vector<std::uint8_t>& out);  // zip 안의 것 (머리 없는 deflate)
+std::optional<std::size_t> inflateUpTo(const std::uint8_t* in, std::size_t size, std::vector<std::uint8_t>& out, bool zlib);  // 푼 크기. 깨졌거나 out 이 모자라면 없다
 std::vector<std::uint8_t> deflateRaw(const std::uint8_t* in, std::size_t size);              // 그 반대
 std::vector<std::uint8_t> inflateRaw(const std::uint8_t* in, std::size_t size);             // 풀린 크기를 믿을 수 없을 때. 못 풀면 비었다
 

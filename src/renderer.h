@@ -150,6 +150,7 @@ private:
     int epoch = -1, viewDistance = 0;
     float flicker = 0;
     bool lightmapDirty = true;
+    float lightmapLight = 0;  // 라이트맵을 만들 때 애드온이 더한 빛
     std::vector<std::string> lastEffects, requested;
     std::string lastSpectated;
     bool effectsReady = false;

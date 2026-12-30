@@ -246,7 +246,7 @@ void WorldView::tick() {
         PROFILE("그림 틱");
         scene->renderer.tick(!std::exchange(texturesMoved, true));  // 한 프레임에 여러 틱이 밀려도 움직이는 그림은 한 번만 (Minecraft.runTick)
     }
-    hud.firstPerson = eyes.type == CameraType::FirstPerson;
+    hud.firstPerson = eyes.firstPerson(game);
     { PROFILE("HUD 틱"); hud.tick(); }
     if (scene) {
         PROFILE("입자와 소리 틱");
@@ -328,7 +328,7 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     }
     scene->self->hidden = hud.hidden;
     const bool axes = debug.enabled(DebugScreen::Id::Crosshair);
-    scene->self->crosshair(axes && !hud.hidden && eyes.type == CameraType::FirstPerson ? scale : 0);
+    scene->self->crosshair(axes && !hud.hidden && eyes.firstPerson(game) ? scale : 0);
     scene->renderer.debug = debug.visible() ? &debug : nullptr;
     scene->renderer.hitboxes = debug.enabled(DebugScreen::Id::EntityHitboxes), scene->renderer.chunkBorders = debug.enabled(DebugScreen::Id::ChunkBorders);
     const HitResult previous = scene->renderer.hit;

@@ -168,9 +168,12 @@ float ThirdPerson::getMaxZoom(const Game& game, const Camera& camera, float dist
 }
 
 Camera ThirdPerson::setup(const Game& game, float partial) const {
+    if (game.tweaks.place) return game.tweaks.place->at(partial);
     Camera c;
-    const auto* e = game.cameraEntity();
+    const auto* followed = game.entities.find(game.tweaks.follow);
+    const auto* e = followed ? followed : game.cameraEntity();
     if (!e) return c;
+    const CameraType kind = followed ? CameraType::FirstPerson : type;
     const auto* mount = e->vehicle < 0 ? nullptr : game.entities.find(e->vehicle);
     if (!game.running()) {
         std::size_t budget = game.entities.size();
@@ -180,14 +183,14 @@ Camera ThirdPerson::setup(const Game& game, float partial) const {
     float yaw = head ? (partial == 1 ? e->headYRot : mth::rotLerp(partial,e->oldHeadYRot,e->headYRot)) : e->yaw(partial);
     float pitch = e->pitch(partial);
     Double3 pos = e->at(partial);
-    const float height = mth::lerp(partial,oldEye,eye);
+    const float height = followed ? motion::size(*e).eyeHeight : mth::lerp(partial,oldEye,eye);
     if (mount && mount->cart && !mount->cart->current.empty()) {
         const Double3 cart = motion::minecartAt(*mount,partial).position;
         pos = riderPosition(*mount,*e,0);
         for (int i=0; i<3; ++i) pos[i] = cart[i] + (pos[i] - mount->pos[i] + (i == 1 ? height : 0));
     } else pos[1] += height;
-    if (type == CameraType::Front) yaw += 180, pitch = -pitch;
-    if (type != CameraType::FirstPerson) {
+    if (kind == CameraType::Front) yaw += 180, pitch = -pitch;
+    if (kind != CameraType::FirstPerson) {
         c.look(pos,yaw,pitch);
         static const int flags = entityField("Entity.DATA_SHARED_FLAGS_ID");
         const bool shift = e->id == game.playerId ? (game.entities.context.keys & PlayerPhysics::Shift) != 0 : (motion::value<int>(*e,flags) & 2) != 0;
@@ -203,8 +206,9 @@ Camera ThirdPerson::setup(const Game& game, float partial) const {
 }
 
 bool ThirdPerson::shouldRender(const Game& game, const Entity& e, const Camera& camera, double viewScale) const {
+    if (game.tweaks.follow == e.id) return false;  // 그 눈 안에 카메라가 있다
     if (game.cameraEntity() != &e) return e.id != game.playerId;
-    if (type == CameraType::FirstPerson && !sleeping(e)) return false;
+    if (firstPerson(game) && !sleeping(e)) return false;
     if (e.id != game.playerId) return true;
     const auto d = size.height > 0 ? size : motion::size(e);
     const auto extent = [&](int i) { return (e.pos[i]+d.width*.5) - (e.pos[i]-d.width*.5); };

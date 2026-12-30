@@ -1,6 +1,7 @@
 // 빌드 없이 넣는 애드온 (src/addons/lua): 꾸러미와 addon.json, 켜고 끄기, 키와 설정, 가두기, 시간과 메모리의 한도, Lua 에 내준 것 모두
 // 창 없이 build/loader_check 안에서 해 본다. 예제(examples/addons)도 읽어 돌려 본다
 #include "../skins.h"
+#include "../third_person.h"
 #include "../addons/addons.h"
 #include "../menu_screens.h"
 #include "../sound.h"
@@ -1487,7 +1488,7 @@ static void cameraAndPackets(Desktop& d, lua::Script& s, lua::Script& other) {
     using C = addons::Controls;
     auto& w = d.w;
     ask(s,"camera.zoom(9,{time=1,ease='smooth',sensitivity=true})");
-    const auto start = s.owner.changes.zoom.start;
+    const auto start = s.owner.changes.camera.zoom.start;
     for (int fps : {30,60,144,240}) {
         bool good = C::lens!=nullptr;
         for (int frame=0;good && frame<=fps;++frame) {
@@ -1502,7 +1503,7 @@ static void cameraAndPackets(Desktop& d, lua::Script& s, lua::Script& other) {
     check(C::lens && C::lens(lua::seconds()).magnification==16 && C::lens(lua::seconds()).mouse==.3 &&
           ask(s,"return camera.zoom()==4 and camera.fov()==.5")=="true","두 줌과 시야각을 곱함, 감도는 따로");
     ask(s,"camera.fov(1.5,{time=2,ease='linear'})");
-    check(C::lens && std::abs(C::lens(s.owner.changes.fov.start+.5).magnification-8/.75)<1e-5, "시야각 선형 보간");
+    check(C::lens && std::abs(C::lens(s.owner.changes.camera.fov.start+.5).magnification-8/.75)<1e-5, "시야각 선형 보간");
     ask(other,"camera.zoom(1,{time=0})");
     ask(s,"camera.zoom(1,{time=0}) camera.fov(1) client.on('wheel',function(n) amount=n return n>0 end)");
     ask(other,"client.on('wheel',function(n) amount=n return false end)");
@@ -2589,6 +2590,177 @@ static void tabHost(Desktop& d, lua::Script& a) {
     addons::TabHost::now=before;
 }
 
+// ---- "api": 10 ----
+static void encoding(lua::Script& a) {  // 정답은 표준 문서의 것: RFC 1321, RFC 3174, FIPS 180-4, RFC 4231, RFC 7748, NIST SP 800-38A 와 GCM 규격의 시험 14~16
+    const auto same = [&](const std::string& what, const std::string& code) { const auto got = ask(a, code); check(got == "true", what + ": " + got); };
+    ask(a, "h=bytes.unhex function is(v,x) return v~=nil and bytes.hex(v)==x end return 1");
+    same("해시", "return is(crypto.hash('md5','abc'),'900150983cd24fb0d6963f7d28e17f72') and is(crypto.hash('sha1','abc'),'a9993e364706816aba3e25717850c26c9cd0d89d') and "
+        "is(crypto.hash('sha256','abc'),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') and "
+        "is(crypto.hash('sha384','abc'),'cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7') and "
+        "is(crypto.hash('sha512','abc'),'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f')");
+    same("HMAC", "return is(crypto.hmac('sha256','Jefe','what do ya want for nothing?'),'5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843')");
+    same("X25519", "local a,b=h'a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4',h'e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c' "
+        "return is(crypto.agree(a,b),'c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552') and crypto.agree(a,('\\0'):rep(32))==nil");
+    same("두 쪽이 만든 열쇠가 같다", "local a,A=crypto.keypair() local b,B=crypto.keypair() return #a==32 and #A==32 and a~=b and crypto.agree(a,B)==crypto.agree(b,A) and #crypto.random(12)==12 and crypto.random(16)~=crypto.random(16)");
+    ask(a, "K=h'feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308' N=h'cafebabefacedbaddecaf888' "
+           "P=h'd9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255' "
+           "C='522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad' return 1");
+    same("AES-GCM", "local z=('\\0'):rep(32) return is(crypto.seal(z,z:sub(1,12),z:sub(1,16)),'cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919') and "
+        "is(crypto.seal(K,N,P),C..'b094dac5d93471bdec1a502270e3cc6c') and crypto.open(K,N,crypto.seal(K,N,P))==P and crypto.open(K,N,crypto.seal(K,N,''))==''");
+    same("AES-GCM 의 함께 지키는 글", "local extra=h'feedfacedeadbeeffeedfacedeadbeefabaddad2' local s=crypto.seal(K,N,P:sub(1,60),extra) "
+        "return is(s,C:sub(1,120)..'76fc6ece0f4e1768cddf8853bb2d551b') and crypto.open(K,N,s,extra)==P:sub(1,60) and crypto.open(K,N,s)==nil");
+    same("고친 것과 다른 열쇠는 열리지 않는다", "local s=crypto.seal(K,N,'hello') return crypto.open(K,N,s:sub(1,-2)..'x')==nil and crypto.open(crypto.random(32),N,s)==nil and crypto.open(K,N,'short')==nil and #crypto.seal(K:sub(1,16),N,'')==16");
+    same("AES-CBC", "local k,iv,p=h'603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4',h'000102030405060708090a0b0c0d0e0f',h'6bc1bee22e409f96e93d7e117393172a' local s=crypto.encrypt(k,iv,p) "
+        "return #s==32 and is(s:sub(1,16),'f58c4c04d6e5f1ba779eabfb5f7bfbd6') and crypto.decrypt(k,iv,s)==p and crypto.decrypt(k,iv,'')==nil and crypto.decrypt(k,iv,'123')==nil and crypto.decrypt(k,iv,crypto.encrypt(k,iv,''))==''");
+    same("RSA 서명과 봉하기", "local pub=bytes.unbase64'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDIo1tYH3mXALrwFROio184f8Ku7ZONhdR2R0D7PAOC3FYe82eYYzB8QIGS+RH0YOx7uyl9Pg+rMltprcioLm7dYQwIPcr6IBJRD8mJmMm6Br/+RPu01b+PMyP1F/hQ6tijJfwOUERhaMggt9h9GEiu+Kp44kb60iK2ynUii8hhpwIDAQAB' "
+        "local sign=bytes.unbase64'EWblySjV+E7qJjvRG9htowxwdMij9pTrAXb/IpJSXBBO/aQS74CxvBO6mxXsUyN0pBUdvzJ3oJpLucd5TE0BdZGfUCiAudTC0UakasCAz0/jM0CtDvyt6Vtt1dJr9c5OgUV8ALMz/owG+dMgRTIr4gOe11vgc4t3AijXjWuDGbY=' "
+        "return crypto.verify(pub,'hello',sign) and not crypto.verify(pub,'hellp',sign) and not crypto.verify(pub,'hello','') and #crypto.rsa(pub,'secret')==128 and not pcall(crypto.rsa,'junk','x') and not pcall(crypto.rsa,pub,('x'):rep(200))");
+    for (const std::string call : {"crypto.random(0)", "crypto.random(65537)", "crypto.hash('sha3','x')", "crypto.hash('md5',1)", "crypto.agree('x','y')", "crypto.seal('short',N,'x')", "crypto.seal(K,'short','x')", "crypto.encrypt(K,N,'x')",
+                                   "crypto.hash('md5',('x'):rep(1048577))", "bytes.pack('nope',1)", "bytes.pack('nbt',{})", "bytes.pack('byte',128)", "bytes.pack('varint',1.5)", "bytes.pack('bool',1)", "bytes.pack('uuid','x')", "bytes.pack('int')",
+                                   "bytes.unpack('int','abc')", "bytes.unpack('text','\\5ab')", "bytes.unpack('varint',('\\255'):rep(6))", "bytes.unpack('nbt','\\12')", "bytes.compress('x','rar')", "bytes.decompress('x','zlib',0)"})
+        check(ask(a, "return pcall(function() return " + call + " end)").rfind("false", 0) == 0, "거절: " + call);
+
+    same("글로 바꾸기", "return bytes.hex('\\0\\255k')=='00ff6b' and bytes.unhex('00FF6b')=='\\0\\255k' and bytes.unhex('0')==nil and bytes.unhex('zz')==nil and "
+        "bytes.base64('\\251\\255\\1')=='+/8B' and bytes.base64('\\251\\255\\1',true)=='-_8B' and bytes.unbase64('-_8B')=='\\251\\255\\1' and bytes.base64('ab')=='YWI=' and bytes.base64('ab',true)=='YWI' and bytes.unbase64('YWI')=='ab' and bytes.unbase64('Y')==nil and bytes.unbase64('a b=')==nil");
+    same("누르고 풀기", "local t=('hello '):rep(500) for _,k in ipairs{'raw','zlib','gzip'} do local s=bytes.compress(t,k) if #s>=200 or bytes.decompress(s,k)~=t or bytes.decompress(s,k,100)~=nil then return k end end "
+        "return bytes.decompress(h'1f8b08080000000002ff612e74787400cb48cdc9c957c84090008088f9e511000000','gzip')=='hello hello hello' and bytes.decompress('junk','gzip')==nil and bytes.decompress('junk')==nil and bytes.decompress(h'1f8b08080000000002ff612e74787400cb48cdc9c957c84090008088f9e611000000','gzip')==nil");
+    same("통신 모양으로 묶기", "return is(bytes.pack('varint text bool',300,'hi',true),'ac0202686901') and is(bytes.pack('pos',1,2,3),'0000004000003002') and is(bytes.pack('varlong',-1),'ffffffffffffffffff01') and is(bytes.pack('short float',-2,1),'fffe3f800000')");
+    same("묶은 그대로 풀리기", "local all='bool byte ubyte short ushort int long float double varint varlong text bytes uuid pos rest' local id='069a79f4-44e9-4726-a5be-fca90e38aaf5' "
+        "local v={false,-128,255,-32768,65535,-2147483648,math.mininteger,0.5,1e300,-1,math.maxinteger,'한글','\\0\\1',id,-33554432,-2048,33554431,'end'} local s=bytes.pack(all,table.unpack(v)) local got=table.pack(bytes.unpack(all,s)) "
+        "if got.n~=#v+1 or got[got.n]~=#s+1 then return got.n end for i=1,#v do if got[i]~=v[i] then return i end end return select(1,bytes.unpack('byte',s,2))==-128");
+    same("NBT 풀기", "local t,at=bytes.unpack('nbt',h'0a0100016101080001730002686909000178030000000200000005000000060b000179000000010000000700') return t.a==1 and t.s=='hi' and #t.x==2 and t.x[2]==6 and t.y[1]==7 and at==45");
+}
+
+static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
+    struct Fake final : addons::WindowHost {
+        std::string told, chosen;
+        Mode now_ = Windowed;
+        Habits habit;
+        Mode mode() const override { return now_; }
+        void mode(Mode m) override { now_ = m, told += std::string("mode ") + kModes[m] + ";"; }
+        void start(const std::string& addon, std::optional<Mode> m) override { told += "start " + addon + " " + (m ? kModes[*m] : "nil") + ";"; }
+        std::vector<Monitor> monitors() const override { return {{"One", "One", 2560, 1440, 143.9f, true}, {"One #2", "One", 1920, 1080, 60, false}}; }
+        std::string monitor() const override { return chosen; }
+        bool monitor(const std::string& id) override { return id.empty() || id == "One #2" ? chosen = id, true : false; }
+        void habits(const Habits& h) override { habit = h; }
+        std::pair<int, int> size() const override { return {1280, 720}; }
+        void flash() override { told += "flash;"; }
+        void option(const std::string& name, const std::string& value) override { told += name + "=" + value + ";"; }
+    } fake;
+    auto* before = std::exchange(addons::WindowHost::now, nullptr);
+    check(ask(a, "return window.mode()=='windowed' and #window.monitors()==0 and window.monitor()==nil and window.size()==0") == "true", "창이 없는 곳에서도 부를 수 있다");
+    addons::WindowHost::now = &fake;
+    for (const char* call : {"window.mode('borderless')", "window.monitor('One #2')"})
+        check(ask(a, std::string("local ok,why=pcall(function() ") + call + " end) return not ok and why:find('a key, a click or a command')~=nil") == "true" && fake.told.empty(), std::string("시키지 않았는데 바꾸지 못한다: ") + call);
+    a.inKey = true;
+    check(ask(a, "window.mode('borderless') return window.mode()") == "borderless" && fake.told == "mode borderless;", "키를 누른 동안에는 바꾼다");
+    check(ask(a, "return window.monitor('One #2') and window.monitor()=='One #2' and not window.monitor('Two') and window.monitor(nil) and window.monitor()==nil") == "true", "모니터 고르기");
+    check(ask(a, "return pcall(window.mode,'full')") == "false" && ask(a, "return pcall(window.mode,1)") == "false" && ask(a, "return pcall(window.mode,nil)") == "false", "모르는 모양");
+    a.inKey = false, a.runningCommand = true;
+    check(ask(a, "window.mode('exclusive') return window.mode()") == "exclusive", "명령어로도 바꾼다");
+    a.runningCommand = false, fake.told.clear();
+    check(ask(a, "local m=window.monitors() return #m==2 and m[1].current and not m[2].current and m[2].id=='One #2' and m[2].name=='One' and m[2].width==1920 and m[2].height==1080 and m[2].rate==60") == "true", "모니터의 칸");
+    ask(a, "window.start('windowed') window.start(nil) window.flash()");
+    check(fake.told == "start kit windowed;start kit nil;flash;" && ask(a, "local w,h=window.size() return w==1280 and h==720") == "true", "켤 때의 모양, 깜박임, 크기: " + fake.told);
+    ask(a, "window.grab(true) window.minimize(false) window.title('Mine')"), ask(b, "window.minimize(true)");
+    check(fake.habit.grab && fake.habit.minimize == true && fake.habit.title == "Mine", "버릇은 여럿을 모은다");
+    ask(b, "window.minimize(nil)"), ask(a, "window.grab(false) window.title(nil)");
+    check(!fake.habit.grab && fake.habit.minimize == false && fake.habit.title.empty(), "버릇을 물린다");
+    ask(a, "window.minimize(nil) window.grab(true)");
+
+    // 게임 설정
+    fake.told.clear();
+    check(ask(a, "return options.get('gamma')==0.5 and options.get('renderDistance')==12 and options.get('ao')==true and options.get('renderClouds')=='true' and options.get('fov')==0") == "true", "설정을 제 꼴로 읽는다");
+    ask(a, "options.set('gamma',1) options.set('renderDistance',8) options.set('ao',false) options.set('renderClouds','fast') options.set('soundCategory_music',.25) options.set('ao',true)");
+    check(fake.told == "gamma=1.0;renderDistance=8;ao=false;renderClouds=\"fast\";soundCategory_music=0.25;", "바뀌는 것만 옵션의 모양으로 맡긴다: " + fake.told);
+    for (const char* call : {"options.set('gamma',2)", "options.set('gamma','x')", "options.set('renderDistance',1)", "options.set('ao',1)", "options.set('renderClouds','many')", "options.get('lastServer')", "options.set('resourcePacks','[]')",
+                             "options.get('key_key.jump')", "options.get('nope')", "options.set('fullscreen',true)", "options.get('equilient.zoom')", "options.set('gamma')"})
+        check(ask(a, std::string("return pcall(function() return ") + call + " end)").rfind("false", 0) == 0, std::string("거절: ") + call);
+    const std::string limits = ask(a, "local a,b=options.range('renderDistance') local c,d=options.range('soundCategory_music') local e,f=options.range('fov') return table.concat({a,b,c,d,e,f},' ')..' '..tostring(options.range('ao'))..' '..table.concat(options.range('renderClouds'),' ')");
+    check(limits == "2 32 0 1 -1 1 nil false fast true", "설정의 범위와 고를 것: " + limits);
+    check(ask(a, "local n=options.names() local has={} for _,v in ipairs(n) do has[v]=true end return #n>50 and has.gamma and has.guiScale and not has.lastServer and not has['key_key.jump']") == "true", "이름의 목록");
+    addons::WindowHost::now = before;
+    (void)d;
+}
+
+static void cameraWork(Desktop& d, lua::Script& a, lua::Script& b) {
+    using C = addons::Controls;
+    auto& w = d.w;
+    const auto view = [] { return C::lens ? C::lens(lua::seconds()).view : ViewTweaks{}; };
+    const auto close = [](double x, double y) { return std::abs(x - y) < 1e-4; };
+    ask(a, "camera.zoom(1,{time=0}) camera.fov(1)"), ask(b, "camera.zoom(1,{time=0}) camera.fov(1)");
+    check(!C::lens, "쓰는 애드온이 없으면 고리도 없다");
+    for (const char* call : {"camera.light(-.1)", "camera.light(1.1)", "camera.light(1,{sensitivity=true})", "camera.fog(0)", "camera.place()", "camera.place(1,2)", "camera.place(1,2,3,0)", "camera.place(1,2,3,0,91)", "camera.turn(1)", "camera.place(0/0,2,3,0,0)", "camera.show('legs',true)",
+                             "camera.show('hand')", "camera.outline()", "camera.outline(0xffffff,0)", "camera.follow('x')", "world.ray(0,0,0,0,0,0,5)", "world.ray(0,0,0,1,0,0,500)"})
+        check(ask(a, std::string("return pcall(function() ") + call + " end)") == "false", std::string("거절: ") + call);
+
+    ask(a, "camera.light(.25)"), ask(b, "camera.light(.75,{time=0})");
+    check(close(view().light, .75) && ask(a, "return camera.light()") == "0.25", "빛은 가장 밝은 것을 쓴다");
+    ask(b, "camera.light(0)");
+    check(close(view().light, .25), "하나가 놓으면 나머지의 것");
+    ask(a, "camera.light(1,{time=2,ease='linear'})");
+    check(C::lens && close(C::lens(a.owner.changes.camera.light.start + 1).view.light, .625), "빛도 서서히 바뀐다");
+    ask(a, "camera.light(0) camera.fog(4,{color=0xff8000}) camera.show('hand',false) camera.show('clouds',false) camera.outline(0x80ff0000,2)"), ask(b, "camera.fog(2) camera.show('sky',false)");
+    ViewTweaks v = view();
+    check(close(v.fog, 8) && v.fogColor && close((*v.fogColor)[0], 1) && close((*v.fogColor)[1], 128 / 255.) && v.hidden == std::array<bool, 5>{true, false, true, false, true} && v.outline && v.outlineWidth == 2 && !v.light, "안개, 감춘 것, 윤곽선을 모은다");
+    ask(a, "camera.fog(1) camera.show('hand',true) camera.show('clouds',true) camera.outline(nil)"), ask(b, "camera.fog(1) camera.show('sky',true)");
+    check(!C::lens, "모두 처음 값이면 다시 고리가 없다");
+
+    // 카메라 놓기: 틱마다 부르면 그 사이를 이어 준다
+    auto link = std::make_unique<addons::Link>(w.bridge());
+    link->event(addons::Join);
+    ThirdPerson eyes;
+    const auto look = [&](float partial) { w.game.tweaks = view(); return eyes.setup(w.game, partial); };
+    ask(a, "camera.place(0,70,0,170,10)");
+    check(look(.5f).position == Double3{0, 70, 0} && !eyes.firstPerson(w.game) && w.game.tweaks.detached(), "처음 놓을 때는 바로 그 자리");
+    link->tick(), ask(a, "camera.place(2,71,-4,-170,30,20)");
+    const Camera half = look(.5f), full = look(1);
+    check(close(half.position[0], 1) && close(half.position[1], 70.5) && close(half.position[2], -2) && close(std::abs(mth::wrapDegrees(half.yaw)), 180) && close(half.pitch, 20) && full.position == Double3{2, 71, -4}, "틱 사이는 가까운 쪽으로 돌며 이어진다");
+    link->tick();
+    check(look(0).position == Double3{2, 71, -4}, "더 부르지 않으면 그 자리에 머문다");
+    ask(a, "camera.turn(-20,-200)");
+    check(close(look(0).yaw, 170) && close(look(1).yaw, 170) && close(look(1).pitch, -90), "돌리는 것은 틱을 기다리지 않는다");
+    check(ask(a, "camera.place(2,71,-4) local x,y,z,yaw,pitch=camera.pos() return x==2 and y==71 and z==-4 and math.abs(yaw-170)<1e-3 and pitch==-90") == "true", "방향을 적지 않으면 보던 쪽 그대로이고, 방금 놓은 자리를 알려 준다");
+    ask(b, "camera.place(5,80,5,0,0)");
+    check(look(1).position == Double3{5, 80, 5}, "나중에 부른 것을 쓴다");
+    ask(b, "camera.place(nil)");
+    check(look(1).position == Double3{2, 71, -4}, "놓으면 앞의 것");
+    check(ask(a, "return camera.follow(999)") == "false" && look(1).position == Double3{2, 71, -4} && ask(a, "return camera.follow(7)") == "true", "없는 것은 따라가지 않는다");
+    check(look(1).position[0] == 13 && look(1).position[1] > 65 && w.game.tweaks.follow == 7, "고양이의 눈으로 본다");
+    w.game.health = 0, link->tick();
+    check(!view().detached() && ask(a, "camera.place(1,1,1,0,0) return camera.follow(7)") == "false" && !view().detached(), "죽으면 내 눈으로 돌아오고 다시 놓지 못한다");
+    w.game.health = 20, ask(a, "camera.place(1,70,1,0,0)"), link->event(addons::Dimension);
+    check(!view().detached() && ask(a, "return camera.placed()") == "false" && ask(a, "camera.place(1,70,1,0,0) return camera.placed()") == "true" && ask(a, "camera.place(nil) return camera.placed()") == "false", "차원을 옮기면 돌아오고, 애드온이 그것을 안다");
+    w.game.tweaks = {};
+
+    // 마우스로 도는 것
+    check(!C::turn, "듣는 애드온이 없으면 묻지 않는다");
+    ask(a, "turns={} keep=true client.on('turn',function(yaw,pitch) turns[#turns+1]=yaw..' '..pitch if keep then return false end end)");
+    check(C::turn && C::turn(1.5, -.5) && ask(a, "keep=false return turns[1]") == "1.5 -0.5" && !C::turn(2, 0), "각도를 주고, 거짓이면 몸을 돌리지 않는다");
+
+    // 광선
+    check(ask(a, "local t,x,y,z=world.ray(-.5,70,-.5,0,-1,0,20) return t.type=='block' and t.id=='minecraft:oak_log' and t.side=='up' and t.x==-1 and t.y==64 and math.abs(y-65)<1e-6") == "true", "아래로 쏘면 통나무의 윗면");
+    check(ask(a, "local t,x,y,z=world.ray(.5,70,.5,0,-2,0,5.5) return t==nil and y==64.5") == "true" && ask(a, "local t=world.ray(.5,70,.5,0,-1,0,20,{fluids=true}) return t.id") == "minecraft:water" && ask(a, "local t=world.ray(.5,70,.5,0,-1,0,20) return t.id") == "minecraft:stone", "거리의 끝, 물에 닿기와 지나기");
+}
+
+static void channels(Bench& w, lua::Script& a) {
+    auto link = std::make_unique<addons::Link>(w.bridge());
+    ask(a, "got={} net.on('kit:hello',function(data,phase) got[#got+1]=data..' '..phase if data=='ping' then answered=net.send('kit:hello','pong') end end) return 1");
+    a.owner.joined = false, w.sent.clear();
+    link->payload(Writer().utf("minecraft:register").raw("kit:hello\0other:one", 19).data);
+    check(ask(a, "return net.can_send('kit:hello') and not net.can_send('kit:bye') and table.concat(net.channels(),' ')") == "kit:hello other:one", "서버가 듣는 채널");
+    link->payload(Writer().utf("kit:hello").raw("ping", 4).data);
+    check(ask(a, "return answered and got[1]") == "ping configuration" && w.sent.size() == 1 && w.body(0) == std::string("\x09kit:hellopong"), "접속 설정 단계에서 온 것에 바로 답한다");
+    check(ask(a, "return net.send('kit:hello','x')") == "false", "그 밖의 때에는 월드에 들어가야 보낼 수 있다");
+    link->event(addons::Join);
+    link->payload(Writer().utf("kit:hello").raw("ping", 4).data);
+    check(ask(a, "return got[2]") == "ping play", "월드 안에서는 play");
+    link->payload(Writer().utf("minecraft:unregister").raw("kit:hello", 9).data);
+    check(ask(a, "return not net.can_send('kit:hello') and #net.channels()") == "1", "그만 듣는다는 말");
+    link = std::make_unique<addons::Link>(w.bridge());
+    check(ask(a, "return #net.channels()") == "0", "새 접속은 처음부터");
+}
+
 static void port() {
     Bench w;
     terrain(w);
@@ -2602,6 +2774,11 @@ static void port() {
     extraWidgets(d,a,b);
     escapeMenu(d,a);
     tabHost(d,a);
+    encoding(a);
+    gameWindow(d,a,b);
+    cameraWork(d,a,b);
+    channels(w,a);
+    link->event(addons::Join);
     departures(d,a,b,link);
 }
 
@@ -3402,12 +3579,12 @@ static void newExamples() {
     check(!rider.errors && shown(HudParts::Mount) && !shown(HudParts::Jump) && shown(HudParts::Experience),"mount_hud 하트와 점프 숨김");
     w.game.entities.find(1)->vehicle=-1;
     key(zoom,"zoom",true);
-    check(zoom.owner.changes.zoom.to==4 && addons::Controls::wheel && addons::Controls::wheel(1) && zoom.owner.changes.zoom.to==5,"zoom 누르기와 휠");
+    check(zoom.owner.changes.camera.zoom.to==4 && addons::Controls::wheel && addons::Controls::wheel(1) && zoom.owner.changes.camera.zoom.to==5,"zoom 누르기와 휠");
     key(zoom,"zoom",false);
-    check(zoom.owner.changes.zoom.to==1 && !addons::Controls::wheel(1),"zoom 놓기");
+    check(zoom.owner.changes.camera.zoom.to==1 && !addons::Controls::wheel(1),"zoom 놓기");
     spyglass(w);
     key(zoom,"zoom",true);
-    check(!zoom.errors && zoom.owner.changes.zoom.to==1 && !addons::Controls::wheel(1),"zoom 망원경 양보");
+    check(!zoom.errors && zoom.owner.changes.camera.zoom.to==1 && !addons::Controls::wheel(1),"zoom 망원경 양보");
     const auto dir=w.place.home/"addons-data/chat_log";
     auto day=dir/(ask(log,"return client.date('%Y-%m-%d')")+".tsv");
     std::string lines;

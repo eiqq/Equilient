@@ -47,7 +47,11 @@ void Image::flipVertically() {
 }
 
 bool inflateZlib(const std::uint8_t* in, std::size_t size, std::vector<std::uint8_t>& out) {
-    return stbi_zlib_decode_buffer(reinterpret_cast<char*>(out.data()), int(out.size()), reinterpret_cast<const char*>(in), int(size)) == int(out.size());
+    return inflateUpTo(in, size, out, true) == out.size();
+}
+std::optional<std::size_t> inflateUpTo(const std::uint8_t* in, std::size_t size, std::vector<std::uint8_t>& out, bool zlib) {
+    const int n = (zlib ? stbi_zlib_decode_buffer : stbi_zlib_decode_noheader_buffer)(reinterpret_cast<char*>(out.data()), int(out.size()), reinterpret_cast<const char*>(in), int(size));
+    return n < 0 ? std::nullopt : std::optional(std::size_t(n));
 }
 
 std::vector<std::uint8_t> deflateRaw(const std::uint8_t* in, std::size_t size) {
@@ -59,7 +63,7 @@ std::vector<std::uint8_t> deflateRaw(const std::uint8_t* in, std::size_t size) {
 }
 
 bool inflateRaw(const std::uint8_t* in, std::size_t size, std::vector<std::uint8_t>& out) {
-    return stbi_zlib_decode_noheader_buffer(reinterpret_cast<char*>(out.data()), int(out.size()), reinterpret_cast<const char*>(in), int(size)) == int(out.size());
+    return inflateUpTo(in, size, out, false) == out.size();
 }
 
 std::vector<std::uint8_t> inflateRaw(const std::uint8_t* in, std::size_t size) {

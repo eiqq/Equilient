@@ -6,7 +6,7 @@ import concurrent.futures, contextlib, functools, msvcrt, os, pathlib, re, subpr
 root = pathlib.Path(__file__).resolve().parents[2]; os.chdir(root)
 from msvc import KIT, V, VC, env
 try: import quiet
-except ImportError: quiet = type('', (), {'wait': staticmethod(lambda: None), 'playing': staticmethod(lambda: False)})  # 공개 저장소에는 없다
+except ImportError: quiet = type('', (), {'wait': staticmethod(lambda **_: None), 'playing': staticmethod(lambda: False)})  # 공개 저장소에는 없다
 FLAGS = ('/nologo /std:c++17 /O2 /DNDEBUG /EHsc /MT /W4 /permissive- /utf-8 /DVK_NO_PROTOTYPES /external:I third_party/vulkan /external:I third_party/SDL3/include '
          '/external:W0 /experimental:external').split()
 # MCV=26.4.1: 그 버전의 본체로 빌드한다 (src/version.h). 정하지 않으면 26.3. 결과와 중간 파일은 버전마다 따로 둔다
@@ -56,10 +56,10 @@ SLOTS = pathlib.Path(os.environ.get('SLOTS', 'build/.slots')); SLOTS.mkdir(paren
 @contextlib.contextmanager
 def slot(n=4):  # 제작자가 PC 를 쓰는 동안 버벅이지 않을 만큼 (2026-12-28 "cpu 지나치게 많이쓰진마")
      # 여러 작업자가 동시에 빌드해도 PC 전체에서 컴파일러는 n 개까지만. 프로세스가 죽으면 잠금은 저절로 풀린다
-    quiet.wait()
+    quiet.wait(compiling=True)
     few = min(int(os.environ.get('COMPILES', n)), int(os.environ.get('PLAYING', 2)) if quiet.playing() else 6)
     while True:
-        n = 14 if (SLOTS / 'full').exists() else few  # full: 제작자가 전력으로 돌려도 된다고 한 동안 두는 파일
+        n = 14 if (SLOTS / 'full').exists() and not quiet.playing() else few  # full: 제작자가 전력으로 돌려도 된다고 한 동안 두는 파일. 게임을 켜면 그동안은 둘로 (2026-12-30 "너무 코어 많이쓰는거같은데")
         if any((SLOTS / p).exists() and time.time() - (SLOTS / p).stat().st_mtime < s for p, s in (('pause', 900), (f'pause_{os.environ.get("BOX", "")}', 7200))): time.sleep(1); continue  # 시험이 도는 중이거나, 더 급한 일에 이 일이 비켜 주는 중
         for i in range(n):
             f = open(SLOTS / str(i), 'a+')

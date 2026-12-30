@@ -259,7 +259,11 @@ void Options::assign(const std::string& name, const std::string& value) {
     if (name == "key_key.socialInteractions") return assign("key_key.otherPlayers", value);  // DataFixers: Rename socialInteractions setting
 #endif
     auto f = table().lookup(name);
-    if (!f) { unknown.push_back(name + ":" + value); return; }
+    if (!f) {
+        const auto same = std::find_if(unknown.begin(), unknown.end(), [&](const std::string& line) { return line.compare(0, name.size() + 1, name + ":") == 0; });
+        (same == unknown.end() ? unknown.emplace_back() : *same) = name + ":" + value;
+        return;
+    }
     if (f->key >= 0) { keys.bind(f->key, KeyBinds::parse(value)); return; }
     if (name == "version") return;
     try {
@@ -285,6 +289,34 @@ void Options::assign(const std::string& name, const std::string& value) {
         else if (name == "lastServer") lastServer = v;
         values[f->index] = std::move(v);
     } catch (const JsonError&) {}  // 잘못된 항목 하나 때문에 뒤의 키 설정을 잃지 않는다.
+}
+
+std::vector<std::string> Options::names() {
+    std::vector<std::string> out;
+    for (const Field& f : table().fields) out.push_back(f.name);
+    return out;
+}
+
+std::optional<Options::Range> Options::range(const std::string& name) {
+    const Field* f = table().lookup(name);
+    if (!f || f->key >= 0 || f->initial.empty() || f->initial == "true" || f->initial == "false") return std::nullopt;
+    if (f->initial.front() == '"') return Range{0, 0, f->choices};
+    if (f->kind == "scale") return Range{name == "guiScale" ? 0. : -1., 2147483646., {}};
+    if (f->kind == "cycle") return Range{0, double(f->choices.size()) - 1, {}};
+    if (name == "fov") return Range{-1, 1, {}};
+    if (f->kind == "unit" || f->choices.empty()) return Range{0, 1, {}};
+    return Range{std::stod(f->choices.front()), std::stod(f->choices.back()), {}};
+}
+
+std::optional<std::string> Options::valid(const std::string& name, const std::string& value) {
+    const Field* f = table().lookup(name);
+    if (!f || f->key >= 0 || value.empty()) return std::nullopt;
+    const auto limits = range(name);
+    if (!limits) return value == "true" || value == "false" ? std::optional(value) : std::nullopt;
+    if (f->initial.front() == '"') return limits->choices.empty() || std::find(limits->choices.begin(), limits->choices.end(), value) != limits->choices.end() ? std::optional(value) : std::nullopt;
+    char* end = nullptr;
+    const double d = std::strtod(value.c_str(), &end);
+    return !*end && d >= limits->least && d <= limits->most ? std::optional(normalized(*f, value)) : std::nullopt;
 }
 
 std::string Options::get(const std::string& name) const {

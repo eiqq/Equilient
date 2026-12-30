@@ -1,5 +1,6 @@
 #include "server_list.h"
 
+#include "encode.h"
 #include "gen/packet_ids.h"
 #include "http.h"
 
@@ -13,23 +14,6 @@
 
 namespace mc {
 namespace {
-
-constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-std::string base64(const Bytes& data) {
-    std::string out;
-    out.reserve((data.size() + 2) / 3 * 4);
-    unsigned bits = 0;
-    int left = 0;
-    for (auto b : data) {
-        bits = bits << 8 | b;
-        left += 8;
-        while (left >= 6) out += alphabet[bits >> (left -= 6) & 63];
-    }
-    if (left) out += alphabet[bits << (6 - left) & 63];
-    while (out.size() % 4) out += '=';
-    return out;
-}
 
 int stringHash(std::string_view s) {
     std::uint32_t h = 0;
@@ -70,7 +54,7 @@ void writeServer(Writer& out, const ServerData& data, bool hidden) {
     writeString(out, data.name);
     if (!data.icon.empty()) {
         key(Nbt::String, "icon");
-        writeString(out, base64(data.icon));
+        writeString(out, base64(data.icon.data(), data.icon.size()));
     }
     if (data.pack != ServerData::Pack::Prompt) {
         key(Nbt::Byte, "acceptTextures");
@@ -135,27 +119,6 @@ bool ServerData::saveSingle(const std::filesystem::path& file) const {
     return false;
 }
 
-std::optional<Bytes> ServerData::decodeBase64(std::string_view s) {
-    const auto pad = s.find('=');
-    if (pad != s.npos) {
-        if (s.size() % 4 || s.size() - pad > 2 || s.find_first_not_of('=', pad) != s.npos) return {};
-        s = s.substr(0, pad);
-    }
-    if (s.size() % 4 == 1) return {};
-    Bytes bytes;
-    bytes.reserve(s.size() * 3 / 4);
-    unsigned bits = 0;
-    int left = 0;
-    for (char c : s) {
-        auto v = std::string_view(alphabet).find(c);
-        if (v == s.npos) return {};
-        bits = bits << 6 | unsigned(v);
-        left += 6;
-        if (left >= 8) bytes.push_back(std::uint8_t(bits >> (left -= 8)));
-    }
-    return bytes;
-}
-
 std::optional<Image> ServerData::decodeIcon() const {
     // 서버가 선언한 큰 크기 그대로 메모리를 잡지 않도록 먼저 IHDR을 본다.
     if (icon.size() < 24 || std::memcmp(icon.data(), "\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16)) return {};
@@ -191,7 +154,7 @@ bool ServerList::load(const std::filesystem::path& file) {
                 ServerData data(tag.string("name"), tag.string("ip"));
                 data.source = weak_from_this();
                 data.acceptedCodeOfConduct = tag.i32("acceptedCodeOfConduct");
-                if (auto icon = ServerData::decodeBase64(tag.string("icon"))) data.icon = std::move(*icon);
+                if (auto icon = unbase64(tag.string("icon"))) data.icon = std::move(*icon);
                 if (const auto* value = tag.find("acceptTextures"); value && value->isNumber())
                     data.pack = value->i32() ? ServerData::Pack::Enabled : ServerData::Pack::Disabled;
                 (tag.i32("hidden") ? hidden : visible).push_back(std::move(data));

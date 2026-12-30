@@ -12,20 +12,6 @@ namespace {
 
 std::uint64_t order = 0;
 
-Controls::Lens lens(double now) {
-    Controls::Lens result;
-    bool active = false;
-    for (auto* r = runningHead; r; r = r->next) if (r->joined) {
-        auto& c = r->changes;
-        const double zoom = c.zoom.at(now);
-        active |= c.zoom.to != 1 || c.fov.to != 1 || now < c.zoom.start + c.zoom.duration || now < c.fov.start + c.fov.duration;
-        result.magnification = std::clamp(result.magnification * zoom / c.fov.at(now), 0.05, 1000.);
-        result.mouse = std::clamp(result.mouse * (c.automatic ? 1 / zoom : c.mouse.at(now)), 0.001, 10.);
-    }
-    if (!active) Controls::lens = nullptr;
-    return result;
-}
-
 bool wheel(double amount) {
     if (!std::isfinite(amount) || !amount) return false;
     bool used = false;
@@ -42,41 +28,6 @@ bool wheel(double amount) {
         }, Script::left(since));
     }
     return used;
-}
-
-template<bool zoom> int camera(lua_State* l) {
-    auto& r = script(l).owner;
-    auto& c = r.changes;
-    auto& t = zoom ? c.zoom : c.fov;
-    const double now = seconds();
-    if (!lua_gettop(l)) return lua_pushnumber(l, t.at(now)), 1;
-    const double value = range(l, 1, zoom ? 1 : .1, zoom ? 100 : 2);
-    double time = zoom ? .25 : 0, mouse = 1;
-    bool smooth = true, automatic = true;
-    if (!lua_isnoneornil(l, 2)) {
-        luaL_checktype(l, 2, LUA_TTABLE);
-        if (option(l, 2, "time")) time = range(l, -1, 0, 60), lua_pop(l, 1);
-        if (option(l, 2, "ease")) {
-            const auto ease = str(l, -1, 12);
-            if (ease != "smooth" && ease != "linear") return luaL_argerror(l, 2, "expected smooth or linear");
-            smooth = ease == "smooth", lua_pop(l, 1);
-        }
-        if (option(l, 2, "sensitivity")) {
-            if (!zoom) return luaL_argerror(l, 2, "sensitivity applies to zoom only");
-            if (lua_isboolean(l, -1)) automatic = lua_toboolean(l, -1) != 0;
-            else mouse = range(l, -1, .001, 10), automatic = false;
-            lua_pop(l, 1);
-        }
-    }
-    if (!r.joined) return 0;
-    if (zoom) {
-        c.mouse = {c.automatic ? 1 / c.zoom.at(now) : c.mouse.at(now), value == 1 ? 1 : mouse, now, time, smooth};
-        c.automatic = automatic;
-    }
-    t = {t.at(now), value, now, time, smooth};
-    if (time || value != 1) Controls::lens = lens;
-    else lens(now);
-    return 0;
 }
 
 template<bool sent> int history(lua_State* l) {
@@ -238,6 +189,7 @@ void Running::refresh(bool send) {
     Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100;
     Controls::brand = Controls::language = nullptr, Controls::unsignedChat = false;
     std::uint64_t brand = 0, lang = 0;
+    WindowHost::Habits window;
     for (auto* r = runningHead; r; r = r->next) {
         const auto& c = r->changes;
         if (!c.brand.empty() && c.brandOrder > brand) Controls::brand = &c.brand, brand = c.brandOrder;
@@ -245,11 +197,14 @@ void Running::refresh(bool send) {
         Controls::chatLimit = std::max(Controls::chatLimit, c.history);
         Controls::sentLimit = std::max(Controls::sentLimit, c.sent);
         Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat;
+        window.grab |= c.window.grab;
+        if (c.window.minimize) window.minimize = window.minimize.value_or(false) || *c.window.minimize;
+        if (!c.window.title.empty()) window.title = c.window.title;
         if (!r->joined) continue;
         if (c.wheel) Controls::wheel = wheel;
-        if (c.zoom.to != 1 || c.fov.to != 1 || (c.zoom.duration && seconds() < c.zoom.start + c.zoom.duration) ||
-            (c.fov.duration && seconds() < c.fov.start + c.fov.duration)) Controls::lens = lens;
+        if (!c.camera.resting(seconds())) Controls::lens = lens;
     }
+    if (WindowHost::now) WindowHost::now->habits(window);
     auto* v = view();
     if (!v) return;
     auto& ui = v->at.ui;
@@ -269,7 +224,6 @@ void Running::refresh(bool send) {
 void openControls(lua_State* l) {
     library(l, "key", {{"name", safe<binding>}});
     library(l, "client", {{"text", safe<translate>}});
-    library(l, "camera", {{"zoom", safe<camera<true>>}, {"fov", safe<camera<false>>}});
     library(l, "server", {{"language", safe<identity<false>>}, {"brand", safe<identity<true>>}});
     library(l, "chat", {{"limit", safe<history<false>>}, {"sent_limit", safe<history<true>>}, {"sign", safe<sign>}});
     library(l, "hud", {{"move", safe<part<Move>>}, {"show", safe<part<Show>>}, {"scale", safe<part<Scale>>}, {"box", safe<part<Box>>}, {"replace", safe<part<Replace>>}});
