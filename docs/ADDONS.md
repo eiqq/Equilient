@@ -78,7 +78,7 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `api` | yes | `1`, `2`, `3`, `4`, `5` or `6`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
+| `api` | yes | A number from `1` to `7`. Use `7` for `w:image`, `client.now`, `client.focused` and the event `focus`. Use `6` for faces in styled text (`player`). Use `5` for `tabs`, the events `tab` and `tab_chat`, and the argument of `join`. Use `4` for `resources`, styled text, `info.parts`, replacing whole chat lines, `item.*`, target numbers and sides, and the events `tooltip`, `item`, `attack`, `use`, `break`, `entities`, `block_entities`, `chunks` and `title`. Use `3` for `needs`, libraries in other add-ons, `share`, `client.command`, `particles`, `screen.hovered`, `screen.position`, `screen.cursor`, `screen.close`, `player.attack`, `key.reset`, game controls in `key.down`, `s:text`, `s:key`, copying in screen callbacks, the `leave` table and reconnect requests, and the events `press`, `slot`, `screen`, `closed`, `sound`, `send`. Each version can use the whole interface in this client. Use `2` for the second version's additions, including `client.open`, `client.text`, everything in `hud`, `chat` and `camera.zoom` or `camera.fov`, `player.vehicle`, `player.using`, `server.language`, `server.brand`, `key.name`, `g:face`, `file.open`, the events `"wheel"` and `"stop"`, and the second argument and the return value of `"chat"`. |
 | `id` | yes | 1 to 32 characters of `a-z`, `0-9`, `_`, `-`. Must differ from every other add-on of the instance and from the built-in ones. It names the saved settings and the saved data, so do not change it later. |
 | `name` | yes | Shown in the launcher, in Controls, in the options and in front of error messages. |
 | `description` | no | One sentence for the launcher's list. |
@@ -161,6 +161,7 @@ General rules of the functions below:
 | `"entities"`, `"block_entities"`, `"chunks"` | lists | Batched changes before `"tick"`. See "Changes in the world". |
 | `"wheel"` | `amount` | The wheel turned while playing with no screen open. The amount can be fractional. Return `true` to use it and keep the hotbar still. |
 | `"stop"` | | Save any remaining data here. Called on leaving a world, switching off, reloading or quitting. The usual time, memory and file limits apply. Joining again starts another session with the same script variables. |
+| `"focus"` | `focused` | The player switched to another window (`false`) or came back (`true`). Only while in a world. Needs `"api": 7`. |
 | `"key"` | `id`, `pressed` | One of the add-on's keys was pressed (`true`) or released (`false`). Works in play, over the HUD and in containers. Chat, other screens and text fields keep their keys private. |
 
 ### Leaving and reconnecting
@@ -348,6 +349,8 @@ end)
 | `client.sound(name, volume, pitch)` | | Plays a sound of the game (`"minecraft:block.note_block.pling"`) or of the add-on (`"sounds/ding.ogg"`). `volume` 0 to 1, `pitch` 0.5 to 2, both default 1. At most 16 sounds per second. |
 | `client.screen()` | boolean | `true` while chat, an inventory or a menu is open. |
 | `client.time()` | integer | Milliseconds from a steady clock. Only differences between two calls mean something. |
+| `client.now()` | number | Seconds since 1970, with milliseconds after the point. Use it to compare with a time sent by the server. Needs `"api": 7`. |
+| `client.focused()` | boolean | `true` while the game window is in front. Needs `"api": 7`. |
 | `client.date(format)` | string | The local date and time. `format` uses `%Y %y %m %d %H %I %M %S %p %a %A %b %B %j %U %w %W %%`; default `"%Y-%m-%d %H:%M:%S"`. |
 | `client.fps()` | integer | Frames drawn in the last second. |
 | `client.language()` | string | The game's language, for example `"en_us"` or `"ko_kr"`. |
@@ -695,6 +698,7 @@ Register `client.on("world", function(w) ... end)` to draw at world positions. T
 | `w:line(x1, y1, z1, x2, y2, z2, color, width)` | A line between two points. Default width 3. |
 | `w:box(x1, y1, z1, x2, y2, z2, color, fill)` | An outline between opposite corners. Give a second colour to fill the box. To mark one block, use its position and add 1 to each coordinate for the other corner. |
 | `w:text(text, x, y, z, color, scale)` | A label centred at that position and facing the camera. Default scale 1. |
+| `w:image(file, x, y, z, facing, width, height, u0, v0, u1, v1)` | A picture with its centre at that position, `width` x `height` blocks (0.01 to 256). `file` is the same as in `g:image`. `facing` is the side it looks at: `"north"`, `"south"`, `"west"`, `"east"`, `"up"` or `"down"`. Without it the picture always faces the camera. A picture that faces up or down has its top to the north. It is visible from the front only and is always bright. Keep it 0.01 blocks away from a wall. Needs `"api": 7`. |
 | `w:through(on)` | With `true`, the following drawings show through walls. Each handler starts with `false`. |
 | `w:smooth()` | Calls the handler again on the next frame. |
 

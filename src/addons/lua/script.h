@@ -82,12 +82,15 @@ struct Picture {  // client.picture 가 만든 그림. Lua 의 userdata 안에 �
     std::uint8_t* pixels() { return reinterpret_cast<std::uint8_t*>(this + 1); }  // RGBA, 위에서부터
 };
 struct Mark {  // 세계에 그릴 것 하나 (world 의 w)
-    enum Kind { Line, Box, Text } kind;
+    enum Kind { Line, Box, Text, Image } kind;
     double a[3], b[3];
     std::uint32_t color, fill;  // fill: Box 를 채울 색. 0 이면 테두리만
-    float size;                 // 선의 굵기, 글의 크기
+    float size;                 // 선의 굵기, 글의 크기, 그림의 너비
     bool top;                   // 벽에 가려지지 않는다
     StyledText text;
+    std::string image;          // 그림: 올려 둔 이름
+    float height, uv[4];        // 그림: 높이, 쓸 조각 (u0 v0 u1 v1)
+    int facing;                 // 그림이 바라보는 쪽 (Direction). 음수면 언제나 카메라를 본다
 };
 
 struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프로그램이 끝날 때까지 있다
@@ -104,6 +107,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     bool joined = false, greet = false;   // 월드에 있다 · 월드 안에서 다시 읽었으니 join 을 한 번 더 알린다
     bool due = true;                      // 틱이 지났다. HUD 를 다시 그리게 한다
     bool screen = false;                  // 접속이 틱마다 알려 주는 것: 화면이 떠 있는가, 시점
+    bool front = true;                    // 지난 틱에 게임 창이 앞에 있었다
     int camera = 0;
     // Lua 가 시킨 일. 본체가 그 일을 할 수 있는 자리에서 한다
     std::vector<std::function<void(Hud&)>> shows;            // 채팅, 제목, 액션바 (View::frame)
@@ -154,7 +158,7 @@ struct ScreenLock {
 };
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Tab, TabChat, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Tab, TabChat, Focus, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -298,6 +302,7 @@ private:
     unsigned marked = ~0u;
     std::shared_ptr<Colors> colors;        // world.color 가 알아낸 것 (script_world.cpp). 처음 물을 때 생긴다
     void upload(Picture& p);
+    void uploads(Script& s);  // client.picture 가운데 그릴 것과 바뀐 것
     Drawing drawn;
     struct Replacement {
         Drawing drawn;
@@ -375,6 +380,8 @@ Script* peer(const std::string& id);
 void clearCommands(ScreenHost&);
 int module(lua_State* l);
 std::string uuidText(const Uuid& id);
+std::string drawable(lua_State* l, int index);  // script_hud.cpp: 그림 인자(client.picture, 꾸러미의 파일, 게임의 텍스처)를 올려 두고 그 이름을 준다
+bool focused(const void* window);                // script_file.cpp: 이 창이 앞에 있는가. 영상 플레이어처럼 이 창에 든 것을 눌러도 앞이다
 std::optional<Uuid> uuidFrom(const std::string& text);
 const std::pair<const Uuid, packet::PlayerInfo>* listed(const Game& game, const std::string& who);  // 접속자 목록에서 이름이나 UUID 로 찾은 사람
 inline bool option(lua_State* l, int index, const char* name) {

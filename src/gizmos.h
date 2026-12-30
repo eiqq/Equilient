@@ -32,6 +32,8 @@ public:
     void label(ModelDrawer& drawer, const Double3& pos, const std::string& text, std::uint32_t argb = 0xffffffff, float scale = 0.32f, bool top = false);
     void label(ModelDrawer& drawer, const Double3& pos, int value, std::uint32_t argb = 0xffffffff, float scale = 0.32f, bool top = false);
     void label(ModelDrawer& drawer, const Double3& pos, const PreparedText& text, std::uint32_t argb, float scale, bool top);
+    // 세계에 세운 그림. pos 는 가운데. facing: 바라보는 쪽 (Direction), 음수면 카메라를 본다. 앞에서만 보인다 (애드온의 w:image)
+    void image(ModelDrawer& drawer, const Double3& pos, int facing, float width, float height, const float (&uv)[4], const std::string& id);
     void prepare();
     // Opaque를 마친 뒤와 ShapeOutlines 직후(Clear). drawTop은 OnTop을 마친 뒤 패스 밖에서.
     void draw(Features::Stage stage, gpu::RenderPass& pass, RenderContext& gfx) const;

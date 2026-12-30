@@ -53,6 +53,7 @@ public:
     void crack(Features& out, int state, std::int64_t seed, const Float3& origin, int stage);  // 부서지는 블록의 금 0~9. origin: 카메라 기준 블록 자리(흔들림 포함)
     void outline(Features& out, const Float3& origin, const std::vector<Box>& shape, std::uint32_t argb, float width, bool afterTerrain);  // 조준한 블록의 테두리 (submitShapeOutline)
     void text(Features& out, const PreparedText& text, const Mat4& pose, int light, TextMode mode, Features::Phase phase);
+    void image(Features& out, const std::string& id, const std::array<Float3, 4>& corners, const float (&uv)[4], Features::Phase phase);  // 그림 한 장. 지도(MapRenderer)와 같은 파이프라인
     // origin: 카메라 기준 엔티티 자리
     void display(Features& out, const Entity& e, const Camera& camera, const Float3& origin, float partial, int light, const ItemContext& context);
     bool translucent(int state);              // 비치는 면이 있는 블록인가 (BlockStateModel.hasMaterialFlag)

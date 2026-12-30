@@ -132,6 +132,8 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
             if (std::exchange(s->redrawNext, false)) ++s->redraw;
             if (std::exchange(s->refreshTooltip, false)) if (auto* v = on.view()) v->invalidated = true;
             if (s->changes && on.joined && !s->off) batches(*s);
+            if (s->wants(Script::Focus))
+                if (const bool now = focused(on.view() ? on.view()->at.window : nullptr); std::exchange(on.front, now) != now) s->fire(Script::Focus, [now](lua_State* l) { return lua_pushboolean(l, now), 1; });
             s->fire(Script::Tick);
         }
         flush();

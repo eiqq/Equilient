@@ -98,8 +98,7 @@ int outline(lua_State* l) {
 }
 int image(lua_State* l) {
     Canvas& c = canvas(l);
-    Picture* const made = picture(l, 2);
-    const std::string id = made ? c.view.texture(*made) : c.view.texture(resource(l, 2));
+    const std::string id = drawable(l, 2);
     const int x = whole(l, 3), y = whole(l, 4), w = whole(l, 5), h = whole(l, 6);
     const float u0 = real(l, 7, 0, 64), v0 = real(l, 8, 0, 64), u1 = real(l, 9, 1, 64), v1 = real(l, 10, 1, 64);
     return add(l, c, [=](GuiGraphics& g) { g.blit(id, x, y, x + w, y + h, u0, u1, v0, v1); });
@@ -222,6 +221,14 @@ View::~View() {
 std::string View::texture(Picture& p) {
     if (p.shown != serial) p.shown = -serial;  // 이번 hud 에서 마저 고친 뒤 올린다
     return "equilient:addon/" + std::string(on.package.addon.id) + "/picture/" + std::to_string(p.number);
+}
+std::string drawable(lua_State* l, int index) {
+    View& v = *script(l).owner.view();
+    Picture* const made = picture(l, index);
+    return made ? v.texture(*made) : v.texture(resource(l, index));
+}
+void View::uploads(Script& s) {
+    for (Picture* p : s.pictures) if (p->shown == -serial || (p->shown == serial && p->dirty && p->tick != on.ticks)) upload(*p);
 }
 void View::upload(Picture& p) {
     Image image;
@@ -474,7 +481,7 @@ void View::replace(int id, GuiGraphics& g, const HudInput& in, const GuiRect& bo
 void View::replay(GuiGraphics& g, Drawing& commands) {
     auto* s = on.script.get();
     if (!s || s->off) return;
-    for (Picture* p : s->pictures) if (p->shown == -serial || (p->shown == serial && p->dirty && p->tick != on.ticks)) upload(*p);
+    uploads(*s);
     for (auto& one : commands) {
         try {
             one(g);

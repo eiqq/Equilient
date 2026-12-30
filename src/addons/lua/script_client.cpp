@@ -25,7 +25,7 @@ View& view(lua_State* l) {  // 붙어 있는 화면. Lua 는 화면이 있는 �
 
 // ---- client ----
 int listen(lua_State* l) {
-    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", "press", "slot", "screen", "closed", "sound", "send", "tooltip", "item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "tab", "tab_chat", nullptr};
+    static const char* const kEvents[] = {"join", "leave", "dimension", "tick", "hud", "chat", "key", "world", "stop", "wheel", "press", "slot", "screen", "closed", "sound", "send", "tooltip", "item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "tab", "tab_chat", "focus", nullptr};
     const auto event = std::size_t(luaL_checkoption(l, 1, nullptr, kEvents));
     if (str(l, 1, 32) != kEvents[event]) return luaL_argerror(l, 1, "unknown event");
     auto& list = script(l).handlers[event];
@@ -80,6 +80,8 @@ int screen(lua_State* l) {
     return lua_pushboolean(l, now ? now() != nullptr : self(l).screen), 1;
 }
 int time(lua_State* l) { return lua_pushinteger(l, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count()), 1; }
+int now(lua_State* l) { return lua_pushnumber(l, double(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()) / 1000), 1; }
+int front(lua_State* l) { return lua_pushboolean(l, focused(view(l).at.window)), 1; }
 int date(lua_State* l) {
     const std::string format = lua_isnoneornil(l, 1) ? "%Y-%m-%d %H:%M:%S" : str(l, 1, 64);
     for (std::size_t i = 0; i < format.size(); i++)  // 모르는 글자를 주면 C 라이브러리가 프로그램을 끝낸다. 시간대 이름(%Z)은 UTF-8 이 아닐 수 있다
@@ -322,7 +324,7 @@ void unjson(lua_State* l, const std::string& text) { decode(l, Json::parse(text)
 
 void openClient(lua_State* l) {
     library(l, "client", {{"on", safe<listen>}, {"message", safe<message>}, {"actionbar", safe<actionbar>}, {"title", safe<title>}, {"sound", safe<sound>}, {"screen", safe<screen>},
-                          {"time", safe<time>}, {"date", safe<date>}, {"fps", safe<fps>}, {"language", safe<language>}, {"version", safe<version>}, {"copy", safe<copy>}});
+                          {"time", safe<time>}, {"now", safe<now>}, {"focused", safe<front>}, {"date", safe<date>}, {"fps", safe<fps>}, {"language", safe<language>}, {"version", safe<version>}, {"copy", safe<copy>}});
     lua_getglobal(l, "client"), lua_getglobal(l, "print"), lua_setfield(l, -2, "log"), lua_pop(l, 1);
     library(l, "net", {{"send", safe<send>}, {"on", safe<hear>}});
     library(l, "key", {{"down", safe<down>}, {"reset", safe<resetKey>}});

@@ -497,6 +497,22 @@ void ModelDrawer::text(Features& out, const PreparedText& text, const Mat4& pose
     }
 }
 
+void ModelDrawer::image(Features& out, const std::string& id, const std::array<Float3, 4>& corners, const float (&uv)[4], Features::Phase phase) {
+    const LoadedTexture& t = a.textures.get(id);
+    RenderType type;
+    type.pipeline = "text", type.texture = t.texture.get(), type.sampler = t.sampler, type.vertexSize = 28;
+    struct Vertex { Float3 at; float u, v; int light; std::uint32_t color; } four[4];
+    static_assert(sizeof four == 4 * 28);
+    Float3 middle{};
+    for (std::size_t i = 0; i < 4; i++) {
+        four[i] = {corners[i], uv[i < 2 ? 0 : 2], uv[i == 0 || i == 3 ? 1 : 3], kFullBright, 0xffffffff};
+        for (std::size_t j = 0; j < 3; j++) middle[j] += corners[i][j] / 4;
+    }
+    auto& bytes = out.submit(phase, Features::Text, middle[0] * middle[0] + middle[1] * middle[1] + middle[2] * middle[2]).vertices(type);
+    const auto* from = reinterpret_cast<const std::uint8_t*>(four);
+    bytes.insert(bytes.end(), from, from + sizeof four);
+}
+
 void ModelDrawer::upload() {
     for (std::size_t i = 0; i < pages.size(); i++) {
         const GlyphPage& g = *a.fonts.pages()[i];

@@ -272,6 +272,20 @@ void Gizmos::label(ModelDrawer& drawer, const Double3& pos, int value, std::uint
     label(drawer, pos, text, argb, scale, top);
 }
 
+void Gizmos::image(ModelDrawer& drawer, const Double3& pos, int facing, float width, float height, const float (&uv)[4], const std::string& id) {
+    // 보는 사람의 오른쪽과 위. 바닥과 천장의 그림은 위가 북쪽이다
+    static constexpr Float3 kRight[] = {{-1, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
+    activate();
+    const Float3 at = relative(pos, eye), right = facing < 0 ? rotation.rotate({1, 0, 0}) : kRight[facing];
+    const Float3 up = facing < 0 ? rotation.rotate({0, 1, 0}) : facing < 2 ? Float3{0, 0, -1} : Float3{0, 1, 0};
+    std::array<Float3, 4> corners;  // 왼쪽 위에서 시계 반대쪽으로
+    for (std::size_t i = 0; i < 4; ++i) {
+        const float x = i < 2 ? -width / 2 : width / 2, y = i == 0 || i == 3 ? height / 2 : -height / 2;
+        for (std::size_t j = 0; j < 3; ++j) corners[i][j] = at[j] + right[j] * x + up[j] * y;
+    }
+    drawer.image(points, id, corners, uv, onTop ? Features::SeeThrough : Features::Solid);
+}
+
 void Gizmos::borders(const Double3& center, const Dimension& dim) {
     const double x = mth::floor(center[0]) & ~15, y = mth::floor(center[1]) & ~15, z = mth::floor(center[2]) & ~15;
     const double lo = dim.minY, hi = dim.minY + dim.height;

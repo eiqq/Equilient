@@ -1021,6 +1021,33 @@ static void drawings(Bench& w, addons::Link& link) {
           and not pcall(p.fill,p,250,0,7,2,0) and not pcall(p.set,p,0/0,1,0)
           and not pcall(client.picture,0,1) and not pcall(client.picture,513,512) and not pcall(client.picture,1,2^50)
     )lua")=="true" && s.used >= 256*256*4, "picture: 0부터, 투명과 불투명, 범위, 메모리 한도에 포함");
+    {
+    auto& other=w.view("hello");
+    auto& script=*other.on.script;
+    check(ask(script, R"lua(
+        p=client.picture(4,4)
+        client.on("world",function(w)
+          if pictured then return end
+          pictured = true
+          w:through(true) w:image("textures/dot.png",1,2,3,"north",4,2.5)
+          w:through(false) w:image(p,5,6,7,nil,1,1,0,0.5,1,0.25) w:image("minecraft:textures/item/apple.png",0,0,0,"up",256,0.01)
+          fine = not pcall(w.image,w,"textures/dot.png",1,2,3,"left",1,1) and not pcall(w.image,w,"textures/none.png",1,2,3,"up",1,1)
+            and not pcall(w.image,w,"textures/dot.png",1,2,3,"up",0,1) and not pcall(w.image,w,"textures/dot.png",1,2,3,"up",1,257)
+            and not pcall(w.image,w,"textures/dot.png",1,2,3,"up",1) and not pcall(w.image,w,"textures/dot.png",0/0,2,3,"up",1,1)
+        end)
+        return true
+    )lua")=="true", "그림을 그릴 world");
+    {
+        other.on.ticks++;
+        const auto& all = other.sketch(1);
+        std::vector<const lua::Mark*> shown;
+        for (const auto& m : all) if (m.kind == lua::Mark::Image) shown.push_back(&m);
+        check(shown.size()==3 && ask(script,"return fine")=="true" && shown[0]->facing==2 && shown[0]->size==4 && shown[0]->height==2.5f && shown[0]->top && shown[0]->a[1]==2 && shown[0]->uv[0]==0 && shown[0]->uv[3]==1 &&
+              shown[1]->facing==-1 && !shown[1]->top && shown[1]->uv[1]==0.5f && shown[1]->uv[3]==0.25f && shown[1]->image.find("/picture/")!=std::string::npos &&
+              shown[2]->facing==1 && shown[2]->image=="minecraft:textures/item/apple.png", "w:image: 꾸러미, client.picture, 게임의 그림과 방향, 크기, 조각");
+    }
+    check(ask(script, "local a,b=client.now(),client.now() return math.type(a)=='float' and a>1.7e9 and b>=a and b-a<1 and client.focused()")=="true", "client.now 와 창이 없을 때의 client.focused");
+    }
     timing(s, "picture:set 256x256", "for y=0,255 do for x=0,255 do p:set(x,y,0x300000+x+y*256) end end return p:get(255,255)==0xff30ffff", "true");
     check(ask(s, R"lua(
         for i=2,8 do client.picture(512,512) end

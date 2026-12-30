@@ -116,6 +116,19 @@ template <Mark::Kind kind> int mark(lua_State* l) {
     }
     return s.sketch->push_back(std::move(m)), 0;
 }
+int image(lua_State* l) {
+    static const char* const kSides[] = {"down", "up", "north", "south", "west", "east", nullptr};  // Direction 의 차례
+    Script& s = painting(l);
+    if (s.sketch->size() >= kMarks) return luaL_error(l, "too many world drawings");
+    Mark m{};
+    m.kind = Mark::Image, m.top = s.through, m.color = 0xffffffff;
+    position(l, 3, m.a);
+    m.facing = lua_isnoneornil(l, 6) ? -1 : luaL_checkoption(l, 6, nullptr, kSides);
+    m.size = float(range(l, 7, 0.01, 256)), m.height = float(range(l, 8, 0.01, 256));
+    for (int i = 0; i < 4; i++) m.uv[i] = lua_isnoneornil(l, 9 + i) ? float(i / 2) : float(range(l, 9 + i, -64, 64));
+    m.image = drawable(l, 2);
+    return s.sketch->push_back(std::move(m)), 0;
+}
 int through(lua_State* l) {
     luaL_checktype(l, 2, LUA_TBOOLEAN);
     return painting(l).through = lua_toboolean(l, 2) != 0, 0;
@@ -131,7 +144,7 @@ void openShapes(lua_State* l) {
     lua_pop(l, 1);
     library(l, "client", {{"picture", safe<make>}});
     lua_newuserdatauv(l, 0, 0);
-    methods(l, kBrush, {{"line", safe<mark<Mark::Line>>}, {"box", safe<mark<Mark::Box>>}, {"text", safe<mark<Mark::Text>>}, {"through", safe<through>}, {"smooth", safe<smooth>}});
+    methods(l, kBrush, {{"line", safe<mark<Mark::Line>>}, {"box", safe<mark<Mark::Box>>}, {"text", safe<mark<Mark::Text>>}, {"image", safe<image>}, {"through", safe<through>}, {"smooth", safe<smooth>}});
     lua_setmetatable(l, -2);
     script(l).brush = luaL_ref(l, LUA_REGISTRYINDEX);
 }
@@ -157,13 +170,16 @@ const std::vector<Mark>& View::sketch(float partial) {
 }
 
 void View::world(Gizmos& shapes, ModelDrawer& drawer, float partial) {
-    for (const auto& m : sketch(partial)) {
+    sketch(partial);
+    if (on.script) uploads(*on.script);
+    for (const auto& m : marks) {
         shapes.onTop = m.top;
         const Double3 a{m.a[0], m.a[1], m.a[2]};
         if (m.kind == Mark::Text) {
             auto& font = *drawer.callbacks.font;
             shapes.label(drawer, a, font.prepare(m.text, -float(font.width(m.text))/2, 0, m.color, false), m.color, m.size * 0.32f, m.top);
         }
+        else if (m.kind == Mark::Image) shapes.image(drawer, a, m.facing, m.size, m.height, m.uv, m.image);
         else if (m.kind == Mark::Line) shapes.line(a, {m.b[0], m.b[1], m.b[2]}, m.color, m.size);
         else {
             const Box box{{m.a[0], m.a[1], m.a[2]}, {m.b[0], m.b[1], m.b[2]}};

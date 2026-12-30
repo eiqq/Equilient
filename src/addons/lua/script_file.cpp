@@ -249,6 +249,8 @@ bool writeSaved(Script& s) try {
     return MoveFileExW(next.c_str(), s.store.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 } catch (const std::exception&) { return false; }
 
+bool focused(const void* window) { return !window || GetForegroundWindow() == window; }
+
 void openFiles(lua_State* l) {
     library(l, "file", {{"read", safe<access<Read>>}, {"write", safe<access<Write>>}, {"append", safe<access<Append>>},
                         {"list", safe<access<List>>}, {"remove", safe<access<Remove>>}, {"open", safe<folder>}});
