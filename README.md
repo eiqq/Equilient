@@ -69,7 +69,7 @@ New Minecraft releases are added as they come out.
 | Shader packs | Yes, in [our own format](docs/SHADERS.md). Packs made for other shader loaders do not work. |
 | Singleplayer | No. To play on your own, run a server such as [Paper](https://papermc.io) or [Spigot](https://www.spigotmc.org) on your PC and join `localhost`. |
 | Realms | No |
-| Fabric, Forge and NeoForge mods | No. Equilient has its own [add-on loader](docs/ADDONS.md) instead of a mod loader. Some basic add-ons come built in, and updates may add more. You turn them on for each instance. |
+| Fabric, Forge and NeoForge mods | No. Equilient has its own [add-on loader](docs/ADDONS.md) instead of a mod loader. Some basic add-ons come built in, and updates may add more. You turn them on for each instance. For now, it will only support client-side mods. There are currently no plans to support server-side mods, such as ones that add blocks or items. |
 
 ## Performance
 
