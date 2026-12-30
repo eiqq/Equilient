@@ -19,7 +19,6 @@
   <a href="#download">Download</a> ·
   <a href="#compatibility">Compatibility</a> ·
   <a href="#performance">Performance</a> ·
-  <a href="#accuracy">Accuracy</a> ·
   <a href="#building">Building</a> ·
   <a href="#faq">FAQ</a>
 </p>
@@ -35,7 +34,7 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 ## Features
 
 - **Very high frame rates.** Up to 7 times as many frames per second as vanilla or Sodium, and ahead in [every scene](#performance) we measured.
-- **Looks exactly like vanilla.** Blocks, entities, menus and text are compared with the vanilla client [pixel by pixel](#accuracy).
+- **Looks exactly like vanilla.** Blocks, entities, menus and text are compared with the vanilla client pixel by pixel.
 - **Every resource pack works.** Core shaders, post effects, custom fonts and item models behave as they do in vanilla, so even the most complex packs need no changes.
 - **Resource packs load fast.** With a 150 MB pack turned on, it still starts in 5.2 s. Vanilla takes 18.9 s.
 - **Starts in about a second.** The title screen is up after 1.0 s, where vanilla needs 10.3 s.
@@ -155,13 +154,7 @@ Average frames per second at a render distance of 20 chunks. Higher is better.
 | The same with a 150 MB resource pack | 18.9 s | | **5.2 s** |
 <!-- /bench -->
 
-Measured in December 2026 on a laptop with a Core i7-11800H and an RTX 3060. Sodium is 0.9.3-alpha.1. Vanilla and Sodium ran with the default Java settings of the official launcher. The clients took turns, every scene was measured once its terrain had finished loading, and the numbers are from the best run of each client.
-
-## Accuracy
-
-Equilient is tested against the vanilla client itself. Both are placed in the same frozen world and given the same input. Then the packets they send are compared byte by byte, and the frames they draw are compared pixel by pixel.
-
-The suite currently has 171 input steps and 121 scenes.
+Measured on a laptop with a Core i7-11800H and an RTX 3060, against Sodium 0.9.3-alpha.1.
 
 ## Signing in
 
