@@ -437,6 +437,7 @@ int wmain(int argc, wchar_t** argv) try {
         };
         h.basePack = jar;
         h.enabledPacks = shell.packs;
+        if (inGame) h.serverPacks = [&] { return play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>(); };
         for (const Window::Mode& m : window.modes()) {
             char rate[16];
             std::snprintf(rate, sizeof rate, m.rate == std::rint(m.rate) ? "%.0f" : "%.2f", double(m.rate));
@@ -540,7 +541,6 @@ int wmain(int argc, wchar_t** argv) try {
         };
         h.serversFile = home / "servers.dat", h.servers = servers;
         h.username = shell.account.name, h.user = shell.account.id.value_or(Uuid{}), h.blocked = blocked, h.version = APP_NAME " " APP_VERSION " (Minecraft " MC_NAME ")", h.update = update;
-        h.panorama = [&](GuiGraphics& g, float yaw) { if (lobby && lobby->scene) lobby->scene->pictures.panorama(g, yaw); };
         return h;
     };
     auto reconnect = [&](Play& session) {
@@ -558,16 +558,17 @@ int wmain(int argc, wchar_t** argv) try {
         };
         return plan;
     };
+    // 월드 밖의 배경. 화면과 로비가 바뀌어도 각도가 이어진다 (GameRenderer.panorama)
+    std::function<void(GuiGraphics&)> panorama = [&, turned = 0.f](GuiGraphics& g) mutable {
+        turned = mth::wrapDegrees(turned + float(shell.frameSeconds * 20 * options.panoramaScrollSpeed) * .1f);
+        if (lobby && lobby->scene) lobby->scene->pictures.panorama(g, -turned);
+    };
     auto openLobby = [&](std::shared_ptr<Baked> words = nullptr) {  // words: 뒤에 있는 세션의 로비다. 그림 없이 이 팩의 글꼴과 말로만 만든다
         play.reset();
         lobby = std::make_unique<WorldView>(shell);
         lobby->ui.host.saveControls = shell.save;
         lobby->ui.fallback = [&] { return titleScreen(lobby->ui.host, lobbyHooks()); };
-        lobby->ui.host.panorama = [&, spin = 0.f, last = seconds()](GuiGraphics& g) mutable {
-            const double t = seconds();
-            spin = mth::wrapDegrees(spin + float((t - std::exchange(last, t)) * 20 * options.panoramaScrollSpeed) * .1f);
-            if (lobby && lobby->scene) lobby->scene->pictures.panorama(g, -spin);
-        };
+        lobby->ui.host.panorama = std::ref(panorama);
         if (words) lobby->rest(std::move(words));
         else lobby->load();
         if (!plain) lobby->ui.global = [&](int key, bool) {

@@ -1118,7 +1118,8 @@ struct PackPanel final : MenuScreen {
         std::string id, reason, texture;
         std::u16string search;
         std::unique_ptr<TextLabel> name, description, problem, warning;
-        bool required() const { return id == "vanilla"; }
+        bool fixed() const { return id.compare(0, 7, "server/") == 0; }  // 서버가 준 팩. 옮기거나 뺄 수 없다
+        bool required() const { return id == "vanilla" || fixed(); }
     };
     struct Column {
         SelectionList* list = nullptr;
@@ -1140,12 +1141,12 @@ struct PackPanel final : MenuScreen {
         info.reason = std::move(reason);
         info.search = lower(id + "\n" + plain(name, *host.language) + "\n" + plain(description, *host.language));
         info.texture = "minecraft:textures/misc/unknown_pack.png";
-        if (hooks.packIcon && icon) if (auto image = Image::decode(icon->data(), icon->size())) {
-            auto texture = hooks.packIcon(id, *image);
-            if (!texture.empty()) info.texture = std::move(texture);
-        }
+        if (hooks.packIcon && icon) try {
+            if (auto image = Image::decode(icon->data(), icon->size()))
+                if (auto texture = hooks.packIcon(id, *image); !texture.empty()) info.texture = std::move(texture);
+        } catch (const std::exception&) {}  // 그림이 잘못돼도 팩은 보인다 (PackSelectionScreen.loadPackIcon)
         if (id.compare(0, 5, "file/") != 0) {
-            description = Component::translatable("pack.nameAndSource", {description, tr("pack.source.builtin")});
+            description = Component::translatable("pack.nameAndSource", {description, tr(info.fixed() ? "pack.source.server" : "pack.source.builtin")});
             description.style.color = 0xaaaaaa;
         }
         if (!description.style.color) description.style.color = 0x808080;
@@ -1194,6 +1195,13 @@ struct PackPanel final : MenuScreen {
                 } else metadata(id, name, host.resources->read(prefix + "/pack.mcmeta"), host.resources->read(prefix + "/pack.png"));
             } catch (const std::exception&) {}
         }
+        const auto sent = hooks.serverPacks ? hooks.serverPacks() : std::vector<std::shared_ptr<Pack>>{};
+        for (size_t i = 0; i < sent.size(); ++i) try {  // 나중에 받은 것이 위다 (DownloadedPackSource.loadRequestedPacks)
+            char id[24];
+            std::snprintf(id, sizeof id, "server/%08zX", i);
+            const Pack& pack = *sent[sent.size() - 1 - i];
+            metadata(id, tr("resourcePack.server.name"), pack.read("pack.mcmeta"), pack.read("pack.png"));
+        } catch (const std::exception&) {}
         std::error_code error;
         folderStamp = fs::last_write_time(hooks.directory, error);
         for (fs::directory_iterator it(hooks.directory, error), end; !error && it != end; it.increment(error)) {
@@ -1231,12 +1239,13 @@ struct PackPanel final : MenuScreen {
             }
         }
         for (int i = 0; i < int(packs.size()); ++i) if (std::find(active.begin(), active.end(), i) == active.end()) {
-            if (packs[i].required()) active.push_back(i);
-            else available.push_back(i);
+            if (!packs[i].required()) available.push_back(i);
+            else active.insert(packs[i].fixed() ? belowFixed(active) : active.end(), i);
         }
         // 이름은 선택 목록부터 미리 재고, 설명은 실제로 표시할 때 줄을 나눈다.
         for (auto* order : {&active, &available}) for (int i : *order) widgets::width(host, packs[i].name->message);
     }
+    std::vector<int>::iterator belowFixed(std::vector<int>& order) { return std::find_if_not(order.begin(), order.end(), [&](int i) { return packs[i].fixed(); }); }
     void filter(int moved = -1) {
         auto query = lower(search->value());
         if (query.find_first_not_of(u" \t\r\n") == std::u16string::npos) query.clear();
@@ -1259,7 +1268,7 @@ struct PackPanel final : MenuScreen {
         }
     }
     void drawPack(int side, int i, GuiGraphics& g, GuiRect box, int mx, int my, float partial);
-    void action(int side, int index, int delta, bool accepted = false);
+    bool action(int side, int index, int delta, bool accepted = false);  // 한 일이 없으면 거짓
     void ask(Component title, Component message, std::function<void(bool)> then);
     void confirm(bool accept);
     void filesDropped(const std::vector<std::string>& files) override;
@@ -1303,7 +1312,7 @@ void PackPanel::drawPack(int side, int i, GuiGraphics& g, GuiRect box, int mx, i
 #endif
     if (!pack.reason.empty()) g.fill(x - 1, y - 1, box.right() - 1, box.bottom() - 1, 0xff770000);
     g.blit(pack.texture, x, y, x + 32, y + 32, 0, 1, 0, 1);
-    bool hover = (list.hoveredRow == i && mx < box.right()) || (selected && list.focused);
+    bool hover = !pack.fixed() && ((list.hoveredRow == i && mx < box.right()) || (selected && list.focused));
     if (hover) {
         g.fill(x, y, x + 32, y + 32, 0xa0909090);
         int dx = mx - x, dy = my - y;
@@ -1316,7 +1325,7 @@ void PackPanel::drawPack(int side, int i, GuiGraphics& g, GuiRect box, int mx, i
         else {
             auto pos = std::find(col.order.begin(), col.order.end(), id);
             if (!pack.required()) icon("unselect", dx < 16);
-            if (pos != col.order.begin()) icon("move_up", dx >= 16 && dy < 16);
+            if (pos != col.order.begin() && !packs[pos[-1]].fixed()) icon("move_up", dx >= 16 && dy < 16);
             if (pos + 1 != col.order.end()) icon("move_down", dx >= 16 && dy >= 16);
         }
     }
@@ -1329,27 +1338,29 @@ void PackPanel::drawPack(int side, int i, GuiGraphics& g, GuiRect box, int mx, i
     detail.draw(g, mx, my, partial);
 }
 
-void PackPanel::action(int side, int index, int delta, bool accepted) {
+bool PackPanel::action(int side, int index, int delta, bool accepted) {
     auto& col = columns[side];
-    if (index < 0 || index >= int(col.filtered.size())) return;
+    if (index < 0 || index >= int(col.filtered.size())) return false;
     int id = col.filtered[index];
     auto& pack = packs[id];
     auto pos = std::find(col.order.begin(), col.order.end(), id);
     if (delta != 0) {
-        if ((delta < 0 && pos == col.order.begin()) || (delta > 0 && pos + 1 == col.order.end())) return;
+        if (pack.fixed() || (delta < 0 && (pos == col.order.begin() || packs[pos[-1]].fixed())) || (delta > 0 && pos + 1 == col.order.end())) return false;
         std::iter_swap(pos, pos + delta);
     } else {
-        if (pack.required()) return;
+        if (pack.required()) return false;
         if (!side && !pack.reason.empty() && !accepted) {
-            return ask(tr("pack.incompatible.confirm.title"), tr("pack.incompatible.confirm." + pack.reason), [this, index](bool yes) { if (yes) action(0, index, 0, true); });
+            ask(tr("pack.incompatible.confirm.title"), tr("pack.incompatible.confirm." + pack.reason), [this, index](bool yes) { if (yes) action(0, index, 0, true); });
+            return true;
         }
         col.order.erase(pos);
         auto& other = columns[1 - side].order;
-        other.insert(other.begin(), id);
+        other.insert(belowFixed(other), id);
         if (pack.id == "high_contrast") opts.highContrast = !side;
     }
     filter(id);
     if (focusAfter >= 0) setFocus(columns[focusAfter].list);
+    return true;
 }
 
 void PackPanel::ask(Component titleText, Component messageText, std::function<void(bool)> then) {
@@ -1426,8 +1437,7 @@ void PackPanel::layout(int w, int h) {
             auto box = c.list->rowBox(i);
             int x = int(e.x) - box.x - 2, y = int(e.y) - box.y - 2;
             if (x < 0 || x >= 32 || y < 0 || y >= 32) return true;
-            action(side, i, side && x >= 16 ? (y < 16 ? -1 : 1) : 0);
-            return false;
+            return !action(side, i, side && x >= 16 ? (y < 16 ? -1 : 1) : 0);
         };
     }
     search->responder = [this](const std::string&) { filter(); };
@@ -1469,6 +1479,7 @@ void PackPanel::close() {
     auto& selected = columns[1].order;
     for (auto i = selected.rbegin(); i != selected.rend(); ++i) {
         auto& pack = packs[*i];
+        if (pack.fixed()) continue;
         enabled.push_back(pack.id);
         if (!pack.reason.empty()) incompatible.push_back(pack.id);
     }

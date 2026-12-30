@@ -54,8 +54,6 @@ enum class Page { Title, Warning, Servers, Direct, New, Edit, Delete, Connecting
 struct Lobby {
     ScreenHost& host;
     LobbyHooks hooks;
-    float spin = 0;
-    std::int64_t prev = -1;
     std::optional<Component> splash;
     bool egg = false;
     bool supplied = false, checked = false;
@@ -77,11 +75,7 @@ struct Lobby {
         else host.options.save();
     }
     void background(GuiGraphics& g) {
-        auto tick = now(host);
-        float dt = hooks.realtimeTicks ? hooks.realtimeTicks() : prev < 0 ? 0 : float(tick - prev) / 50;
-        prev = tick;
-        spin = mth::wrapDegrees(spin + float(dt * host.options.panoramaScrollSpeed) * .1f);
-        if (hooks.panorama) hooks.panorama(g, -spin);
+        if (host.panorama) host.panorama(g);
         g.blit("minecraft:textures/gui/title/background/panorama_overlay.png", 0, 0, g.width(), g.height(), 0, 1, 0, 1);
     }
 };

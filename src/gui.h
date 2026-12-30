@@ -12,6 +12,7 @@ class ModelDrawer;
 struct GuiSpecialModels {
     std::function<std::vector<Float3>(const SpecialModel&)> extents;
     std::function<void(Features&, const SpecialModel&, const ItemStack&, const EntityPose&, bool)> draw;
+    std::function<std::string(const Nbt& profile)> skin;  // 지금 입은 스킨의 그림
     GuiSpecialModels() = default;
     template<class Renderer, class Callbacks>
     GuiSpecialModels(Renderer& renderer, Callbacks& callbacks) {
@@ -19,6 +20,7 @@ struct GuiSpecialModels {
         draw = [&renderer, &callbacks](Features& out, const SpecialModel& model, const ItemStack& stack, const EntityPose& pose, bool foil) {
             renderer.special(model, stack, pose, ItemDisplayContext::Gui, kFullBright, kNoOverlay, foil, &out, callbacks);
         };
+        skin = [&callbacks](const Nbt& profile) { return callbacks.skin ? callbacks.skin(profile) : std::string(); };
     }
 };
 

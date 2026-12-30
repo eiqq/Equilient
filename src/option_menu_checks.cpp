@@ -2,6 +2,7 @@
 #include "http.h"
 #include "widgets.h"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -149,6 +150,45 @@ void verifyLobbyMenus(mc::ScreenHost& base) {
     click(345, 70);
     escape();
     check(opts.resourcePacks == std::vector<std::string>{"vanilla", "programmer_art"} && !opts.highContrast, "선택 해제");
+    {   // 서버가 준 팩은 맨 위에 붙어 있고, 옮기거나 뺄 수 없고, 저장되지 않는다
+        const auto kept = opts.resourcePacks;
+        const auto other = base.resources->read("minecraft:textures/misc/unknown_pack.png");
+        const auto packIcon = std::exchange(hooks.packIcon, [](const std::string& id, const Image& png) { return id.compare(0, 7, "server/") ? "minecraft:test" : "minecraft:server/" + std::to_string(png.width); });
+        Atlas atlas(*base.resources, "minecraft:gui");
+        FontManager fonts(*base.resources, "dev/natives/freetype.dll");
+        Font font(fonts);
+        GuiRenderer renderer;
+        const auto rows = [&] {  // 보이는 서버 팩의 그림을 위에서부터. 이름은 그림의 폭이다
+            GuiGraphics g(640, 400, 1, atlas, fonts, font, *base.language);
+            screen->draw(g, 0, 0, 0);
+            std::map<float, std::string> at;
+            for (const auto& d : renderer.prepare(g).draws) if (float y = 0; d.texture.compare(0, 17, "minecraft:server/") == 0) std::memcpy(&y, d.vertices.data() + 4, 4), at[y] = d.texture.substr(17);
+            std::string all;
+            for (const auto& [y, name] : at) all += name + " ";
+            return all;
+        };
+        const auto meta = MC >= 260400 ? R"({"pack":{"description":"From the server","min_format":[104,0],"max_format":104}})" : R"({"pack":{"description":"From the server","min_format":[97,1],"max_format":97}})";
+        std::vector sent{menuPack({{"pack.mcmeta", meta}, {"pack.png", *other}}), menuPack({{"pack.mcmeta", meta}, {"pack.png", *icon}})};
+        hooks.serverPacks = [&] { return sent; };
+        const auto width = [](const std::string& png) { return std::to_string(Image::decode(png.data(), png.size())->width) + " "; };
+        const std::string order = width(*icon) + width(*other);
+        page(OptionPage::Packs);
+        check(order != width(*other) + width(*icon) && rows() == order, "나중에 받은 서버 팩이 위");
+        for (const int y : {70, 106}) click(345, y), click(363, y), click(363, y + 18);  // 서버 팩 둘: 빼기, 올리기, 내리기
+        click(363, 142);                                                                  // 그 바로 아래의 내 팩은 더 올라가지 않는다
+        click(120, 70);                                                                   // 새로 고른 팩은 서버 팩의 아래로
+        check(rows() == order, "눌러도 그대로인 서버 팩의 차례");
+        escape();
+        check(opts.resourcePacks == std::vector<std::string>{"vanilla", "programmer_art", "high_contrast"} && reloads == 3, "서버 팩 아래로 고르고 저장에서 빼기");
+        page(OptionPage::Packs);
+        click(345, 142);
+        escape();
+        check(opts.resourcePacks == kept && reloads == 4, "서버 팩 바로 아래의 것을 빼기");
+        sent.pop_back();  // 설정을 열어 둔 사이에 서버가 하나를 뺐다
+        page(OptionPage::Packs);
+        check(rows() == width(*other), "지금 있는 서버 팩만");
+        hooks.serverPacks = {}, hooks.packIcon = packIcon, reloads = 2;
+    }
     page(OptionPage::Language);
     screen->typed('k');
     click(320, 45, 1, true);

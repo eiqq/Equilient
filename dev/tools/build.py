@@ -96,7 +96,7 @@ def link(n):
     if rc.exists():  # 아이콘, 이름, manifest
         res = obj / 'app' / f'{n}.res'
         if not res.exists() or res.stat().st_mtime < max(p.stat().st_mtime for p in rc.parent.glob(f'{n}.*')):
-            r = subprocess.run([RC, '/nologo', '/fo', str(res), str(rc)], env=env, capture_output=True, encoding='utf-8', errors='replace')
+            r = subprocess.run([RC, '/nologo', '/c65001', '/fo', str(res), str(rc)], env=env, capture_output=True, encoding='utf-8', errors='replace')
             if r.returncode: print('== 실패:', rc.as_posix(), r.stdout, r.stderr); return False
         objs.append(res)
     used = obj / 'app' / f'{n}.list'; parts = '\n'.join(map(str, objs))  # 파일을 지웠을 때도 다시 잇게

@@ -13,8 +13,6 @@ struct LobbyHooks {
     std::shared_ptr<std::optional<Component>> blocked;  // 이 계정이 멀티플레이를 할 수 없는 까닭 (TitleScreen.getMultiplayerDisabledReason)
     std::shared_ptr<std::string> update;  // 새로 나온 판 (v0.2.0). 비었으면 없다. 타이틀 왼쪽 아래에 알린다
     bool showUser = false;            // 타이틀 오른쪽 위에 지금 계정의 머리와 이름을 적는다. 창을 여럿 켰을 때 구분된다. 공식 런처가 켰으면 없다 (바닐라에는 없는 것)
-    std::function<void(GuiGraphics&, float yaw)> panorama;  // 배경 큐브만, 단위는 도
-    std::function<float()> realtimeTicks;
     std::function<void(const std::string&, const Image*)> icon;  // nullptr이면 해제
     std::filesystem::path serversFile = "servers.dat";
     std::shared_ptr<ServerList> servers;  // 지정하면 이미 읽은 목록

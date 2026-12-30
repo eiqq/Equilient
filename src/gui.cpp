@@ -127,7 +127,7 @@ GuiRect itemBounds(const ItemRender& model, int x, int y, const GuiSpecialModels
 }
 
 // 해석된 모델을 키로 쓴다. 수량·내구도가 달라도 같은 그림은 칸 하나를 쓴다.
-std::string modelKey(const ItemRender& model, const ItemStack& stack) {
+std::string modelKey(const ItemRender& model, const ItemStack& stack, const GuiSpecialModels* special) {
     std::string key;
     auto put = [&](const auto& value) { key.append(reinterpret_cast<const char*>(&value), sizeof value); };
     for (const ItemLayer& l : model.layers) {
@@ -136,6 +136,7 @@ std::string modelKey(const ItemRender& model, const ItemStack& stack) {
         if (l.special) {
             key += stack.item;
             for (const auto& field : stack.components) key += field.first + "=" + snbt(field.second);
+            if (const Nbt* profile = stack.component("minecraft:profile"); profile && special && special->skin) key += special->skin(*profile);  // 스킨이 오면 다시 그린다 (PlayerHeadSpecialRenderer.extractArgument)
         }
     }
     return key;
@@ -301,7 +302,7 @@ void GuiGraphics::item(const ItemStack& stack, int x, int y, const ItemContext& 
 void GuiGraphics::resolvedItem(const ItemRender& model, int x, int y, const ItemStack& stack) {
     const GuiRect box = itemBounds(model, x, y, special);
     const bool hasSpecial = std::any_of(model.layers.begin(), model.layers.end(), [](const ItemLayer& l) { return l.special != nullptr; });
-    impl->add(box, &Node::items, Item{box, x, y, model, hasSpecial ? stack : ItemStack{}, modelKey(model, stack), impl->alpha});
+    impl->add(box, &Node::items, Item{box, x, y, model, hasSpecial ? stack : ItemStack{}, modelKey(model, stack, special), impl->alpha});
 }
 void GuiGraphics::picture(GuiRect box, float scale, Submit submit) {
     if (box.w > 0 && box.h > 0 && submit) impl->add(box, &Node::pictures, Picture{box, scale, impl->alpha, std::move(submit)});

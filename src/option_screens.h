@@ -24,6 +24,7 @@ struct OptionHooks {
     // 기본 팩의 pack.mcmeta와 pack.png는 Resources의 이름공간 밖에 있다.
     std::shared_ptr<Pack> basePack;
     std::vector<std::shared_ptr<Pack>> enabledPacks;  // 언어 메타데이터, 낮은 우선순위부터
+    std::function<std::vector<std::shared_ptr<Pack>>()> serverPacks;  // 지금 서버가 준 팩, 낮은 우선순위부터. 고르기 화면의 맨 위에 붙어 있다
     std::function<std::string(const std::string& id, const Image&)> packIcon;
 };
 
