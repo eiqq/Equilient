@@ -1,4 +1,5 @@
 #include "hud.h"
+#include "chat_log.h"
 #include "log.h"
 
 #include <algorithm>
@@ -77,13 +78,8 @@ void Hud::addChat(Component text, std::optional<HudInput::Tag> tag, std::uint64_
         !filter(text, info ? *info : ChatInfo{source == ChatSource::Player ? "player" : "system"}, &tag)) return;
     // ChatComponent.addClientSystemMessage 와 addServerSystemMessage. 링크 미리보기가 그림 자리로 넣는 빈 말만 막대가 없다
     if (source == ChatSource::Server || (source == ChatSource::Client && !(text.text.empty() && text.extra.empty()))) tag.emplace().tooltip = Component::translatable("chat.tag.system_single_player");
-    if (logOpened()) {  // ChatComponent.logChatMessage
-        static const Language none;
-        std::string line;
-        for (const char c : plainText(text, language ? *language : none)) c == '\n' ? line += "\\n" : c == '\r' ? line += "\\r" : line += c;
-        const std::string& kind = tag && tag->tooltip ? tag->tooltip->text : line;
-        logFile("%s[CHAT] %s", !tag ? "" : tag->modified ? "[Modified] " : kind == "chat.tag.not_secure" ? "[Not Secure] " : kind == "chat.tag.error" ? "[Chat Error] " : "[System] ", line.c_str());
-    }
+    static const Language none;
+    if (logOpened()) for (const std::string& line : chatLog(text, tag, language ? *language : none)) logFile("%s", line.c_str());
     messages.push_back({std::move(text), std::move(tag), ticks, {}, id, source});
     while (messages.size() > std::size_t(chatLimit)) {
         if (chatReady) --chatReady, chatLines -= int(messages.front().lines.size());

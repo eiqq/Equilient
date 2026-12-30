@@ -49,11 +49,11 @@ bool hudFixture(GuiGraphics& g, const std::string& name, const Resources& resour
         for (int i = 0; i < 12; ++i) {
             std::optional<HudInput::Tag> tag;
             if (i == 9) tag = HudInput::Tag{0x606060, true};
-            h.addChat(Component::literal("Line " + std::to_string(i)), tag);
+            h.addChat(Component::literal("Line " + std::to_string(i)), tag, 0, Hud::ChatSource::Player);  // 막대가 없는 것은 플레이어의 말뿐이다
         }
         h.prepareChat(g, in);
         h.scrollChat(2);
-        h.addChat(Component::literal("Line 12"));
+        h.addChat(Component::literal("Line 12"), {}, 0, Hud::ChatSource::Player);
         h.prepareChat(g, in);
         in.chat.mouseX = g.font.width(visualOrder({{{}, u"Line 9"}})) + 9, in.chat.mouseY = g.height() - 47;
         h.draw(g, in, Hud::Chat);
@@ -351,11 +351,11 @@ void fixture(GuiGraphics& g, const Row& header, const Resources& resources) {
     }
     if (name == "chat") {
         in.chat.width = .2, in.chat.scale = .75, in.chat.spacing = .25, in.chat.opacity = .625f;
-        h.addChat(Component::literal("Old note"), HudInput::Tag{0xd0d0d0});
+        h.addChat(Component::literal("Old note"), HudInput::Tag{0xd0d0d0}, 0, Hud::ChatSource::Player);
         for (int i = 0; i < 162; ++i) h.tick(in);
-        h.addChat(Component::literal("One two three four five six seven eight nine ten"), HudInput::Tag{0x606060, true});
+        h.addChat(Component::literal("One two three four five six seven eight nine ten"), HudInput::Tag{0x606060, true}, 0, Hud::ChatSource::Player);
         for (int i = 162; i < 188; ++i) h.tick(in);
-        h.addChat(Component::literal("Last!"));
+        h.addChat(Component::literal("Last!"), {}, 0, Hud::ChatSource::Player);
         h.draw(g, in, Hud::Chat);
         return;
     }

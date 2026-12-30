@@ -1,5 +1,7 @@
 // logs/latest.log: 줄의 모양, 쓰는 동안 다른 프로그램이 읽을 수 있는지, 두 번째 창, 지난 것을 날짜별 gz 로 남기는지
+#include "../chat_log.h"
 #include "../image.h"
+#include "../item_codec.h"
 #include "../log.h"
 
 #include <io.h>
@@ -63,6 +65,11 @@ int wmain(int argc, wchar_t**) {
     std::vector<std::uint8_t> out(old.size());
     check(gz.size() > 18 && gz.size() < 4000 && inflateRaw(reinterpret_cast<const std::uint8_t*>(gz.data()) + 10, gz.size() - 18, out) && std::string(out.begin(), out.end()) == old, "the last log is kept as date-number.log.gz");
     check(!fs::exists(folder / "2026-01-02-2.log"), "and its plain copy is gone");
+
+    const auto lines = chatLog(Component::fromNbt(parseSnbt(R"({text:"",extra:[{text:"Click ",click_event:{action:"open_url",url:"https://a.example/x"}},{text:"here\nnow",bold:1b,click_event:{action:"open_url",url:"https://a.example/x"}},)"
+        R"({text:" or "},{text:"Buy",click_event:{action:"run_command",command:"/shop 3"}},{text:"https://b.example",click_event:{action:"open_url",url:"https://b.example"}},{text:"Steve",click_event:{action:"suggest_command",command:"/tell Steve "}}]})")), HudInput::Tag{}, Language());
+    check(lines == std::vector<std::string>{"[System] [CHAT] Click here\\nnow or Buyhttps://b.exampleSteve", "[CHAT LINK] Click here\\nnow -> https://a.example/x", "[CHAT COMMAND] Buy -> /shop 3"}, "what clickable text opens is on the next lines");
+    for (const auto& l : lines) std::fprintf(console, "     %s\n", l.c_str());
     std::fclose(console);
     return bad ? 1 : 0;
 }

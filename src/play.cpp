@@ -235,7 +235,7 @@ addons::Reconnect Play::finish() {
     if (session && !ending->transfer) {
         static const Language none;
         const Language* words = view.ui.host.language;
-        if (logOpened()) logWarn("Client disconnected with reason: %s", ending->asked ? "Disconnected" : plainText(ending->reason, words ? *words : none).c_str());
+        if (logOpened()) logWarn("Client disconnected with reason: %s", plainText(ending->asked ? tr("multiplayer.status.quitting") : ending->reason, words ? *words : none).c_str());
     }
     if (!addons::Controls::leaving || (!joined() && !attempt)) return {};
     const auto& end = *ending;
