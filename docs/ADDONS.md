@@ -744,6 +744,15 @@ Install only add-ons you trust. An add-on can read incoming chat, the address of
 
 Zip the contents of the add-on's folder, so that `addon.json` is at the top of the zip and not inside another folder, and rename the file to `name.eqa`. Others choose it with `Add add-on...` on the launcher's `Edit` screen, drag it onto that screen, or put it into their instance's `addons` folder. A `.eqa` file and a folder work the same way; a folder is easier to edit.
 
-Fourteen complete add-ons are in `examples/addons`. `coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates changed chunks and newly visible edges and shows entities as dots (M). `mount_hud` moves the mount's health and keeps food and experience visible. `zoom` uses C and the wheel. `chat_log` saves daily files and opens a searchable list with H. `sorter` sorts with R, a button or `/sort name`, `/sort count` or `/sort type`. `locks` uses K over a slot and shares its locks with `sorter`. It groups storage locks by container type. It blocks picking items while backpack or hotbar slots are locked, and loading a saved toolbar while hotbar slots are locked. `quiet` lists recent sounds and particle filters with `/quiet`. `reconnect` increases the wait after each failure. Adjust the first wait, extra wait and attempt limit in its settings. Use `/reconnect` to edit words that stop retries, one per line.
+Fourteen complete add-ons are in [`examples/addons`](../examples/addons).
+
+<table>
+  <tr>
+    <td width="50%"><img src="../assets/addon_hud.jpg" alt="Coordinates, worn items and a map on the screen"><br><code>coords</code>, <code>armor</code>, <code>minimap</code></td>
+    <td width="50%"><img src="../assets/addon_chest.jpg" alt="A chest with a sort button, a longer tooltip and marks on worn items"><br><code>sorter</code>, <code>tooltips</code>, <code>durability</code></td>
+  </tr>
+</table>
+
+`coords` shows position, facing and biome. `armor` shows worn and held items with their remaining durability. `minimap` updates changed chunks and newly visible edges and shows entities as dots (M). `mount_hud` moves the mount's health and keeps food and experience visible. `zoom` uses C and the wheel. `chat_log` saves daily files and opens a searchable list with H. `sorter` sorts with R, a button or `/sort name`, `/sort count` or `/sort type`. `locks` uses K over a slot and shares its locks with `sorter`. It groups storage locks by container type. It blocks picking items while backpack or hotbar slots are locked, and loading a saved toolbar while hotbar slots are locked. `quiet` lists recent sounds and particle filters with `/quiet`. `reconnect` increases the wait after each failure. Adjust the first wait, extra wait and attempt limit in its settings. Use `/reconnect` to edit words that stop retries, one per line.
 
 `tooltips` adds food values, durability, contents and ids. `durability` marks worn items with a number or color. `gentle` protects villagers, named pets, item frames, paintings and armor stands until you sneak. `crosshair` is a resource pack alone.
