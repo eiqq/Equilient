@@ -59,6 +59,7 @@ struct Language {
 
 struct TextPart { Style style; std::u16string text; };  // 바닐라 FormattedText 의 한 조각. § 코드가 그대로 들어 있다
 std::vector<TextPart> flatten(const Component& component, const Language& language);
+std::string plainText(const Component& component, const Language& language);  // Component.getString (UTF-8)
 
 // 같은 스타일로 이어지는 글자들. 바닐라의 position 은 묶음마다 0 부터라, 묶음의 첫 글자만 밑줄이 1 왼쪽에서 시작한다
 struct StyledRun { Style style; std::u32string text; };

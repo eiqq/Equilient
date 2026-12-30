@@ -1,4 +1,5 @@
 #include "loader.h"
+#include "../../log.h"
 
 #include "../../json.h"
 #include "../../key_binds.h"
@@ -260,7 +261,7 @@ std::vector<std::shared_ptr<Package>> read(const fs::path& folder, const std::st
         if (e.is_directory(none) ? fs::exists(e.path() / "addon.json", none) : _wcsicmp(name.extension().c_str(), L".eqa") == 0) found.push_back(e.path());
     }
     std::sort(found.begin(), found.end());
-    if (found.size() > kPackages) std::printf("애드온이 %zu개보다 많아 나머지는 읽지 않음\n", kPackages), found.resize(kPackages);
+    if (found.size() > kPackages) logWarn("Only the first %zu add-ons are read", kPackages), found.resize(kPackages);
     std::vector<std::shared_ptr<Package>> out;
     std::vector<std::weak_ptr<Loaded>> peers;
     for (const fs::path& at : found) {

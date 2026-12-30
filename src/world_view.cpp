@@ -1,4 +1,5 @@
 #include "world_view.h"
+#include "log.h"
 
 #include "addons/addons.h"
 #include "ambience.h"
@@ -43,7 +44,7 @@ WorldView::Scene::Scene(WorldView& v)
     auto& hooks = containers::hooks(v.ui.host);
     hooks.picture = [this](ScreenHost& host, GuiGraphics& g, const std::string& kind, GuiRect box, float scale, float x, float y, float partial) { pictures.picture(host, g, kind, box, scale, x, y, partial); };
     hooks.bannerSprite = [this](const std::string& id) { return pictures.bannerSprite(id); };
-    for (const std::string& p : renderer.problems) std::printf("문제: %s\n", p.c_str());
+    for (const std::string& p : renderer.problems) logWarn("%s", p.c_str());
     sound.onSubtitle = [&v](const SoundPlayback& p, const SoundPosition& pos) {
         if (!v.shell.options.showSubtitles || !p.sound.subtitle) return;
         v.hud.hud.onSound(Component::translatable(*p.sound.subtitle), pos, p.subtitleRange, p.loop, v.shell.millis());
@@ -147,7 +148,7 @@ void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra) {
             build(extra);
         } catch (const std::exception& e) {
             if (!extra.empty() || attempt == 2 || !shell.dropPacks || !shell.dropPacks()) throw;
-            std::printf("리소스팩을 읽지 못해 다시 시도: %s\n", e.what());
+            logWarn("Caught error loading resourcepacks, trying again with fewer: %s", e.what());
             continue;
         }
         if (attempt) toasts.packLoadFailure();
@@ -166,9 +167,15 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     const auto start = shell.millis();
     if (kept) shell.baked = std::exchange(kept, nullptr);  // 뒤로 가기 전에 읽은 것
     const bool same = shell.baked && shell.baked->fits(all, shell.options);
+    if (!same) {
+        std::string names = "vanilla";
+        for (const std::string& id : shell.options.resourcePacks) if (id != "vanilla") names += ", " + id;
+        for (std::size_t i = 1; i <= extra.size(); i++) names += ", server/" + std::to_string(i);
+        logFile("Reloading ResourceManager: %s", names.c_str());
+    }
     if (!same) shell.baked.reset(), shell.baked = std::make_shared<Baked>(shell.device, shell.compiler, std::move(all), shell.options, "data", "dev/natives");
     scene = std::make_unique<Scene>(*this);
-    std::printf("%s %lld ms\n", same ? "읽어 둔 팩으로 장면을 만듦" : "팩을 읽음", static_cast<long long>(shell.millis() - start));
+    if (!same) logInfo("Resource packs loaded in %lld ms", static_cast<long long>(shell.millis() - start));
     const Renderer::Parts a = scene->renderer.parts();
     shell.options.keys.install(a.language);
     hud.setLanguage(&a.language);

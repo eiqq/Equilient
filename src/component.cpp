@@ -477,4 +477,19 @@ std::u16string utf16(std::string_view s) {
     return out;
 }
 
+std::string plainText(const Component& c, const Language& language) {
+    std::string out;
+    for (const TextPart& part : flatten(c, language)) {
+        for (std::size_t i = 0; i < part.text.size(); i++) {  // UTF-16 을 UTF-8 로
+            char32_t code = part.text[i];
+            if (code >= 0xd800 && code < 0xdc00 && i + 1 < part.text.size()) code = 0x10000 + ((code - 0xd800) << 10) + (part.text[++i] - 0xdc00);
+            if (code < 0x80) out += char(code);
+            else if (code < 0x800) out += char(0xc0 | code >> 6), out += char(0x80 | (code & 63));
+            else if (code < 0x10000) out += char(0xe0 | code >> 12), out += char(0x80 | (code >> 6 & 63)), out += char(0x80 | (code & 63));
+            else out += char(0xf0 | code >> 18), out += char(0x80 | (code >> 12 & 63)), out += char(0x80 | (code >> 6 & 63)), out += char(0x80 | (code & 63));
+        }
+    }
+    return out;
+}
+
 }  // namespace mc

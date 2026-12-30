@@ -1,4 +1,5 @@
 #include "pack.h"
+#include "../../log.h"
 #include "../addon_api.h"
 #include "../../game.h"
 #include "../../options.h"
@@ -64,7 +65,7 @@ class Loader final : public SceneSource {
                 r.error = r.build.compile(compiler,device);
                 cache.check();
                 if (r.error.empty()) r.build.finish(*device);
-                std::printf("Shader cache %u hits, %u compiled, driver %s, %d workers\n",cache.hits,cache.misses,cache.restored?"hit":"cold",workers());
+                logInfo("Shader cache %u hits, %u compiled, driver %s, %d workers",cache.hits,cache.misses,cache.restored?"hit":"cold",workers());
             } catch (const std::exception& e) { r.error = e.what(); }
             SetThreadPriority(GetCurrentThread(),priority);
             r.ready.store(true);
@@ -100,7 +101,7 @@ public:
                     active = create(gfx,std::move(r.build),&game);
                     activeDimension=dim;
                     settings.trying(true),trial=std::chrono::steady_clock::now();  // 컴파일이 오래 걸렸어도 그리기 시작한 때부터 1분
-                    std::printf("shaders/%s: ready in %.1f s\n",key.c_str(),std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count());
+                    logInfo("shaders/%s: ready in %.1f s",key.c_str(),std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count());
                     settings.failures.erase(key);
                     epoch = game.epoch, tags = game.registries.tagRevision;
                 }
@@ -116,7 +117,7 @@ public:
             requested = settings.revision, dimension = dim;
             settings.compiling=false;
             settings.trying(false),trial.reset();
-            std::printf("shaders/%s: %s\n",key.c_str(),e.what());
+            logWarn("shaders/%s: %s",key.c_str(),e.what());
             auto why = std::string(e.what());
             settings.failures[key] = why.substr(0,why.find_first_of("\r\n"));
             notice = phrase("Could not load the shader pack. See the log.", "쉐이더팩을 불러오지 못했습니다. 로그를 확인하세요.");

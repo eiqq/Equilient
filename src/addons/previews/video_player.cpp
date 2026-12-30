@@ -1,4 +1,5 @@
 #include "video_player.h"
+#include "../../log.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -102,7 +103,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
                 const std::lock_guard<std::mutex> hold(lock);
                 now.swap(jobs);
             }
-            for (const auto& job : now) try { job(); } catch (const std::exception&) { fail("플레이어", E_FAIL); }
+            for (const auto& job : now) try { job(); } catch (const std::exception&) { fail("player", E_FAIL); }
             MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) TranslateMessage(&m), DispatchMessageW(&m);
         }
@@ -118,10 +119,10 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
             c.lpfnWndProc = DefWindowProcW, c.lpszClassName = L"EquilientVideo", c.hInstance = GetModuleHandleW(nullptr), c.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
             RegisterClassW(&c);
             window = CreateWindowExW(WS_EX_NOACTIVATE, c.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN | (shown ? WS_VISIBLE : 0), at.left, at.top, at.right - at.left, at.bottom - at.top, game, nullptr, c.hInstance, nullptr);
-            if (!window) return void(fail("창", HRESULT_FROM_WIN32(GetLastError())));
+            if (!window) return void(fail("window", HRESULT_FROM_WIN32(GetLastError())));
         }
         fs::create_directories(folder / "page", ec);
-        if (ec) return void(fail("폴더", E_FAIL));
+        if (ec) return void(fail("folder", E_FAIL));
         std::ofstream(folder / "page/player.html", std::ios::binary) << kPage;
         if (!dll) dll = LoadLibraryW(fs::absolute(loader).c_str());
         using Create = HRESULT(STDAPICALLTYPE*)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
@@ -132,20 +133,20 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
         const auto then = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak = weak_from_this(), mine = turn](HRESULT r, ICoreWebView2Environment* environment) -> HRESULT {
             const auto self = weak.lock();
             if (!self || self->turn != mine) return S_OK;
-            if (FAILED(r)) return self->fail("환경", r);
+            if (FAILED(r)) return self->fail("environment", r);
             r = environment->CreateCoreWebView2Controller(self->window, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([weak, mine](HRESULT made, ICoreWebView2Controller* c) -> HRESULT {
                 const auto me = weak.lock();
                 if (!me || me->turn != mine) return c ? c->Close() : S_OK;
-                return FAILED(made) ? me->fail("화면", made) : me->ready(c);
+                return FAILED(made) ? me->fail("controller", made) : me->ready(c);
             }).Get());
-            return FAILED(r) ? self->fail("화면", r) : S_OK;
+            return FAILED(r) ? self->fail("controller", r) : S_OK;
         });
         const HRESULT r = create ? create(nullptr, folder.c_str(), options.Get(), then.Get()) : HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
         if (FAILED(r)) fail("WebView2", r);
     }
 
     HRESULT fail(const char* what, HRESULT r) {
-        std::fprintf(stderr, "영상을 띄우지 못함: %s 0x%08lx\n", what, static_cast<unsigned long>(r));
+        logWarn("Could not open the video player: %s 0x%08lx", what, static_cast<unsigned long>(r));
         close(), error = -1, state = State::Failed;
         return S_OK;
     }
@@ -154,7 +155,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
         controller = c;
         ComPtr<ICoreWebView2_3> hosts;
         ComPtr<ICoreWebView2Settings> settings;
-        if (FAILED(c->get_CoreWebView2(&view)) || FAILED(view.As(&hosts)) || FAILED(view->get_Settings(&settings))) return fail("설정", E_NOINTERFACE);
+        if (FAILED(c->get_CoreWebView2(&view)) || FAILED(view.As(&hosts)) || FAILED(view->get_Settings(&settings))) return fail("settings", E_NOINTERFACE);
         if (ComPtr<ICoreWebView2Controller2> look; SUCCEEDED(controller.As(&look))) look->put_DefaultBackgroundColor({255, 0, 0, 0});  // 페이지가 뜨기 전에 하얗게 번쩍이지 않게
         settings->put_AreDefaultContextMenusEnabled(FALSE), settings->put_AreDevToolsEnabled(FALSE), settings->put_IsStatusBarEnabled(FALSE), settings->put_IsZoomControlEnabled(FALSE);
         hosts->SetVirtualHostNameToFolderMapping(kHost, (folder / "page").c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
@@ -197,7 +198,7 @@ struct VideoPlayer::Impl : std::enable_shared_from_this<VideoPlayer::Impl> {
         }).Get(), &token);
         fill(), c->put_IsVisible(shown);
         prepared = true;
-        if (FAILED(view->Navigate(address.c_str()))) return fail("페이지", E_FAIL);
+        if (FAILED(view->Navigate(address.c_str()))) return fail("page", E_FAIL);
         return S_OK;
     }
 

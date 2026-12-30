@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "log.h"
 #include "addons/addon_api.h"
 
 #include "json.h"
@@ -472,6 +473,7 @@ struct OpenAL {
         if (!device) device = alcOpenDevice(nullptr);
         if (!device) throw std::runtime_error("OpenAL 장치 없음");
         if (const char* name = alcGetString(device, ALC_ALL_DEVICES_SPECIFIER)) current = name;
+        logFile("OpenAL initialized on device %s", current.c_str());
         notices = alcIsExtensionPresent(device, "ALC_EXT_disconnect");
         int hrtfs = 0;
         alcGetIntegerv(device, ALC_NUM_HRTF_SPECIFIERS_SOFT, 1, &hrtfs);

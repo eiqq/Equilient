@@ -1,5 +1,6 @@
 // 쉐이더팩 화면. 왼쪽의 판 하나로 고르고 조절한다. 바꾸면 곧바로 적용돼 오른쪽에 그대로 보이는 월드에서 볼 수 있다
 #include "pack.h"
+#include "../../log.h"
 #include "../addon_api.h"
 #include "../../option_screens.h"
 #include "../../widgets.h"
@@ -125,7 +126,7 @@ class PackScreen final : public WidgetScreen {
                 static_cast<Menu&>(e) = std::move(s);
             } catch (const std::exception& ex) {
                 e.error = ex.what();
-                std::printf("shaders/%s: %s\n", e.id.c_str(), ex.what());
+                logWarn("shaders/%s: %s", e.id.c_str(), ex.what());
             }
             entries.push_back(std::move(e));
         }
@@ -261,7 +262,7 @@ public:
             message += phrase("Added ", "넣음: ") + from.filename().u8string() + "  ";
         } catch (const std::exception& e) {
             message += std::string(e.what()) + "  ";
-            std::printf("shaders: %s\n", e.what());
+            logWarn("shaders: %s", e.what());
         }
         until = time() + 6000, scan(), layout(width, height);
     }

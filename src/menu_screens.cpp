@@ -803,9 +803,7 @@ void demoEvent(ScreenHost& host, Hud& hud, float value) {
     else if (value == 103) message = hint("demo.help.inventory", "key.inventory");
     else if (value == 104) message = hint("demo.day.6", "key.screenshot");
     else return;
-    HudInput::Tag tag;
-    tag.tooltip = tr("chat.tag.system");
-    hud.addChat(std::move(message), std::move(tag));
+    hud.addChat(std::move(message));
 }
 
 ScreenPtr win(ScreenHost& host, std::string player, std::function<void(GuiGraphics&)> portal, Action removed) {

@@ -105,11 +105,7 @@ bool HudFeed::handle(int id, Reader r, std::int64_t millis) {
             if (r.boolean()) {
                 hud.overlayChat(std::move(text));
             }
-            else {
-                HudInput::Tag tag;
-                tag.tooltip = Component::translatable("chat.tag.system");
-                hud.addChat(std::move(text), std::move(tag), 0, Hud::ChatSource::Server);
-            }
+            else hud.addChat(std::move(text), {}, 0, Hud::ChatSource::Server);
             return true;
         }
         case in_::DISGUISED_CHAT: {

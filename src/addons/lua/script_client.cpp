@@ -1,5 +1,6 @@
 // Lua 에 내주는 것 가운데 게임 세계가 아닌 것: client, net, key, camera, particle, setting, save, json
 #include "script.h"
+#include "../../log.h"
 
 #include "../../app_name.h"
 #include "../../hud.h"
@@ -307,7 +308,7 @@ bool flush(Script& s, bool now) {
     if (!s.unsaved || (!now && Clock::now() - s.wrote < std::chrono::seconds(1))) return true;
     s.unsaved = false, s.wrote = Clock::now();
     const bool fine = writeSaved(s);
-    if (!fine) s.kept.reset(), std::printf("애드온 %s: save 를 적지 못함\n", s.owner.package.addon.id);
+    if (!fine) s.kept.reset(), logWarn("Add-on %s: save could not be written", s.owner.package.addon.id);
     return fine;
 }
 

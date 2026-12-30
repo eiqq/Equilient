@@ -1,4 +1,5 @@
 #include "update.h"
+#include "log.h"
 #include "app_name.h"
 #include "http.h"
 #include "json.h"
@@ -112,7 +113,7 @@ void Updater::install() {
             replace(s->exe, s->release, fresh);
             s->state = Done;
         } catch (const std::exception& e) {
-            std::printf("업데이트하지 못함: %s\n", e.what());
+            logWarn("The update failed: %s", e.what());
             s->state = Failed;
         }
     }).detach();

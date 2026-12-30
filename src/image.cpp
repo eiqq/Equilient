@@ -50,6 +50,14 @@ bool inflateZlib(const std::uint8_t* in, std::size_t size, std::vector<std::uint
     return stbi_zlib_decode_buffer(reinterpret_cast<char*>(out.data()), int(out.size()), reinterpret_cast<const char*>(in), int(size)) == int(out.size());
 }
 
+std::vector<std::uint8_t> deflateRaw(const std::uint8_t* in, std::size_t size) {
+    int length = 0;
+    unsigned char* zlib = size <= 0x7fffffff ? stbi_zlib_compress(const_cast<unsigned char*>(in), int(size), &length, 8) : nullptr;
+    std::vector<std::uint8_t> out;
+    if (zlib && length > 6) out.assign(zlib + 2, zlib + length - 4);  // zlib 의 머리 둘과 꼬리 넷
+    return std::free(zlib), out;
+}
+
 bool inflateRaw(const std::uint8_t* in, std::size_t size, std::vector<std::uint8_t>& out) {
     return stbi_zlib_decode_noheader_buffer(reinterpret_cast<char*>(out.data()), int(out.size()), reinterpret_cast<const char*>(in), int(size)) == int(out.size());
 }

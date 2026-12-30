@@ -1,4 +1,5 @@
 #include "script.h"
+#include "../../log.h"
 
 #include "../../../third_party/lua/lualib.h"
 #include "../../bytes.h"
@@ -217,7 +218,7 @@ void Running::start() {
     try {
         script = std::make_unique<Script>(*this, package.open());
     } catch (const std::exception& e) {  // 그사이에 지웠거나 깨졌다
-        std::printf("애드온 %s 을(를) 읽지 못함: %s\n", package.addon.id, e.what());
+        logWarn("Add-on %s could not be read: %s", package.addon.id, e.what());
         say(phrase("Could not be read: ", "읽지 못했습니다: ") + std::string(e.what()));
     }
     greet = joined;
@@ -233,8 +234,8 @@ void Running::say(const std::string& text) {
     tell(std::move(line));
 }
 void Running::log(const std::string& text) {
-    if (lines == kLogLines) std::printf("애드온 %s: 로그가 너무 많아 더 적지 않음\n", package.addon.id);
-    if (lines++ < kLogLines) std::printf("[%s] %.*s\n", package.addon.id, int(std::min<std::size_t>(text.size(), 4000)), text.data());
+    if (lines == kLogLines) logWarn("Add-on %s wrote %zu lines. The rest are not logged", package.addon.id, kLogLines);
+    if (lines++ < kLogLines) logInfo("[%s] %.*s", package.addon.id, int(std::min<std::size_t>(text.size(), 4000)), text.data());
 }
 void Running::announce(const std::string& channel) {
     std::string list = channel;
@@ -368,13 +369,13 @@ void Script::failed(int status) {
     std::size_t cut = std::min<std::size_t>(whole.find('\n'), 300);
     while (cut && cut < whole.size() && (whole[cut] & 0xc0) == 0x80) cut--;  // 글자의 가운데에서 자르지 않는다
     const std::string first = whole.substr(0, cut);
-    std::printf("애드온 %s 의 오류: %s\n", owner.package.addon.id, whole.c_str());
+    logError("Error in add-on %s: %s", owner.package.addon.id, whole.c_str());
     if (runningCommand || (told.size() < 64 && told.insert(first).second)) owner.say(first);  // 같은 말은 한 번만 알린다
     const char* why = status == LUA_ERRMEM ? phrase("it ran out of memory (64 MB)", "메모리를 다 썼습니다 (64 MB)")
                       : spent ? phrase("it took too long", "너무 오래 걸렸습니다") : ++errors >= kErrors ? phrase("too many errors", "오류가 너무 많습니다") : nullptr;
     if (!why) return;
     off = true, owner.release(), owner.says.clear();
-    std::printf("애드온 %s 을(를) 다시 읽을 때까지 끔: %s\n", owner.package.addon.id, why);
+    logError("Add-on %s is off until the next reload: %s", owner.package.addon.id, why);
     owner.say(phrase("Switched off until the next reload (F3+T): ", "다시 읽을 때(F3+T)까지 껐습니다: ") + std::string(why));
 }
 

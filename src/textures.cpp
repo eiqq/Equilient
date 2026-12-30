@@ -1,4 +1,5 @@
 #include "textures.h"
+#include "log.h"
 
 #include <algorithm>
 #include <cmath>
@@ -137,8 +138,9 @@ Atlases::Atlases(RenderContext& context, const Resources& resources, int mipmapL
         auto atlas = made[i].get();
         for (AtlasLimits less = most;;) {
             const std::int64_t size = atlas->bytes();
-            if (!atlas->squeezed.empty()) std::printf("%s 아틀라스가 한계(%d)에 안 들어가 줄임: %s\n", kAtlasIds[i], less.side, atlas->squeezed.c_str());
+            if (!atlas->squeezed.empty()) logWarn("The %s atlas does not fit into %d and was made smaller: %s", kAtlasIds[i], less.side, atlas->squeezed.c_str());
             try {
+                logFile("Created: %dx%dx%d minecraft:textures/atlas/%s.png-atlas", atlas->width, atlas->height, atlas->mipLevel, i == 3 ? "chest" : kAtlasIds[i] + 10);
                 all[kAtlasIds[i]] = std::make_unique<AtlasTexture>(context, std::move(*atlas));
                 break;
             } catch (const gpu::OutOfMemory&) {  // 그래픽 메모리가 모자란다. 바닐라는 팩을 끄지만, 반 크기로 다시 짜 본다

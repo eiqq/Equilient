@@ -1,4 +1,5 @@
 #include "container_screen.h"
+#include "log.h"
 #include "gen/packet_ids.h"
 #include "item_tooltip.h"
 #include "widgets.h"
@@ -1955,7 +1956,7 @@ void creativeHotbar(ScreenHost& host, int index, bool load) {
     }
     if (!load) {
         try { saveBars(h); }
-        catch (const ProtocolError& e) { std::fprintf(stderr, "%s\n", e.what()); return; }
+        catch (const ProtocolError& e) { logWarn("%s", e.what()); return; }
         const auto& keys = host.options.keys;
         if (h.hotbarSaved && host.language) h.hotbarSaved(Component::translatable("inventory.hotbarSaved", {
             keys.display(keys.find("key.loadToolbarActivator"), *host.language),

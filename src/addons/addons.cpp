@@ -1,4 +1,5 @@
 #include "addons.h"
+#include "../log.h"
 
 #include "chat_guest.h"
 #include "../screen.h"
@@ -125,7 +126,7 @@ std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path
 void load(const std::filesystem::path& folder, const std::set<std::string>& off) {
     std::map<std::string, std::shared_ptr<const Package>> ready;
     for (auto& p : packages(folder, MC_NAME, off)) {
-        if (!p->problem.empty()) std::printf("애드온 %s 을(를) 읽지 못함: %s\n", p->file.c_str(), p->problem.c_str());
+        if (!p->problem.empty()) logWarn("Add-on %s could not be read: %s", p->file.c_str(), p->problem.c_str());
         else if (!off.count(p->addon.id)) ready.emplace(p->addon.id, p);
     }
     std::set<std::string> done;
@@ -133,7 +134,7 @@ void load(const std::filesystem::path& folder, const std::set<std::string>& off)
         if (!done.insert(p.addon.id).second) return;
         for (const auto& id : p.needs) start(*ready.at(id));
         if (p.enable) p.enable();
-        std::printf("애드온 %s %s (%s)\n", p.addon.id, p.version.c_str(), p.file.c_str());
+        logInfo("Add-on %s %s (%s)", p.addon.id, p.version.c_str(), p.file.c_str());
         loaded.push_back(ready.at(p.addon.id));
     };
     for (const auto& pair : ready) start(*pair.second);
@@ -145,7 +146,7 @@ void appendResources(std::vector<std::shared_ptr<Pack>>& packs, bool top) {
     for (const auto& [id, p] : order) try {
         packs.push_back(p->resources());
     } catch (const std::exception& e) {
-        std::printf("애드온 %s 의 자원: %s\n", id.c_str(), e.what());
+        logWarn("Resources of add-on %s: %s", id.c_str(), e.what());
     }
 }
 
@@ -265,7 +266,7 @@ struct Desk {
         return it == kinds.end() ? -1 : int(it - kinds.begin());
     }
     static constexpr Host table{
-        [](const char* text) { std::printf("%s\n", text); },
+        [](const char* text) { logInfo("%s", text); },
         [](const char* channel, const void* data, size_t size) { now->to.send(Writer().utf(channel).raw(data, size).data); },
         [](const char* name) { return now->to.keys.find(name); }, [](int key) { return int(now->to.keys.isDown(key)); }, []() { return int(now->to.screen()); },
         []() { return now->to.camera(); }, [](int camera) { if (camera >= 0 && camera < 3) now->to.look(camera); },
@@ -280,7 +281,7 @@ Link::Link(Bridge b) : to(std::move(b)) {
 
 template <class F> void Link::each(F f) {  // 애드온이 던진 것이 접속을 끊지 않게
     const Desk::Turn turn(this);
-    for (const auto& s : open) try { f(*s); } catch (const std::exception& e) { std::printf("애드온: %s\n", e.what()); }
+    for (const auto& s : open) try { f(*s); } catch (const std::exception& e) { logError("Error in an add-on: %s", e.what()); }
 }
 void Link::event(Event what) {
     if (what == Leave && Controls::leaving) depart({}, {}, nullptr);

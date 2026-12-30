@@ -172,6 +172,7 @@ public:
     std::unique_ptr<HudParts> custom;
     void chatVisibility(int visibility);
     int chatLimit = 100;  // 두는 말의 수이자 보이는 줄의 수
+    const Language* language = nullptr;                         // 채팅을 로그에 적을 때. 장면이 없는 동안은 nullptr
     std::vector<std::unique_ptr<ChatGuest>> guests;             // 채팅에 붙는 애드온들. 없으면 빈 것
     void hoverChat(GuiGraphics& g, int row, int x, int y);      // 채팅창에서 맨 아래에서 row 번째 줄을 가리킬 때
     bool pressChat(const MousePress& e, int row);               // 채팅창에서 눌렀다. 붙은 것이 가져갔으면 참

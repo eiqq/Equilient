@@ -8,6 +8,7 @@
 //   --do - 이면 표준 입력에서 한 줄씩 "할 일 ..." 을 바로 한다 (dev/tools/twin.py)
 //   down·up 키, tap 키, mouse x y(GUI 좌표), click x y, type 글자, turn 가로 세로, shot 파일, stats, sample 파일, heap 파일, quit
 #include "../account.h"
+#include "../log.h"
 #include "../addons/addons.h"
 #include "../launcher_screen.h"
 #include "../version.h"
@@ -235,15 +236,8 @@ int wmain(int argc, wchar_t** argv) try {
     if (home.empty()) home = !installed ? fs::absolute("run") : plain ? installed->root : Instances(installed->root / "instances", MC_NAME).latest().home;
     for (const char* folder : {"logs", "crash-reports", "resourcepacks", "addons"}) if (!plain || *folder == 'l' || *folder == 'c') fs::create_directories(home / folder);
     if (!watched) {
-        FILE* f = nullptr;
-        std::error_code none;
-        if (!plain) fs::rename(home / "logs/latest.log", home / "logs/previous.log", none);  // 다른 창이 쓰는 중이면 그대로 둔다
-        for (int n = 1; n < 10; n++) {  // 같은 인스턴스를 또 켰으면 latest-2.log
-            const fs::path log = home / "logs" / (plain ? "launcher.log" : n == 1 ? "latest.log" : "latest-" + std::to_string(n) + ".log");
-            if (_wfreopen_s(&f, log.c_str(), L"w", stdout) != 0) continue;
-            if (_wfreopen_s(&f, L"NUL", L"w", stderr) == 0) _dup2(_fileno(stdout), _fileno(stderr));
-            break;
-        }
+        openLog(home / "logs", plain ? "launcher" : "latest", !plain);
+        logInfo(APP_NAME " " APP_VERSION " for Minecraft " MC_NAME);
         wcscpy_s(crashFile, (home / "crash-reports/crash-native.txt").c_str());
     }
     if (installed) Skins::folder = installed->assets / "skins", Session::brand = APP_BRAND;
@@ -292,6 +286,7 @@ int wmain(int argc, wchar_t** argv) try {
     if (away) SetWindowPos(static_cast<HWND>(window.handle()), HWND_BOTTOM, -4000, -4000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     gpu::Device device(GetEnvironmentVariableA("MC_VALIDATE", nullptr, 0) != 0, Window::vulkanExtensions(), addons::on("shaders"));
     device.threaded = true;
+    if (const auto gpu = device.info(); logOpened()) logFile("Using graphics backend Vulkan, using drivers: %s", gpu.driver.c_str()), logFile("Using graphics device: %s (%s)", gpu.name.c_str(), gpu.vendor.c_str());
     gpu::Swapchain screen(device, window.createSurface(device.instance()));
     const ShaderCompiler compiler("dev/natives/shaderc.dll");
     const auto fullscreen = [&] { window.setFullscreen(options.fullscreen, options.exclusiveFullscreen, options.fullscreenResolution); };
@@ -311,7 +306,7 @@ int wmain(int argc, wchar_t** argv) try {
             }
         } catch (const std::exception&) {}
         if (fits) old.erase(std::remove(old.begin(), old.end(), *it), old.end());
-        if (!keep) std::printf("팩을 목록에서 뺌: %s\n", it->c_str());
+        if (!keep) logWarn("Removed resource pack %s from options because it doesn't seem to exist anymore or is no longer compatible", it->c_str());
         it = keep ? it + 1 : options.resourcePacks.erase(it);
     } };
     prunePacks();
@@ -481,6 +476,7 @@ int wmain(int argc, wchar_t** argv) try {
     const auto useAccount = [&] {  // 고른 계정으로 논다. 토큰이 하루를 다 썼으면 뒤에서 다시 받는다
         const login::Player* p = accounts->active();
         if (!p) return;
+        if (!plain && (shell.account.id != p->id || shell.account.name != p->name)) logFile("Setting user: %s", p->name.c_str());
         shell.account = {p->name, p->id, p->token};
         renewing.reset();
         if (!p->fresh() && !p->refresh.empty()) renewing = std::make_unique<login::SignIn>(installed->client, p->refresh);
@@ -607,6 +603,7 @@ int wmain(int argc, wchar_t** argv) try {
     openLobby();
     if (accounts) useAccount();
     else if (installed) judge();
+    if (!accounts) logFile("Setting user: %s", shell.account.name.c_str());
     if (plain) {
         if (scripted && !atLobby) return std::puts("대본에는 주소나 --lobby 가 필요함"), 2;
         openLauncher(readNote());
@@ -823,7 +820,7 @@ int wmain(int argc, wchar_t** argv) try {
             held.erase(std::remove_if(held.begin(), held.end(), [](const auto& h) { return h.second < 0; }), held.end());
             if (play) play->tick();
             else lobby->tick();
-            std::fflush(stdout);  // logs/latest.log 에 바로 보이게. 애드온을 만드는 사람은 켜 둔 채로 이 파일을 본다
+            if (scripted) std::fflush(stdout);  // 대본이 낸 글
         }
         now().ui.settle();
 
@@ -935,11 +932,12 @@ int wmain(int argc, wchar_t** argv) try {
     }
     if (const auto& p = window.placement; !plain && !scripted) std::ofstream(sizeFile) << p.width << ' ' << p.height << ' ' << p.maximized << '\n';
     device.waitIdle();
+    logFile("Stopping!");
     return 0;
 } catch (const install::Cancelled&) {
     return 0;
 } catch (const std::exception& e) {
-    std::printf("끝남: %s\n", e.what());
+    logError("Stopped: %s", e.what());
     if (!watched) {
         if (crashFile[0]) install::report(fs::path(crashFile).parent_path().parent_path(), e.what());
         MessageBoxW(nullptr, fs::u8path(std::string(phrase(APP_NAME " has crashed.\n\n", APP_NAME "가 비정상적으로 종료되었습니다.\n\n")) + e.what()).c_str(), L"" APP_NAME, MB_ICONERROR);

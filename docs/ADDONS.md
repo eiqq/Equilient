@@ -52,7 +52,7 @@ Where to put it:
 Seeing errors:
 
 - An error is shown in chat in red, once per different message, for example `[Clock] main.lua:9: attempt to call a nil value`. Only you see it.
-- The same error with a traceback, and everything `print` writes, goes to `logs/latest.log` in the instance's `.minecraft` folder. Lines from `print` start with `[clock]`.
+- The same error with a traceback, and everything `print` writes, goes to `logs/latest.log` in the instance's `.minecraft` folder. The lines look like those of vanilla. One from `print` is `[19:42:07] [Render thread/INFO]: [clock] text`. You can read the file while the game runs. Logs of earlier sessions are next to it, as `2026-12-30-1.log.gz`.
 - If `addon.json` is wrong, the launcher shows the reason in red in the `Edit` list (it starts with `addon.json:`) and the add-on cannot be switched on.
 
 Editing while the game runs: change the files, then press `F3+T` in the game. Scripts, pictures and sounds are read again and the script starts from the beginning. Changes to `addon.json` (new keys, new settings, names) need a restart of the game.

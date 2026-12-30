@@ -1,0 +1,107 @@
+#include "log.h"
+
+#include "http.h"
+#include "image.h"
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+
+#include <cstdarg>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <thread>
+
+namespace mc {
+namespace fs = std::filesystem;
+namespace {
+
+unsigned long gameThread = 0;  // 0 이면 아직 파일을 열지 않았다
+
+Bytes gzip(const Bytes& in) {
+    std::uint32_t crc = ~0u;
+    for (const std::uint8_t b : in) {
+        crc ^= b;
+        for (int i = 0; i < 8; i++) crc = crc >> 1 ^ (crc & 1 ? 0xedb88320u : 0);
+    }
+    const Bytes body = deflateRaw(in.data(), in.size());
+    if (body.empty()) return {};
+    Bytes out{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff};
+    out.insert(out.end(), body.begin(), body.end());
+    for (const std::uint32_t v : {~crc, std::uint32_t(in.size())}) for (int i = 0; i < 32; i += 8) out.push_back(std::uint8_t(v >> i));
+    return out;
+}
+
+// 이름부터 바꾸고 뒤에서 묶는다. 묶는 도중에 꺼져도 글은 남는다. 다른 창이 쓰는 중이면 이름이 바뀌지 않는다
+void keep(const fs::path& old) {
+    struct _stat64 file{};
+    std::error_code ec;
+    if (_wstat64(old.c_str(), &file) != 0) return;
+    std::tm day{};
+    localtime_s(&day, &file.st_mtime);
+    char date[16];
+    std::strftime(date, sizeof date, "%Y-%m-%d-", &day);
+    for (int i = 1; i < 10000; i++) {
+        const fs::path to = old.parent_path() / (date + std::to_string(i) + ".log"), packed = to.wstring() + L".gz";
+        if (fs::exists(to, ec) || fs::exists(packed, ec)) continue;
+        fs::rename(old, to, ec);
+        if (!ec && file.st_size < 64 << 20) std::thread([to, packed] {
+            std::error_code gone;
+            std::ifstream in(to, std::ios::binary);
+            const Bytes all = gzip(Bytes(std::istreambuf_iterator<char>(in), {}));
+            in.close();
+            try { if (!all.empty()) store(packed, all.data(), all.size()), fs::remove(to, gone); } catch (const std::exception&) {}
+        }).detach();
+        return;
+    }
+}
+
+void put(const char* level, const char* format, va_list args) {
+    va_list again;
+    va_copy(again, args);
+    std::string text(std::size_t(std::max(0, std::vsnprintf(nullptr, 0, format, again))) + 1, '\0');
+    va_end(again);
+    std::vsnprintf(text.data(), text.size(), format, args);
+    text.back() = '\n';
+    static std::mutex& lock = *new std::mutex;  // 끝날 때 다른 스레드가 적고 있어도 되게 지우지 않는다
+    const std::lock_guard<std::mutex> hold(lock);
+    if (gameThread) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        std::printf("[%02d:%02d:%02d] [%s/%s]: ", t.wHour, t.wMinute, t.wSecond, GetCurrentThreadId() == gameThread ? "Render thread" : "Worker", level);
+    }
+    std::fwrite(text.data(), 1, text.size(), stdout), std::fflush(stdout);
+}
+
+}  // namespace
+
+bool openLog(const fs::path& folder, const std::string& name, bool history) {
+    if (history) keep(folder / "previous.log"), keep(folder / (name + ".log"));  // previous.log 는 12/30 까지의 판이 남긴 것
+    FILE *file = nullptr, *same = nullptr;
+    for (int n = 1; n < 10 && !file; n++) file = _wfsopen((folder / (name + (n == 1 ? "" : "-" + std::to_string(n)) + ".log")).c_str(), L"w", _SH_DENYWR);
+    if (!file) return false;
+    const bool ok = _wfreopen_s(&same, L"NUL", L"w", stdout) == 0 && _wfreopen_s(&same, L"NUL", L"w", stderr) == 0 &&  // 창만 있는 프로그램에는 아직 표준 출력이 없다
+                    _dup2(_fileno(file), _fileno(stdout)) == 0 && _dup2(_fileno(file), _fileno(stderr)) == 0;
+    std::fclose(file);
+    if (ok) gameThread = GetCurrentThreadId();
+    return ok;
+}
+bool logOpened() { return gameThread != 0; }
+
+#define LOG(level) va_list args; va_start(args, format); put(level, format, args); va_end(args)
+void logInfo(const char* format, ...) { LOG("INFO"); }
+void logWarn(const char* format, ...) { LOG("WARN"); }
+void logError(const char* format, ...) { LOG("ERROR"); }
+void logFile(const char* format, ...) {
+    if (!gameThread) return;
+    LOG("INFO");
+}
+#undef LOG
+
+}  // namespace mc

@@ -1,4 +1,5 @@
 #include "gpu.h"
+#include "log.h"
 #include "pipeline_cache.h"
 #include <future>
 #include "profile.h"
@@ -399,7 +400,7 @@ struct Device::Impl {
 static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
                                                 const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
     auto& messages = *static_cast<std::atomic<int>*>(user);
-    if (messages++ < 10) std::printf("[Vulkan 검증] %s\n", data->pMessage);
+    if (messages++ < 10) logWarn("[Vulkan 검증] %s", data->pMessage);
     return VK_FALSE;
 }
 

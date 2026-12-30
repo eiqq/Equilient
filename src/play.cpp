@@ -1,4 +1,5 @@
 #include "play.h"
+#include "log.h"
 
 #include "account.h"
 #include "ambience.h"
@@ -61,11 +62,7 @@ bool ownInventory(const std::string& type) {  // HasCustomInventoryScreen: íƒ„ ì
 
 #if MC >= 260400
 std::function<void(const Component&)> systemChat(WorldView& view) {  // ChatComponent.addClientSystemMessage
-    return [&view](const Component& c) {
-        HudInput::Tag tag;
-        tag.tooltip = tr("chat.tag.system");
-        view.hud.hud.addChat(c, std::move(tag));
-    };
+    return [&view](const Component& c) { view.hud.hud.addChat(c); };
 }
 #endif
 
@@ -115,6 +112,7 @@ public:
 
 Play::Play(Shell& shell, Target to)
     : target(std::move(to)), view(shell), control(view.game, "data"), chat(view.ui.host), menus(menus::makeSession()), dialogs(std::make_shared<DialogOptions>()) {
+    logFile("Connecting to %s, %d", target.host.c_str(), int(target.port));
     dialing = background([asked = ServerAddress{target.host, target.port, target.properties, {}}, stop = cancelled] {
         const auto real = resolveServerAddress(asked);
         if (!real || stop->load()) throw std::runtime_error("unknownHost");
@@ -140,7 +138,7 @@ Play::~Play() {
     if (!ending || !stage || stage == &view.ui) return;
     if (ending->transfer && packs && stage->now() != packs->connecting) stage->take();
     if (packs && packs->lobbyChanged && stage->applyPacks) {
-        try { stage->applyPacks({}); } catch (const std::exception& e) { std::printf("%s\n", e.what()); }
+        try { stage->applyPacks({}); } catch (const std::exception& e) { logWarn("%s", e.what()); }
     }
 }
 
@@ -233,7 +231,13 @@ Component Play::status() const {  // ClientHandshakePacketListenerImpl.State
 
 addons::Reconnect Play::finish() {
     using D = addons::Departure;
-    if (std::exchange(finished, true) || !ending || !addons::Controls::leaving || (!joined() && !attempt)) return {};
+    if (std::exchange(finished, true) || !ending) return {};
+    if (session && !ending->transfer) {
+        static const Language none;
+        const Language* words = view.ui.host.language;
+        if (logOpened()) logWarn("Client disconnected with reason: %s", ending->asked ? "Disconnected" : plainText(ending->reason, words ? *words : none).c_str());
+    }
+    if (!addons::Controls::leaving || (!joined() && !attempt)) return {};
     const auto& end = *ending;
     D info;
     info.address = view.ui.host.address;
@@ -529,9 +533,7 @@ void Play::packet(State state, const Packet& p) {
             const int event = r.u8();
             const float value = r.f32();
             if (event == mc::packet::GameEvent::NoRespawnBlock) {
-                HudInput::Tag tag;
-                tag.tooltip = tr("chat.tag.system");
-                view.hud.hud.addChat(tr("block.minecraft.spawn.not_valid"), std::move(tag), 0, Hud::ChatSource::Server);
+                view.hud.hud.addChat(tr("block.minecraft.spawn.not_valid"), {}, 0, Hud::ChatSource::Server);
             } else if (event == mc::packet::GameEvent::Demo) {
                 menus::demoEvent(view.ui.host, view.hud.hud, value);
             } else if (event == mc::packet::GameEvent::WinGame) {
