@@ -1,5 +1,6 @@
 // ClientPacketListener와 WinScreen의 패킷 순서를 서버·창 없이 확인한다.
 #include "../debug_screen.h"
+#include "../entity_motion.h"
 #include "../gen/packet_ids.h"
 #include "../menu_screens.h"
 #include "../toasts.h"
@@ -50,6 +51,15 @@ void entityEvents(Game& game) {
     check(entities.justBoarded, "first mount");
     receive(in::SET_PASSENGERS, passengers);
     check(!entities.justBoarded, "same mount");
+
+    receive(in::SET_PASSENGERS, Writer().varint(6).varint(0));
+    auto &me = *entities.find(1), &rider = spawn(7, "player"), &hat = spawn(8, "armor_stand");
+    receive(in::SET_PASSENGERS, Writer().varint(1).varint(1).varint(7));
+    receive(in::SET_PASSENGERS, Writer().varint(7).varint(1).varint(8));
+    me.pos = {10.25, 64, -3};
+    entities.carry(me);
+    check(rider.pos == riderPosition(me, rider, 0) && std::abs(rider.pos[0] - 10.25) < 1e-6 && rider.pos[1] > 65 && hat.pos == riderPosition(rider, hat, 0), "riders follow my own move");
+    check(entities.root(hat) == 1 && entities.root(me) == 1, "root vehicle");
 }
 
 void inventory(Inventory& bag, const Registries& reg) {

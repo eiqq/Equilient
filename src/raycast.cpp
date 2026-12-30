@@ -322,16 +322,6 @@ struct AttackRange {
     }
 };
 
-int rootVehicle(const Entities& all, const Entity& e) {
-    const Entity* p = &e;
-    for (std::size_t n = 0; p->vehicle >= 0 && n < all.size(); n++) {
-        const Entity* up = all.find(p->vehicle);
-        if (!up) break;
-        p = up;
-    }
-    return p->id;
-}
-
 Box expanded(Box box, Double3 movement, double pad) {
     for (std::size_t i = 0; i < 3; i++) {
         box.min[i] += std::min(0.0, movement[i]);
@@ -539,7 +529,7 @@ HitResult pick(const Game& game, const ItemStack& active, float partial) {
     const double limit = distanceSq(block.location, from);
     if (block.type == HitResult::Block) best = limit, reach = std::sqrt(limit);
     const auto to = along(from, direction, reach);
-    const int vehicle = rootVehicle(game.entities, source);
+    const int vehicle = game.entities.root(source);
     HitResult hit;
     for (const auto& target : candidates(game, source, expanded(entityBox(source), along({}, direction, reach), 1))) {
         const auto& e = *target.entity;
@@ -555,7 +545,7 @@ HitResult pick(const Game& game, const ItemStack& active, float partial) {
         } else if (point) {
             const double d = distanceSq(from, *point);
             if (!(d < best || best == 0)) continue;
-            if (e.dragon || rootVehicle(game.entities, e) != vehicle) best = d;
+            if (e.dragon || game.entities.root(e) != vehicle) best = d;
             else if (best != 0) continue;
             hit = {HitResult::Entity, *point, {}, 0, target.id};
         }

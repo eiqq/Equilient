@@ -566,6 +566,22 @@ void Entities::place(Entity& rider, const Entity& vehicle, std::size_t seat) {
     motion::placeRider(rider, vehicle, seat);
 }
 
+int Entities::root(const Entity& e) const {
+    const Entity* p = &e;
+    for (std::size_t n = 0; p->vehicle >= 0 && n < all.size(); n++) {
+        const Entity* up = find(p->vehicle);
+        if (!up) break;
+        p = up;
+    }
+    return p->id;
+}
+
+// 우리는 내 몸을 모두의 틱이 끝난 다음에 움직인다 (PlayerControl::tick). 바닐라에서는 내가 움직인 뒤에 나를 탄 것이 따라온다 (ClientLevel.tickPassenger)
+void Entities::carry(const Entity& vehicle, int depth) {
+    for (std::size_t i = 0; depth < 16 && i < vehicle.passengers.size(); i++)
+        if (Entity* p = find(vehicle.passengers[i]); p && p->vehicle == vehicle.id) place(*p, vehicle, i), carry(*p, depth + 1);
+}
+
 void Entities::recordPlaying(Int3 pos, bool playing) {
     static const int parrot = registries.id("minecraft:entity_type", "parrot");
     for (Entity* e : order) {
