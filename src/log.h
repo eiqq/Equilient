@@ -10,6 +10,7 @@ namespace mc {
 // history: 지난번 것을 날짜-번호.log.gz 로 남긴다
 bool openLog(const std::filesystem::path& folder, const std::string& name, bool history);
 bool logOpened();
+void hideFromLog(const std::string& key, const std::string& value);
 void logInfo(const char* format, ...);
 void logWarn(const char* format, ...);
 void logError(const char* format, ...);

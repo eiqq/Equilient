@@ -15,14 +15,16 @@ constexpr std::size_t kPackages = 256, kFiles = 4096;
 constexpr std::uint64_t kPackageBytes = 64u << 20, kManifestBytes = 256u << 10, kScriptBytes = 1u << 20;  // 펴기 전에 본다
 
 struct Running;
+bool privateSettings(const std::filesystem::path& file, std::string& data, bool write);
 struct Loaded : Package {
     bool enabled = false;
     std::vector<std::weak_ptr<Loaded>> peers;
-    struct Option { std::string id, saved; Setting::Kind kind; };  // Lua 가 부르는 이름과 Options::extra 의 이름
+    struct Option { std::string id, saved; Setting::Kind kind; bool secret = false; };  // Lua 가 부르는 이름과 Options::extra 의 이름
     std::filesystem::path path;                             // .eqa 나 폴더
     std::deque<std::string> words;                          // addon 의 글자들이 가리키는 곳
     std::vector<std::pair<std::string, std::string>> keys;  // Lua 가 부르는 이름과 KeyBinds 의 이름
     std::vector<Option> options;
+    std::set<std::string> web;
     std::shared_ptr<Running> running;                       // 게임에서 도는 것 (script.h). 첫 장면에서 생긴다
     std::shared_ptr<Pack> open() const;                     // 지금 디스크에 있는 그대로. 이름은 꾸러미 안의 열쇠일 뿐 아무것도 디스크에 펴지 않는다
 };

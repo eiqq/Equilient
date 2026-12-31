@@ -3,6 +3,8 @@
 #include "../../log.h"
 
 #include "../../app_name.h"
+#include "../../chat_screen.h"
+#include "../../hud_feed.h"
 #include "../../hud.h"
 #include "../../json.h"
 #include "../../screen.h"
@@ -41,7 +43,64 @@ int listen(lua_State* l) {
     }
     return 0;
 }
-int message(lua_State* l) { return self(l).tell(styled(l, 1, 4096)), 0; }
+constexpr const char* kLine = "equilient.line";
+int message(lua_State* l) {
+    return pushLine(l, self(l).tell(styled(l, 1, 4096))), 1;
+}
+int atPoint(lua_State* l) {
+    if (lua_gettop(l) != 2) return luaL_error(l, "chat.at expects x, y");
+    const int x = int(range(l, 1, -1000000, 1000000)), y = int(range(l, 2, -1000000, 1000000));
+    const auto& ui = view(l).at.ui;
+    const auto* chat = ui.now ? dynamic_cast<const ChatScreen*>(ui.now()) : nullptr;
+    return pushLine(l, chat ? chat->lineAt(x, y) : 0), 1;
+}
+enum class LineOp { Get, Set, Remove };
+template<LineOp op> int lineMethod(lua_State* l) {
+    const auto serial = *static_cast<std::uint64_t*>(luaL_checkudata(l, 1, kLine));
+    if (lua_gettop(l) != (op == LineOp::Set ? 2 : 1)) return luaL_error(l, "line:%s: wrong argument count", op == LineOp::Set ? "set" : op == LineOp::Get ? "get" : "remove");
+    std::optional<Component> next;
+    if constexpr (op == LineOp::Set) next = styled(l, 2, 4096);
+    auto& s = script(l);
+    auto* v = s.owner.view();
+    const auto read = [&](const Component& text, const ChatInfo& info, const std::string& sender) {
+        pushChat(l, text, info, sender, v ? v->at.ui.language : nullptr, true);
+        lua_insert(l, -2), lua_setfield(l, -2, "text");
+        return 1;
+    };
+    // 도착한 말은 마지막 처리기가 끝나야 HUD에 들어간다.
+    if (auto* m = s.incoming; m && m->info.serial == serial && !m->edit.hide && !m->edit.removed) {
+        if constexpr (op == LineOp::Get) {
+            const auto& text = m->edit.replacement ? *m->edit.replacement : m->body;
+            return read(m->edit.display ? *m->edit.display : text, m->info, m->sender);
+        }
+        if (next) m->edit.display = std::move(next);
+        else m->edit.removed = true;
+        return lua_pushboolean(l, 1), 1;
+    }
+    auto& queue = s.owner.shows;
+    for (auto it = queue.begin(); it != queue.end(); ++it) {
+        auto* m = std::get_if<Hud::ChatLine>(&*it);
+        if (!m || m->serial != serial) continue;
+        if constexpr (op == LineOp::Get) return read(m->text, ChatInfo{"local"}, {});
+        if (next) m->text = std::move(*next);
+        else queue.erase(it);
+        return lua_pushboolean(l, 1), 1;
+    }
+    Hud* hud = v && v->at.feed ? &v->at.feed->hud : nullptr;
+    if constexpr (op == LineOp::Get) {
+        const auto* m = hud ? hud->chatLine(serial) : nullptr;
+        if (!m) return lua_pushnil(l), 1;
+        ChatInfo info{m->kind.c_str(), nullptr, m->uuid ? &*m->uuid : nullptr};
+        if (info.uuid) {
+            auto& players = v->at.ui.game.players;
+            if (const auto it = players.find(*info.uuid); it != players.end()) return read(m->text, info, it->second.profile.string("name"));
+        }
+        return read(m->text, info, m->sender);
+    }
+    const bool changed = hud && hud->editChat(serial, std::move(next));
+    if (changed) v->invalidated = true;
+    return lua_pushboolean(l, changed), 1;
+}
 void show(lua_State* l, std::function<void(Hud&)> what) {
     if (self(l).shows.size() < 256) self(l).shows.push_back(std::move(what));  // 볼 화면이 없는 동안 끝없이 쌓이지 않게
 }
@@ -165,7 +224,11 @@ int setting(lua_State* l) {
     const Options& options = view(l).at.ui.options;
     for (const Loaded::Option& o : self(l).package.options) {
         if (o.id != id) continue;
-        if (o.kind == Setting::Toggle) lua_pushboolean(l, options.extra(o.saved) != 0);
+        if (o.kind == Setting::TextRow) {
+            const auto& text = options.extraText.at(o.saved);
+            if (o.secret) hideFromLog(o.saved, text);
+            lua_pushlstring(l, text.data(), text.size());
+        } else if (o.kind == Setting::Toggle) lua_pushboolean(l, options.extra(o.saved) != 0);
         else lua_pushinteger(l, options.extra(o.saved));
         return 1;
     }
@@ -309,9 +372,28 @@ void json(lua_State* l, int index, std::string& out) {
 }
 void unjson(lua_State* l, const std::string& text) { decode(l, Json::parse(text)); }
 
+void pushLine(lua_State* l, std::uint64_t serial) {
+    if (!serial) return lua_pushnil(l);
+    *static_cast<std::uint64_t*>(lua_newuserdatauv(l, sizeof serial, 0)) = serial;
+    luaL_setmetatable(l, kLine);
+}
 void openClient(lua_State* l) {
     library(l, "client", {{"on", safe<listen>}, {"time", safe<time>}, {"now", safe<now>}, {"date", safe<date>}, {"fps", safe<fps>}, {"version", safe<version>}, {"copy", safe<copy>}});
-    library(l, "chat", {{"show", safe<message>}});
+    luaL_newmetatable(l, kLine);
+    lua_pushcfunction(l, [](lua_State* state) -> int {
+        const auto* a = static_cast<const std::uint64_t*>(luaL_testudata(state, 1, kLine));
+        const auto* b = static_cast<const std::uint64_t*>(luaL_testudata(state, 2, kLine));
+        lua_pushboolean(state, a && b && *a == *b);
+        return 1;
+    });
+    lua_setfield(l, -2, "__eq");
+    lua_createtable(l, 0, 3);
+    lua_pushcfunction(l, safe<lineMethod<LineOp::Get>>), lua_setfield(l, -2, "get");
+    lua_pushcfunction(l, safe<lineMethod<LineOp::Set>>), lua_setfield(l, -2, "set");
+    lua_pushcfunction(l, safe<lineMethod<LineOp::Remove>>), lua_setfield(l, -2, "remove");
+    lua_setfield(l, -2, "__index");
+    lua_pushboolean(l, 0), lua_setfield(l, -2, "__metatable"), lua_pop(l, 1);
+    library(l, "chat", {{"show", safe<message>}, {"at", safe<atPoint>}});
     library(l, "hud", {{"title", safe<title>}, {"actionbar", safe<actionbar>}});
     library(l, "screen", {{"is_open", safe<screen>}});
     library(l, "window", {{"focused", safe<front>}});

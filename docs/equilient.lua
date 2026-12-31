@@ -24,6 +24,9 @@ local Widget = {}
 ---@class Sound
 local Sound = {}
 
+---@class ChatLine
+local ChatLine = {}
+
 ---@class Bar
 local Bar = {}
 
@@ -32,6 +35,9 @@ local Canvas = {}
 
 ---@class Picture
 local Picture = {}
+
+---@class Screenshot
+local Screenshot = {}
 
 ---@class WorldCanvas
 local WorldCanvas = {}
@@ -89,6 +95,9 @@ screen = {}
 
 ---@class net
 net = {}
+
+---@class web
+web = {}
 
 ---@class bytes
 bytes = {}
@@ -275,6 +284,8 @@ function share.call(id, name, ...) end
 ---@overload fun(event: "join", fn: fun(returning: boolean))
 ---@overload fun(event: "leave", fn: fun(info: table))
 ---@overload fun(event: "dimension", fn: fun(name: string))
+---@overload fun(event: "screenshot", fn: fun(shot: Screenshot): boolean|nil)
+---@overload fun(event: "screenshot_saved", fn: fun(path: string))
 ---@overload fun(event: "tick", fn: fun())
 ---@overload fun(event: "draw_hud", fn: fun(g: Canvas))
 ---@overload fun(event: "draw_world", fn: fun(w: WorldCanvas))
@@ -309,6 +320,7 @@ function share.call(id, name, ...) end
 ---@overload fun(event: "break", fn: fun(block: table))
 ---@overload fun(event: "sound", fn: fun(info: table))
 ---@overload fun(event: "chat_send", fn: fun(text: string, command: boolean))
+---@overload fun(event: "suggest", fn: fun(text: string): table|nil)
 ---Registers a function for an event.
 ---@param event string
 ---@param fn function
@@ -321,8 +333,9 @@ function client.on(event, fn) end
 function client.translate(key, ...) end
 
 ---Makes a transparent picture to draw on the HUD. See "Pictures".
+---@overload fun(data: string): Picture|nil
 ---@param w number
----@param h? number
+---@param h number
 ---@return Picture
 function client.picture(w, h) end
 
@@ -359,6 +372,10 @@ function client.language(code) end
 ---@return table[]
 function client.languages() end
 
+---With `false`, applying resource packs inside a world does not cover the game with the loading screen. The game stops for a moment instead, longer for large packs. Joining a server is unchanged. If any add-on passes `false`, it applies. `true` takes the request back.
+---@param on boolean
+function client.pack_screen(on) end
+
 ---Reads the resource packs and add-ons again, like F3+T. Only while your add-on handles a key, a click or a command.
 function client.reload() end
 
@@ -390,6 +407,16 @@ function item.tagged(stack, id) end
 
 ---Drops this add-on's recorded item drawings. Use it when a setting or another value used by the drawing changes.
 function item.redraw() end
+
+---Writes the item id, component changes in SNBT and count. Gives `nil` for an empty stack.
+---@param stack table|string|nil
+---@return string|nil
+function item.save(stack) end
+
+---Reads a saved stack into a table like `player.item`. An unknown item, unknown component or unreadable text gives `nil`.
+---@param text string
+---@return table|nil
+function item.load(text) end
 
 ---The player's name.
 ---@return string
@@ -522,6 +549,12 @@ function player.look(yaw, pitch) end
 ---@param slot integer|string
 ---@return table|nil
 function player.item(slot) end
+
+---With creative placing enabled, changes the slot immediately and sends the creative inventory update to the server. Use 1 to 36 as above, `"offhand"`, `"head"`, `"chest"`, `"legs"` or `"feet"`. Pass `nil` to empty it. Up to 40 changes per tick per add-on. Gives `false` when the change cannot be made.
+---@param slot integer|string
+---@param stack table|string|nil
+---@return boolean
+function player.set_slot(slot, stack) end
 
 ---`{{id = "minecraft:speed", duration = 600, beneficial = true}, ...}`. `duration` in ticks, -1 for no end.
 ---@return table[]
@@ -824,9 +857,29 @@ function particles.scale(id, factor) end
 ---@return table[]
 function particles.names() end
 
----Adds a line to the chat that only this player sees. It is not sent to the server.
+---Adds a local line and returns it. Accepts plain text, styled text or a list of parts. Only this player sees it.
 ---@param text Styled
+---@return ChatLine
 function chat.show(text) end
+
+---Finds the line under the point in GUI pixels while the chat screen is open. Every wrapped row belongs to the same line.
+---@param x number
+---@param y number
+---@return ChatLine|nil
+function chat.at(x, y) end
+
+---Gives `text`, `parts`, `kind` and, when known, `sender` and `uuid`. The kind is `"local"` for add-on lines. Other kinds match the chat event.
+---@return table|nil
+function ChatLine:get() end
+
+---Changes the displayed line in place. Takes the same text as `chat.show`.
+---@param text Styled
+---@return boolean
+function ChatLine:set(text) end
+
+---Removes the line from this client's display.
+---@return boolean
+function ChatLine:remove() end
 
 ---Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending.
 ---@param text string
@@ -872,6 +925,10 @@ function screen.server_columns(n) end
 ---`true` shows the address next to the name in the server list, unless the player hides server addresses. One add-on is enough. Your add-on does not get the addresses.
 ---@param on boolean
 function screen.server_address(on) end
+
+---Shows a server list row below the buttons on Direct Connection, Add Server and Edit Server when there is room. After half a second without an edit, the client asks once for a valid address containing a dot or colon, or a saved address. It cancels the previous lookup when the address changes. One add-on is enough. The field and reply stay private.
+---@param on boolean
+function screen.server_preview(on) end
 
 ---`true` makes the client ask once before **Disconnect** in the pause menu leaves the server. The question and its buttons are the client's own, so an add-on cannot keep the player. Closing the window does not ask. One add-on is enough.
 ---@param on boolean
@@ -989,6 +1046,19 @@ function net.can_send(channel) end
 ---All channels the server listens on.
 ---@return table[]
 function net.channels() end
+
+---The same with optional `headers`, a table of header names and string values.
+---@overload fun(url: string, fn: fun(reply: table|nil, reason: string|nil))
+---@param url string
+---@param options table
+---@param fn fun(reply: table|nil, reason: string|nil)
+function web.get(url, options, fn) end
+
+---Sends `{json = value}` as JSON or `{body = "hello", type = "text/plain"}` as bytes. Either form accepts `headers`.
+---@param url string
+---@param options table
+---@param fn fun(reply: table|nil, reason: string|nil)
+function web.post(url, options, fn) end
 
 ---Writes values one after another. `types` is a list of words separated by spaces.
 ---@param types string
@@ -1128,9 +1198,9 @@ function key.reset(id) end
 ---@return string
 function key.name(id) end
 
----The value of one of the add-on's settings: boolean for a toggle, number for a slider, number of the option (from 1) for a choice.
+---Gives a boolean for a toggle, a number for a slider, the option number starting at 1 for a choice, or a string for a text field.
 ---@param id string
----@return boolean|number
+---@return boolean|number|string
 function setting(id) end
 
 ---What was stored with `save.set`; an empty table at first.
@@ -1562,6 +1632,15 @@ function Picture:fill(x, y, w, h, color) end
 ---@param y? number
 ---@return integer
 function Picture:get(x, y) end
+
+---Copies the full screenshot to the clipboard. Gives `false` on failure or after the handler returns.
+---@return boolean
+function Screenshot:copy() end
+
+---Makes a picture for `g:image` up to the given width from 1 to 512, preserving proportions and limiting height to 512. Gives `nil` after the handler returns or when the picture allowance is used up.
+---@param width integer
+---@return Picture|nil
+function Screenshot:picture(width) end
 
 ---A line between two points. Default width 3.
 ---@param x1 number

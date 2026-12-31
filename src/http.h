@@ -2,6 +2,7 @@
 // 리소스팩 내려받기, 모장 서버에 묻기 (윈도우에 들어 있는 WinHTTP)
 #include "bytes.h"
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 
@@ -13,6 +14,19 @@ using HttpProgress = std::function<void(std::int64_t got, std::int64_t total)>; 
 using HttpAllow = bool (*)(std::string_view);  // 처음 주소와 옮겨 간 주소마다 확인한다
 Bytes httpGet(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, std::size_t limit = 250u << 20, const HttpProgress& progress = {}, HttpAllow allow = nullptr);
 struct HttpReply { int status = 0; std::string body; };
+struct WebRequest {
+    std::string url, body;
+    std::vector<std::pair<std::string, std::string>> headers;
+    bool post = false;
+    std::chrono::steady_clock::time_point until{};
+};
+struct WebReply {
+    int status = 0;
+    std::string body, type, location;
+};
+std::string webHost(std::string_view url);
+std::string webRedirect(const std::string& url, const std::string& location);
+WebReply httpWeb(const WebRequest& request);  // 한 번만 묻는다. 옮길 주소도 먼저 허락을 받아야 한다.
 HttpReply httpAsk(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers);  // 본문 없이. 상태가 무엇이든 돌려준다
 HttpReply httpPost(const std::string& url, const std::string& json);  // 닿지 못하면 예외. 다른 스레드에서 부른다
 HttpReply httpSend(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body);  // 상태가 무엇이든 돌려준다

@@ -2,6 +2,7 @@
 #include "../../item_tooltip.h"
 #include "../../screen.h"
 #include "../../widgets.h"
+#include <charconv>
 #include <deque>
 
 namespace mc::addons::lua {
@@ -124,6 +125,88 @@ int tagged(lua_State* l) {
     lua_pushboolean(l,reg.tagged("minecraft:item",id,reg.id("minecraft:item",stack.item)));
     return 1;
 }
+template<class F> void changes(lua_State* l, const ItemStack& stack, F write) {
+    const auto& defaults = itemInfo(stack.item).components;
+    std::size_t total = 0;
+    for (const auto& [key,value] : stack.components) {
+        const auto was = defaults.find(key);
+        if (was!=defaults.end() && same(value,was->second)) continue;
+        script(l).check(l);
+        const auto encoded = snbt(value);
+        if ((total+=encoded.size()) > (2u<<20)) luaL_error(l,"stack too large");
+        write(key,&encoded);
+    }
+    for (const auto& entry : defaults) if (!stack.component(entry.first)) write(entry.first,nullptr);
+}
+int saveStack(lua_State* l) {
+    if (lua_gettop(l)!=1) return luaL_error(l,"item.save expects a stack");
+    if (lua_isnil(l,1)) return lua_pushnil(l),1;
+    if (lua_istable(l,1) && option(l,1,"count")) {
+        if (lua_isinteger(l,-1) && lua_tointeger(l,-1)==0) return lua_pushnil(l),1;
+        lua_pop(l,1);
+    }
+    const auto stack = stackAt(l,1);
+    if (stack.empty() || stack.item=="minecraft:air") return lua_pushnil(l),1;
+    std::string out = stack.item;
+    bool first = true;
+    changes(l,stack,[&](const std::string& key, const std::string* encoded) {
+        out += std::exchange(first,false) ? '[' : ',';
+        if (encoded) out += key, out += '=', out += *encoded;
+        else out += '!', out += key;
+    });
+    if (!first) out += ']';
+    out += " "+std::to_string(stack.count);
+    if (out.size() > (2u<<20)) return luaL_error(l,"stack too large");
+    return put(l,out),1;
+}
+ItemStack readStack(std::string_view text, const Registries& reg) {
+    auto take = [&](char c) {
+        if (text.empty() || text.front()!=c) return false;
+        return text.remove_prefix(1),true;
+    };
+    auto name = [&](const char* registry) {
+        const auto n = std::min(text.find_first_of("[ =,]"),text.size());
+        if (!n || n>256) return std::string();
+        auto id = fullId(std::string(text.substr(0,n)));
+        text.remove_prefix(n);
+        return reg.id(registry,id)<0 ? std::string() : id;
+    };
+    const std::string id = name("minecraft:item");
+    if (id.empty() || id=="minecraft:air") return {};
+    ItemStack stack = newItemStack(id);
+    if (take('[') && !take(']')) {
+        std::set<std::string> seen;
+        do {
+            const bool remove = take('!');
+            const auto key = name("minecraft:data_component_type");
+            if (key.empty() || !seen.insert(key).second) return {};
+            if (remove) stack.components.erase(key);
+            else {
+                if (!take('=')) return {};
+                stack.components[key] = takeSnbt(text);
+            }
+        } while (take(','));
+        if (!take(']')) return {};
+    }
+    if (!text.empty()) {
+        if (!take(' ')) return {};
+        const auto end = text.data()+text.size();
+        const auto r = std::from_chars(text.data(),end,stack.count);
+        if (r.ec!=std::errc{} || r.ptr!=end || stack.count<=0) return {};
+    }
+    return stack;
+}
+int loadStack(lua_State* l) {
+    if (lua_gettop(l)!=1 || lua_type(l,1)!=LUA_TSTRING) return luaL_error(l,"item.load expects text");
+    std::size_t size;
+    const char* data = lua_tolstring(l,1,&size);
+    auto* v = script(l).owner.view();
+    if (v && size<=(2u<<20)) try {
+        auto stack = readStack({data,size},v->at.ui.game.registries);
+        if (pushItem(l,stack,v->at.ui.language)) return 1;
+    } catch (const std::exception&) {}
+    return lua_pushnil(l),1;
+}
 int redraw(lua_State* l) {
     checkCount(l,0);
     auto& s = script(l);
@@ -140,21 +223,15 @@ void pushData(lua_State* l, const Nbt& data, const Language* language) {
 }
 // 스택 표가 사라지면 함께 사라지는 변경분. 스크립트에는 원본을 내주지 않는다.
 void remember(lua_State* l, const ItemStack& item) {
-    const auto& defaults = itemInfo(item.item).components;
     lua_rawgeti(l,LUA_REGISTRYINDEX,script(l).stacks);
     lua_pushvalue(l,-2);
     lua_createtable(l,0,2);
     put(l,item.item),lua_rawseti(l,-2,1);
-    std::size_t total = 0;
-    for (auto& [id,value] : item.components) {
-        auto old = defaults.find(id);
-        if (old!=defaults.end() && same(value,old->second)) continue;
-        script(l).check(l);
-        auto encoded = snbt(value);
-        if ((total+=encoded.size()) > (2u<<20)) luaL_error(l,"stack too large");
-        put(l,encoded),lua_setfield(l,-2,id.c_str());
-    }
-    for (auto& [id,value] : defaults) if (!item.component(id)) lua_pushboolean(l,0),lua_setfield(l,-2,id.c_str());
+    changes(l,item,[&](const std::string& id, const std::string* encoded) {
+        if (encoded) put(l,*encoded);
+        else lua_pushboolean(l,0);
+        lua_setfield(l,-2,id.c_str());
+    });
     lua_rawset(l,-3),lua_pop(l,1);
 }
 ItemStack stackAt(lua_State* l, int index) {
@@ -199,6 +276,7 @@ std::size_t stackBytes(const ItemStack& item) { return weight(item); }
 void openItems(lua_State* l) {
     lua_newtable(l),lua_newtable(l),lua_pushliteral(l,"k"),lua_setfield(l,-2,"__mode"),lua_setmetatable(l,-2);
     script(l).stacks = luaL_ref(l,LUA_REGISTRYINDEX);
+    library(l,"item",{{"save",safe<saveStack>},{"load",safe<loadStack>}});
     library(l,"item",{{"component",safe<component>},{"components",safe<components>},{"tagged",safe<tagged>},{"redraw",safe<redraw>}});
 }
 

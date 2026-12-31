@@ -31,6 +31,7 @@ public:
     bool suggestionsVisible() const { return !choices.empty(); }
     void setRestrictions(bool messages, bool commands);
     void readOptions();
+    std::uint64_t lineAt(int x, int y) const { return hud.serialAt(hit(x,y).row); }
     bool autoSuggestions = true, saveDrafts = false, advancedTooltips = false;
     HudInput::ChatOptions chat;
     float backgroundOpacity = .5f;
@@ -58,6 +59,7 @@ private:
     void refresh();
     void sync();
     void show();
+    void addSuggestions();
     void select(int);
     void cycle(int);
     void complete();

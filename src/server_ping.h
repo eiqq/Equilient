@@ -23,7 +23,7 @@ public:
     ServerPing(const ServerPing&) = delete;
     ServerPing& operator=(const ServerPing&) = delete;
     void start(ServerData& server);
-    bool poll(ServerList& servers, const std::function<void(int row, bool iconChanged)>& changed = {});
+    bool poll(ServerList& servers, const std::function<void(int row, bool iconChanged)>& changed = {}, bool persist = true);
     void cancel();
 
 private:

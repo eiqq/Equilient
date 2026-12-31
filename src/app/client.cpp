@@ -835,7 +835,11 @@ int wmain(int argc, wchar_t** argv) try {
                 if (scripted && !atLobby && !tabs->any()) throw std::runtime_error("서버에서 끊김");
             }
         }
-        if (reload) reload = false, addons::reload(), now().reload(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>());
+        if (reload) {
+            const bool cover = addons::Controls::packScreen;  // 애드온도 다시 시작하면서 부탁한 것을 잊는다
+            reload = false, addons::reload(), addons::Controls::packScreen = cover;
+            now().reload(play ? play->serverPacks() : std::vector<std::shared_ptr<Pack>>());
+        }
         if (tabs->busy()) tabs->run();
         if (play) play->frame();
         if (next) next->frame();
@@ -883,17 +887,18 @@ int wmain(int argc, wchar_t** argv) try {
             }
             Image picture;
             picture.width = w, picture.height = h, picture.rgba = device.read(*color);
+            const bool save = !mine || !addons::Controls::screenshot || addons::Controls::screenshot(picture);
             auto write = [picture = std::move(picture), file = fs::absolute(fs::u8path(shotName))]() mutable {
                 fs::create_directories(file.parent_path());
                 picture.flipVertically();
                 for (std::size_t i = 3; i < picture.rgba.size(); i += 4) picture.rgba[i] = 255;
                 picture.save(file);
             };
-            if (mine) savings.push_back({fs::u8path(shotName), std::async(std::launch::async, [write = std::move(write)]() mutable {
+            if (mine && save) savings.push_back({fs::u8path(shotName), std::async(std::launch::async, [write = std::move(write)]() mutable {
                 try { write(); } catch (const std::exception& e) { return std::string(e.what()); }
                 return std::string();
             })});
-            else write(), std::printf("사진 %s\n", shotName.c_str());
+            else if (!mine) write(), std::printf("사진 %s\n", shotName.c_str());
             shotName.clear();
         }
         while (!savings.empty() && savings.front().done.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -912,6 +917,7 @@ int wmain(int argc, wchar_t** argv) try {
                 Component name = Component::literal(file.filename().u8string());
                 name.style.underlined = true, name.style.clickEvent = std::make_shared<const Nbt>(std::move(click));
                 now().hud.hud.addChat(Component::translatable("screenshot.success", {std::move(name)}));
+                if (addons::Controls::screenshotSaved) addons::Controls::screenshotSaved("/screenshots/" + file.filename().u8string());
             } else {
                 now().hud.hud.addChat(Component::translatable("screenshot.failure", {Component::literal(why)}));
             }

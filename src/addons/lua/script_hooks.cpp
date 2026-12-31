@@ -288,6 +288,12 @@ int words(lua_State* l, const std::string& text) {
     }
     return n;
 }
+bool completion(lua_State* l, std::string& value) {  // 맨 위의 글이 목록에 넣을 만한가
+    luaL_checktype(l, -1, LUA_TSTRING);
+    if (const auto size = lua_rawlen(l, -1); !size || size > 256) return false;
+    value = str(l, -1, 256);
+    return utf32(value).size() <= 64 && value.find_first_of("\n\r\0", 0, 3) == value.npos && widgets::utf8(utf16(value)) == value;
+}
 Command makeCommand(Running& r, const std::string& name, const Script::Local& spec) {
     Command cmd;
     cmd.help = spec.help, cmd.usage = spec.usage;
@@ -314,14 +320,8 @@ Command makeCommand(Running& r, const std::string& name, const Script::Local& sp
             luaL_checktype(l, -1, LUA_TTABLE);
             const auto count = std::min<std::size_t>(100, lua_rawlen(l, -1));
             for (std::size_t i = 1; i <= count; ++i) {
-                lua_rawgeti(l, -1, lua_Integer(i)), luaL_checktype(l, -1, LUA_TSTRING);
-                std::size_t size = 0;
-                lua_tolstring(l, -1, &size);
-                if (size && size <= 256) {
-                    auto value = str(l, -1, 256);
-                    if (utf32(value).size() <= 64 && value.find_first_of("\n\r\0", 0, 3) == value.npos && widgets::utf8(utf16(value)) == value)
-                        out.push_back(std::move(value));
-                }
+                lua_rawgeti(l, -1, lua_Integer(i));
+                if (std::string value; completion(l, value)) out.push_back(std::move(value));
                 lua_pop(l, 1);
             }
         })) out.clear();
@@ -331,15 +331,49 @@ Command makeCommand(Running& r, const std::string& name, const Script::Local& sp
 }
 }
 
+static std::vector<Suggestion> suggest(const std::string& typed) {
+    ScreenLock lock;
+    std::vector<Suggestion> out;
+    ask(Script::Suggest, [&](lua_State* l) {
+        lua_pushlstring(l, typed.data(), typed.size()), lua_call(l, 1, 1);
+        if (!lua_istable(l, -1)) return;
+        const int answer = lua_gettop(l);
+        if (!option(l, answer, "from")) luaL_error(l, "suggest: missing from");
+        const auto from = std::size_t(integer(l, -1, 1, int(typed.size()) + 1)) - 1;
+        if (from < typed.size() && (typed[from] & 0xC0) == 0x80) luaL_error(l, "suggest: from is inside a character");
+        if (!option(l, answer, "items")) return;
+        luaL_checktype(l, -1, LUA_TTABLE);
+        const int items = lua_gettop(l);
+        const auto count = std::min<std::size_t>(100, lua_rawlen(l, items));
+        std::vector<Suggestion> mine;  // 도중에 틀리면 하나도 넣지 않는다
+        for (std::size_t i = 1; i <= count; ++i, lua_settop(l, items)) {
+            Suggestion one{from};
+            lua_rawgeti(l, items, lua_Integer(i));
+            if (lua_istable(l, -1)) {
+                const int entry = lua_gettop(l);
+                if (option(l, entry, "tooltip")) one.tooltip = std::make_shared<Component>(styled(l, -1, 1024));
+                lua_settop(l, entry);
+                if (!option(l, entry, "text")) luaL_error(l, "suggest: missing text");
+            }
+            if (completion(l, one.text)) mine.push_back(std::move(one));
+        }
+        std::move(mine.begin(), mine.end(), std::back_inserter(out));
+    });
+    return out;
+}
+
 void Running::hooks() {
     watchWorld(nullptr);
+    Controls::screenshot = nullptr, Controls::screenshotSaved = nullptr;
     Controls::title = nullptr, Controls::item = nullptr, Controls::tooltip = nullptr;
     Controls::attack = nullptr, Controls::use = nullptr, Controls::broken = nullptr;
     Controls::leaving = nullptr, Controls::transfer = nullptr;
     Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr, Controls::input = nullptr;
-    Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr, Controls::turn = nullptr, Controls::debug = nullptr;
+    Controls::screen = nullptr, Controls::send = nullptr, Controls::suggest = nullptr, Controls::particle = nullptr, Controls::turn = nullptr, Controls::debug = nullptr;
     TabHost::event = nullptr, TabHost::chat = nullptr, TabHost::title = nullptr, TabHost::menu = nullptr, Controls::toast = nullptr;
     for (auto* r = runningHead; r; r = r->next) {
+        if (attached(*r) && r->script->wants(Script::Screenshot)) Controls::screenshot = screenshot;
+        if (attached(*r) && r->script->wants(Script::ScreenshotSaved)) Controls::screenshotSaved = screenshotSaved;
         if (!r->stale && r->view() && r->script && r->script->wants(Script::Leave)) Controls::leaving = leaving;
         if (!r->stale && r->view() && r->script && r->script->wants(Script::Toast)) Controls::toast = toast;
         if (r->script && r->script->wants(Script::Session)) TabHost::event = sessionEvent;  // 세션이 바뀌는 동안에는 월드에 없다
@@ -362,6 +396,7 @@ void Running::hooks() {
         if (s.wants(Script::ScreenKey) || s.wants(Script::ScreenClick) || s.wants(Script::ScreenDrag) || s.wants(Script::ScreenWheel)) Controls::input = input;
         if (s.wants(Script::Sound)) Controls::sound = sound;
         if (s.wants(Script::Send)) Controls::send = send;
+        if (s.wants(Script::Suggest)) Controls::suggest = suggest;
         if (s.wants(Script::Turn)) Controls::turn = turned;
         if (!r->particles.empty()) Controls::particle = factor;
         if (r->changes.debug.fn >= 0) Controls::debug = debugLines;

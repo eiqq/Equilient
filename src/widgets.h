@@ -173,6 +173,7 @@ private:
 // 값은 UTF-8, 위치와 길이는 패킷·자바와 같은 UTF-16 단위다.
 class EditBox : public Widget {
 public:
+    bool masked = false;
     EditBox(ScreenHost&, GuiRect, Component label = {});
     bool bordered = true, editable = true, centered = false, textShadow = true, canLoseFocus = true, invertHighlight = true;
     std::uint32_t color = 0xffe0e0e0, disabledColor = 0xff707070;
@@ -225,6 +226,8 @@ protected:
     virtual void reveal(int index);
 private:
     std::string content;
+    std::u16string mask;
+    std::u16string_view display() const { return masked ? mask : chars; }
     mutable int cachedEnd = 0, cachedWidth = -1, cachedFirst = -1;
     int clicked(double x) const;
     int textX() const;

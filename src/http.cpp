@@ -1,4 +1,5 @@
 #include "http.h"
+#include "app_name.h"
 #include "version.h"
 #include "words.h"
 
@@ -180,6 +181,110 @@ HttpReply httpSend(const std::string& method, const std::string& url, const std:
     Bytes out;
     const int status = ask(url, headers, &body, 4 << 20, out, method.c_str());
     return {status, std::string(out.begin(), out.end())};
+}
+
+std::string webHost(std::string_view url) {
+    if (url.size() > 8192 || url.size() < 9) return {};
+    for (unsigned char c : url) if (c <= 32 || c == 127 || c == '\\') return {};
+    const auto lower = [](std::string s) {
+        for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        return s;
+    };
+    if (lower(std::string(url.substr(0, 8))) != "https://") return {};
+    url.remove_prefix(8);
+    auto host = url.substr(0, url.find_first_of("/?#"));
+    if (const auto port = host.find(':'); port != host.npos) {
+        if (host.substr(port) != ":443") return {};
+        host = host.substr(0, port);
+    }
+    if (host.size() > 253 || host.find('.') == host.npos) return {};
+    const auto result = lower(std::string(host));
+    host = result;
+    for (;;) {
+        const auto dot = host.find('.');
+        const auto part = host.substr(0, dot);
+        if (part.empty() || part.size() > 63 || part.front() == '-' || part.back() == '-' ||
+            part.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != part.npos) return {};
+        if (dot == host.npos) break;
+        host.remove_prefix(dot + 1);
+    }
+    // 숫자뿐인 끝 이름과 16진수로 적은 주소도 받지 않는다.
+    if (host == "localhost" || host.find_first_not_of("0123456789") == host.npos ||
+        (host.substr(0, 2) == "0x" && host.find_first_not_of("0123456789abcdef", 2) == host.npos)) return {};
+    return result;
+}
+
+std::string webRedirect(const std::string& url, const std::string& location) {
+    if (location.empty() || location.size() > 8192) return {};
+    for (unsigned char c : location) if (c <= 32 || c == 127 || c == '\\') return {};
+    // 절대 주소는 parse가 사용자 이름을 떼기 전에 검사한다.
+    if (location.compare(0, 2, "//") == 0) return "https:" + location;
+    const auto first = location.find_first_of(":/?#");
+    if (first != location.npos && location[first] == ':') return location;
+    if (location.front() == '?') return url.substr(0, url.find_first_of("?#")) + location;
+    const auto from = parse(url);
+    if (!from) return {};
+    const auto to = parse(location, &*from);
+    if (!to) return {};
+    return "https://" + from->host + to->path + (to->asked ? "?" + to->query : "");
+}
+
+WebReply httpWeb(const WebRequest& request) {
+    const auto host = webHost(request.url);
+    const auto to = parse(request.url);
+    if (!to || host.empty() || request.body.size() > (1u << 20)) fail("address");
+    const auto left = [&] {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(request.until - std::chrono::steady_clock::now()).count();
+        if (ms <= 0) throw std::runtime_error("timeout");
+        return int(std::min<std::int64_t>(ms, 15000));
+    };
+    // 계정이나 다른 다운로드가 쓴 연결과 인증 정보를 함께 쓰지 않는다.
+    Handle session(WinHttpOpen(L"" APP_NAME "/" APP_VERSION, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0));
+    const int ms = left();
+    if (!session || !WinHttpSetTimeouts(session.get(), ms, ms, ms, ms)) fail("session");
+    Handle connection(WinHttpConnect(session.get(), wide(host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0));
+    if (!connection) fail("connect");
+    const auto path = wide((to->path.empty() ? "/" : to->path) + (to->asked ? "?" + to->query : ""));
+    Handle call(WinHttpOpenRequest(connection.get(), request.post ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE));
+    DWORD off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+    DWORD auth = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
+    if (!call || !WinHttpSetOption(call.get(), WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off) ||
+        !WinHttpSetOption(call.get(), WINHTTP_OPTION_AUTOLOGON_POLICY, &auth, sizeof auth)) fail("request");
+    for (const auto& [key, value] : request.headers)
+        if (!WinHttpAddRequestHeaders(call.get(), wide(key + ": " + value).c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD)) fail("header");
+    const DWORD size = DWORD(request.body.size());
+    if (!WinHttpSendRequest(call.get(), nullptr, 0, size ? const_cast<char*>(request.body.data()) : nullptr, size, size, 0)) fail("send");
+    const auto timeout = [&] {
+        const int remaining = left();
+        if (!WinHttpSetTimeouts(call.get(), remaining, remaining, remaining, remaining)) fail("timeout");
+    };
+    timeout();
+    if (!WinHttpReceiveResponse(call.get(), nullptr)) fail("response");
+    WebReply reply;
+    DWORD status = 0, bytes = sizeof status;
+    if (!WinHttpQueryHeaders(call.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &bytes, nullptr)) fail("status");
+    reply.status = int(status);
+    const auto header = [&](DWORD which) -> std::string {
+        std::wstring value(8192, L'\0');
+        DWORD n = DWORD(value.size() * sizeof(wchar_t));
+        if (!WinHttpQueryHeaders(call.get(), which, nullptr, value.data(), &n, nullptr)) {
+            if (GetLastError() == ERROR_WINHTTP_HEADER_NOT_FOUND) return {};
+            fail("header");
+        }
+        return std::filesystem::path(value.substr(0, n / sizeof(wchar_t))).u8string();
+    };
+    reply.type = header(WINHTTP_QUERY_CONTENT_TYPE);
+    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) reply.location = header(WINHTTP_QUERY_LOCATION);
+    if (!reply.location.empty()) return reply;
+    for (;;) {
+        timeout();
+        char buffer[16384];
+        DWORD got = 0;
+        if (!WinHttpReadData(call.get(), buffer, sizeof buffer, &got)) fail("read");
+        if (!got) return reply;
+        if (reply.body.size() + got > (4u << 20)) throw std::runtime_error("reply too large");
+        reply.body.append(buffer, got);
+    }
 }
 
 template <std::size_t N> static std::string hashed(BCRYPT_ALG_HANDLE kind, const Bytes& data) {

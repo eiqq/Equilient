@@ -3,12 +3,40 @@
 #include "../../block_group.h"
 #include "../../gizmos.h"
 #include "../../model_drawer.h"
+#include "../../picture_file.h"
 #include "../../screen.h"
 
 #include <cstring>
+#include <future>
+#include <thread>
 #include <new>
 
 namespace mc::addons::lua {
+
+struct PictureData {
+    std::string bytes;
+    std::optional<Image> image;
+    std::promise<void> complete;
+    std::future<void> ready = complete.get_future();
+    bool done(int ms = 0) const {
+        return ready.wait_for(std::chrono::milliseconds(ms)) == std::future_status::ready;
+    }
+    void decode() {
+        try { image = decodePicture(Bytes(bytes.begin(), bytes.end()), kPicture, kPicture); }
+        catch (const std::exception&) {}
+        complete.set_value();
+    }
+};
+static bool encoded(std::string_view data) {
+    return data.substr(0, 8) == "\x89PNG\r\n\x1a\n" || data.substr(0, 3) == "\xff\xd8\xff";
+}
+std::shared_ptr<PictureData> decodeReceived(const std::string& bytes) {
+    if (!encoded(bytes)) return {};
+    auto job = std::make_shared<PictureData>();
+    job->bytes = bytes;
+    job->decode();
+    return job;
+}
 
 struct Thing {  // w:item 하나. 모델은 처음 그릴 때 고른다
     ItemStack stack;
@@ -38,13 +66,73 @@ int pixel(lua_State* l, int index, int high, int low = 0) {
     if (v < low || v > high) luaL_argerror(l, index, "pixel out of range");
     return int(v);
 }
-int make(lua_State* l) {
+Picture* keepPicture(lua_State* l, int w, int h) {
     Script& s = script(l);
-    if (s.drawn >= kPictures) return luaL_error(l, "too many pictures");
-    const int w = pixel(l, 1, kPicture, 1), h = pixel(l, 2, kPicture, 1);
+    if (s.drawn >= kPictures) luaL_error(l, "client.picture: too many pictures");
     Picture* const made = newPicture(l, w, h);
     lua_pushvalue(l, -1), luaL_ref(l, LUA_REGISTRYINDEX);  // 메모리가 모자라면 여기서 그만둔다
-    return s.pictures.push_back(made), s.drawn++, 1;
+    return s.pictures.push_back(made), s.drawn++, made;
+}
+int make(lua_State* l) {
+    if (lua_gettop(l) != 1 || lua_type(l, 1) != LUA_TSTRING) return keepPicture(l, pixel(l, 1, kPicture, 1), pixel(l, 2, kPicture, 1)), 1;
+    std::size_t size;
+    const char* bytes = lua_tolstring(l, 1, &size);
+    const std::string_view data(bytes, size);
+    if (size > kRead || !encoded(data)) return lua_pushnil(l), 1;
+    Script& s = script(l);
+    if (s.drawn >= kPictures) return lua_pushnil(l), 1;
+    // 웹 응답은 미리 풀어 둔다. 파일에서 읽은 큰 그림 때문에 게임이 멈추지 않게 한다.
+    auto& jobs = s.decoding;
+    auto job = s.received && s.received->bytes == data ? s.received : nullptr;
+    if (!job) {
+        auto it = std::find_if(jobs.begin(), jobs.end(), [&](const auto& j) { return j->bytes == data; });
+        if (it == jobs.end()) {
+            if (jobs.size() >= 4) jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [](const auto& j) { return j->done(); }), jobs.end());  // 다시 찾지 않은 것
+            if (jobs.size() >= 4) return lua_pushnil(l), 1;
+            auto next = std::make_shared<PictureData>();
+            next->bytes.assign(data);
+            std::thread([next] { next->decode(); }).detach();
+            it = jobs.insert(jobs.end(), std::move(next));
+        }
+        if (!(*it)->done(2)) return lua_pushnil(l), 1;
+        job = std::move(*it), jobs.erase(it);
+    }
+    if (!job->image) return lua_pushnil(l), 1;
+    const auto& image = *job->image;
+    auto* p = keepPicture(l, image.width, image.height);
+    return std::memcpy(p->pixels(), image.rgba.data(), image.rgba.size()), 1;
+}
+constexpr const char* kShot = "equilient.shot";
+const Image* currentShot(lua_State* l) {
+    const auto id = *static_cast<std::uint64_t*>(luaL_checkudata(l, 1, kShot));
+    return script(l).shotNumber == id ? script(l).shot : nullptr;
+}
+int copyShot(lua_State* l) {
+    if (lua_gettop(l) != 1) return luaL_error(l, "shot:copy takes no arguments");
+    const auto* shot = currentShot(l);
+    if (!shot) return lua_pushboolean(l, 0), 1;
+    Image image = *shot;
+    image.flipVertically();
+    for (std::size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = 255;
+    return lua_pushboolean(l, copyPicture(image)), 1;
+}
+int shotPicture(lua_State* l) {
+    if (lua_gettop(l) != 2) return luaL_error(l, "shot:picture expects a width");
+    const auto* shot = currentShot(l);
+    const int limit = integer(l, 2, 1, kPicture);
+    if (!shot || script(l).drawn >= kPictures) return lua_pushnil(l), 1;
+    const double scale = std::min({1., double(limit) / shot->width, double(kPicture) / shot->height});
+    const int w = std::max(1, int(shot->width * scale)), h = std::max(1, int(shot->height * scale));
+    auto* to = keepPicture(l, w, h)->pixels();
+    for (int y = 0; y < h; ++y) {
+        const int row = shot->height - 1 - y * shot->height / h;
+        for (int x = 0; x < w; ++x, to += 4) {
+            const auto offset = (std::size_t(row) * shot->width + x * shot->width / w) * 4;
+            std::memcpy(to, shot->rgba.data() + offset, 3);
+            to[3] = 255;
+        }
+    }
+    return 1;
 }
 Picture& need(lua_State* l) {
     auto& p = *static_cast<Picture*>(luaL_checkudata(l, 1, kImage));
@@ -280,7 +368,35 @@ Picture* newPicture(lua_State* l, int w, int h) {
 }
 Picture* picture(lua_State* l, int index) { return static_cast<Picture*>(luaL_testudata(l, index, kImage)); }
 
+bool screenshot(const Image& picture) {
+    bool save = true;
+    for (auto* r = runningHead; r; r = r->next) if (attached(*r) && r->script->wants(Script::Screenshot)) {
+        auto& s = *r->script;
+        const auto since = Clock::now();
+        const auto& handlers = s.handlers[Script::Screenshot];
+        for (std::size_t i = 0, n = handlers.size(); i < n && !s.off; ++i) {
+            bool no = false;
+            const bool ok = s.call([&](lua_State* l) {
+                lua_rawgeti(l, LUA_REGISTRYINDEX, handlers[i]);
+                *static_cast<std::uint64_t*>(lua_newuserdatauv(l, sizeof s.shotNumber, 0)) = ++s.shotNumber;
+                luaL_setmetatable(l, kShot);
+                s.shot = &picture;
+                struct Reset { Script& s; ~Reset() { s.shot = nullptr; } } reset{s};
+                lua_call(l, 1, 1);
+                no = lua_isboolean(l, -1) && !lua_toboolean(l, -1);
+            }, Script::left(since));
+            if (ok && no) save = false;
+        }
+    }
+    return save;
+}
+void screenshotSaved(const std::string& path) {
+    for (auto* r = runningHead; r; r = r->next) if (attached(*r) && r->script->wants(Script::ScreenshotSaved))
+        r->script->fire(Script::ScreenshotSaved, [&](lua_State* l) { return lua_pushlstring(l, path.data(), path.size()), 1; });
+}
 void openShapes(lua_State* l) {
+    methods(l, kShot, {{"copy", safe<copyShot>}, {"picture", safe<shotPicture>}});
+    lua_pop(l, 1);
     methods(l, kImage, {{"set", safe<set>}, {"get", safe<get>}, {"fill", safe<fill>}});
     lua_pop(l, 1);
     methods(l, kGroup, {{"set", safe<put>}, {"clear", safe<empty>}});

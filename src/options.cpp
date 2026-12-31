@@ -2,6 +2,10 @@
 #include "addons/addons.h"
 #include "json.h"
 #include "version.h"
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -19,6 +23,8 @@ struct Field {
     std::vector<std::string> choices, presets;
     std::size_t index = 0;
     bool ours = false, extra = false;  // 바닐라에 없는 것, 그 가운데 애드온의 것 (Options::extras)
+    int letters = 0;
+    bool secret = false;
     int mask = 0, sound = -1, key = -1, toggle = -1;
     int Options::*integer = nullptr;
     float Options::*real = nullptr;
@@ -44,7 +50,13 @@ void readTable(const char* name, F line) {
     for (std::string s; std::getline(f, s);) if (!s.empty()) line(split(s, '\t'));
 }
 
+std::string quote(const std::string& input);
 struct OptionTable {
+    struct Private {
+        decltype(addons::Setting::secret) file = nullptr;
+        std::vector<std::size_t> fields;
+    };
+    std::map<std::string, Private> secrets;
     std::vector<Field> fields;
     std::unordered_map<std::string, std::size_t> ids;
     Field& at(const std::string& name) { return fields.at(ids.at(name)); }
@@ -78,6 +90,17 @@ struct OptionTable {
         zoom.integer = &Options::zoomStrength, zoom.kind = "int", zoom.choices = {"2", "10"};
         for (const addons::Addon* a : addons::active()) for (const addons::Setting& s : a->settings) {
             if (s.kind == addons::Setting::Header || s.kind == addons::Setting::KeyRow || s.kind == addons::Setting::ButtonRow) continue;
+            if (s.kind == addons::Setting::TextRow) {
+                auto& f = ours(std::string("equilient.") + s.id, quote(s.initialText));
+                f.letters = s.most;
+                if (s.secret) {
+                    f.secret = true;
+                    auto& group = secrets[a->id];
+                    group.file = s.secret;
+                    group.fields.push_back(f.index);
+                }
+                continue;
+            }
             const bool two = s.kind == addons::Setting::Toggle;
             Field& f = ours(std::string("equilient.") + s.id, two ? s.initial ? "true" : "false" : std::to_string(s.initial));
             f.extra = true;
@@ -248,9 +271,25 @@ float asFloat(const Field& field, const std::string& value) {
 
 }  // namespace
 
+bool Options::validText(std::string_view value, int most) {
+    if (value.empty()) return true;
+    if (value.size() > std::size_t(most) * 4) return false;
+    std::wstring units(value.size(), L'\0');
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), int(value.size()), units.data(), int(units.size()));
+    if (!n) return false;
+    units.resize(n);
+    for (wchar_t c : units) {
+        if (c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029) return false;
+        if ((c < 0xdc00 || c > 0xdfff) && --most < 0) return false;
+    }
+    return true;
+}
 Options::Options() {
     values.resize(table().fields.size());
-    for (const auto& f : table().fields) assign(f.name, f.initial);
+    for (const auto& f : table().fields) {
+        if (f.letters) extraText[f.name.substr(10)] = Json::parse(f.initial).string();
+        else assign(f.name, f.initial);
+    }
 }
 
 void Options::assign(const std::string& name, const std::string& value) {
@@ -265,6 +304,16 @@ void Options::assign(const std::string& name, const std::string& value) {
         return;
     }
     if (f->key >= 0) { keys.bind(f->key, KeyBinds::parse(value)); return; }
+    if (f->letters) {
+        if (f->secret) return;
+        auto& text = extraText[name.substr(10)];
+        text = Json::parse(f->initial).string();
+        try {
+            auto j = Json::parse(value);
+            if (j.is(Json::Type::String) && validText(j.string(), f->letters)) text = j.string();
+        } catch (const JsonError&) {}
+        return;
+    }
     if (name == "version") return;
     try {
         if (name == "resourcePacks" || name == "incompatibleResourcePacks") {
@@ -328,6 +377,7 @@ std::string Options::get(const std::string& name) const {
         return {};
     }
     if (f->key >= 0) return KeyBinds::name(keys[f->key].key);
+    if (f->letters) return f->secret ? std::string() : quote(extraText.at(name.substr(10)));
     if (f->mask) return boolean((modelParts & f->mask) != 0);
     if (f->sound >= 0) return decimal(soundVolumes.at(f->sound));
     if (f->toggle >= 0) return boolean(keys[f->toggle].toggle);
@@ -382,8 +432,9 @@ void Options::applyPreset(const std::string& name, bool anisotropyIssues, const 
 }
 
 bool Options::load(const std::string& path) {
-    std::ifstream in(std::filesystem::u8path(path));
-    if (!in) return false;
+    const auto file = std::filesystem::u8path(path);
+    std::ifstream in(file);
+    if (!in && table().secrets.empty()) return false;
     Options next;
     for (std::string line; std::getline(in, line);) {
         const auto colon = line.find(':');
@@ -391,19 +442,56 @@ bool Options::load(const std::string& path) {
         else next.assign(line.substr(0, colon), line.substr(colon + 1));
     }
     if (in.bad()) return false;
+    for (const auto& [id, group] : table().secrets) {
+        std::string data;
+        const auto from = file.parent_path() / "addons-data" / (id + ".secrets.json");
+        std::error_code failed;
+        if (!group.file(from, data, false)) {
+            if (std::filesystem::exists(from, failed) || failed) next.unread.insert(id);
+            continue;
+        }
+        try {
+            const auto doc = Json::parse(data);
+            for (auto index : group.fields) {
+                const auto& f = table().fields[index];
+                const auto key = f.name.substr(10);
+                const Json* v = doc.find(key);
+                if (v && v->is(Json::Type::String) && validText(v->string(), f.letters)) next.extraText[key] = v->string();
+            }
+        } catch (const JsonError&) { next.unread.insert(id); }
+    }
     *this = std::move(next);
-    return true;
+    return in.is_open();
 }
 
 bool Options::save(const std::string& path) const {
     std::ofstream out(std::filesystem::u8path(path), std::ios::binary);
     if (!out) return false;
-    for (const auto& f : table().fields)
-        if (const std::string value = get(f.name); !f.ours || value != f.initial) out << f.name << ':' << value << "\r\n";  // 우리 것을 안 쓰면 바닐라와 같은 파일이다
+    for (const auto& f : table().fields) {
+        if (f.secret) continue;
+        if (const std::string value = get(f.name); !f.ours || value != f.initial) out << f.name << ':' << value << "\r\n";
+    }
     if (!fullscreenResolution.empty()) out << "fullscreenResolution:" << fullscreenResolution << "\r\n";
     for (const auto& line : unknown) out << line << "\r\n";
     out.close();
-    return !out.fail();
+    if (out.fail()) return false;
+    for (const auto& [id, group] : table().secrets) {
+        const auto to = std::filesystem::u8path(path).parent_path() / "addons-data" / (id + ".secrets.json");
+        std::string data = "{", before;
+        for (auto index : group.fields) {
+            const auto& f = table().fields[index];
+            const auto key = f.name.substr(10);
+            const auto value = quote(extraText.at(key));
+            if (value == f.initial) continue;
+            if (data.size() > 1) data += ',';
+            data += quote(key) + ":" + value;
+        }
+        data += '}';
+        if (data == "{}" && unread.count(id)) continue;
+        if (group.file(to, before, false) ? data == before : data == "{}") continue;
+        if (!group.file(to, data, true)) return false;
+    }
+    return true;
 }
 
 }  // namespace mc

@@ -1,7 +1,8 @@
-// Lua 에 내주는 것 가운데 게임 세계: player, world, server. 읽기만 한다
+// Lua 에 내주는 것 가운데 게임 세계: player, world, server
 #include "script.h"
 
 #include "../../entity_data.h"
+#include "../../container_screen.h"
 #include "../../entity_motion.h"
 #include "../../hud_feed.h"
 #include "../../item_tooltip.h"
@@ -138,17 +139,33 @@ int selected(lua_State* l) {
     const Here at(l);
     return at.me ? (lua_pushinteger(l, at.view.at.ui.play.inventory.selected() + 1), 1) : 0;
 }
-const ItemStack* slot(lua_State* l, const Inventory& all) {  // "mainhand" ... 나 1..36 (1..9 단축 칸)
+int slotIndex(lua_State* l, bool writing) {
     static const char* const kNames[] = {"mainhand", "offhand", "head", "chest", "legs", "feet", nullptr};
     static const int kSlots[] = {-1, 40, 39, 38, 37, 36};
-    if (lua_type(l, 1) == LUA_TNUMBER) return &all.item(whole(l, 1, 1, 36) - 1);
+    if (lua_type(l, 1) == LUA_TNUMBER) return (writing ? integer(l, 1, 1, 36) : whole(l, 1, 1, 36)) - 1;
     const int which = luaL_checkoption(l, 1, nullptr, kNames);
-    return which ? &all.item(kSlots[which]) : &all.hand();
+    if (writing && (!which || str(l, 1, 16) != kNames[which])) return luaL_error(l, "player.set_slot: invalid slot");
+    return kSlots[which];
 }
 int item(lua_State* l) {
     const Here at(l);
-    const ItemStack* stack = slot(l, at.view.at.ui.play.inventory);
-    return at.me && pushItem(l, *stack, at.view.at.ui.language);
+    const auto& inventory = at.view.at.ui.play.inventory;
+    const int index = slotIndex(l, false);
+    return at.me && pushItem(l, index < 0 ? inventory.hand() : inventory.item(index), at.view.at.ui.language);
+}
+int setSlot(lua_State* l) {
+    if (lua_gettop(l) != 2) return luaL_error(l, "player.set_slot expects a slot and a stack or nil");
+    const int index = slotIndex(l, true);
+    const Here at(l);
+    auto& r = script(l).owner;
+    auto& ui = at.view.at.ui;
+    // 그리거나 묻는 도중에는 그 아이템을 쥐고 있다
+    if (!at.me || !ui.play.infiniteItems() || r.placements >= 40 || ScreenLock::depth || script(l).canvas) return lua_pushboolean(l, 0), 1;
+    auto stack = lua_isnil(l, 2) ? ItemStack{} : stackAt(l, 2);
+    if (stack.item == "minecraft:air") stack = {};
+    const bool ok = setCreativeSlot(ui, index, std::move(stack));
+    if (ok) ++r.placements;
+    return lua_pushboolean(l, ok), 1;
 }
 int effects(lua_State* l) {
     const Here at(l);
@@ -794,7 +811,7 @@ void openWorld(lua_State* l) {
     const View* v = script(l).owner.view();
     lua_createtable(l, v ? int(v->at.ui.game.blocks.types.size()) : 0, 0);
     script(l).names = luaL_ref(l, LUA_REGISTRYINDEX);
-    library(l, "player", {{"vehicle", ask<vehicle>}, {"using", ask<usingItem>}});
+    library(l, "player", {{"vehicle", ask<vehicle>}, {"using", ask<usingItem>}, {"set_slot", safe<setSlot>}});
     library(l, "player", {{"uuid", ask<uuid>}, {"team", ask<myTeam>}, {"cooldown", ask<cooldown>}, {"flying", ask<able<&Game::flying>>}, {"can_fly", ask<able<&Game::mayFly>>},
                           {"swimming", ask<moving<&PlayerPhysics::swimming>>}, {"gliding", ask<moving<&PlayerPhysics::fallFlying>>}, {"last_death", ask<lastDeath>}});
     library(l, "player", {{"name", ask<name>}, {"pos", ask<pos>}, {"rotation", ask<rotation>}, {"velocity", ask<velocity>}, {"health", ask<health>}, {"food", ask<food>},

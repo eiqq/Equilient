@@ -3,6 +3,8 @@
 
 #include "../../json.h"
 #include "../../key_binds.h"
+#include "../../options.h"
+#include "../../http.h"
 #include "../../version.h"
 
 #include <algorithm>
@@ -126,6 +128,18 @@ void settings(Loaded& p, const Json& list) {
         if (kind == "toggle") {
             if (first && !first->is(Type::Bool)) bad(in + "\"default\" must be true or false", in + "\"default\" 는 true 나 false 여야 합니다");
             made.initial = first && first->boolean();
+        } else if (kind == "text") {
+            made.kind = Setting::TextRow;
+            made.most = s.find("max") ? whole(*s.find("max"), in + "max", 1, 1000) : 100;
+            if (first) {
+                if (!first->is(Type::String) || !Options::validText(first->string(), made.most))
+                    bad(in + "invalid default text", in + "처음 글이 잘못되었습니다");
+                made.initialText = keep(p, first->string());
+            }
+            if (const Json* hide = s.find("secret")) {
+                if (!hide->is(Type::Bool)) bad(in + "secret must be true or false", in + "secret은 true나 false여야 합니다");
+                if (hide->boolean()) made.secret = privateSettings;
+            }
         } else if (kind == "slider") {
             made.kind = Setting::Slider;
             made.least = whole(need(s, "min", in), in + "\"min\"", -1000000, 1000000), made.most = whole(need(s, "max", in), in + "\"max\"", made.least + 1, 1000000);
@@ -139,9 +153,9 @@ void settings(Loaded& p, const Json& list) {
             made.kind = Setting::Choice, made.least = 1, made.most = int(options.items().size());  // Lua 처럼 1 부터 센다
             for (int i = 1; i <= made.most; i++) say(label + "." + std::to_string(i), words(p, options.items()[std::size_t(i - 1)], in + "\"options\""));
             made.initial = first ? whole(*first, in + "\"default\"", 1, made.most) : 1;
-        } else bad(in + "\"type\" must be toggle, slider, choice or header", in + "\"type\" 은 toggle, slider, choice, header 가운데 하나여야 합니다");
+        } else bad(in + "\"type\" must be toggle, slider, choice, text or header", in + "\"type\" 은 toggle, slider, choice, text, header 가운데 하나여야 합니다");
         p.addon.settings.push_back(made);
-        p.options.push_back({own, saved, made.kind});
+        p.options.push_back({own, saved, made.kind, made.secret != nullptr});
     }
 }
 
@@ -184,6 +198,15 @@ void manifest(Loaded& p, const Pack& files, const std::string& version) {
         }
     }
     if (const Json* list = j.find("keys")) keys(p, *list);
+    if (const Json* list = j.find("web")) {
+        if (!list->is(Type::Array) || list->items().size() > 16) bad("web must list up to 16 hosts", "web에는 호스트를 16개까지 적습니다");
+        for (const auto& entry : list->items()) {
+            auto name = entry.is(Type::String) ? entry.string() : std::string();
+            for (char& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            if (name.empty() || name != webHost("https://" + name) || !p.web.insert(name).second)
+                bad("invalid or repeated host in web", "web의 호스트가 잘못되었거나 겹칩니다");
+        }
+    }
     if (const Json* list = j.find("settings")) settings(p, *list);
 }
 

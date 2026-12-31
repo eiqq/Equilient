@@ -188,7 +188,7 @@ void openAct(lua_State* l) {
     library(l, "player", {{"look", safe<look>}, {"select", safe<selectSlot>}, {"swap", safe<swapSlots>}});
     library(l, "chat", {{"send", safe<chat>}});
     library(l, "screen", {{"close", safe<closeMenu>}, {"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}, {"cursor", safe<cursor>}, {"hovered", safe<hovered>}, {"position", safe<position>},
-                          {"server_columns", safe<serverColumns>}, {"server_address", safe<flag<&Adjustments::serverAddress>>}, {"confirm_leave", safe<flag<&Adjustments::confirmLeave>>}});
+                          {"server_columns", safe<serverColumns>}, {"server_address", safe<flag<&Adjustments::serverAddress>>}, {"server_preview", safe<flag<&Adjustments::serverPreview>>}, {"confirm_leave", safe<flag<&Adjustments::confirmLeave>>}});
     openContainer(l);
 }
 

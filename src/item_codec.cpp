@@ -552,6 +552,13 @@ std::string utf8Of(char32_t c) {
 class SnbtParser {
 public:
     explicit SnbtParser(std::string_view text) : s(text) {}
+    Nbt take(std::string_view& rest) {
+        limited = true;
+        Nbt n = value();
+        next();
+        rest.remove_prefix(at);
+        return n;
+    }
     Nbt whole() {
         Nbt n = value();
         if (next(), at != s.size()) fail();
@@ -643,7 +650,10 @@ private:
         }
         at++;
     }
-    Nbt value() {
+    bool limited = false;
+    int left = 65536;
+    Nbt value(int depth = 0) {
+        if (limited && (depth > 64 || --left < 0)) fail();
         switch (const char c = next()) {
             case '"': case '\'': return str(quoted());
             case '{': {
@@ -652,7 +662,8 @@ private:
                 items('}', [&] {
                     std::string key = text();
                     expect(':');
-                    Nbt read = value();
+                    if (limited && n.fields.size() >= 4096) fail();
+                    Nbt read = value(depth + 1);
                     const auto same = std::find_if(n.fields.begin(), n.fields.end(), [&](const auto& f) { return f.first == key; });
                     if (same != n.fields.end()) same->second = std::move(read);  // 같은 이름이 두 번이면 뒤의 것
                     else n.fields.emplace_back(std::move(key), std::move(read));
@@ -677,7 +688,7 @@ private:
                     at = start;  // B, I, L 로 시작하는 글자의 목록
                 }
                 Nbt n = make(Nbt::List);
-                items(']', [&] { n.list.push_back(value()); });
+                items(']', [&] { n.list.push_back(value(depth + 1)); });
                 return n;
             }
             default: {
@@ -704,6 +715,7 @@ std::string snbt(const Nbt& tag) {
     return out;
 }
 Nbt parseSnbt(std::string_view text) { return SnbtParser(text).whole(); }
+Nbt takeSnbt(std::string_view& text) { return SnbtParser(text).take(text); }
 
 Nbt readTag(Reader& r) {
     Nbt n = Nbt::read(r);

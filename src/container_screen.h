@@ -9,6 +9,7 @@ std::unique_ptr<Screen> containerScreen(ScreenHost&);
 void containerPacket(ScreenHost&, const Packet&);
 std::unique_ptr<Screen> creativeScreen(ScreenHost&);
 bool isCreativeScreen(const Screen*);
+bool setCreativeSlot(ScreenHost&, int index, ItemStack stack);
 void creativeHotbar(ScreenHost&, int index, bool load);
 
 namespace containers {

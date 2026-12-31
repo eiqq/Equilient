@@ -112,6 +112,13 @@ int language(lua_State* l) {
     if (known) PackHost::now->language(code);
     return lua_pushboolean(l, known), 1;
 }
+int packScreen(lua_State* l) {
+    luaL_checktype(l, 1, LUA_TBOOLEAN);
+    auto& r = script(l).owner;
+    const bool bare = !lua_toboolean(l, 1);
+    if (std::exchange(r.changes.barePacks, bare) != bare) r.refresh(false);
+    return 0;
+}
 int languages(lua_State* l) {
     lua_newtable(l);
     int n = 0;
@@ -133,7 +140,7 @@ int flash(lua_State*) {
 void openWindow(lua_State* l) {
     library(l, "window", {{"mode", safe<mode>}, {"start", safe<start>}, {"monitors", safe<monitors>}, {"monitor", safe<monitor>}, {"grab", safe<grab>}, {"minimize", safe<minimize>},
                           {"title", safe<title>}, {"size", safe<size>}, {"flash", safe<flash>}, {"background_fps", safe<backgroundFps>}});
-    library(l, "client", {{"reload", safe<reload>}, {"language", safe<language>}, {"languages", safe<languages>}});
+    library(l, "client", {{"reload", safe<reload>}, {"language", safe<language>}, {"languages", safe<languages>}, {"pack_screen", safe<packScreen>}});
 }
 
 }  // namespace mc::addons::lua

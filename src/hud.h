@@ -176,6 +176,16 @@ public:
     void clearTitles();
     void setOverlayMessage(Component text, bool animate = false);
     enum class ChatSource { Client, Server, Player };
+    struct ChatLine {
+        Component text;
+        std::uint64_t serial;
+        std::string kind, sender;
+        std::optional<Uuid> uuid;
+    };
+    static std::uint64_t chatSerial();
+    const ChatLine* chatLine(std::uint64_t serial) const;
+    std::uint64_t serialAt(int row);
+    bool editChat(std::uint64_t serial, std::optional<Component> text);
     void addChat(Component text, std::optional<HudInput::Tag> tag = {}, std::uint64_t id = 0, ChatSource source = ChatSource::Client, const ChatInfo* info = nullptr);
     void overlayChat(Component text);
     bool chatPoint(float& x, float& y) const;
@@ -217,7 +227,7 @@ private:
     Layer layer(GuiGraphics& g, const HudInput& in, HudParts::Id id, GuiRect box, Portion portion = Whole);
     void rows(GuiGraphics& g, const HudInput& in);
     bool shown(HudParts::Id id) const { return custom && custom->entries[id].show && !custom->entries[id].hidden; }
-    bool filter(Component& text, const ChatInfo& info, std::optional<HudInput::Tag>* tag = nullptr);
+    bool filter(Component& text, const ChatInfo& info, ChatEdit& edit, std::optional<HudInput::Tag>* tag = nullptr);
     void crosshair(GuiGraphics& g, const HudInput& in);
     void hotbar(GuiGraphics& g, const HudInput& in);
     void effects(GuiGraphics& g, const HudInput& in);
@@ -239,19 +249,20 @@ private:
     std::map<std::string, WayStyle> styles;
     struct TabHealth { int last, displayed, update = 0, until = 0; };
     std::map<Uuid, TabHealth> tabHearts;
-    struct Message {
-        Component text;
+    struct Message : ChatLine {
         std::optional<HudInput::Tag> tag;
         int tick;
         std::vector<StyledText> lines;
         std::uint64_t id = 0;
         ChatSource source;
+        bool secure, stale = false, dead = false;  // 서명된 말 · 애드온이 고쳤다 · 지웠다. 화면에는 다음에 줄을 나눌 때 옮긴다 (그리는 도중에도 고친다)
         std::vector<std::shared_ptr<ChatGuest::Note>> notes;  // 붙은 애드온마다 이 말에 딸려 둔 것 (guests 의 차례). 붙은 것이 없으면 비어 있다
         int tail = 0, host = 0;                  // 줄의 끝에 비워 둔 줄의 수와 그 줄의 주인 (guests 의 차례)
         bool laid = false;                       // 줄로 나눈 적이 있다
     };
     Message* messageAt(int row, bool* tail = nullptr);
     std::deque<Message> messages;
+    bool chatEdited = false;
     std::size_t chatReady = 0;  // 앞에서부터 이만큼은 줄로 나누어 세었다. 새로 온 말만 나눈다
     int chatLines = 0;
     int chatScroll = 0, chatWidth = 0, chatCount = 0, visibility = 0;

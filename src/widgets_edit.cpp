@@ -77,7 +77,7 @@ int EditBox::displayedEnd() const {
     if (cachedFirst != first || cachedWidth != innerWidth()) {
         cachedFirst = first;
         cachedWidth = innerWidth();
-        cachedEnd = first + fit(host.font, Units(chars).substr(first),innerWidth());
+        cachedEnd = first + fit(host.font, display().substr(first),innerWidth());
     }
     return cachedEnd;
 }
@@ -93,7 +93,7 @@ std::string EditBox::selectedText() const {
 void EditBox::reveal(int index) {
     first = std::min(first,length());
     int end = displayedEnd();
-    if (index == first) first -= fit(host.font,chars,innerWidth(),true);
+    if (index == first) first -= fit(host.font,display(),innerWidth(),true);
     if (index > end) first += index-end;
     else if (index <= first) first = index;
     first = std::clamp(first,0,length());
@@ -117,6 +117,7 @@ bool EditBox::replace(std::u16string text, int at) {
     auto encoded = widgets::utf8(text);
     if (filter && !filter(encoded)) return false;
     chars = std::move(text);
+    if (masked) mask.assign(chars.size(),u'*');
     content = std::move(encoded);
     cachedFirst = -1;
     if (multi) { pos = mark = at; changed(); }
@@ -173,7 +174,8 @@ void EditBox::edit() {
     if (host.lastPreedit) preedit(host.lastPreedit);
 }
 int EditBox::clicked(double x) const {
-    return first + fit(host.font,Units(chars).substr(first),std::min(innerWidth(),int(std::floor(x))-textX()));
+    int at = first + fit(host.font,display().substr(first),std::min(innerWidth(),int(std::floor(x))-textX()));
+    return masked && pairAt(chars,at) ? at+1 : at;
 }
 bool EditBox::pressed(const MousePress& e) {
     if (!enabled() || e.button != 1 || !contains(e.x,e.y)) return false;
@@ -201,6 +203,7 @@ bool EditBox::key(const KeyPress& e) {
     if (ctrl && !shift && !e.mods.alt()) {
         if (e.code == 'a') { moveCursorTo(length()); setHighlightPos(0); return true; }
         if (e.code == 'c' || e.code == 'x') {
+            if (masked) return true;
             if (host.copy) host.copy(selectedText());
             if (e.code == 'x' && editable) insertText("");
             return true;
@@ -244,6 +247,7 @@ void EditBox::preedit(const std::optional<Preedit>& e) {
 void EditBox::drawPreedit(GuiGraphics& g) {
     if (!composition || !visible || !focused) return;
     auto s = utf32(composition->text);
+    if (masked) s.assign(s.size(),U'*');
     int n = int(s.size()), at = composition->caret;
     if (at < 0 || at > n) at = n;
     int end = at + std::clamp(composition->selected,0,n-at);
@@ -272,7 +276,7 @@ void EditBox::render(GuiGraphics& g, int, int, float) {
     int end = displayedEnd(), origin = textX(), x = origin, y = box.y + (bordered ? (box.h-8)/2 : 0);
     bool visibleCursor = pos >= first && pos <= end;
     auto show = [&](int start, int stop) {
-        auto s = Units(chars).substr(start,stop-start);
+        auto s = display().substr(start,stop-start);
         auto line = formatter ? formatter(widgets::utf8(s),start) : plain(s);
         g.text(line,x,y,ink,textShadow);
         return g.font.width(line);
@@ -286,7 +290,7 @@ void EditBox::render(GuiGraphics& g, int, int, float) {
     if (!inserting && suggestion) g.text(*suggestion,x-1,y,0xff808080,textShadow);
     int selection = std::clamp(mark,first,end);
     if (selection != pos) {
-        int sx = origin + width(&g.font,Units(chars).substr(first,selection-first));
+        int sx = origin + width(&g.font,display().substr(first,selection-first));
         widgets::highlight(g,std::min(x,box.right()),y-1,std::min(sx-1,box.right()),y+10,invertHighlight);
     }
     if (writing() && visibleCursor && (now()-focusTime)/300%2 == 0) {

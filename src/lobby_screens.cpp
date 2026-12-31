@@ -97,6 +97,10 @@ class LobbyScreen final : public WidgetScreen {
     SelectionList* list = nullptr;
     ServerData draft;
     ServerPing pinger;
+    ServerList preview;
+    std::string previewAddress;
+    std::int64_t previewDue = 0;
+    int previewY = 0;
     LanDiscovery lan;
     std::vector<RowCache> rows;
     int rowWidth = 305;
@@ -311,9 +315,23 @@ class LobbyScreen final : public WidgetScreen {
         y += direct ? 108 : 114;
         submit = &add<Button>({left,y,200,20},tr(direct ? "selectServer.select" : "gui.done"),[this] { accept(); });
         add<Button>({left,y+24,200,20},tr("gui.cancel"),[this] { close(); });
-        address->responder = [this](const std::string& ip) { submit->active = parseServerAddress(ip).has_value(); };
+        previewY = y + 50;
+        address->responder = [this](const std::string& ip) {
+            submit->active = parseServerAddress(ip).has_value();
+            if (addons::Controls::serverPreview || !previewAddress.empty()) schedulePreview(ip);
+        };
         address->responder(address->value());
         setFocus(name ? name : address);
+    }
+    void schedulePreview(const std::string& ip) {
+        if (ip == previewAddress && addons::Controls::serverPreview) return;
+        pinger.cancel();
+        releaseIcons();
+        preview.visible.clear();
+        previewDue = 0;
+        previewAddress = addons::Controls::serverPreview ? ip : "";
+        if (!previewAddress.empty() && submit->active && (ip.find_first_of(".:") != ip.npos || lobby->servers().find(ip)))
+            previewDue = now(host) + 500;
     }
     void drawForm(GuiGraphics& g, int mx, int my, float t) {
         // 입력 순서와 그리기 순서가 다르다.
@@ -324,6 +342,27 @@ class LobbyScreen final : public WidgetScreen {
         g.text(ipLabel,x-99,name ? 94 : 100,0xffa0a0a0);
         if (name) name->draw(g,mx,my,t);
         address->draw(g,mx,my,t);
+        if (lobby->hooks.network && (addons::Controls::serverPreview || !previewAddress.empty())) {
+            schedulePreview(address->value());
+            if (previewY + 36 <= height && width >= 240 && previewDue && now(host) >= previewDue) {
+                previewDue = 0;
+                const auto* saved = lobby->servers().find(previewAddress);
+                preview.visible.emplace_back(saved ? saved->name : "", previewAddress);
+                rows.resize(1);
+                pinger.start(preview.visible.front());
+            }
+            if (!preview.visible.empty() && previewY + 36 <= height && width >= 240) {
+                auto& data = preview.visible.front();
+                const int w = std::min(305,width);
+                if (w != rowWidth || (name && data.name != name->value())) rows[0].valid = false;
+                rowWidth = w;
+                if (name) data.name = name->value();
+                GuiRect box{x-w/2,previewY,w,36};
+                g.enableScissor(box.x,box.y,box.right(),box.bottom());
+                serverRow(g,0,data,box,mx,my);
+                g.disableScissor();
+            }
+        }
         if (focused()) focused()->drawPreedit(g);
     }
     int count() const { return int(lobby->servers().visible.size()); }
@@ -413,10 +452,15 @@ class LobbyScreen final : public WidgetScreen {
             return;
         }
         auto& data = lobby->servers().visible[i];
-        auto& cache = rows[i];
         if (data.state == ServerData::State::Initial && lobby->hooks.network) pinger.start(data);
-        if (!cache.valid) cache.name = plainText(data.name);
-        g.text(cache.name,x+35,y+1,white);
+        serverRow(g,i,data,box,mx,my);
+    }
+    void serverRow(GuiGraphics& g,int i,ServerData& data,GuiRect box,int mx,int my) {
+        int x = box.x + 2, y = box.y + 2;
+        auto& cache = rows[i];
+        if (!cache.valid) cache.name = !list && data.name.empty() ?
+            (host.options.hideServerAddress ? visualOrder(flatten(tr("selectServer.hiddenAddress"),g.language)) : plainText(data.ip)) : plainText(data.name);
+        if (list) g.text(cache.name,x+35,y+1,white);
         if (!cache.valid) cache.lines = g.font.split(flatten(data.motd,g.language),box.w-38);
         for (int k = 0; k < std::min(2,int(cache.lines.size())); ++k) g.text(cache.lines[k],x+35,y+12+k*9,gray);
         g.blit(cache.icon,x,y,x+32,y+32,0,1,0,1);
@@ -436,7 +480,7 @@ class LobbyScreen final : public WidgetScreen {
                         cache.uploaded = true;
                     } else {
                         data.icon.clear();
-                        lobby->servers().save();
+                        if (list) lobby->servers().save();
                     }
                 }
             }
@@ -449,7 +493,12 @@ class LobbyScreen final : public WidgetScreen {
         }
         int statusX = pingX-cache.width-5;
         g.text(cache.status,statusX,y+1,gray);
-        if (addons::Controls::serverAddress && !host.options.hideServerAddress) {
+        if (!list && statusX > x+41) {
+            g.enableScissor(x+35,y,statusX-6,y+10);
+            g.text(cache.name,x+35,y+1,white);
+            g.disableScissor();
+        }
+        if (addons::Controls::serverAddress && !host.options.hideServerAddress && (list || !data.name.empty())) {
             const int from = x+35+g.font.width(cache.name)+6;
             if (statusX-6-from > 12) {
                 g.enableScissor(from,y,statusX-6,y+10);
@@ -465,7 +514,7 @@ class LobbyScreen final : public WidgetScreen {
                 g.deferTooltip(std::move(tip),mx,my);
             }
         }
-        if (list->hoveredRow == i) {
+        if (list && list->hoveredRow == i) {
             g.fill(x,y,x+32,y+32,Color(-1601138544));
             bool left = mx >= x && mx < x+16 && my >= y && my < y+32;
             bool right = mx >= x+16 && mx < x+32 && my >= y && my < y+32;
@@ -537,6 +586,10 @@ public:
         return false;
     }
     void tick() override {
+        if (address && !preview.visible.empty()) {
+            // 입력 중인 주소와 아이콘을 servers.dat에 남기지 않는다.
+            pinger.poll(preview,[this](int, bool icon) { rows[0].valid = false; rows[0].iconDirty |= icon; },false);
+        }
         if (!list || !lobby->hooks.network) return;
         pinger.poll(lobby->servers(),[this](int i,bool icon) {
             rows[i].valid = false;
@@ -550,6 +603,7 @@ public:
     void closed() override {
         if (stopped) return;
         stopped = true;
+        if (address) pinger.cancel(), releaseIcons();
         if (list) {
             lobby->scroll = list->scroll;
             pinger.cancel();

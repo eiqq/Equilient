@@ -334,7 +334,7 @@ void Play::receive(double seconds) try {
             view.stale = true;
             if (m.overlay) hud.overlayChat(std::move(m.text));
             else if (m.replace) hud.replaceChat(m.id, std::move(m.text), std::move(m.tag));
-            else if (m.player && addons::Controls::filters) {
+            else if (m.player && (addons::Controls::filters || !hud.guests.empty())) {
                 using signing::Trust;
                 const bool disguised = m.trust == Trust::System;
                 const char* trust = disguised ? nullptr : m.trust == Trust::Secure ? "secure" : m.trust == Trust::Modified ? "modified" : "not_secure";

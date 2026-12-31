@@ -354,7 +354,13 @@ bool View::frame(int scale, bool seen) {
     if (const auto now = Clock::now(); ++frames && now - counted >= std::chrono::seconds(1)) fps = int(frames / std::chrono::duration<double>(now - counted).count() + 0.5), frames = 0, counted = now;
     if (!on.shows.empty() && at.feed) {  // Lua 가 시킨 채팅, 제목, 액션바
         Controls::Action internal;
-        for (const auto& show : std::exchange(on.shows, {})) show(at.feed->hud);
+        for (auto& show : std::exchange(on.shows, {})) {
+            if (auto* line = std::get_if<Hud::ChatLine>(&show)) {
+                ChatInfo info{"local"};
+                info.serial = line->serial;
+                at.feed->hud.addChat(std::move(line->text), {}, 0, Hud::ChatSource::Client, &info);
+            } else std::get<1>(show)(at.feed->hud);
+        }
         changed = true;
     }
     Script* s = on.script.get();
@@ -393,14 +399,18 @@ const std::pair<const Uuid, packet::PlayerInfo>* listed(const Game& game, const 
 }
 ChatGuest::Tail View::said(const Said&, bool, int, std::int64_t) { return {}; }
 
-void pushChat(lua_State* l, const Component& what, const ChatInfo& info, const std::string& sender, const Language* language) {
-    const auto text = plain(what, language);
+void pushChat(lua_State* l, const Component& what, const ChatInfo& info, const std::string& sender, const Language* language, bool line) {
+    static const Language none;
+    const auto text = plain(what, language ? language : &none);
     lua_pushlstring(l, text.data(), text.size()), lua_createtable(l, 0, 5);
     lua_pushstring(l, info.kind), lua_setfield(l, -2, "kind");
     if (!sender.empty()) lua_pushlstring(l, sender.data(), sender.size()), lua_setfield(l, -2, "sender");
     if (info.uuid) lua_pushstring(l, uuidText(*info.uuid).c_str()), lua_setfield(l, -2, "uuid");
-    if (info.trust) lua_pushstring(l, info.trust), lua_setfield(l, -2, "trust");
-    lua_pushboolean(l, info.overlay), lua_setfield(l, -2, "overlay");
+    if (!line) {
+        if (info.trust) lua_pushstring(l, info.trust), lua_setfield(l, -2, "trust");
+        lua_pushboolean(l, info.overlay), lua_setfield(l, -2, "overlay");
+        if (info.serial && !info.overlay) pushLine(l, info.serial), lua_setfield(l, -2, "line");
+    }
     parts(l, what, language), lua_setfield(l, -2, "parts");
 }
 
@@ -419,7 +429,11 @@ void View::filter(const Component& line, const ChatInfo& info, ChatEdit& edit) {
         std::optional<Component> prefix, suffix, replacement;
         std::size_t bytes = edit.bytes;
         bool hide = false;
-        if (!s->call([&](lua_State* l) {
+        const auto display = edit.display;
+        const bool removed = edit.removed;
+        Script::Incoming incoming{line, info, sender, edit};
+        s->incoming = &incoming;
+        const bool ok = s->call([&](lua_State* l) {
             lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
             pushChat(l, edit.replacement ? *edit.replacement : line, info, sender, at.ui.language);
             lua_call(l, 2, 1);
@@ -435,7 +449,9 @@ void View::filter(const Component& line, const ChatInfo& info, ChatEdit& edit) {
             };
             prefix = field("before", 1024), suffix = field("after", 1024), replacement = field("text", 4096);
             if (bytes > 8192) luaL_error(l, "chat decoration too long");
-        }, Script::left(since))) continue;
+        }, Script::left(since));
+        s->incoming = nullptr;
+        if (!ok) { edit.display = display, edit.removed = removed; continue; }
         edit.hide |= hide;
         if (prefix) edit.before.push_back(std::move(*prefix));
         if (suffix) edit.after.push_back(std::move(*suffix));

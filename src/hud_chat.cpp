@@ -47,18 +47,17 @@ StyledText restrictedPrompt(GuiGraphics& g, int limit) {
 }
 }  // namespace
 
-bool Hud::filter(Component& text, const ChatInfo& info, std::optional<HudInput::Tag>* tag) {
-    ChatEdit edit;
+static void markModified(std::optional<HudInput::Tag>& tag, Component original) {
+    auto& mark = tag.emplace();
+    mark.modified = true, mark.color = 0x606060;
+    original.style.color = 0xaaaaaa;
+    mark.tooltip.emplace().extra = {Component::translatable("chat.tag.modified"), Component::literal("\n"), std::move(original)};
+}
+bool Hud::filter(Component& text, const ChatInfo& info, ChatEdit& edit, std::optional<HudInput::Tag>* tag) {
     for (const auto& guest : guests) guest->filter(text, info, edit);
     if (edit.hide) return false;
     if (edit.before.empty() && edit.after.empty() && !edit.replacement) return true;
-    if (tag && info.trust && std::string_view(info.trust) == "secure") {
-        auto& mark = tag->emplace();
-        mark.modified = true, mark.color = 0x606060;
-        auto original = text;
-        original.style.color = 0xaaaaaa;
-        mark.tooltip.emplace().extra = {Component::translatable("chat.tag.modified"), Component::literal("\n"), std::move(original)};
-    }
+    if (tag && info.trust && std::string_view(info.trust) == "secure") markModified(*tag, text);
     if (edit.replacement) text = std::move(*edit.replacement);
     if (!edit.before.empty() || !edit.after.empty()) {
         Component line;
@@ -71,20 +70,54 @@ bool Hud::filter(Component& text, const ChatInfo& info, std::optional<HudInput::
 }
 void Hud::overlayChat(Component text) {
     for (const auto& guest : guests) guest->overlay(text, *this);
-    if (!addons::Controls::filters || filter(text, {"system", nullptr, nullptr, nullptr, true})) setOverlayMessage(std::move(text));
+    ChatEdit edit;
+    if (!addons::Controls::filters || filter(text, {"system", nullptr, nullptr, nullptr, true}, edit)) setOverlayMessage(std::move(text));
+}
+std::uint64_t Hud::chatSerial() {
+    static std::uint64_t next = 0;
+    return ++next;
 }
 void Hud::addChat(Component text, std::optional<HudInput::Tag> tag, std::uint64_t id, ChatSource source, const ChatInfo* info) {
-    if (addons::Controls::filters && source != ChatSource::Client &&
-        !filter(text, info ? *info : ChatInfo{source == ChatSource::Player ? "player" : "system"}, &tag)) return;
+    ChatInfo data = info ? *info : ChatInfo{source == ChatSource::Player ? "player" : "system"};
+    if (!data.serial) data.serial = chatSerial();
+    ChatEdit edit;
+    if (addons::Controls::filters && source != ChatSource::Client && !filter(text, data, edit, &tag)) return;
     // ChatComponent.addClientSystemMessage 와 addServerSystemMessage. 링크 미리보기가 그림 자리로 넣는 빈 말만 막대가 없다
     if (source == ChatSource::Server || (source == ChatSource::Client && !(text.text.empty() && text.extra.empty()))) tag.emplace().tooltip = Component::translatable("chat.tag.system_single_player");
     static const Language none;
     if (logOpened()) for (const std::string& line : chatLog(text, tag, language ? *language : none)) logFile("%s", line.c_str());
-    messages.push_back({std::move(text), std::move(tag), ticks, {}, id, source});
+    // line으로 바꾼 것은 기존 필터와 로그가 끝난 뒤 화면에만 반영한다.
+    if (edit.removed) return;
+    const bool secure = data.trust && std::string_view(data.trust) == "secure";
+    if (edit.display) {
+        if (secure && (!tag || !tag->modified)) markModified(tag, std::move(text));
+        text = std::move(*edit.display);
+    }
+    ChatLine line{std::move(text), data.serial, data.kind, data.sender ? plainText(*data.sender, language ? *language : none) : ""};
+    if (data.uuid) line.uuid = *data.uuid;
+    messages.push_back({std::move(line), std::move(tag), ticks, {}, id, source, secure});
     while (messages.size() > std::size_t(chatLimit)) {
         if (chatReady) --chatReady, chatLines -= int(messages.front().lines.size());
         messages.pop_front();
     }
+}
+const Hud::ChatLine* Hud::chatLine(std::uint64_t serial) const {
+    const auto it = std::find_if(messages.rbegin(), messages.rend(), [&](const Message& m) { return m.serial == serial && !m.dead; });
+    return it == messages.rend() ? nullptr : &*it;
+}
+std::uint64_t Hud::serialAt(int row) {
+    auto* m = messageAt(row);
+    return m && !m->dead ? m->serial : 0;
+}
+bool Hud::editChat(std::uint64_t serial, std::optional<Component> text) {
+    auto* m = const_cast<ChatLine*>(chatLine(serial));
+    if (!m) return false;
+    auto& at = static_cast<Message&>(*m);
+    chatEdited = true;
+    if (!text) return at.dead = true;
+    if (at.secure && (!at.tag || !at.tag->modified)) markModified(at.tag, at.text);
+    at.text = std::move(*text);
+    return at.stale = true;
 }
 void Hud::chatVisibility(int value) {
     if (visibility == value) return;
@@ -97,7 +130,7 @@ void Hud::relayChat() {
     for (Message& m : messages) m.lines.clear();
 }
 void Hud::replaceChat(std::uint64_t id, Component text, std::optional<HudInput::Tag> tag) {
-    for (Message& m : messages) if (id && m.id == id) m.text = std::move(text), m.tag = std::move(tag), m.lines.clear(), m.notes.clear(), chatReady = 0, chatLines = 0, id = 0;
+    for (Message& m : messages) if (id && m.id == id) m.text = std::move(text), m.tag = std::move(tag), m.secure = false, m.lines.clear(), m.notes.clear(), chatReady = 0, chatLines = 0, id = 0;
 }
 void Hud::scrollChat(int lines) {
     chatScroll = std::clamp(chatScroll + std::clamp(lines, -chatLimit, chatLimit), 0, chatLimit);
@@ -151,6 +184,11 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
         chatLanguage = &g.language;
         chatColors = opts.colors;
         relayChat();
+    }
+    if (std::exchange(chatEdited, false)) {  // 고친 줄만 다시 나눈다
+        messages.erase(std::remove_if(messages.begin(), messages.end(), [](const Message& m) { return m.dead; }), messages.end());
+        for (Message& m : messages) if (std::exchange(m.stale, false)) m.lines.clear(), m.notes.clear();
+        chatReady = 0, chatLines = 0, chatCount = 0;
     }
     for (; chatReady < messages.size(); ++chatReady) {
         Message& m = messages[chatReady];

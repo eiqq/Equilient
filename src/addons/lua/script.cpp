@@ -143,7 +143,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
     void tick() override {
         if (asleep) return;
         arrive(true);
-        sync(), on.due = true, on.ticks++, on.actions = 0, on.arriving = false, on.carryCamera(), on.tuneSounds();
+        sync(), on.due = true, on.ticks++, on.actions = on.placements = 0, on.arriving = false, on.carryCamera(), on.tuneSounds();
         on.dropLooks();
         if (Script* s = on.script.get()) {
             if (std::exchange(on.greet, false)) on.announce(), s->fire(Script::Join, [](lua_State* l) { return lua_pushboolean(l, 0), 1; });
@@ -153,6 +153,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
             if (!s->groups.empty()) tidy(*s);
             if (s->wants(Script::Focus))
                 if (const bool now = focused(on.view() ? on.view()->at.window : nullptr); std::exchange(on.front, now) != now) s->fire(Script::Focus, [now](lua_State* l) { return lua_pushboolean(l, now), 1; });
+            if (s->web && attached(on)) pollWeb(*s, on.view()->at.ui);  // 창을 내려 그리지 않는 동안에도
             s->fire(Script::Tick);
         }
         flush(), on.spawned = 0;  // 틱 사이에 뿌린 것도 다음 틱의 몫에 든다
@@ -231,7 +232,7 @@ void Running::leave() {
 
 void Running::start() {
     if (script) script->stop(true);
-    release(), says.clear(), particles.clear(), actions = 0;
+    release(), says.clear(), particles.clear(), actions = placements = 0;
     looks.clear();
     changes = {}, sends.clear(), puffs.clear(), look.reset();
     script.reset();  // 옛 상태를 먼저 닫는다
@@ -247,8 +248,11 @@ void Running::start() {
     refresh(false);
     if (script && script->pending) script->settle();
 }
-void Running::tell(Component line) {
-    if (shows.size() < 256) shows.push_back([line = std::move(line)](Hud& hud) { hud.addChat(line); });  // 볼 화면이 없는 동안 끝없이 쌓이지 않게
+std::uint64_t Running::tell(Component line) {
+    if (shows.size() >= 256) return 0;  // 볼 화면이 없는 동안 끝없이 쌓이지 않게
+    const auto serial = Hud::chatSerial();
+    shows.emplace_back(Hud::ChatLine{std::move(line), serial, "local"});
+    return serial;
 }
 void Running::say(const std::string& text) {
     Component line = Component::literal("[" + std::string(package.addon.name.now()) + "] " + text);
@@ -318,6 +322,7 @@ void Script::stop(bool end) {
     owner.release();
     if (end || off) {
         owner.film.reset(), owner.silence();
+        web.reset();
         alive.reset();
         const bool restore = language || !owner.changes.language.empty();
         owner.changes = {};
@@ -340,6 +345,7 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
     lua_newtable(l), lua_pushstring(l, owner.package.addon.id), lua_pushcclosure(l, safe<module>, 2), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
+    openWeb(l);
     openClient(l), openWorld(l), openEntity(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openOverlay(l), openScreens(l), openHooks(l), openItems(l), openSessions(l), openVideo(l), openSound(l), openCamera(l), openBlocks(l), openWindow(l), openOptions(l), openCrypto(l), openBytes(l);
 }
 

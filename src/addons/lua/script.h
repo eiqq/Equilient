@@ -7,6 +7,7 @@
 #include "../../entity_look.h"
 #include "../../gui.h"
 #include "../../hud.h"
+#include "../../http.h"
 #include "../../../third_party/lua/lua.h"
 #include "../../../third_party/lua/lauxlib.h"
 
@@ -90,7 +91,7 @@ struct Adjustments {
     WindowHost::Habits window;
     bool bar = true;  // 창 위의 세션 줄
     int serverColumns = 1, backgroundFps = 0;
-    bool serverAddress = false, confirmLeave = false;
+    bool serverAddress = false, serverPreview = false, confirmLeave = false, barePacks = false;
     std::string language, brand;
     std::uint64_t languageOrder = 0, brandOrder = 0;
     struct Tint { std::uint32_t color; std::uint64_t order; };
@@ -151,7 +152,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     bool front = true;                    // 지난 틱에 게임 창이 앞에 있었다
     int camera = 0;
     // Lua 가 시킨 일. 본체가 그 일을 할 수 있는 자리에서 한다
-    std::vector<std::function<void(Hud&)>> shows;            // 채팅, 제목, 액션바 (View::frame)
+    std::vector<std::variant<Hud::ChatLine, std::function<void(Hud&)>>> shows;            // 채팅, 제목, 액션바 (View::frame)
     std::vector<std::pair<std::string, std::string>> sends;  // 서버로 보낼 추가 신호 (접속이 부른 동안)
     std::vector<std::function<void(ParticleEngine&)>> puffs;  // particles.spawn (Link::flush)
     int spawned = 0;                                          // 지난 틱의 끝부터 뿌린 입자
@@ -170,12 +171,15 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     Clock::time_point sentAt;
     unsigned ticks = 0;                      // 지나간 틱. 세계에 그린 것과 그림은 틱마다 한 번만 새로 한다
     std::shared_ptr<Film> film;              // video.play. 서버를 떠나거나 다시 읽거나 꺼지면 끝난다
+    std::deque<Clock::time_point> requests;
+    std::vector<std::weak_ptr<void>> workers;
     std::shared_ptr<Thumbs> thumbs;          // video.thumbnail
     bool noVideo = false;                    // 플레이어가 영상을 거절했다. 게임을 끌 때까지
+    std::set<std::string> noWeb;             // 거절한 호스트도
     KeyBinds* keys = nullptr;                // input 이 누른 키가 있는 곳. 붙은 화면이 있는 동안에만
     std::set<int> holds;                     // input.hold 로 누르고 있는 동작 (KeyBinds 의 번호)
     std::set<int> taps;                      // 움직임을 한 번 읽을 때까지
-    int actions = 0;
+    int actions = 0, placements = 0;
     int said = 0, writes = 0;                // 이 1초에 보낸 채팅 · file 로 쓴 횟수와 양
     std::size_t wrote = 0;
     Clock::time_point saidAt, wroteAt;
@@ -200,13 +204,13 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     void release();                                        // input 이 누르고 있던 것을 모두 뗀다
     void lift(int key);                                    // 그 가운데 하나. 다른 애드온이 누르고 있으면 그대로 둔다
     void start();                                          // Lua 상태를 새로 만들고 main.lua 를 돌린다
-    void tell(Component line);                             // 이 플레이어만 보는 채팅 한 줄
+    std::uint64_t tell(Component line);                             // 이 플레이어만 보는 채팅 한 줄
     void say(const std::string& text);                     // 애드온의 이름을 붙여 빨갛게
     void log(const std::string& text);
     void announce(const std::string& channel = {});        // minecraft:register. 비우면 듣는 것 모두
 };
 
-inline constexpr const char* kEvents[] = {"join", "leave", "dimension", "tick", "draw_hud", "chat", "key", "draw_world", "stop", "wheel", "control", "slot", "screen", "screen_closed", "sound", "chat_send", "tooltip", "draw_item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "toast", "session", "session_chat", "session_title", "session_menu", "focus", "turn", "screen_key", "screen_click", "screen_drag", "screen_wheel", "transfer", nullptr};  // Script::Event 의 차례대로
+inline constexpr const char* kEvents[] = {"join", "leave", "dimension", "tick", "draw_hud", "chat", "key", "draw_world", "stop", "wheel", "control", "slot", "screen", "screen_closed", "sound", "chat_send", "tooltip", "draw_item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "toast", "session", "session_chat", "session_title", "session_menu", "focus", "turn", "screen_key", "screen_click", "screen_drag", "screen_wheel", "transfer", "screenshot", "screenshot_saved", "suggest", nullptr};  // Script::Event 의 차례대로
 struct ScreenLock {
     static inline int depth = 0;
     ScreenLock() { ++depth; }
@@ -214,7 +218,7 @@ struct ScreenLock {
 };
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, SessionMenu, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Transfer, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, SessionMenu, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Transfer, Screenshot, ScreenshotSaved, Suggest, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -243,6 +247,13 @@ public:
     std::map<std::string, int> offers;
     std::set<std::string> requiring;
     bool busy = false, runningCommand = false;
+    struct Incoming { const Component& body; const ChatInfo& info; const std::string& sender; ChatEdit& edit; };
+    Incoming* incoming = nullptr;
+    const Image* shot = nullptr;
+    std::uint64_t shotNumber = 0;
+    std::shared_ptr<struct PictureData> received;
+    std::vector<std::shared_ptr<PictureData>> decoding;
+    std::shared_ptr<struct Web> web;
     std::string* borrowed = nullptr;
     Clock::time_point until() const { return deadline; }
     void detachLayer();
@@ -423,16 +434,23 @@ bool pushItem(lua_State* l, const ItemStack& stack, const Language* language);  
 std::uint32_t tint(lua_State* l, int index, std::uint32_t otherwise = 0xffffffff);  // script_hud.cpp: 색 인자. 0xRRGGBB 는 불투명
 Picture* newPicture(lua_State* l, int w, int h);                                     // script_shapes.cpp: 빈 그림을 만들어 스택에 쌓는다
 Picture* picture(lua_State* l, int index);                                           // script_shapes.cpp: client.picture 의 그림이면 그것, 아니면 nullptr
+void pushLine(lua_State* l, std::uint64_t serial);
 void openClient(lua_State* l);  // client, net, key, particle, setting, save, json
 void openWorld(lua_State* l);   // player, world, server
 void openServer(lua_State* l);  // server 가운데 서버가 화면에 보이는 것 (script_server.cpp)
 void openHud(lua_State* l);     // hud 에 넘기는 g
+bool screenshot(const Image& picture);
+void screenshotSaved(const std::string& path);
+std::shared_ptr<PictureData> decodeReceived(const std::string& bytes);
 void openShapes(lua_State* l);  // world 에 넘기는 w, client.picture
 void openAct(lua_State* l);     // input, screen, file, 그리고 player 와 client 에서 플레이어 대신 하는 것
 void openContainer(lua_State* l);  // screen 가운데 열린 상자의 숫자 (script_container.cpp)
 void openFiles(lua_State* l);
 void openSessions(lua_State* l);  // sessions (script_sessions.cpp)
 void openVideo(lua_State* l);   // video (script_video.cpp)
+extern WebReply (*webTransport)(const WebRequest&);
+void openWeb(lua_State* l);
+void pollWeb(Script& s, ScreenHost& ui);
 void openSound(lua_State* l);   // sound, particles (script_sound.cpp)
 void openWindow(lua_State* l);  // window (script_window.cpp)
 void openOptions(lua_State* l); // options (script_options.cpp)
@@ -443,7 +461,7 @@ void sessionEvent(const char* kind, const Tab& tab);
 void sessionChat(const Tab& tab, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);
 void sessionTitle(const Tab& tab, const char* kind, const Component& text, const Language* language);
 std::vector<TabItem> sessionMenu(const Tab& tab);
-void pushChat(lua_State* l, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);  // script_hud.cpp: "chat" 이 받는 text 와 info
+void pushChat(lua_State* l, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language, bool line = false);
 void openControls(lua_State* l);
 void openEntity(lua_State* l);  // entity (script_entity.cpp)
 void lookHooks();               // 규칙이 있는 애드온이 늘거나 줄었을 수 있다: Controls::look 을 걸거나 뗀다

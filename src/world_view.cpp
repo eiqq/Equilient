@@ -270,7 +270,9 @@ void WorldView::reload(std::vector<std::shared_ptr<Pack>> extra) {
 
 void WorldView::whenCovered(std::function<void()> action) {
     waiting = std::move(action);
-    if (!overlay && scene) overlay.emplace(true), ui.overlay = true;
+    if (overlay || !scene) return;
+    if (addons::Controls::packScreen) overlay.emplace(true), ui.overlay = true;
+    else waiting = [this, action = std::move(waiting)] { action(), scene ? ui.refresh() : void(); };  // 덮을 때는 로딩 화면이 시킨다
 }
 
 void WorldView::volumes() {

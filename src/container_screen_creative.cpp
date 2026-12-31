@@ -1384,7 +1384,6 @@ class Creative final : public Screen {
             sent[i] = s;
         }
     }
-    std::array<ItemStack, 46> sent;
     void takeCreative(int i, int button, Inventory::Action action) {
         auto& cursor = inv.carried();
         auto& product = stack(i);
@@ -1537,6 +1536,7 @@ class Creative final : public Screen {
         if (host.open) host.open(nullptr);
     }
 public:
+    std::array<ItemStack, 46> sent;  // 서버가 아는 칸
     explicit Creative(ScreenHost& owner)
         : Screen(owner), inv(owner.play.inventory), book(catalogue(owner)), box(owner, {}, Component::translatable("itemGroup.search")) {
         if (!valid()) throw ProtocolError("크리에이티브 화면에 플레이어 메뉴가 필요함");
@@ -1947,6 +1947,18 @@ public:
 
 std::unique_ptr<Screen> creativeScreen(ScreenHost& host) { return std::make_unique<Creative>(host); }
 bool isCreativeScreen(const Screen* screen) { return dynamic_cast<const Creative*>(screen) != nullptr; }
+
+bool setCreativeSlot(ScreenHost& host, int index, ItemStack stack) {
+    if (!host.send || !host.play.infiniteItems() || !containers::hooks(host).infinite.value_or(true) ||
+        !host.game.registries.features.vanilla || index < 0 || index > 40) return false;
+    // 플레이어 메뉴의 갑옷은 머리부터, 가방에서는 발부터다.
+    const int slot = index < 9 ? index + 36 : index < 36 ? index : index == 40 ? 45 : 44 - index;
+    try { sendSlot(host, slot, stack); }
+    catch (const std::exception&) { return false; }
+    if (auto* open = host.now ? dynamic_cast<Creative*>(host.now()) : nullptr) open->sent[std::size_t(slot)] = stack;  // 열린 화면이 또 보내거나 빠뜨리지 않게
+    host.play.inventory.item(index) = std::move(stack);
+    return true;
+}
 
 void creativeHotbar(ScreenHost& host, int index, bool load) {
     if (index < 0 || index >= 9 || !containers::hooks(host).infinite.value_or(host.game.gameMode == 1)) return;

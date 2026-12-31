@@ -57,7 +57,7 @@ Seeing errors:
 
 Editing while the game runs: change the files, then press `F3+T` in the game. Scripts, pictures and sounds are read again and the script starts from the beginning. Changes to `addon.json` (new keys, new settings, names) need a restart of the game.
 
-To remove an add-on, delete its folder or `.eqa` file. To remove its saved data too, delete `addons-data/<id>.json` and the folder `addons-data/<id>/`.
+To remove an add-on, delete its folder or `.eqa` file. To remove its saved data too, delete `addons-data/<id>.json`, `addons-data/<id>.secrets.json` and the folder `addons-data/<id>/`.
 
 ## The package
 
@@ -88,6 +88,7 @@ Use lower-case file names without spaces. Limits: 256 add-ons per instance, 64 M
 | `resources` | no | `"top"` places this add-on's resources above packs chosen by the player. Leave out the field for the normal order. |
 | `keys` | no | List of keys, at most 32. See below. |
 | `settings` | no | List of settings, at most 64. See below. |
+| `web` | no | Up to 16 distinct host names, for example `["api.example.com", "images.example.com"]`. The player decides separately for each host. See “Web requests”. |
 
 Every text (`name`, `description`, names of keys and settings, `help`, `unit`, `options`) is either a string or `{"en": "...", "ko": "..."}`. Korean instances and a Korean launcher show `ko`, everyone else `en`. If only one of the two is given, it is used for both.
 
@@ -105,16 +106,19 @@ Settings:
 {"type": "toggle", "id": "shadow", "name": "Shadow", "default": true, "help": "Draws the text with a shadow."}
 {"type": "slider", "id": "size", "name": "Size", "min": 1, "max": 4, "step": 1, "default": 2, "unit": "x"}
 {"type": "choice", "id": "corner", "name": "Corner", "options": ["Top left", "Top right"], "default": 1}
+{"type": "text", "id": "words", "name": {"en": "Words", "ko": "알릴 말"}, "max": 200, "default": "", "help": "One line to show"}
+{"type": "text", "id": "key", "name": "API key", "secret": true}
 ```
 
 - `id`: 1 to 32 letters, digits or `_`, each used once.
 - `toggle`: `setting(id)` gives `true` or `false`.
 - `slider`: whole numbers from `min` to `max` in steps of `step` (default 1), at most 1000 steps. `unit` is shown after the number. `setting(id)` gives the number.
 - `choice`: 2 to 16 `options`. `setting(id)` and `default` are the number of the option, counted from 1.
+- For `text`, `setting(id)` gives a one-line string. The default is `""`. `max` counts Unicode characters, defaults to 100 and can be 1 to 1000. Control characters and line breaks are refused. A missing, damaged or overlong saved value gives the default.
 - `header`: a title above the settings that follow, with only a `name`: `{"type": "header", "name": "Alerts"}`. It has no `id` or `help` and does not count towards the 64 settings. Settings and headers together can be 128.
 - `help` (any type) is the tooltip.
 
-Settings are saved in the instance's `options.txt` as `equilient.<addon id>.<setting id>`.
+Settings are saved in the instance's `options.txt` as `equilient.<addon id>.<setting id>`. Text values use JSON quotes. With `"secret": true`, a text field shows asterisks and its value goes into `addons-data/<id>.secrets.json` beside the add-on's `save` data. **This file is plain text on disk.** Keep it private. The add-on can read the value with `setting`. The client masks secret values of four or more bytes in its log, but a script can still use or send what it reads. Never enter your game or server password.
 
 ### A resource pack in the package
 
@@ -158,6 +162,8 @@ General rules of the functions below:
 | `"join"` | `returning` | The player entered a world or server. Also once after a reload inside a world. `returning` is `true` when the player only came back to an open session. See “Sessions” below. |
 | `"leave"` | `info` | The player left, lost the connection or could not reconnect. Runs before `"stop"`. See “Leaving and reconnecting” below. |
 | `"dimension"` | `name` | The dimension changed, for example to `"minecraft:the_nether"`. |
+| `"screenshot"` | `shot` | The player took a screenshot with the key. Return `false` to skip the file and the chat line. Any one handler can cancel saving. |
+| `"screenshot_saved"` | `path` | The player's screenshot was saved successfully. The path works with `file.read`, for example `"/screenshots/2027-01-01_12.00.00.png"`. |
 | `"tick"` | | 20 times per second while in a world. |
 | `"draw_hud"` | `g` | The HUD is drawn. See "Drawing". |
 | `"draw_world"` | `w` | The world is drawn. See "Drawing in the world". |
@@ -347,6 +353,7 @@ The new events below work while in a world. The client asks add-ons in order of 
 | `"break"` | `block` | After a local break. `block` holds `id, x, y, z` from before the change. This is a notification. |
 | `"sound"` | `info` | A sound is starting. `info` holds `id, category, x, y, z, volume, pitch, relative`. Loops get one call. Return `false` to skip the sound and subtitle, or a table such as `{volume = 0.3, pitch = 1, id = "minecraft:block.note_block.pling"}`. Each field is optional. Volume ranges from 0 to 1024 and pitch from 0.5 to 2. |
 | `"chat_send"` | `text, command` | The player sends chat. A command has `command == true` and comes without its leading slash. Return `false` to cancel, or a replacement string. The same character filter, length, permissions and signing apply. A command stays a command. |
+| `"suggest"` | `text` | The player is typing a command in the chat. `text` runs from the `/` to the cursor. Return `{from = n, items = {...}}` to add completions. See “Completing other commands”. |
 
 The slot actions are `"click"`, `"shift"`, `"clone"`, `"drag"`, `"collect"`, `"drop"` and `"swap"`. Mouse buttons are 1 left, 2 middle and 3 right. Drop uses 0 for one and 1 for the stack. Swap gives the hotbar number 1 to 9, or 0 for the offhand. A drag checks the destinations before it sends anything.
 
@@ -465,6 +472,21 @@ client.command("greet", {
 
 With add-on id `hello`, the command is always available as `/hello:greet`. The short name wins over the server. If the client or an earlier registration owns it, the log tells you to use the long name. Typed commands go into history and stay local. `chat.send("/greet")` also runs the command. A server's clickable `run_command` cannot run it.
 
+### Completing other commands
+
+`"suggest"` adds entries to the completions of any command typed in the chat, including those of the server.
+
+```lua
+client.on("suggest", function(text)
+  local from = text:match("%[()[%w_]*$")
+  if from then
+    return {from = from, items = {{text = "damage=", tooltip = "Wear"}, "damage_resistant="}}
+  end
+end)
+```
+
+`text` runs from the `/` to the cursor. An entry replaces everything from byte `from` to the cursor. Each item is a string or `{text = ..., tooltip = ...}`, with the same limits as `complete`. Only entries that start with what is already typed there appear, ignoring case. They follow the client's and the server's own, without duplicates. If the server is asked for completions, the event comes after its answer. It never comes for ordinary chat or for a sign-in command.
+
 ### Libraries and shared functions
 
 A library is an ordinary add-on. Here are all three files of one.
@@ -508,6 +530,7 @@ end)
 | `client.on(event, fn)` | | See above. |
 | `client.translate(key, ...)` | string | Looks up game or resource pack text in the player's language. For example, `client.translate("chat.type.text", "Steve", "Hi")` gives `"<Steve> Hi"` in English. Up to 32 arguments, each a styled text, a number or a boolean. The result is plain text. |
 | `client.picture(w, h)` | picture | Makes a transparent picture to draw on the HUD. See "Pictures". |
+| `client.picture(data)` | picture or nil | Decodes PNG or JPEG bytes. See “Pictures”. |
 | `client.blocks()` | blocks | Makes an empty group of blocks to draw in the world. See "Groups of blocks". |
 | `client.time()` | integer | Milliseconds from a steady clock. Only differences between two calls mean something. |
 | `client.time(precise)` | number | The same with the fraction when `precise` is `true`, for example to measure frames. |
@@ -517,6 +540,7 @@ end)
 | `client.language()` | string | The game's language, for example `"en_us"` or `"ko_kr"`. |
 | `client.language(code)` | boolean | Chooses a language as the options screen does: it is saved and the packs are read again. `false` for an unknown code. Only while your add-on handles a key, a click or a command. |
 | `client.languages()` | list | The languages to choose from, each with `code`, `name` and `region`. |
+| `client.pack_screen(on)` | | With `false`, applying resource packs inside a world does not cover the game with the loading screen. The game stops for a moment instead, longer for large packs. Joining a server is unchanged. If any add-on passes `false`, it applies. `true` takes the request back. |
 | `client.reload()` | | Reads the resource packs and add-ons again, like F3+T. Only while your add-on handles a key, a click or a command. |
 | `client.version()` | string, string | The version of Equilient and of Minecraft, for example `"0.1.0"`, `"26.4.1"`. |
 | `client.copy(text)` | | Puts text on the clipboard. Use it inside the add-on's `key` event, a player `click` or `key` in its own screen, or a widget callback triggered by a click or key, including buttons and list rows on game screens. Other calls raise an error. There is no function to read the clipboard. |
@@ -531,6 +555,18 @@ An item table has `id`, `name`, `count` and, for items that wear out, `damage` a
 | `item.components(stack)` | list | Names of the components on this stack. |
 | `item.tagged(stack, id)` | boolean | Tests the server's item tags, for example `item.tagged(stack, "minecraft:swords")`. |
 | `item.redraw()` | | Drops this add-on's recorded item drawings. Use it when a setting or another value used by the drawing changes. |
+| `item.save(stack)` | string or nil | Writes the item id, component changes in SNBT and count. Gives `nil` for an empty stack. |
+| `item.load(text)` | table or nil | Reads a saved stack into a table like `player.item`. An unknown item, unknown component or unreadable text gives `nil`. |
+
+The text is the part of `/give` after the player name. A space separates the count, which defaults to 1 on input. For example, `minecraft:stone 3` gives three stones. Square brackets hold the changes to the item's default components. A leading `!` removes a component. The client writes the count even for a single item. `item.load` accepts up to 2 MB of text. A server can still reject an item that the client can read.
+
+```lua
+local stack = item.load('minecraft:diamond_sword[minecraft:custom_name={text:"Ruby",color:"red"},!minecraft:damage] 1')
+if stack then
+  local saved = item.save(stack)
+  assert(item.save(item.load(saved)) == saved)
+end
+```
 
 `client.on("tooltip", function(stack, lines, info) ... end)` runs for an item's tooltip. `info.advanced` follows F3+H. `info.shift` tells whether Shift is down. `info.slot` starts at 1, or is `nil` away from a slot. `info.screen` uses the names of the `"screen"` event. Drawing a picture with `g:item` alone does not open a tooltip.
 
@@ -587,6 +623,7 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `player.swap(slot, hotbar)` | boolean | Exchanges the item in a slot from 1 to 36 with the one in hotbar slot 1 to 9 or in `"offhand"`, like the number keys in the inventory. Works without opening the inventory. `false` when there is nothing to move, while the inventory or a container is open and for spectators. Counts towards the 16 actions per tick of “Input and screens”. |
 | `player.look(yaw, pitch)` | boolean | Turns to these angles in degrees, using the same controls as the mouse. Yaw wraps around and must be between -1000000 and 1000000. Pitch must be between -90 and 90. |
 | `player.item(slot)` | table or nil | The item in a slot: `{id = "minecraft:diamond_sword", name = "Diamond Sword", count = 1, damage = 5, max_damage = 1561}`. `damage` and `max_damage` exist only for items that wear out; the uses left are `max_damage - damage`. `slot` is `"mainhand"`, `"offhand"`, `"head"`, `"chest"`, `"legs"`, `"feet"` or a number from 1 to 36 (1 to 9 is the hotbar). `nil` for an empty slot. |
+| `player.set_slot(slot, stack)` | boolean | With creative placing enabled, changes the slot immediately and sends the creative inventory update to the server. Use 1 to 36 as above, `"offhand"`, `"head"`, `"chest"`, `"legs"` or `"feet"`. Pass `nil` to empty it. Up to 40 changes per tick per add-on. Gives `false` when the change cannot be made. |
 | `player.effects()` | list | `{{id = "minecraft:speed", duration = 600, beneficial = true}, ...}`. `duration` in ticks, -1 for no end. |
 | `player.last_death()` | x, y, z, dimension | Where the player last died, as a recovery compass shows it. The server tells it on joining and on respawning. `nil` when it has not. |
 | `player.target()` | table or nil | A block has `type = "block"`, `id`, `x, y, z` and `side` (`"down"`, `"up"`, `"north"`, `"south"`, `"west"` or `"east"`). An entity has `type = "entity"`, `id`, `name`, `number` and `named` (a custom name). Air gives `nil`. |
@@ -963,6 +1000,7 @@ The second argument of a `"chat"` handler is a table. Only the fields the client
 | `kind` | `"player"`, `"system"` or `"disguised"`. |
 | `sender`, `uuid` | The sender's name and UUID when available. |
 | `trust` | `"secure"`, `"modified"` or `"not_secure"` for player chat. |
+| `line` | The line the message becomes. `nil` for action bar text. A hidden message leaves no line. |
 | `overlay` | `true` for a message shown above the hotbar. |
 | `parts` | The line split into styled parts with displayed text, colors and supported actions. The client omits sign-in commands, file links, insertions, page changes, entity hovers, dialogs and custom server actions. |
 
@@ -970,13 +1008,21 @@ Return `false` to hide a message or `{before = "[", after = "]"}` to add text ar
 
 | Function | Result | What it does |
 | --- | --- | --- |
-| `chat.show(text)` | | Adds a line to the chat that only this player sees. It is not sent to the server. |
+| `chat.show(text)` | line | Adds a local line and returns it. Accepts plain text, styled text or a list of parts. Only this player sees it. |
+| `chat.at(x, y)` | line or nil | Finds the line under the point in GUI pixels while the chat screen is open. Every wrapped row belongs to the same line. |
+| `line:get()` | table or nil | Gives `text`, `parts`, `kind` and, when known, `sender` and `uuid`. The kind is `"local"` for add-on lines. Other kinds match the chat event. |
+| `line:set(text)` | boolean | Changes the displayed line in place. Takes the same text as `chat.show`. |
+| `line:remove()` | boolean | Removes the line from this client's display. |
 | `chat.send(text)` | boolean | Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending. |
 | `chat.limit(n)` | | Keeps 100 to 16384 chat lines. |
 | `chat.sent_limit(n)` | | Remembers 100 to 1000 sent messages for the up and down keys. |
 | `chat.sign(on)` | | With `false`, the client does not announce a chat key and sends messages and commands unsigned, from the next connection on. A connection that has announced its key keeps signing. `true` or `nil` gives signing back. One add-on asking for unsigned chat is enough. Servers with `enforce-secure-profile=true` refuse unsigned messages, and signed chat is what lets players report messages, so tell the people who use your add-on. |
 
 The largest request wins, including the player's setting. Pass `nil` to withdraw a request. Raising the limit cannot bring back discarded lines.
+
+You can use the line immediately, even while it waits for a screen. `chat.show` gives `nil` when 256 lines are already waiting. A line belongs to the session it appeared in and can be changed while that session is in front. A removed, cleared or discarded line gives `nil` from `get` and `false` from `set` and `remove`. Scrolling past a line keeps it until it falls out of the history. The game's replacement of a signed message keeps the same line. Display changes leave signatures, reports and the original log entry alone.
+
+Inside a chat handler, `info.line:set(text)` changes what will be displayed after the handlers finish. Other handlers still receive the normal chat event. Use `==` to check whether two handles refer to the same message.
 
 ### Input and screens
 
@@ -988,6 +1034,7 @@ The largest request wins, including the player's setting. Pass `nil` to withdraw
 | `screen.is_open()` | boolean | `true` while chat, an inventory or a menu is open. |
 | `screen.server_columns(n)` | | The most servers to put side by side in the server list, 1 to 8. The game uses fewer when the window has no room for cards 240 GUI pixels wide. The largest request of all add-ons wins and 1 withdraws it. Call it while your add-on loads: an open list changes when it is next opened or resized. The list itself stays private. |
 | `screen.server_address(on)` | | `true` shows the address next to the name in the server list, unless the player hides server addresses. One add-on is enough. Your add-on does not get the addresses. |
+| `screen.server_preview(on)` | | Shows a server list row below the buttons on Direct Connection, Add Server and Edit Server when there is room. After half a second without an edit, the client asks once for a valid address containing a dot or colon, or a saved address. It cancels the previous lookup when the address changes. One add-on is enough. The field and reply stay private. |
 | `screen.confirm_leave(on)` | | `true` makes the client ask once before **Disconnect** in the pause menu leaves the server. The question and its buttons are the client's own, so an add-on cannot keep the player. Closing the window does not ask. One add-on is enough. |
 | `screen.title()` | string or nil | The displayed heading of a container or a titled game screen while in a world. Gives `nil` with no screen or no public heading. |
 | `screen.close()` | boolean | Tries Escape on the current game menu or container, including its usual packets. Gives `true` if the screen changed or closed. Gives `false` for the pause menu, death screen, private or protected screens, required dialogs, choosing a key, add-on screens and calls during layout, drawing, filtering or closing. |
@@ -1088,6 +1135,33 @@ For servers that talk to their own client add-on through plugin channels.
 
 A channel is `namespace:name` in lower case, for example `"myaddon:hello"`. The `minecraft:` namespace cannot be used. Plugin messages go only to the server the player is already on.
 
+### Web requests
+
+Declare the exact hosts in `addon.json`, for example `"web": ["api.example.com", "images.example.com"]`. Use DNS names with a dot. IP addresses, `localhost`, wildcards, user information in the URL and ports other than 443 are refused. Only HTTPS is available.
+
+Requests start once the player is on a server and go on while the window is minimized. Before the first request to a host, the client waits for other screens to close and asks the player. Requests to that host wait for the same answer. Approval is saved per add-on and host in this instance. A refusal lasts until the client is closed.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `web.get(url, fn)` | | Requests the address and calls `fn(reply)` later on the game thread. |
+| `web.get(url, options, fn)` | | The same with optional `headers`, a table of header names and string values. |
+| `web.post(url, options, fn)` | | Sends `{json = value}` as JSON or `{body = "hello", type = "text/plain"}` as bytes. Either form accepts `headers`. |
+
+`reply.status` is the HTTP status number, `reply.body` a string of bytes and `reply.type` the Content-Type or `""`. HTTP errors such as 404 still give a reply. Refusal, an unlisted host, a connection failure or exceeding a limit calls `fn(nil, reason)`. Switching off or reloading the add-on discards pending callbacks.
+
+```lua
+local line = chat.show("Loading news...")
+web.get("https://api.example.com/news", function(reply, reason)
+  if not reply then line:set(reason)
+  elseif reply.status == 200 then line:set("News received")
+  else line:set("HTTP " .. reply.status) end
+end)
+```
+
+Each add-on may have four outstanding requests and make 60 requests in a minute. Waiting for consent takes no network time. A request has 15 seconds, up to 1 MB of body to send and 4 MB to receive. Up to ten redirects count against the same time and rate limits. Each destination must already be listed and allowed. The client drops custom headers when changing hosts and refuses to forward a POST body to another host.
+
+WinHTTP checks the certificate. The client supplies its name and version as User-Agent and sends no cookies, Windows sign-in or game account information. Use printable ASCII header values, up to 16 KB of headers in total. The client reserves `Host`, `Cookie`, `User-Agent`, `Content-Length`, `Connection`, `Transfer-Encoding` and proxy authentication and connection headers.
+
 ### Bytes
 
 Plugin messages are strings of bytes. These functions read and write them the way Minecraft and Java do.
@@ -1159,7 +1233,7 @@ An RSA public key is what Java's `PublicKey.getEncoded()` returns. For an X25519
 | `key.down(id)` | boolean | For an add-on key, follows the same rules as the `key` event. For a game control such as `"key.forward"`, gives `true` only for a player's own press while playing with no screen open. Holds from `input` and latched toggles do not count. |
 | `key.reset(id)` | | Restores the default binding of a key declared by this add-on and saves it in Controls. Game controls and other add-ons' keys cannot be changed. |
 | `key.name(id)` | string | The button name from Controls for a key of this add-on or a game key such as `"key.jump"`. |
-| `setting(id)` | boolean or number | The value of one of the add-on's settings: boolean for a toggle, number for a slider, number of the option (from 1) for a choice. |
+| `setting(id)` | boolean or number or string | Gives a boolean for a toggle, a number for a slider, the option number starting at 1 for a choice, or a string for a text field. |
 | `save.get()` | table | What was stored with `save.set`; an empty table at first. |
 | `save.set(table)` | | Stores a table for the next sessions, in `addons-data/<id>.json` of the instance. At most 1 MB. The table must be something `json.encode` accepts. The file is written at most once per second; a later call within that second is remembered and written a moment later or when the script stops. |
 | `json.encode(value)` | string | Turns a value into JSON text. A table whose keys are exactly 1..n becomes a list, any other table must have only string keys. Functions, tables that contain themselves, `nan` and `inf` raise an error. |
@@ -1302,6 +1376,8 @@ Names can be anything Windows allows, with capital letters, spaces and other alp
 
 Some places in the instance stay closed. Files directly in `.minecraft`, such as `options.txt` and the command history, belong to the client. The folder `profilekeys` and those that begin with `webcache` hold signing keys and accounts. They are private, and `file.list("/")` leaves them out. `addons` and `addons-data` can be read but not changed with such a path. Nothing outside the instance can be reached.
 
+The client also keeps secret settings files in `addons-data` private from `file.*`, including from the add-on that owns them. Read your own with `setting(id)`.
+
 | Function | Result | What it does |
 | --- | --- | --- |
 | `file.read(path)` | string or nil | Reads up to 16 MB in one call. Missing files give `nil`. Strings can contain zero bytes. |
@@ -1442,9 +1518,27 @@ Make the picture once with `local p = client.picture(128, 128)`. Change pixels i
 | Function | Result | What it does |
 | --- | --- | --- |
 | `client.picture(w, h)` | picture | Each side is 1 to 512 pixels. Up to eight pictures per add-on until reload. Each pixel uses four bytes of the script's memory. |
+| `client.picture(data)` | picture or nil | Takes a PNG or JPEG string up to 16 MB and preserves its proportions within 512 × 512. Web images are decoded before the callback. For other data, retry with the same bytes on a later tick while the worker decodes. Invalid data gives `nil`. |
 | `p:set(x, y, color)` | | Changes one pixel. The top left is (0, 0). |
 | `p:fill(x, y, w, h, color)` | | Fills a rectangle. The whole rectangle must fit inside the picture. |
 | `p:get(x, y)` | integer | Reads a pixel as `0xAARRGGBB`. A fresh pixel is 0. Setting a pixel to `0x000000` makes it solid black. |
+
+### Screenshots
+
+Only the player's screenshot key triggers the two screenshot events. A script cannot initiate a capture. A `shot` is valid only inside the handler receiving it. A picture made from it stays usable and counts toward the same eight pictures.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `shot:copy()` | boolean | Copies the full screenshot to the clipboard. Gives `false` on failure or after the handler returns. |
+| `shot:picture(width)` | picture or nil | Makes a picture for `g:image` up to the given width from 1 to 512, preserving proportions and limiting height to 512. Gives `nil` after the handler returns or when the picture allowance is used up. |
+
+```lua
+client.on("screenshot", function(shot)
+  if shot:copy() then return false end
+end)
+```
+
+This saves a file as usual if the copy fails. A cancelled or failed save never triggers `"screenshot_saved"`.
 
 ### Drawing in the world
 
@@ -1602,15 +1696,18 @@ There is no counterpart to mixins, registering new blocks or items, or installin
 
 - Scripts can edit the local appearance of chat and titles, cancel a hit or skip a hand. They cannot undo a completed break, change the server's world or forge another player's chat. A bundled pack can change the look and sound of existing content while the add-on is enabled.
 
-- A script can read its package, require modules of enabled add-ons, use its own `save` table and storage folder, and read and write data files in the folders of the instance. It cannot reach files outside the instance, run a program of its choice, read the environment, load native code, connect to an address without the player's consent (only `video.thumbnail` loads small pictures from YouTube without asking), choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
+- A script can use its package, modules of enabled add-ons, its own `save` table and the allowed folders of the instance. It cannot reach files outside the instance, run another program, read the environment, load native code, choose an account or read the clipboard. It can request a reconnect through the disconnect screen.
+- Web requests can go only to HTTPS hosts listed in the add-on and approved by the player. A script can send anything it can read to those hosts. `video.thumbnail` still loads small pictures from YouTube without asking. A script cannot trigger a screenshot.
 - It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
 - `tostring` of a table or function does not show its memory address. A script can add its own controls to some game screens and refuse some of them. It can close a dismissible game menu. It cannot read what is written in the game's fields, or prevent pausing, disconnecting or quitting. Only the built-in key picker uses Escape to clear a binding. The `chat_send` event gets submitted messages and commands except the sign-in commands above. A player can paste into a field on an add-on screen or a multi-line field over a game screen. A single-line field over a game screen still blocks paste.
 
 Servers have their own rules about what a client may show or do. Keeping to them is up to the author of an add-on and the player who installs it.
 
-Install only add-ons you trust. An add-on can read incoming chat, the address of the server, the player list and your surroundings. It can read the folders of the instance, such as logs and screenshots. It can store that information and send it to the server you are on. It can also move, click, drop items, and send chat or commands as you. Remember that scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
+Install only add-ons you trust. An add-on can read incoming chat, server addresses, the player list, your surroundings, logs and screenshots. It can send these to the game server and to any web host you allow for that add-on. It can also move, click, drop items, change creative slots and send chat or commands as you. Scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
 
 ## Changes
+
+**1 January 2027.** Add-ons can complete any command, keep the game visible while packs load, edit chat lines, handle player screenshots, save and load whole items, set creative slots, request a server preview, declare text settings and ask to use HTTPS.
 
 **31 December 2026, second update.** Nothing has to be changed in an add-on. `file` takes names as the player wrote them, the endings of schematics and paths into the instance that begin with `/`. `player.swap` is new. An add-on that returns `false` from `"control"` now still gets the `"key"` event of its own key on that button.
 

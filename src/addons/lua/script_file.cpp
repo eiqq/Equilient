@@ -48,6 +48,11 @@ bool secret(const std::string& folder) {
     const auto w = wide(folder);
     return same(w, L"profilekeys") || starts(w, L"webcache");
 }
+bool privateFile(const std::string& name) {
+    const auto w = wide(name);
+    const auto dot = w.find(L'.');
+    return dot != w.npos && starts(std::wstring_view(w).substr(dot), L".secrets.json");
+}
 Place path(lua_State* l, bool folder, bool changes = false) {
     auto name = folder && lua_isnoneornil(l, 1) ? std::string() : str(l, 1, 1024);
     Place at;
@@ -67,6 +72,7 @@ Place path(lua_State* l, bool folder, bool changes = false) {
     // 인스턴스 바로 밑의 파일은 클라이언트의 것이다. 명령 기록에는 서버의 비밀번호가 들어 있을 수 있다
     if (!folder && parts.size() < 2) luaL_argerror(l, 1, "files directly in the instance folder are private to the client");
     if (secret(parts[0])) luaL_argerror(l, 1, "this folder is private to the client");
+    if (parts.size() >= 2 && same(wide(parts[0]), L"addons-data") && privateFile(parts[1])) luaL_argerror(l, 1, "private settings");
     if (changes && (same(wide(parts[0]), L"addons") || same(wide(parts[0]), L"addons-data"))) luaL_argerror(l, 1, "the folders of add-ons cannot be changed this way");
     return at;
 }
@@ -235,6 +241,8 @@ template <Mode mode> int access(lua_State* l) {
         dirs.walk(l, dir, 0, &names);
         if (shared && parts.empty()) names.erase(std::remove_if(names.begin(), names.end(), [](const auto& n) { return n.back() != '/' || secret(n.substr(0, n.size() - 1)); }), names.end());
         std::sort(names.begin(), names.end());
+        if (shared && parts.size() == 1 && same(wide(parts[0]), L"addons-data"))
+            names.erase(std::remove_if(names.begin(), names.end(), privateFile), names.end());
         lua_createtable(l, int(names.size()), 0);
         int n = 0;
         for (const auto& name : names) lua_pushlstring(l, name.data(), name.size()), lua_rawseti(l, -2, ++n);
@@ -277,30 +285,36 @@ template <Mode mode> int access(lua_State* l) {
 
 }  // namespace
 
-bool readSaved(Script& s, std::string& out) try {
+static bool readData(const fs::path& path, std::string& out) try {
     Folders dirs;
     Handle file;
-    if (!dirs.enter(s.store.parent_path(), false) || !file.open(s.store, GENERIC_READ, false) || file.bytes > kSaved) return false;
+    if (!dirs.enter(path.parent_path(), false) || !file.open(path, GENERIC_READ, false) || file.bytes > kSaved) return false;
     out.resize(std::size_t(file.bytes));
     file.read(out.data(), out.size());
     return true;
 } catch (const std::exception&) { return false; }
 
-bool writeSaved(Script& s) try {
+static bool writeData(const fs::path& path, const std::string& data) try {
     Handle parent;
-    const auto next = fs::path(s.store).concat(L".new");
+    const auto next = fs::path(path).concat(L".new");
     {
         Folders dirs;
-        if (!dirs.enter(s.store.parent_path(), true)) return false;
+        if (!dirs.enter(path.parent_path(), true)) return false;
         Handle old, file;
-        old.open(s.store, FILE_READ_ATTRIBUTES, false);
+        old.open(path, FILE_READ_ATTRIBUTES, false);
         file.open(next, GENERIC_WRITE | FILE_READ_ATTRIBUTES, false, OPEN_ALWAYS);
-        file.write(s.kept->data(), s.kept->size(), false);
+        file.write(data.data(), data.size(), false);
         // 파일 이름을 바꿀 때는 폴더에 쓰기를 허용하되 폴더 자체는 옮기지 못하게 한다.
-        if (!parent.open(s.store.parent_path(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, true, OPEN_EXISTING, FILE_SHARE_WRITE)) return false;
+        if (!parent.open(path.parent_path(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, true, OPEN_EXISTING, FILE_SHARE_WRITE)) return false;
     }
-    return MoveFileExW(next.c_str(), s.store.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    return MoveFileExW(next.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 } catch (const std::exception&) { return false; }
+
+bool readSaved(Script& s, std::string& out) { return readData(s.store, out); }
+bool writeSaved(Script& s) { return writeData(s.store, *s.kept); }
+bool privateSettings(const fs::path& file, std::string& data, bool write) {
+    return write ? writeData(file, data) : readData(file, data);
+}
 
 bool focused(const void* window) { return !window || GetForegroundWindow() == window; }
 

@@ -36,6 +36,7 @@
 #include "../version.h"
 #include "../option_screens.h"
 #include "../world_options.h"
+#include <atomic>
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <sstream>
@@ -180,6 +181,9 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     std::string lost = zip({{"addon.json", manifest("lost")}, {"main.lua", ""}});
     lost.replace(lost.size() - 6, 4, "\xf0\xff\xff\xff");  // 목록이 파일 밖에 있다고 적힌 zip
     put(at / "u_far.eqa", lost);
+    folder("v_text", manifest("badtext", R"(,"settings":[{"id":"s","name":"S","type":"text","max":1,"default":"ab"}])"));
+    folder("w_host", manifest("badhost", R"(,"web":["127.0.0.1"])"));
+    folder("x_host", manifest("duplicate", R"(,"web":["api.example.com","API.EXAMPLE.COM"])"));
     put(at / ".hidden/addon.json", "{");
     put(at / "notes.txt", "x");
     put(at / "plain/readme.txt", "x");
@@ -188,10 +192,11 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
         {"a_notjson", "addon.json: not valid JSON"}, {"b_noapi", "addon.json: \"api\" is missing"}, {"c_newapi", tooNew.c_str()},
         {"d_badid", "addon.json: \"id\" must be 1 to 32"}, {"e_device", "addon.json: \"id\" must be"}, {"f_noname", "addon.json: \"name\" is missing"},
         {"g_wrongmc", "addon.json: made for Minecraft 1.8, this is " MC_NAME}, {"h_badkey", "there is no key key.keyboard.nosuchkey"},
-        {"i_badset", "\"type\" must be toggle, slider, choice or header"}, {"j_nomain", "main.lua: the file is missing"}, {"k_biglua", "main.lua: larger than 1 MB"},
+        {"i_badset", "\"type\" must be toggle, slider, choice, text or header"}, {"j_nomain", "main.lua: the file is missing"}, {"k_biglua", "main.lua: larger than 1 MB"},
         {"l_notzip.eqa", "not a zip file"}, {"m_nojson.eqa", "addon.json: the file is missing"}, {"n_huge.eqa", "larger than 64 MB unpacked"}, {"o_twin1", ""},
         {"p_twin2", "addon.json: another add-on already uses the id twin"}, {"q_builtin", "addon.json: another add-on already uses the id previews"}, {"r_fine", ""},
-        {"s_slider", "settings: s: "}, {"t_bytes", "\"name\" is empty"}, {"t_deep", "addon.json: not valid JSON"}, {"t_num", "\"api\" must be a whole number"}, {"t_set", "settings: s: "}, {"titled", ""}, {"titled_many", "a list of at most 64"}, {"titled_none", "\"name\" is missing"}, {"u_far.eqa", "not a zip file"}};
+        {"s_slider", "settings: s: "}, {"t_bytes", "\"name\" is empty"}, {"t_deep", "addon.json: not valid JSON"}, {"t_num", "\"api\" must be a whole number"}, {"t_set", "settings: s: "}, {"titled", ""}, {"titled_many", "a list of at most 64"}, {"titled_none", "\"name\" is missing"}, {"u_far.eqa", "not a zip file"},
+        {"v_text", "invalid default text"}, {"w_host", "invalid or repeated host"}, {"x_host", "invalid or repeated host"}};
     const auto found = addons::packages(at);
     check(found.size() == std::size(kWant), "점으로 시작하는 것, 꾸러미가 아닌 폴더와 파일은 보지 않는다: " + std::to_string(found.size()));
     for (std::size_t i = 0; i < found.size() && i < std::size(kWant); i++) {
@@ -698,7 +703,10 @@ static void game() {
     put(at / "probe/main.lua", "client.on('draw_hud', function(g) pen = g if paint then painted = paint(g) end end)\nfunction boom()\n  error('kaboom')\nend");
     put(at / "evil.eqa", zip({{"addon.json", manifest("evil")}, {"main.lua", "got = tostring(pcall(require, '..up')) .. tostring(pcall(require, 'sub\\\\back')) .. tostring(pcall(require, 'C:/abs')) .. tostring(pcall(require, 'lie'))"},
                               {"../up.lua", "return 1"}, {"sub\\back.lua", "return 1"}, {"C:/abs.lua", "return 1"}, {"lie.lua", "return 1"}}, 1000));  // 이상한 이름들, 그리고 크기를 속인 파일
-    put(at / "kit/addon.json", manifest("kit", R"(,"keys":[{"id":"hot","name":"Hot","default":"h"}])"));
+    put(at / "kit/addon.json", manifest("kit", R"(,"keys":[{"id":"hot","name":"Hot","default":"h"}],
+        "web":["api.example.com","other.example.com","refused.example.com"],
+        "settings":[{"type":"text","id":"words","name":"Words","default":"ok","max":4},
+                    {"type":"text","id":"key","name":"API key","secret":true}])"));
     put(at / "kit/main.lua", "return");
     put(at / "kit/pictures/dot.png", dot());
     for (const char* example : {"coords", "armor", "minimap"}) fs::copy(project / "examples/addons" / example, at / example, fs::copy_options::recursive);
@@ -2093,6 +2101,37 @@ static void commandHooks(Desktop& d, lua::Script& a, lua::Script& z, addons::Lin
     ask(a,"calls=0");
     chat.key({80,1073741904}), chat.tick(), chat.tick();
     check(ask(a,"return calls")=="1" && chat.editor().cursor()==11, "채팅창에서 커서만 움직였을 때 완성");
+    // "suggest": 게임의 제안 뒤에 붙이고, 바꾸는 자리가 다르면 넓혀 맞춘다
+    ask(a,R"lua(
+      heard={}
+      client.on("suggest",function(t)
+        heard[#heard+1]=t
+        local from=t:match("%[()[%w_]*$")
+        if from then return {from=from,items={{text="damage=",tooltip="Wear"},"damage_resistant=","other=",("d"):rep(65)}} end
+        if t=="/tools n" then return {from=2,items={"tools now","tools name"}} end
+        if t=="/bad" then return {from=9,items={}} end
+        if t=="/part" then return {from=2,items={"part1",{}}} end
+      end)
+    )lua");
+    const auto tabs=[&](const char* text) {
+        chat.insertText(text,true);
+        std::string all;
+        for (int i=0;i<3;++i) chat.key({43,9}), all+=chat.editor().value()+"|";
+        return all;
+    };
+    check(tabs("/give @s 검[dam")=="/give @s 검[damage=|/give @s 검[damage_resistant=|/give @s 검[damage=|","모르는 명령의 인자에 더하기: "+tabs("/give @s 검[dam"));
+    check(ask(a,"return heard[1]=='/give @s 검[dam' and #heard==2")=="true","같은 글에는 한 번");
+    check(tabs("/tools n")=="/tools name|/tools now|/tools name|","게임의 제안 뒤에, 겹치면 하나로: "+tabs("/tools n"));
+    ask(a,"heard={}");
+    const int before34=a.errors;
+    for (const char* text : {"hello [d","/login [secret","/x:L [s","//register [s"}) chat.insertText(text,true);
+    check(ask(a,"return #heard")=="0" && a.errors==before34,"평소의 말과 로그인 명령은 넘기지 않는다");
+    chat.insertText("/bad",true);
+    check(a.errors==before34+1,"from 이 글 밖이면 오류");
+    chat.insertText("/part",true);
+    check(!chat.suggestionsVisible() && a.errors==before34+2,"도중에 틀리면 하나도 넣지 않는다");
+    a.errors=before34;  // 열 번이면 꺼진다. 뒤의 시험이 셀 몫을 남긴다
+    chat.insertText("",true);
     session.runCommand("/tools server");
     check(ask(a,"return ran")=="long","서버가 보낸 클릭은 애드온 명령을 실행하지 않음");
     const auto n=session.history.size();
@@ -3650,8 +3689,8 @@ static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
         const auto normal = std::exchange(d.w.host.disconnect, [&] { left++; });
         const auto lowest = [&](int x) {  // 그 세로줄에서 가장 아래의 단추를 누른다
             const Screen* was = d.now.get();
-            const int count = left;
-            for (int y = 358; y > 0 && d.now.get() == was && left == count; y -= 4) d.click(x, y);
+            const int prior = left;
+            for (int y = 358; y > 0 && d.now.get() == was && left == prior; y -= 4) d.click(x, y);
             return d.now.get() != was;
         };
         const auto paused = [&] { d.w.host.open(menus::pause(d.w.host)), d.draw(); };
@@ -3666,6 +3705,9 @@ static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
     }
     ask(a, "screen.server_address(false) screen.confirm_leave(false)");
     check(!C::serverAddress && !C::confirmLeave, "끄면 처음으로");
+    check(C::packScreen && ask(a, "client.pack_screen(false) return pcall(client.pack_screen)") == "false" && !C::packScreen, "팩을 다시 읽을 때 덮지 않기");
+    ask(a, "client.pack_screen(true)");
+    check(C::packScreen, "되돌리기");
     {   // 다시 읽기와 언어
         addons::PackHost packs;
         std::string did;
@@ -4997,9 +5039,9 @@ static void faces(Desktop& d, lua::Script& a) {
     ask(a,"client.on('chat',function(t,i) returned=i.parts return {text=i.parts,before={{player='"+text+"'},' '}} end)");
     hud.addChat(Component::head(id),{},0,Hud::ChatSource::Server);
     w.line(0);
-    int count=0;
-    if (const StyledText* line=hud.visibleChatLine(0)) for (const StyledRun& run:*line) count+=run.style.font && run.style.font->kind==FontDescription::PlayerSprite;
-    check(count==2 && ask(a,"return returned[1].player")==text,"받은 얼굴 조각을 그대로 되돌려 준다: "+std::to_string(count));
+    int facesShown=0;
+    if (const StyledText* line=hud.visibleChatLine(0)) for (const StyledRun& run:*line) facesShown+=run.style.font && run.style.font->kind==FontDescription::PlayerSprite;
+    check(facesShown==2 && ask(a,"return returned[1].player")==text,"받은 얼굴 조각을 그대로 되돌려 준다: "+std::to_string(facesShown));
 }
 
 static void richText(Desktop& d, lua::Script& a, lua::Script& b) {
@@ -5160,6 +5202,141 @@ static void videos(Desktop& d, addons::Link& link, lua::Script& a) {  // 플레�
     w.place.window=nullptr;
     w.feed.hud.guests=addons::chat(w.place);
 }
+static void chatLines(Desktop& d, lua::Script& s) {
+    auto& w = d.w;
+    auto& hud = w.feed.hud;
+    hud.clearChat();
+    check(ask(s,R"lua(
+        line=chat.show("waiting")
+        local gone=chat.show("drop")
+        return gone:remove() and not gone:remove() and not gone:get() and not gone:set("back")
+            and line:set({{text="ready",bold=true}}) and line:get().parts[1].bold and line:get().kind=="local"
+    )lua")=="true","아직 띄우지 않은 말의 교체와 삭제");
+    w.view("kit").frame(2,true);
+    check(w.line(0)==U"ready" && ask(s,"return line:set('shown') and line:get().text=='shown'")=="true" &&
+          w.line(0)==U"shown" && ask(s,"return line:remove() and not line:get()")=="true" && w.line(0)!=U"shown","화면에 뜬 말");
+    check(ask(s,"return pcall(chat.show,'a','b') and pcall(client.picture,4,4,2)")=="true","남는 인자는 전처럼 무시한다");
+    ask(s,R"lua(client.on("chat",function(text,info)
+        if info.overlay then overlay=info.line==nil
+        else
+            incoming=info.line
+            inside=incoming:get().text
+            assert(incoming:set("during") and incoming:get().text=="during")
+        end
+    end))lua");
+    ChatInfo info{"player",nullptr,&w.game.myUuid,"secure"};
+    hud.addChat(Component::literal("original"),{},73,Hud::ChatSource::Player,&info);
+    hud.overlayChat(Component::literal("overlay"));
+    check(ask(s,"local m=incoming:get() return overlay and inside=='original' and m.text=='during' and m.sender=='Tester' and m.kind=='player' and m.uuid and incoming:set('edited')")=="true","보낸 이와 액션바");
+    hud.replaceChat(73,Component::literal("deleted"),{});
+    check(ask(s,"return incoming:get().text")=="deleted","서명 번호로 바꿔도 같은 말");
+    for (int i=0;i<hud.chatLimit;++i) hud.addChat(Component::literal("another"));
+    check(ask(s,"return not incoming:get() and not incoming:set('late') and not incoming:remove()")=="true","밀려난 말");
+    hud.clearChat();
+    ChatSession history(w.host);
+    auto screen = std::make_unique<ChatScreen>(w.host,history,hud);
+    screen->visibleLine = [&](int i) { return hud.visibleChatLine(i); };
+    screen->chat.scale = .5, screen->chat.width = 0, screen->chat.spacing = .5, screen->chat.focusedHeight = .0625;
+    const auto before = w.in.chat;
+    w.in.chat = screen->chat;
+    w.host.open(std::move(screen));
+    ask(s,"wrapped=chat.show(('Word '):rep(8))");
+    w.view("kit").frame(2,true);
+    hud.addChat(Component::literal("below"));
+    check(w.line(0)==U"below","접힌 말 밑에 한 줄 더");
+    hud.scrollChat(1);
+    check(!w.line(1).empty() && ask(s,R"lua(
+        local a,b=chat.at(4,317),chat.at(4,310)
+        return a==wrapped and b==a and a:get().text==wrapped:get().text and b:remove() and not a:get() and not wrapped:get()
+    )lua")=="true","배율과 간격이 있는 채팅의 두 줄이 같은 말");
+    w.host.open(nullptr);
+    check(ask(s,"return chat.at(4,317)")== "nil","닫힌 채팅");
+    w.in.chat = before;
+    hud.clearChat();
+}
+
+static void shots(lua::Script& s) {
+    using C = addons::Controls;
+    ask(s,R"lua(
+        client.on("screenshot",function(shot)
+            old=shot
+            local p=shot:picture(2)
+            valid=p:get(0,0)==0xffff0000 and p:get(0,1)==0xff0000ff and not pcall(shot.picture,shot,513)
+            return false
+        end)
+        client.on("screenshot",function(shot) expired=not old:copy() and not old:picture(1) and shot:picture(1)~=nil end)
+        client.on("screenshot_saved",function(path) saved=path end)
+    )lua");
+    const Image image{2,2,{0,0,255,0,0,0,0,1,255,0,0,0,0,0,0,2}};
+    check(C::screenshot && !C::screenshot(image) && ask(s,"return valid and expired and not old:copy() and saved==nil")=="true","스크린샷의 위아래와 불투명도, 수명, 한 번의 거절");
+    if (C::screenshotSaved) C::screenshotSaved("/screenshots/test.png");
+    check(ask(s,"return saved")=="/screenshots/test.png","스크린샷 저장 경로");
+}
+
+static void wholeItems(Bench& w, lua::Script& s, addons::Link& link) {
+    auto& sword = w.play.inventory.item(0);
+    sword = newItemStack("minecraft:diamond_sword");
+    sword.components["minecraft:custom_name"] = parseSnbt(R"({text:"A, ] sword",color:"red"})");
+    sword.components["minecraft:enchantments"] = parseSnbt(R"({"minecraft:sharpness":3})");
+    sword.components.erase("minecraft:max_stack_size");
+    check(ask(s,R"lua(
+        local text=item.save(player.item(1))
+        loaded=item.load(text)
+        return item.save(loaded)==text and text:find("!minecraft:max_stack_size",1,true)~=nil
+            and text:find("red",1,true)~=nil and item.component(loaded,"custom_name")=="A, ] sword"
+            and item.component(loaded,"enchantments")["minecraft:sharpness"]==3 and not item.component(loaded,"max_stack_size")
+            and item.save(item.load("minecraft:stone 3"))=="minecraft:stone 3" and item.save(nil)==nil and item.save({id="stone",count=0})==nil
+    )lua")=="true","마법과 빛깔, 지운 성분과 개수의 왕복");
+    check(ask(s,R"lua(
+        for _,bad in ipairs{"","unknown:item 1","stone 0","stone -1","stone 2x","stone*3","stone[unknown=1]",
+            "stone[damage=]","stone[damage=2,damage=3]","stone[custom_name={","stone[custom_data="..("["):rep(1000)} do
+            if item.load(bad) then return false end
+        end
+        return not pcall(player.set_slot,37,nil) and not pcall(player.set_slot,"mainhand",nil)
+    )lua")=="true","잘못된 스택과 칸");
+    auto send = w.host.send;
+    std::vector<int> slots;
+    w.host.send = [&](int packet,const Writer& body) {
+        if (packet==packets::play_out::SET_CREATIVE_MODE_SLOT) slots.push_back(Reader(body.data).u16());
+    };
+    w.game.gameMode=0;
+    check(ask(s,"return player.set_slot(1,nil)")=="false" && slots.empty() && !sword.empty(),"서바이벌에서는 바꾸지 않는다");
+    w.game.gameMode=1;
+    check(ask(s,R"lua(
+        loaded=item.load('diamond_sword[custom_name={text:"A, ] sword",color:"red"},!max_stack_size]')  -- 마법은 서버의 목록이 있어야 보낸다 (dev/tools/live/items_live.py)
+        return player.set_slot("offhand",loaded) and item.save(player.item("offhand"))==item.save(loaded)
+            and player.set_slot("head",nil) and not player.item("head") and player.set_slot(10,"stone") and player.set_slot(1,nil)
+    )lua")=="true" && slots==std::vector<int>{45,5,9,36},"크리에이티브의 칸과 패킷");
+    check(ask(s,"for i=5,40 do assert(player.set_slot(1,nil)) end return player.set_slot(1,nil)")=="false" && slots.size()==40,"한 틱에 마흔 번");
+    link.tick();
+    check(ask(s,"return player.set_slot('offhand',nil)")=="true","다음 틱에는 다시 된다");
+    w.host.send=std::move(send);
+}
+
+static void textSettings(Bench& w,lua::Script& s) {
+    const auto path = w.place.home/"options.txt", hidden = w.place.home/"addons-data/kit.secrets.json";
+    const auto file = path.u8string();
+    check(ask(s,"return setting('words')=='ok' and setting('key')==''")=="true","문자열의 처음 값");
+    w.options.extraText["kit.words"]="한글:!";
+    w.options.extraText["kit.key"]="test-private";
+    check(w.options.save(file) && slurp(file).find("test-private")==std::string::npos && slurp(file).find("equilient.kit.key")==std::string::npos &&
+          slurp(hidden).find("test-private")!=std::string::npos,"비밀은 설정 파일과 따로 둔다");
+    check(w.options.load(file) && ask(s,R"lua(
+        return setting("words")=="한글:!" and setting("key")=="test-private"
+            and not pcall(file.read,"/addons-data/kit.secrets.json")
+    )lua")=="true","문자열을 다시 읽고 다른 애드온의 비밀은 닫는다");
+    put(path,"equilient.kit.words:\"12345\"\nequilient.kit.key:\"wrong\"\n");
+    put(hidden,"{broken");
+    check(w.options.load(file) && ask(s,"return setting('words')=='ok' and setting('key')==''")=="true","너무 긴 글과 깨진 비밀");
+    check(w.options.save(file) && slurp(hidden)=="{broken","읽지 못한 비밀은 새로 적은 것이 없으면 덮지 않는다");
+    w.options.extraText["kit.key"]="again";
+    check(w.options.save(file) && slurp(hidden).find("again")!=std::string::npos,"새로 적으면 저장한다");
+    put(path,"equilient.kit.words:\"x\\ny\"\n");
+    put(hidden,R"({"kit.key":42})");
+    check(w.options.load(file) && ask(s,"return setting('words')=='ok' and setting('key')==''")=="true" &&
+          !Options::validText("\xff",2) && Options::validText("🌲",1),"제어 문자와 잘못된 형식, 보충 문자");
+}
+
 static void roundFour() {
     using C=addons::Controls;
     Bytes plain;
@@ -5208,6 +5385,124 @@ static void roundFour() {
     put(path,original);
     link.event(addons::Leave);
     check(!C::chunk && !C::block,"떠나면 미니맵 연결 해제");
+    addons::reload();
+}
+
+namespace {
+std::atomic<int> webCalls{0}, waiting{0};
+WebReply fakeWeb(const WebRequest& req) {
+    ++webCalls;
+    if (req.url=="https://api.example.com/redirect") return {302,{},{},"https://unlisted.example.com/"};
+    if (req.url=="https://api.example.com/relative") return {302,{},{},"/png"};
+    if (req.url=="https://api.example.com/other") return {307,{},{},"https://other.example.com/"};
+    if (req.url=="https://api.example.com/big") return {200,std::string((4u<<20)+1,'x')};
+    if (req.url=="https://api.example.com/png") return {200,dot(),"image/png"};
+    if (req.url=="https://api.example.com/late") {
+        waiting=1;
+        for (int i=0;i<2000 && waiting==1;++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        waiting=3;
+    }
+    if (req.post) return {201,req.body,"application/json"};
+    return {200,"ok","text/plain"};
+}
+}
+
+static void webRequests(Desktop& d, addons::Link& link) {
+    auto& w=d.w;
+    auto& v=w.view("kit");
+    auto& s=w.script("kit");
+    auto transport=std::exchange(lua::webTransport,fakeWeb);
+    const auto frame=[&]{ link.tick(); };  // 창을 내려도 도는 자리
+    const auto answer=[&](bool yes){ for (int y=80;y<340 && d.now;y+=5) d.click(yes?240:400,y); };
+    const auto until=[&](auto condition) {
+        for (int i=0;i<2000;++i) {
+            frame();
+            if (condition()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    };
+    check(ask(s,R"lua(
+        errors=0
+        function denied(r,reason) assert(not r and type(reason)=="string") errors=errors+1 end
+        for _,url in ipairs{"https://unlisted.example.com","http://api.example.com","https://127.0.0.1",
+            "https://api.example.com:80/","https://a@api.example.com","https://localhost","https://no-dot"} do
+            web.get(url,denied)
+        end
+        for _,name in ipairs{"Host","Cookie","user-agent","Connection","Content-Length","Transfer-Encoding","bad\r\nheader"} do
+            web.get("https://api.example.com/",{headers={[name]="bad"}},denied)
+        end
+        web.post("https://api.example.com/",{body=("x"):rep(1048577)},denied)
+        return errors
+    )lua")=="0","웹 거절도 나중에 알린다");
+    for (int i=0;i<4;++i) frame();  // 한 틱에 넷씩
+    check(!d.now && webCalls==0 && ask(s,"return errors")=="15","주소와 헤더, 보내는 크기를 먼저 확인한다");
+    ask(s,R"lua(
+        local loop={}
+        loop.body=loop
+        web.post("https://api.example.com/",{json=loop},function(r,reason) badJson=not r and type(reason)=="string" end)
+    )lua");
+    frame();
+    check(ask(s,"return badJson")=="true" && !d.now && !webCalls,"JSON으로 바꿀 수 없어도 나중에 알린다");
+    ask(s,"web.get('https://refused.example.com/',denied)");
+    frame();
+    check(d.now && !webCalls,"허락 전에는 보내지 않는다");
+    ask(s,"web.get('https://refused.example.com/second',denied)");
+    frame();
+    answer(false),frame();
+    check(!d.now && !webCalls && ask(s,"return errors")=="17","대답을 기다린 두 요청을 함께 거절한다");
+    ask(s,"web.get('https://refused.example.com/',function(r,why) again=not r and why end)"),frame();
+    check(!d.now && !webCalls && ask(s,"return again")=="host not allowed" && w.options.get("webAllowed.kit.refused.example.com").empty(),"거절한 곳은 게임을 끌 때까지 다시 묻지 않고, 적어 두지는 않는다");
+    ask(s,R"lua(
+        web.get("https://api.example.com/redirect",denied)
+        web.get("https://api.example.com/other",denied)
+        web.get("https://api.example.com/big",denied)
+        web.post("https://api.example.com/post",{json={n=3},headers={Accept="application/json"}},function(r)
+            ok=r.status==201 and r.type=="application/json" and json.decode(r.body).n==3
+        end)
+        web.get("https://api.example.com/fifth",denied)
+    )lua");
+    frame();
+    check(d.now && !webCalls,"새 호스트는 따로 묻는다");
+    answer(true);
+    check(until([&]{return ask(s,"return errors==21 and ok")=="true";}) && webCalls==4 && !d.now,"미등록과 미허용 리디렉션, 큰 답, 동시 요청 제한과 JSON");
+    ask(s,"web.get('https://api.example.com/relative',function(r) picture=client.picture(r.body) end)");
+    check(until([&]{return ask(s,"return picture~=nil")=="true";}) && !d.now && webCalls==6,"허락한 곳 안에서 상대 주소를 따라가 받은 PNG를 그림으로 만든다");
+    auto& owner=v.on;
+    check(owner.requests.size()==6,"리디렉션도 요청 수에 넣는다");
+    owner.requests.resize(60,lua::Clock::now());
+    ask(s,"web.get('https://api.example.com/limit',denied)");
+    frame();
+    check(ask(s,"return errors")=="22" && webCalls==6,"1분에 예순 번까지");
+    owner.requests.resize(6);
+    ask(s,"web.get('https://api.example.com/late',function() save.set({late=true}) end)");
+    check(until([]{return waiting==1;}),"늦은 요청을 시작했다");
+    addons::reload();
+    check(waiting==1,"다시 읽을 때 웹을 기다리지 않는다");
+    owner.start();
+    waiting=2;
+    check(until([&]{return waiting==3 && std::all_of(owner.workers.begin(),owner.workers.end(),[](const auto& job){return job.expired();});}),"늦은 답은 아무도 받지 않는다");
+    frame();
+    check(ask(*owner.script,"return save.get().late")=="nil" && !owner.script->errors,"이전 처리기는 불리지 않는다");
+    lua::webTransport=transport;
+}
+
+static void moreInterfaces() {
+    Bench w(true);
+    w.place.home=kRoot/"interfaces";
+    Desktop d(w);
+    w.feed.hud.guests=addons::chat(w.place);
+    addons::Link link(w.bridge());
+    link.event(addons::Join);
+    auto& s=w.script("kit");
+    textSettings(w,s);
+    chatLines(d,s);
+    shots(s);
+    wholeItems(w,s,link);
+    check(ask(s,"screen.server_preview(true) return not pcall(screen.server_preview,1)")=="true" && addons::Controls::serverPreview,"서버 미리 보기 켜기");
+    webRequests(d, link);
+    check(!addons::Controls::serverPreview && !addons::Controls::screenshot && !addons::Controls::screenshotSaved,"다시 읽으면 미리 보기와 스크린샷 연결이 풀린다");
+    link.event(addons::Leave);
     addons::reload();
 }
 
@@ -5433,6 +5728,7 @@ static void names(const fs::path& to) {
         return table.concat(all, "\n")
     )lua");
     static const std::pair<const char*, const char*> kinds[] = {{"equilient.g", "Canvas"}, {"equilient.w", "WorldCanvas"}, {"equilient.screen", "ScreenPage"}, {"equilient.widget", "Widget"}, {"equilient.piece", "Widget"},
+                                                                {"equilient.line", "ChatLine"}, {"equilient.shot", "Screenshot"},
                                                                 {"equilient.picture", "Picture"}, {"equilient.video", "Video"}, {"equilient.bar", "Bar"}, {"equilient.sound", "Sound"}, {"equilient.blocks", "BlockGroup"}};
     for (const auto& [type, shown] : kinds) check(s.call([&, type = type, shown = shown](lua_State* l) {
         if (luaL_getmetatable(l, type) != LUA_TTABLE) luaL_error(l, "%s", type);
@@ -5460,7 +5756,7 @@ int main(int argc, char** argv) try {
         return bad ? 1 : 0;
     }
     fs::remove_all(kRoot);
-    empty(), packages(), launcher(), game(), expanded(), roundTwo(), original(), roundThree(), port(), roundFour(), resourcePacks(), newExamples(), traps();
+    empty(), packages(), launcher(), game(), expanded(), roundTwo(), original(), roundThree(), port(), roundFour(), moreInterfaces(), resourcePacks(), newExamples(), traps();
     std::printf("%d/%d\n", count - bad, count);
     return bad ? 1 : 0;
 } catch (const std::exception& e) {

@@ -4,6 +4,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,6 +42,9 @@ struct Options {
     int zoomStrength = 4;          // 줌 키를 누르면 처음에 당기는 배율
     std::map<std::string, int, std::less<>> extras;  // 켠 애드온들의 설정 (addons/addon_api.h 의 Setting)
     int extra(std::string_view id) const { const auto it = extras.find(id); return it == extras.end() ? 0 : it->second; }
+    std::map<std::string, std::string, std::less<>> extraText;
+    std::set<std::string> unread;  // 비밀 설정의 파일이 있는데 읽지 못한 애드온. 새로 적은 것이 없으면 덮어쓰지 않는다
+    static bool validText(std::string_view value, int most);
     bool backgroundForChatOnly = false, advancedItemTooltips = false, pauseOnLostFocus = false, allowServerListing = false;
     double mouseSensitivity = 0, mouseWheelSensitivity = 0, chatOpacity = 0, chatLineSpacing = 0, textBackgroundOpacity = 0;
     double chatHeightFocused = 0, chatHeightUnfocused = 0, chatDelay = 0, chatScale = 0, chatWidth = 0, notificationDisplayTime = 0;

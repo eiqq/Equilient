@@ -52,12 +52,15 @@ struct ChatInfo {
     const Uuid* uuid = nullptr;
     const char* trust = nullptr;
     bool overlay = false;
+    std::uint64_t serial = 0;
 };
 struct ChatEdit {
     std::vector<Component> before, after;
     std::optional<Component> replacement;
     std::size_t bytes = 0;
     bool hide = false;
+    std::optional<Component> display;
+    bool removed = false;
 };
 
 class ChatGuest {

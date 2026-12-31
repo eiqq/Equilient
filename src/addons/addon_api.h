@@ -31,6 +31,7 @@ struct EntityLook;
 struct HitResult;
 struct BlockPos;
 struct ItemStack;
+struct Image;
 struct ItemLines;
 class Screen;
 struct SoundRequest;
@@ -81,6 +82,11 @@ struct PackHost {  // 본체가 해 주는 일: 팩을 다시 읽기와 언어
     std::function<void(const std::string& code)> language;    // 고르고 저장하고 다시 읽는다
     std::function<std::vector<Language>()> languages;
 };
+struct Suggestion {  // 명령어의 자동 완성에 더할 것
+    std::size_t from = 0;  // 이 자리(바이트)부터 커서까지를 바꾼다
+    std::string text;
+    std::shared_ptr<const Component> tooltip;
+};
 struct TransferAsk {  // 넘어갈지 묻는 화면(menus::transfer)
     struct Status { bool known = false, online = false; int players = -1, most = -1, ping = -1; std::string version, text; };
     std::string target;
@@ -105,6 +111,8 @@ struct Controls {
     static inline void (*block)(const World&, const BlockPos&, int, int) = nullptr;
     static inline bool (*title)(const char*, Component*, int*) = nullptr;
     static inline bool (*toast)(const char* kind, const Component& title, const Component* text) = nullptr;  // 게임이 알림을 띄우려 한다. 거짓이면 띄우지 않는다
+    static inline bool (*screenshot)(const Image&) = nullptr;
+    static inline void (*screenshotSaved)(const std::string&) = nullptr;
     static inline void (*leaving)(const Departure&, Reconnect&) = nullptr;
     static inline bool (*transfer)(const std::string& address, const std::string& target) = nullptr;  // 서버가 다른 서버로 보내려 한다. 참이면 플레이어에게 먼저 묻는다
     static inline bool (*press)(const std::string&, bool) = nullptr;
@@ -115,6 +123,7 @@ struct Controls {
     static inline float (*particle)(const std::string&) = nullptr;
     static inline const EntityLook& (*look)(const Game&, const Entity&) = nullptr;  // 이 엔티티를 어떻게 그리나 (entity_look.h). 돌려준 것은 다시 부르기 전까지만 쓴다
     static inline bool (*send)(std::string&, bool) = nullptr;
+    static inline std::vector<Suggestion> (*suggest)(const std::string& typed) = nullptr;  // '/' 부터 커서까지. 로그인 명령어로는 부르지 않는다
     static inline bool acting = false;
     struct Action {
         bool prior = acting;
@@ -131,10 +140,12 @@ struct Controls {
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
     static inline int serverColumns = 1;  // 서버 목록의 한 줄에 많아야 몇
     static inline bool serverAddress = false;  // 서버 목록의 이름 옆에 주소도 적는다
+    static inline bool serverPreview = false;
+    static inline bool packScreen = true;      // 월드 안에서 팩을 다시 읽을 때 로딩 화면으로 덮는다
     static inline bool confirmLeave = false;   // 일시 정지 화면의 연결 끊기를 누르면 한 번 묻는다
     static inline int backgroundFps = 0;       // 창이 앞에 없을 때의 프레임 상한. 0 이면 게임대로
     // 게임의 일에 끼어드는 것 모두. 뒤에 있는 탭이 도는 동안에는 비워 둔다 (tabs.cpp)
-    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, toast, leaving, transfer, press, slot, screen, input, sound, particle, look, send, acting, lens, turn, wheel); }
+    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, toast, leaving, transfer, press, slot, screen, input, sound, particle, look, send, suggest, acting, lens, turn, wheel); }
 };
 
 struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안에만 부른다
@@ -223,7 +234,7 @@ struct Text {  // 게임에 더하는 글. 한국어 인스턴스에서는 한�
 
 using Values = std::function<int(const char* id)>;  // 애드온 설정의 지금 값
 struct Setting {  // 게임의 Equilient 설정에 더하는 줄. 화면과 저장은 본체가 한다
-    enum Kind { Header, Toggle, Choice, Slider, KeyRow, ButtonRow } kind;
+    enum Kind { Header, Toggle, Choice, Slider, KeyRow, ButtonRow, TextRow } kind;
     const char* id;                                  // options.txt 에는 equilient.<id>. 글은 options.equilient.<id>, 설명은 그 뒤에 .tooltip, 고를 것은 .0 .1 ... (없으면 꺼짐, 켜짐)
     int initial = 0, least = 0, most = 1, step = 1;
     Words unit{"", ""};                              // Slider 의 숫자 뒤에
@@ -234,6 +245,8 @@ struct Setting {  // 게임의 Equilient 설정에 더하는 줄. 화면과 저�
     const char* command = nullptr;                   // 같은 화면을 여는 클라이언트 명령어 (/ 제외)
     std::string (*caption)() = nullptr;              // 있으면 줄의 이름 옆 단추에 지금 값을 적는다
     void (*press)() = nullptr;                       // 게임 안에서 key 를 누를 때마다
+    const char* initialText = "";
+    bool (*secret)(const std::filesystem::path&, std::string&, bool write) = nullptr;  // 있으면 options.txt 밖에 따로 둔다
 };
 
 enum Event { Join, Leave, Dimension };  // 월드에 들어왔다, 다시 설정하러 나갔다(다음 서버일 수 있다), 차원이 바뀌었다

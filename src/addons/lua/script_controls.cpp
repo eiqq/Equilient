@@ -197,7 +197,7 @@ void Running::refresh(bool send) {
     hooks();
     Controls::wheel = nullptr, Controls::lens = nullptr;
     Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100, Controls::serverColumns = 1;
-    Controls::serverAddress = Controls::confirmLeave = false, Controls::backgroundFps = 0;
+    Controls::serverAddress = Controls::serverPreview = Controls::confirmLeave = false, Controls::packScreen = true, Controls::backgroundFps = 0;
     Controls::brand = Controls::language = nullptr, Controls::unsignedChat = false;
     std::uint64_t brand = 0, lang = 0;
     WindowHost::Habits window;
@@ -209,7 +209,7 @@ void Running::refresh(bool send) {
         Controls::chatLimit = std::max(Controls::chatLimit, c.history);
         Controls::sentLimit = std::max(Controls::sentLimit, c.sent);
         Controls::serverColumns = std::max(Controls::serverColumns, c.serverColumns);
-        Controls::serverAddress |= c.serverAddress, Controls::confirmLeave |= c.confirmLeave;
+        Controls::serverAddress |= c.serverAddress, Controls::serverPreview |= c.serverPreview, Controls::confirmLeave |= c.confirmLeave, Controls::packScreen &= !c.barePacks;
         if (c.backgroundFps) Controls::backgroundFps = Controls::backgroundFps ? std::min(Controls::backgroundFps, c.backgroundFps) : c.backgroundFps;
         Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat;
         window.grab |= c.window.grab, bar &= c.bar;

@@ -614,6 +614,17 @@ void SettingsPanel::content() {
             if (s.shown && !s.shown([this](const char* other) { return opts.extra(other); })) continue;
             if (s.kind == S::Header) { header("options.equilient." + id); continue; }
             if (s.kind == S::KeyRow) { key(id, s.key); continue; }
+            if (s.kind == S::TextRow) {
+                auto& field = add<EditBox>(place(), text(id));
+                field.masked = s.secret != nullptr;
+                field.setMaxLength(2 * s.most);  // 보충 문자는 UTF-16 두 칸을 쓴다.
+                field.filter = [limit = s.most](const std::string& value) { return Options::validText(value, limit); };
+                field.setValue(opts.extraText.at(id));
+                field.responder = [this, id](const std::string& value) { opts.extraText[id] = value; };
+                if (known(id + ".tooltip")) field.tooltip = text(id + ".tooltip");
+                row(id, field);
+                continue;
+            }
             if (s.kind == S::ButtonRow) {
                 const auto enter = [this, action = s.open] {
                     action(host, hooks.directory.parent_path(), [owner = &host, previous = hooks] {
@@ -829,6 +840,7 @@ void SettingsPanel::draw(GuiGraphics& g, int x, int y, float partial) {
     area->draw(g, x, y, partial);
     for (size_t i = after; i < children.size(); ++i) children[i]->draw(g, x, y, partial);
     if (reset) reset->active = canReset;
+    if (page == Page::Equilient && focused()) focused()->drawPreedit(g);
     for (auto* slider : sliders) if (slider->applyAt >= 0 && slider->applyAt <= now()) apply(*slider);
 }
 void SettingsPanel::tick() {

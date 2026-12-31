@@ -166,17 +166,42 @@ void ChatScreen::sync() {
 }
 void ChatScreen::show() {
     const auto& r = session.commands.result;
-    if (r.pending || r.suggestions.empty() || !host.font) return;
+    if (r.pending || !host.font || (r.suggestions.empty() && !addons::Controls::suggest)) return;
     original = utf16(input->value());
     start = std::clamp(r.start,0,int(original.size()));
     end = std::clamp(r.end,start,int(original.size()));
     choices = r.suggestions;
+    if (addons::Controls::suggest) addSuggestions();
+    if (choices.empty()) return;
     int w = 0, h = std::min(limit,int(choices.size()))*12;
     for (const auto& entry : choices) w = std::max(w,host.font->width(literal(entry.text)));
     popup = {std::min(input->screenX(start),MC >= 260400 ? std::max(width-w,0) : width-w)-1,height-15-h,w+1,h};
     offset = lastX = lastY = 0;
     cycling = false;
     select(0);
+}
+void ChatScreen::addSuggestions() {
+    const auto part = [&](int a, int b) { return widgets::utf8(std::u16string_view(original).substr(std::size_t(a), std::size_t(b - a))); };
+    const int cursor = std::clamp(input->cursor(), 0, int(original.size()));
+    const auto typed = part(0, cursor);
+    if (typed.empty() || typed[0] != '/' || ChatSession::signIn(ChatSession::normalize(typed))) return;
+    auto more = addons::Controls::suggest(typed);
+    const auto at = [&](std::size_t bytes) { return int(utf16(typed.substr(0, bytes)).size()); };
+    more.erase(std::remove_if(more.begin(), more.end(), [&](const auto& m) {  // 게임의 것처럼 친 글로 시작하는 것만
+        const std::size_t n = typed.size() - m.from;
+        return m.text.size() < n || !std::equal(m.text.begin(), m.text.begin() + n, typed.begin() + m.from, [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+    }), more.end());
+    if (more.empty()) return;
+    // Suggestions.create: 바꾸는 자리가 서로 다르면 모두를 덮는 자리로 넓히고 모자란 글을 채운다
+    int from = choices.empty() ? cursor : start, to = choices.empty() ? cursor : std::max(end, cursor);
+    for (const auto& m : more) from = std::min(from, at(m.from));
+    for (auto& c : choices) c.text = part(from, start) + c.text + part(end, to);
+    for (auto& m : more) {
+        auto text = part(from, at(m.from)) + m.text + part(cursor, to);
+        if (std::any_of(choices.begin(), choices.end(), [&](const auto& c) { return c.text == text; })) continue;
+        choices.push_back({std::move(text), m.tooltip ? std::optional<Component>(*m.tooltip) : std::nullopt});
+    }
+    start = from, end = to;
 }
 std::string ChatScreen::applied() const {
     return widgets::utf8(std::u16string_view(original).substr(0,start)) + choices[current].text +

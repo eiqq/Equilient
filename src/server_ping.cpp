@@ -510,7 +510,7 @@ void ServerPing::start(ServerData& server) {
     pool.ready.notify_one();
 }
 
-bool ServerPing::poll(ServerList& servers, const std::function<void(int, bool)>& changed) {
+bool ServerPing::poll(ServerList& servers, const std::function<void(int, bool)>& changed, bool persist) {
     if (!queue) return false;
     std::vector<Queue::Result> pending;
     {
@@ -545,7 +545,7 @@ bool ServerPing::poll(ServerList& servers, const std::function<void(int, bool)>&
             break;
         }
     }
-    if (save) servers.save();
+    if (save && persist) servers.save();
     return dirty;
 }
 
