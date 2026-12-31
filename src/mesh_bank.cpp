@@ -57,10 +57,12 @@ static_assert(sizeof(QuadMesh::Face) == 96);
 
 }  // namespace
 
-MeshBank::MeshBank(gpu::Device& d, const ShaderCompiler& compiler) : device(d), program(d.createCompute("mesh_expand", kExpand, 4, compiler)), store(d, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(QuadMesh::Face), 1 << 17) {}
+static std::uint32_t banks = 0, meshes = 0;
+
+MeshBank::MeshBank(gpu::Device& d, const ShaderCompiler& compiler) : device(d), program(d.createCompute("mesh_expand", kExpand, 4, compiler)), store(d, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(QuadMesh::Face), 1 << 17), self(++banks) {}
 
 MeshBank::~MeshBank() {
-    for (auto& [mesh, piece] : kept) mesh->stored = -1, store.release(piece);
+    for (auto& piece : kept) store.release(piece);
 }
 
 void MeshBank::begin() {
@@ -70,9 +72,11 @@ void MeshBank::begin() {
 }
 
 int MeshBank::add(const MeshInstance& m, int vertexSize) {
-    if (m.mesh->stored < 0) {
-        m.mesh->stored = int(kept.size());
-        kept.emplace_back(m.mesh, store.upload(m.mesh->faces.data(), std::uint32_t(m.mesh->faces.size())));
+    if (m.mesh->bank != self) {  // 다른 저장소가 썼거나 처음 보는 모델
+        if (!m.mesh->id) m.mesh->id = ++meshes;
+        const auto [it, fresh] = where.try_emplace(m.mesh->id, int(kept.size()));
+        if (fresh) kept.push_back(store.upload(m.mesh->faces.data(), std::uint32_t(m.mesh->faces.size())));
+        m.mesh->bank = self, m.mesh->stored = it->second;
     }
     std::uint32_t now[32];
     for (int i = 0; i < 12; i++) std::memcpy(now + i, &m.pose.m[i / 3 * 4 + i % 3], 4);
@@ -86,8 +90,8 @@ int MeshBank::add(const MeshInstance& m, int vertexSize) {
     const bool fresh = i == placed.size();
     if (fresh) placed.emplace_back(), records.resize(records.size() + 32);
     Placed& p = placed[i];
-    if (fresh || p.mesh != m.mesh || p.words != words || p.first != first || std::memcmp(&records[i * 32], now, sizeof now) != 0) {
-        p = {m.mesh, words, first};
+    if (fresh || p.at != m.mesh->stored || p.words != words || p.first != first || std::memcmp(&records[i * 32], now, sizeof now) != 0) {
+        p = {m.mesh->stored, words, first};
         std::memcpy(&records[i * 32], now, sizeof now);
         expand(i);
     }
@@ -96,7 +100,7 @@ int MeshBank::add(const MeshInstance& m, int vertexSize) {
 
 void MeshBank::expand(std::size_t i) {
     const Placed& p = placed[i];
-    const gpu::Arena::Piece& piece = kept[std::size_t(p.mesh->stored)].second;
+    const gpu::Arena::Piece& piece = kept[std::size_t(p.at)];
     const std::uint32_t index = std::uint32_t(sent.size() / 32);
     sent.insert(sent.end(), &records[i * 32], &records[i * 32] + 32);
     if (chunks.size() <= std::size_t(piece.page)) chunks.resize(std::size_t(piece.page) + 1);

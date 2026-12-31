@@ -4,6 +4,8 @@
 // 바닐라는 이 정점을 CPU 로 만든다. 값은 비트까지 같으므로 (MeshInstance::write 와 verify_mesh_bank 로 견준다) 팩의 셰이더는 차이를 볼 수 없다.
 #include "features.h"
 
+#include <unordered_map>
+
 namespace mc {
 
 class MeshBank {
@@ -19,12 +21,14 @@ public:
 
 private:
     struct Chunk { std::uint32_t instance, from, count, to; };  // 면 64개까지. count 의 위쪽 절반은 정점 하나의 칸 수
-    struct Placed { const QuadMesh* mesh; int words, first; };  // words: 정점 하나의 칸 수
+    struct Placed { int at, words, first; };  // at: kept 의 번호. words: 정점 하나의 칸 수
     void expand(std::size_t i);
     gpu::Device& device;
     gpu::ComputePtr program;
     gpu::Arena store;
-    std::vector<std::pair<const QuadMesh*, gpu::Arena::Piece>> kept;
+    const std::uint32_t self;  // 이 저장소의 이름. 0 은 쓰지 않는다
+    std::vector<gpu::Arena::Piece> kept;
+    std::unordered_map<std::uint32_t, int> where;  // 모델의 id -> kept 의 번호. 모델을 저장소 둘이 함께 쓸 때 (뒤 세션의 움직이는 그림) 쓴다
     std::vector<Placed> placed;            // 넣은 차례대로. 지난 프레임의 것을 그 자리에서 고쳐 간다
     std::vector<std::uint32_t> records;    // 인스턴스마다 32칸. 셰이더의 instances 와 같다
     std::vector<std::uint32_t> sent;       // 그 가운데 이번에 펴야 하는 것

@@ -118,7 +118,7 @@ private:
     std::unique_ptr<FirstPerson> self;
     ThirdPerson* eyes = nullptr;
     Maps* maps = nullptr;
-    MeshBank bank;  // assets 의 모델을 가리키므로 그보다 먼저 사라져야 한다
+    MeshBank bank;
     const Interaction* interaction = nullptr;
     std::unique_ptr<Terrain> terrain;
     Features features;

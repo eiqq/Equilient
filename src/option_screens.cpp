@@ -809,14 +809,16 @@ void SettingsPanel::drawRows(GuiGraphics& g, int x, int y, float partial) {
             auto& key = keyRows[keyRow++];
             if (key.reset) ++i;
             if (!visible) continue;
-            if (key.reset) key.reset->draw(g, x, y, partial), g.text(key.name, width / 2 - 168, box.y + 6, 0xffffffff);
+            if (key.reset) key.reset->draw(g, x, y, partial);
+            if (key.change->hidden) continue;  // 애드온이 감춘 줄. 이름과 겹침 표시도 그리지 않는다
+            if (key.reset) g.text(key.name, width / 2 - 168, box.y + 6, 0xffffffff);
             key.change->draw(g, x, y, partial);
             if (key.change->tooltip) g.fill(box.x - 6, box.y + 1, box.x - 3, box.y + 18, 0xffffff00);
         } else if (visible) {
             if (auto* text = rows[i].text) text->fillBackground = text->focused;
             widget->draw(g, x, y, partial);
         }
-        if (const auto caption = captions.find(widget); visible && caption != captions.end()) g.text(caption->second, width / 2 - 155, box.y + 6, 0xffffffff);
+        if (const auto caption = captions.find(widget); visible && !widget->hidden && caption != captions.end()) g.text(caption->second, width / 2 - 155, box.y + 6, 0xffffffff);
     }
 }
 void SettingsPanel::draw(GuiGraphics& g, int x, int y, float partial) {

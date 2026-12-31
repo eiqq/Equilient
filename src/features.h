@@ -51,7 +51,8 @@ struct RenderType {
 struct QuadMesh {
     struct Face { float x[4], y[4], z[4], uv[8]; std::uint8_t direction, emission; std::int16_t tint; std::uint32_t pad[3]; };
     std::vector<Face> faces;
-    mutable int stored = -1;  // MeshBank 에 올려 둔 번호
+    mutable int stored = -1;  // 마지막으로 쓴 MeshBank 에서의 번호. 그림을 그리는 곳(Renderer)마다 저장소가 따로라, 그 저장소의 것일 때만 믿는다
+    mutable std::uint32_t bank = 0, id = 0;  // 그 저장소의 이름 · 처음 쓸 때 받는 이 모델의 번호 (주소는 없어진 뒤 다시 쓰인다)
     void add(const Quad& q);
     std::size_t bytes(int vertexSize = 36) const { return faces.size() * 4 * std::size_t(vertexSize); }
 };

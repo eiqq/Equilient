@@ -18,7 +18,7 @@ int main(int argc, char** argv) try {
     const ShaderCompiler compiler(argv[1]);
     LegacyRandom random(26);
     auto real = [&](float scale) { return (random.nextFloat() * 2 - 1) * scale; };
-    std::deque<QuadMesh> meshes;  // bank 보다 먼저 둔다: bank 는 없어질 때 메시에 적어 둔 자리를 지운다
+    std::deque<QuadMesh> meshes;
     std::deque<std::vector<Quad>> quads;
     MeshBank bank(device, compiler);
     for (int m = 0; m < 40; m++) {
@@ -31,6 +31,32 @@ int main(int argc, char** argv) try {
             meshes.back().add(q), quads.back().push_back(q);
         }
     }
+    // 저장소 둘이 같은 모델을 번갈아 그린다 (앞 화면과 뒤 세션의 움직이는 그림). 서로의 번호를 읽으면 죽거나 다른 모델이 나온다 (이슈 38)
+    std::size_t mixed = 0;
+    {
+        std::vector<std::unique_ptr<MeshBank>> pair;
+        pair.push_back(std::make_unique<MeshBank>(device, compiler)), pair.push_back(std::make_unique<MeshBank>(device, compiler));
+        for (int round = 0; round < 6; round++) {
+            if (round == 4) pair[1].reset(), pair[1] = std::make_unique<MeshBank>(device, compiler);  // 하나가 없어졌다 새로 생긴다
+            const bool second = round % 2 || round == 4;  // 새로 생긴 것을 바로 쓴다: 앞의 것이 적어 둔 번호를 믿으면 안 된다
+            MeshBank& b = *pair[second];
+            b.begin();
+            std::vector<std::uint8_t> cpu;
+            int first = -1;
+            for (int k = 0; k < 60; k++) {
+                MeshInstance m;
+                m.mesh = &meshes[std::size_t(second ? (k * 7 + round) % 40 : (39 - k % 40))];
+                m.pose.translate(float(k) * .3f, float(round), float(k % 7));
+                const std::size_t at = cpu.size();
+                cpu.resize(at + m.mesh->bytes());
+                m.write(&cpu[at], false);
+                if (const int f = b.add(m); first < 0) first = f;
+            }
+            b.run();
+            mixed += device.read(b.written(first, cpu.size())) != cpu;
+        }
+    }
+    std::printf("저장소 둘: %s\n", mixed ? "틀림" : "맞음");
     std::size_t vertices = 0, wrong = 0, wrongWriter = 0;
     for (int round = 0; round < 3; round++) {
         bank.begin();
@@ -148,8 +174,8 @@ int main(int argc, char** argv) try {
     std::printf("엔티티 모델 %d개, 정점 %zu개, 다른 것 %zu개\n", layers, bodyVertices, bodyWrong);
     wrongWriter += bodyWrong;
     const int complaints = device.validationMessages();
-    std::printf("%s: 정점 %zu개, GPU 와 다른 것 %zu개, 한 정점씩 쓴 것과 다른 것 %zu개, Vulkan 검증 지적 %d개\n", wrong || wrongWriter || complaints ? "실패" : "통과", vertices, wrong, wrongWriter, complaints);
-    return wrong || wrongWriter || complaints ? 1 : 0;
+    std::printf("%s: 정점 %zu개, GPU 와 다른 것 %zu개, 한 정점씩 쓴 것과 다른 것 %zu개, Vulkan 검증 지적 %d개\n", wrong || wrongWriter || complaints || mixed ? "실패" : "통과", vertices, wrong, wrongWriter, complaints);
+    return wrong || wrongWriter || complaints || mixed ? 1 : 0;
 } catch (const std::exception& e) {
     return std::printf("오류: %s\n", e.what()), 1;
 }
