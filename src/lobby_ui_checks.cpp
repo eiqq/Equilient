@@ -156,12 +156,13 @@ void verifyLobbyServerMenus(mc::ScreenHost& base) {
     hooks.servers = std::make_shared<ServerList>();
     for (int i = 0; i < 7; i++) hooks.servers->add(ServerData(std::to_string(i), std::to_string(i)));
     const auto chosen = [&](int width, std::initializer_list<std::pair<int, int>> clicked, std::initializer_list<int> keys) {  // 고른 서버. 없으면 비었다
+        joins.clear();
         host.open(multiplayerScreen(host, hooks));
         screen = std::move(next);
         screen->layout(width, 360);
         for (const auto& [x, y] : clicked) click(x, y);
         for (const int key : keys) screen->key({key});
-        joins.clear();
+        menuCheck(joins.empty(), "server columns: joined too early");
         screen->key({40});
         screen->closed();
         return joins.empty() ? std::string() : joins[0].ip;
