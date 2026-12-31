@@ -42,6 +42,9 @@ local BlockGroup = {}
 ---@class Video
 local Video = {}
 
+---@class transfer
+transfer = {}
+
 ---@class sessions
 sessions = {}
 
@@ -116,6 +119,23 @@ file = {}
 
 ---@class video
 video = {}
+
+---The address the server wants to send the player to.
+---@return string|nil
+function transfer.target() end
+
+---What that server last answered: `online` and, when it is, `ping`, `version`, `text` and, if the server tells them, `players` and `max`. Asks again when the last answer is a second old, so call it as often as you like. `nil` until the first answer.
+---@return table|nil
+function transfer.status() end
+
+---The same, but the server sees an ordinary connection and gets no cookies from the old server.
+---@param fields? table
+---@return boolean
+function transfer.go(fields) end
+
+---Leaves this server for the server list.
+---@return boolean
+function transfer.cancel() end
 
 ---Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, also one on a game screen or in a session menu. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now.
 ---@param address string
@@ -260,6 +280,7 @@ function share.call(id, name, ...) end
 ---@overload fun(event: "draw_world", fn: fun(w: WorldCanvas))
 ---@overload fun(event: "chat", fn: fun(text: string, info: table))
 ---@overload fun(event: "title", fn: fun(kind: string, text: string, info: table))
+---@overload fun(event: "transfer", fn: fun(info: table))
 ---@overload fun(event: "toast", fn: fun(kind: string, title: string, text: string))
 ---@overload fun(event: "tooltip", fn: fun(stack: table, lines: table, info: table))
 ---@overload fun(event: "draw_item", fn: fun(g: Canvas, stack: table, where: any))
@@ -309,9 +330,11 @@ function client.picture(w, h) end
 ---@return BlockGroup
 function client.blocks() end
 
----Milliseconds from a steady clock. Only differences between two calls mean something.
+---The same with the fraction when `precise` is `true`, for example to measure frames.
+---@param precise? any
+---@overload fun(precise): number
 ---@return integer
-function client.time() end
+function client.time(precise) end
 
 ---Seconds since 1970, with milliseconds after the point. Use it to compare with a time sent by the server.
 ---@return number
@@ -326,9 +349,18 @@ function client.date(format) end
 ---@return integer
 function client.fps() end
 
----The game's language, for example `"en_us"` or `"ko_kr"`.
+---Chooses a language as the options screen does: it is saved and the packs are read again. `false` for an unknown code. Only while your add-on handles a key, a click or a command.
+---@param code? string
+---@overload fun(code): boolean
 ---@return string
-function client.language() end
+function client.language(code) end
+
+---The languages to choose from, each with `code`, `name` and `region`.
+---@return table[]
+function client.languages() end
+
+---Reads the resource packs and add-ons again, like F3+T. Only while your add-on handles a key, a click or a command.
+function client.reload() end
 
 ---The version of Equilient and of Minecraft, for example `"0.1.0"`, `"26.4.1"`.
 ---@return string
@@ -666,6 +698,10 @@ function server.view_distance() end
 ---@return integer
 function server.simulation_distance() end
 
+---`true` when the server hides coordinates in F3 (the game rule `reducedDebugInfo`). An add-on that shows coordinates can keep to it.
+---@return boolean
+function server.reduced_debug() end
+
 ---The scoreboard in one place: `"sidebar"` at the side of the screen (default), `"list"` in the player list or `"below_name"` under name tags. `nil` when there is none.
 ---@param place integer
 ---@return table|nil
@@ -832,6 +868,14 @@ function screen.is_open() end
 ---The most servers to put side by side in the server list, 1 to 8. The game uses fewer when the window has no room for cards 240 GUI pixels wide. The largest request of all add-ons wins and 1 withdraws it. Call it while your add-on loads: an open list changes when it is next opened or resized. The list itself stays private.
 ---@param n integer
 function screen.server_columns(n) end
+
+---`true` shows the address next to the name in the server list, unless the player hides server addresses. One add-on is enough. Your add-on does not get the addresses.
+---@param on boolean
+function screen.server_address(on) end
+
+---`true` makes the client ask once before **Disconnect** in the pause menu leaves the server. The question and its buttons are the client's own, so an add-on cannot keep the player. Closing the window does not ask. One add-on is enough.
+---@param on boolean
+function screen.confirm_leave(on) end
 
 ---The displayed heading of a container or a titled game screen while in a world. Gives `nil` with no screen or no public heading.
 ---@return string|nil
@@ -1239,6 +1283,10 @@ function window.size() end
 
 ---Flashes the game in the taskbar until the player comes back. Does nothing while the window is in front.
 function window.flash() end
+
+---The most frames per second while another window is in front, 5 to 260. The smallest request of all add-ons wins, and it never raises the player's own limit. `nil` withdraws it.
+---@param n integer
+function window.background_fps(n) end
 
 ---`true` while the game window is in front. The event `"focus"` tells when that changes.
 ---@return boolean

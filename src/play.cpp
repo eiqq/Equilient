@@ -113,7 +113,7 @@ public:
 
 Play::Target Play::Target::moved(const ServerTarget& to) const {
     Target t = *this;
-    t.host = asciiHost(to.host), t.port = to.port, t.properties = to.properties, t.transferred = true;
+    t.host = asciiHost(to.host), t.port = to.port, t.properties = to.properties, t.transferred = true, t.quiet = false;
     return t;
 }
 
@@ -238,6 +238,22 @@ Component Play::status() const {  // ClientHandshakePacketListenerImpl.State
     return tr(session->state == State::Login ? session->loginStatus : "connect.joining");
 }
 
+void Play::moveTo(ServerTarget to, bool quiet) {
+    ending = Ending{{}, {}, false, std::move(to)};
+    ending->quiet = quiet;
+    target.cookies = session->cookies, target.warned = target.warned || view.toasts.warned();
+}
+
+void Play::askTransfer() {  // 묻는 동안 이 서버와는 이어져 있다. 끊기면 로비에서 이어 묻는다 (client.cpp)
+    target.cookies = session->cookies;
+    view.ui.open(menus::transfer(view.ui.host, hold->name(), [this](int what) {
+        if (ending) return;  // 그사이 끊겼다. 물음은 로비에서 잇는다
+        auto to = std::exchange(hold, std::nullopt);
+        if (to && what < 2) moveTo(std::move(*to), what == 1);
+        else leave();
+    }));
+}
+
 addons::Reconnect Play::finish() {
     using D = addons::Departure;
     if (std::exchange(finished, true) || !ending) return {};
@@ -296,7 +312,7 @@ void Play::receive(double seconds) try {
         }
         auto [line, me] = dialing.get();
         net = std::move(line);
-        session = std::make_unique<Session>(*net, me.host, me.port, view.shell.account, target.transferred, target.cookies);
+        session = std::make_unique<Session>(*net, me.host, me.port, view.shell.account, target.transferred && !target.quiet, target.cookies);
         if (addons::Controls::brand) view.clientBrand = session->clientBrand = *addons::Controls::brand;
         packs = std::make_unique<Packs>(*session, view);
         packs->connecting = stage ? stage->now() : nullptr;
@@ -409,9 +425,10 @@ void Play::receive(double seconds) try {
         if (!session->poll()) break;
         view.stale = true;
         if (session->transfer) {
-            ending = Ending{{}, {}, false, session->transfer};
-            target.cookies = session->cookies, target.warned = target.warned || view.toasts.warned();
-            return;
+            ServerTarget to = *std::exchange(session->transfer, std::nullopt);
+            if (hold) continue;  // 앞의 것을 묻는 중이다
+            if (!joined() || behind || !addons::Controls::transfer || !addons::Controls::transfer(view.ui.host.address, to.name())) return moveTo(std::move(to));
+            hold = std::move(to), askTransfer();
         }
         // 다음 화면 패킷을 받기 전에 로비에서 월드로 호스트와 자원을 넘긴다.
         if (joined() && (stage != &view.ui || registries != view.game.registryEpoch)) break;
@@ -1012,6 +1029,7 @@ void Play::frame() try {
 #if MC >= 260400
     else if (now - unfocused > 500) view.play.cancelUse(view.ui.host.send);  // Minecraft.pauseGame 은 다른 화면이 떠 있어도 쓰던 것을 그만둔다
 #endif
+    if (hold && !view.ui.now()) askTransfer();  // 서버가 그 위에 띄운 것을 닫았다
     extensions->frame(double(now) / 1000);
     const Options& o = view.shell.options;
     const auto frameTime = std::chrono::steady_clock::now();

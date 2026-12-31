@@ -20,7 +20,7 @@ public:
         ServerData server;
         std::string host;
         std::uint16_t port = 25565;
-        bool transferred = false, warned = false;  // 다른 서버가 넘겼다. warned: 앞 서버에서 이미 채팅 서명 알림을 봤다
+        bool transferred = false, quiet = false, warned = false;  // 다른 서버가 넘겼다. quiet: 그것을 이 서버에 알리지 않는다. warned: 앞 서버에서 이미 채팅 서명 알림을 봤다
         Session::Cookies cookies;
         std::vector<std::pair<std::string, std::string>> properties;  // 주소 뒤에 붙은 것 (ServerAddress::properties)
         Target moved(const ServerTarget& to) const;  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
@@ -54,17 +54,20 @@ public:
         std::optional<ServerTarget> transfer;
         std::string bugReport;
         std::filesystem::path report;
-        bool kicked = false, denied = false;
+        bool kicked = false, denied = false, quiet = false;  // quiet: 다음 서버에 넘어왔다고 알리지 않는다
         std::unique_ptr<Screen> screen(ScreenHost& host, std::function<void()> back, addons::Reconnect retry = {}) const;
     };
     std::optional<Ending> ending;        // 끝났다. asked: 스스로 나왔다
     int attempt = 0;
+    std::optional<ServerTarget> hold;    // 서버가 이리로 보내려 한다. 애드온이 물어 달라고 해서 플레이어의 답을 기다린다
     addons::Reconnect finish();
     void leave() { ending = Ending{{}, {}, true, {}}; }
     void pause();
     std::vector<std::shared_ptr<Pack>> serverPacks() const;
 
 private:
+    void moveTo(ServerTarget to, bool quiet = false);
+    void askTransfer();
     bool finished = false, behind = false;
     class Packs;
     std::future<std::pair<bool, bool>> allowing;  // 계정의 설정: 글을 거른다, 채팅해도 된다

@@ -131,6 +131,18 @@ bool toast(const char* kind, const Component& title, const Component* text) {
         lua_call(l, text ? 3 : 2, 1);
     }, false, attached);  // 서버에 들어서면서 뜨는 것도 있어서 아직 월드에 없어도 묻는다
 }
+bool transfer(const std::string& address, const std::string& target) {
+    ScreenLock lock;
+    bool wanted = false;
+    ask(Script::Transfer, [&](lua_State* l) {
+        lua_createtable(l, 0, 2);
+        lua_pushlstring(l, address.data(), address.size()), lua_setfield(l, -2, "address");
+        lua_pushlstring(l, target.data(), target.size()), lua_setfield(l, -2, "target");
+        lua_call(l, 1, 1);
+        if (lua_istable(l, -1) && option(l, -1, "ask")) wanted |= lua_toboolean(l, -1) != 0, lua_pop(l, 1);
+    });
+    return wanted;
+}
 std::string resource(lua_State* l, int index) {
     luaL_checktype(l, index, LUA_TSTRING);
     auto id = str(l, index, 256);
@@ -323,7 +335,7 @@ void Running::hooks() {
     watchWorld(nullptr);
     Controls::title = nullptr, Controls::item = nullptr, Controls::tooltip = nullptr;
     Controls::attack = nullptr, Controls::use = nullptr, Controls::broken = nullptr;
-    Controls::leaving = nullptr;
+    Controls::leaving = nullptr, Controls::transfer = nullptr;
     Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr, Controls::input = nullptr;
     Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr, Controls::turn = nullptr, Controls::debug = nullptr;
     TabHost::event = nullptr, TabHost::chat = nullptr, TabHost::title = nullptr, TabHost::menu = nullptr, Controls::toast = nullptr;
@@ -344,6 +356,7 @@ void Running::hooks() {
         if (s.wants(Script::Use)) Controls::use = use;
         if (s.wants(Script::Break)) Controls::broken = broken;
         if (s.wants(Script::Press)) Controls::press = press;
+        if (s.wants(Script::Transfer)) Controls::transfer = transfer;
         if (s.wants(Script::Slot)) Controls::slot = slot;
         if (s.wants(Script::ScreenEvent) || s.wants(Script::Closed)) Controls::screen = decorate;
         if (s.wants(Script::ScreenKey) || s.wants(Script::ScreenClick) || s.wants(Script::ScreenDrag) || s.wants(Script::ScreenWheel)) Controls::input = input;

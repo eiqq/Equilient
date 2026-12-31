@@ -111,6 +111,7 @@ Settings:
 - `toggle`: `setting(id)` gives `true` or `false`.
 - `slider`: whole numbers from `min` to `max` in steps of `step` (default 1), at most 1000 steps. `unit` is shown after the number. `setting(id)` gives the number.
 - `choice`: 2 to 16 `options`. `setting(id)` and `default` are the number of the option, counted from 1.
+- `header`: a title above the settings that follow, with only a `name`: `{"type": "header", "name": "Alerts"}`. It has no `id` or `help` and does not count towards the 64 settings. Settings and headers together can be 128.
 - `help` (any type) is the tooltip.
 
 Settings are saved in the instance's `options.txt` as `equilient.<addon id>.<setting id>`.
@@ -162,6 +163,7 @@ General rules of the functions below:
 | `"draw_world"` | `w` | The world is drawn. See "Drawing in the world". |
 | `"chat"` | `text`, `info` | A chat or system message arrived. Handlers receive plain text and its styled parts. Lines written by add-ons are skipped. See "Chat" below for the return value. |
 | `"title"` | `kind, text, info` | A title, subtitle, action bar, time change or clear. |
+| `"transfer"` | `info` | The server is about to send the player to another server. Return `{ask = true}` to let the player decide. See “Asking before a transfer” below. |
 | `"toast"` | `kind, title, text` | The game is about to show a toast. Return `false` to keep it away. See "Bars, F3 and toasts". |
 | `"tooltip"` | `stack, lines, info` | Change an item tooltip in place. |
 | `"draw_item"` | `g, stack, where` | Draw over an item icon. The result is recorded. |
@@ -191,6 +193,36 @@ end)
 Return `{reconnect = seconds}` to offer another try after a kick, loss or failed attempt. Use 3 to 600 seconds. The longest wait requested by an enabled add-on wins. Return nothing to sit this one out. Each handler gets its own table. The client ignores requests after a voluntary exit, a transfer, a failed login, and the game's own messages for a ban, the whitelist, a name in use or a login elsewhere. Many servers write their own messages. Check `info.reason` for those, as the `reconnect` example does.
 
 The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only the same server and account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
+
+### Asking before a transfer
+
+A server can send the player to another server. The client then moves on at once, as in the original game, unless an add-on asks for a question first:
+
+```lua
+client.on("transfer", function(info)  -- info.address is this server, info.target the next one
+  return {ask = true}
+end)
+
+client.on("screen", function(info, s)
+  if info.name ~= "transfer" then return end
+  s:draw(function()
+    local now = transfer.status()
+    if now and now.players and now.players < 30 then transfer.go() end
+  end)
+end)
+```
+
+The screen names the target and offers **Go there**, **Go without telling it was a transfer** and **Back to Server List**. The player stays connected to the old server until one of them is chosen. If that connection ends meanwhile, the question stays, without the add-ons. Transfers before the player has entered a world, and in sessions behind the screen, are not asked about.
+
+These functions work while that screen is open. Otherwise they give `nil` or `false`. The screen itself is reported to `"screen"` as `transfer`, where you can add your own controls in the left margin.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `transfer.target()` | string or nil | The address the server wants to send the player to. |
+| `transfer.status()` | table or nil | What that server last answered: `online` and, when it is, `ping`, `version`, `text` and, if the server tells them, `players` and `max`. Asks again when the last answer is a second old, so call it as often as you like. `nil` until the first answer. |
+| `transfer.go()` | boolean | Goes there. Only the first answer counts: `false` when the player or another add-on has chosen already. |
+| `transfer.go{quiet = true}` | boolean | The same, but the server sees an ordinary connection and gets no cookies from the old server. |
+| `transfer.cancel()` | boolean | Leaves this server for the server list. |
 
 ### Sessions
 
@@ -324,7 +356,7 @@ In `"attack"` and `"use"`, `target` is like `player.target()` or `nil` for air. 
 
 ### Adding to game screens
 
-`info.name` is one of `inventory`, `creative`, `container`, `chat`, `sign`, `book`, `block` (block editors), `dialog`, `advancements`, `statistics`, `social`, `options`, `pause`, `death`, `disconnect`, `loading`, `confirm`, `message`, `credits`, `conduct`, `demo` or `restrictions`. `info.type` gives the menu id of a container, for example `"minecraft:generic_9x3"`, and the page of the options: `main`, `video`, `sound`, `controls`, `mouse`, `keys`, `chat`, `skin`, `language`, `accessibility`, `online`, `packs`, `font`, `equilient`, `world` or `rules`. `info.title` gives its public heading. Both are empty strings when unavailable. A panel can also give its rectangle in `info.x, info.y, info.w, info.h`.
+`info.name` is one of `inventory`, `creative`, `container`, `chat`, `sign`, `book`, `block` (block editors), `dialog`, `advancements`, `statistics`, `social`, `options`, `pause`, `death`, `disconnect`, `loading`, `confirm`, `message`, `credits`, `conduct`, `demo`, `transfer` or `restrictions`. `info.type` gives the menu id of a container, for example `"minecraft:generic_9x3"`, and the page of the options: `main`, `video`, `sound`, `controls`, `mouse`, `keys`, `chat`, `skin`, `language`, `accessibility`, `online`, `packs`, `font`, `equilient`, `world` or `rules`. `info.title` gives its public heading. Both are empty strings when unavailable. A panel can also give its rectangle in `info.x, info.y, info.w, info.h`.
 
 Use the eight widget methods, `widget:set` and `widget:get` from “Screens” below. Use `s:draw(function(g, mouseX, mouseY) ... end)` for a drawing each frame above the game screen and below your widgets. Click a field to type in it. Escape goes to the game except while the player is choosing a binding. The next layout replaces your widgets and drawing functions. You cannot call `s:close()` or `s:layout()` on a game screen. Use `screen.close()` from a button to close a menu that the player could dismiss.
 
@@ -478,10 +510,14 @@ end)
 | `client.picture(w, h)` | picture | Makes a transparent picture to draw on the HUD. See "Pictures". |
 | `client.blocks()` | blocks | Makes an empty group of blocks to draw in the world. See "Groups of blocks". |
 | `client.time()` | integer | Milliseconds from a steady clock. Only differences between two calls mean something. |
+| `client.time(precise)` | number | The same with the fraction when `precise` is `true`, for example to measure frames. |
 | `client.now()` | number | Seconds since 1970, with milliseconds after the point. Use it to compare with a time sent by the server. |
 | `client.date(format)` | string | The local date and time. `format` uses `%Y %y %m %d %H %I %M %S %p %a %A %b %B %j %U %w %W %%`; default `"%Y-%m-%d %H:%M:%S"`. |
 | `client.fps()` | integer | Frames drawn in the last second. |
 | `client.language()` | string | The game's language, for example `"en_us"` or `"ko_kr"`. |
+| `client.language(code)` | boolean | Chooses a language as the options screen does: it is saved and the packs are read again. `false` for an unknown code. Only while your add-on handles a key, a click or a command. |
+| `client.languages()` | list | The languages to choose from, each with `code`, `name` and `region`. |
+| `client.reload()` | | Reads the resource packs and add-ons again, like F3+T. Only while your add-on handles a key, a click or a command. |
 | `client.version()` | string, string | The version of Equilient and of Minecraft, for example `"0.1.0"`, `"26.4.1"`. |
 | `client.copy(text)` | | Puts text on the clipboard. Use it inside the add-on's `key` event, a player `click` or `key` in its own screen, or a widget callback triggered by a click or key, including buttons and list rows on game screens. Other calls raise an error. There is no function to read the clipboard. |
 
@@ -586,6 +622,7 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `server.ping()` | integer | The player's own latency in milliseconds, as the server reports it. |
 | `server.view_distance()` | integer | How many chunks away the server still sends, whatever the player has set. |
 | `server.simulation_distance()` | integer | How many chunks away from the player things still move and grow. |
+| `server.reduced_debug()` | boolean | `true` when the server hides coordinates in F3 (the game rule `reducedDebugInfo`). An add-on that shows coordinates can keep to it. |
 
 Block coordinates round down. For example, -0.2 is in block -1. Single-block queries give `nil` in an unloaded chunk or outside the dimension's height. Numbers must be finite, with coordinates between -32000000 and 32000000. A scan visits only loaded sections and skips whole palettes with no matching block. The result order does not indicate distance.
 
@@ -950,6 +987,8 @@ The largest request wins, including the player's setting. Pass `nil` to withdraw
 | `screen.open{...}` | screen or nil | Opens a screen of this add-on. See “Screens”. |
 | `screen.is_open()` | boolean | `true` while chat, an inventory or a menu is open. |
 | `screen.server_columns(n)` | | The most servers to put side by side in the server list, 1 to 8. The game uses fewer when the window has no room for cards 240 GUI pixels wide. The largest request of all add-ons wins and 1 withdraws it. Call it while your add-on loads: an open list changes when it is next opened or resized. The list itself stays private. |
+| `screen.server_address(on)` | | `true` shows the address next to the name in the server list, unless the player hides server addresses. One add-on is enough. Your add-on does not get the addresses. |
+| `screen.confirm_leave(on)` | | `true` makes the client ask once before **Disconnect** in the pause menu leaves the server. The question and its buttons are the client's own, so an add-on cannot keep the player. Closing the window does not ask. One add-on is enough. |
 | `screen.title()` | string or nil | The displayed heading of a container or a titled game screen while in a world. Gives `nil` with no screen or no public heading. |
 | `screen.close()` | boolean | Tries Escape on the current game menu or container, including its usual packets. Gives `true` if the screen changed or closed. Gives `false` for the pause menu, death screen, private or protected screens, required dialogs, choosing a key, add-on screens and calls during layout, drawing, filtering or closing. |
 | `screen.slots()` | list or nil | The open container's slots in menu order, including the player slots it shows. Each is an item like `player.item` or `false` for empty. Gives `nil` outside a container. |
@@ -1224,6 +1263,7 @@ client.on("leave", function() flying = false end)
 | `window.title(text)` | | The title of the window. `nil` gives it back. |
 | `window.size()` | width, height | The inside of the window in pixels. |
 | `window.flash()` | | Flashes the game in the taskbar until the player comes back. Does nothing while the window is in front. |
+| `window.background_fps(n)` | | The most frames per second while another window is in front, 5 to 260. The smallest request of all add-ons wins, and it never raises the player's own limit. `nil` withdraws it. |
 | `window.focused()` | boolean | `true` while the game window is in front. The event `"focus"` tells when that changes. |
 
 `window.mode(name)` and `window.monitor(id)` need the player to have asked for it: call them while handling a key, a click on one of your widgets, also on a game screen, or your own command. The window changes with the next frame. `grab`, `minimize` and `title` last until the add-on stops or is loaded again. When add-ons disagree, `true` wins.

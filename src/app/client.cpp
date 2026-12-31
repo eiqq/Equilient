@@ -463,9 +463,15 @@ int wmain(int argc, wchar_t** argv) try {
     };
     auto join = [&](ServerData server) {
         if (accounts && !(accounts->active() && accounts->active()->fresh())) return;  // 모장이 확인해 준 계정이 아니면 어디에도 들어가지 않는다
-        if (const auto at = parseServerAddress(server.ip)) enter({server, at->host, at->port, false, false, {}, at->properties});
+        if (const auto at = parseServerAddress(server.ip)) enter({server, at->host, at->port, false, false, false, {}, at->properties});
     };
     std::function<LobbyHooks()> lobbyHooks;
+    addons::PackHost packHost;
+    packHost.reload = [&] { shell.reload(); };
+    packHost.language = [&](const std::string& code) { if (code != options.lang) options.lang = code, saveOptions(), shell.reload(); };
+    packHost.languages = [&] { return languageList(jar, shell.packs); };
+    if (!plain) addons::PackHost::now = &packHost;
+    const auto packHostEnd = std::shared_ptr<void>(nullptr, [](void*) { addons::PackHost::now = nullptr; });
     const auto connecting = [&] {  // next 가 들어가는 동안의 화면
         lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] {
             if (next) next->leave();
@@ -547,7 +553,7 @@ int wmain(int argc, wchar_t** argv) try {
         auto plan = session.finish();
         if (!plan.delay()) return plan;
         const auto& old = session.target;
-        Play::Target to{old.server, old.host, old.port, false, false, {}, old.properties};
+        Play::Target to{old.server, old.host, old.port, false, false, false, {}, old.properties};
         const int attempt = session.attempt + 1;
         plan.connect = [&, attempt, to = std::move(to), id = shell.account.id, name = shell.account.name] {
             if (!lobby || play || next || *blocked || renewing || shell.account.id != id || shell.account.name != name) return;
@@ -805,12 +811,22 @@ int wmain(int argc, wchar_t** argv) try {
         if (play && play->ending) {
             auto plan = reconnect(*play);
             const Play::Ending end = *play->ending;
+            const auto hold = play->hold;
+            if (hold && play->session) play->target.cookies = play->session->cookies, play->target.warned |= play->view.toasts.warned();
             const Play::Target target = play->target;
             const bool elsewhere = tabs->any() && !end.transfer && tabs->ended(end, play->view.ui.host.language);  // 다른 탭이 앞으로 왔다
             if (!elsewhere) openLobby();
             if (elsewhere) {
+            } else if (hold && !end.asked && !end.transfer && !end.denied) {  // 넘어갈지 묻는 동안 끊겼다. 물음은 남는다
+                lobby->ui.open(menus::transfer(lobby->ui.host, hold->name(), [&, there = target.moved(*hold)](int what) mutable {
+                    if (what == 2) return void(lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())));
+                    if (what == 1) there.quiet = true, there.cookies.clear();
+                    enter(std::move(there)), connecting();
+                }));
             } else if (end.transfer) {
-                enter(target.moved(*end.transfer));
+                Play::Target there = target.moved(*end.transfer);
+                if (end.quiet) there.quiet = true, there.cookies.clear();
+                enter(std::move(there));
                 lobby->ui.open(connectingScreen(lobby->ui.host, [&] { return next ? next->status() : Component(); }, [&] { if (next) next->leave(); lobby->ui.open(nullptr); }, lobbyHooks()));
             } else if (end.asked) {
                 lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
@@ -911,6 +927,7 @@ int wmain(int argc, wchar_t** argv) try {
         const double idle = seconds() - touched;
         const bool afk = options.get("inactivityFpsLimit") == "\"afk\"";
         shell.frameLimit = window.resting() || (afk && idle > 600) ? 10 : afk && idle > 60 ? std::min(options.maxFps, 30) : play && play->joined() ? options.maxFps : 60;
+        if (addons::Controls::backgroundFps && !window.focused()) shell.frameLimit = std::min(shell.frameLimit, std::min(addons::Controls::backgroundFps, 259));  // 260 은 상한이 없다는 뜻이다
         const int limit = free ? 0 : scripted ? 60 : shell.frameLimit >= 260 ? 0 : shell.frameLimit;
         if (limit) {
             due = std::max(due + 1.0 / limit, seconds());

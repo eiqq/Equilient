@@ -31,5 +31,6 @@ struct OptionHooks {
 std::string packCompatibility(const Json& pack);  // pack.mcmeta 의 "pack". 맞으면 빈 것, 아니면 old, new, unknown
 Writer optionClientInformation(const Options&, bool textFiltering = false);
 std::unique_ptr<Screen> optionScreen(ScreenHost&, OptionPage page = OptionPage::Main, OptionHooks hooks = {});
+std::vector<std::array<std::string, 3>> languageList(const std::shared_ptr<Pack>& basePack, const std::vector<std::shared_ptr<Pack>>& enabledPacks);  // 고를 수 있는 언어: 코드, 이름, 지역
 
 }  // namespace mc

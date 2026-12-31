@@ -100,11 +100,20 @@ void keys(Loaded& p, const Json& list) {
 void settings(Loaded& p, const Json& list) {
     const std::string id = p.addon.id;
     std::set<std::string> seen;
-    if (!rows(list, "\"settings\"", 64).empty()) {  // 머리줄. 끝의 점 덕분에 본체나 다른 설정의 글과 겹치지 않는다
+    int titles = 0;
+    if (!rows(list, "\"settings\"", 128).empty()) {  // 머리줄. 끝의 점 덕분에 본체나 다른 설정의 글과 겹치지 않는다
         p.addon.settings.push_back({Setting::Header, keep(p, id + ".")});
         p.addon.texts.push_back({keep(p, "options.equilient." + id + "."), p.addon.name.english, p.addon.name.hangul});
     }
     for (const Json& s : list.items()) {
+        if (const Json* type = s.find("type"); type && type->is(Type::String) && type->string() == "header") {  // 묶음의 제목. 값도 id 도 없다. "-" 는 설정의 id 에 못 쓰는 글자다
+            const std::string at = id + ".-" + std::to_string(++titles);
+            p.addon.settings.push_back({Setting::Header, keep(p, at)});
+            const Words w = words(p, need(s, "name", "settings: header: "), "settings: header: \"name\"");
+            p.addon.texts.push_back({keep(p, "options.equilient." + at), w.english, w.hangul});
+            continue;
+        }
+        if (seen.size() == 64) bad("\"settings\" must be a list of at most 64", "\"settings\" 은(는) 64개까지의 목록이어야 합니다");
         const std::string own = text(need(s, "id", "settings: "), "settings: \"id\""), in = "settings: " + own + ": ", kind = text(need(s, "type", in), in + "\"type\"");
         if (!named(own, kName) || !seen.insert(own).second) bad("settings: \"id\" must be 1 to 32 letters, digits or _, and not used twice: " + own, "settings: \"id\" 는 영문자, 숫자, _ 로 1~32자이고 겹치지 않아야 합니다: " + own);
         const char* saved = keep(p, id + "." + own);  // options.txt 에는 equilient.<애드온>.<설정>
@@ -130,7 +139,7 @@ void settings(Loaded& p, const Json& list) {
             made.kind = Setting::Choice, made.least = 1, made.most = int(options.items().size());  // Lua 처럼 1 부터 센다
             for (int i = 1; i <= made.most; i++) say(label + "." + std::to_string(i), words(p, options.items()[std::size_t(i - 1)], in + "\"options\""));
             made.initial = first ? whole(*first, in + "\"default\"", 1, made.most) : 1;
-        } else bad(in + "\"type\" must be toggle, slider or choice", in + "\"type\" 은 toggle, slider, choice 가운데 하나여야 합니다");
+        } else bad(in + "\"type\" must be toggle, slider, choice or header", in + "\"type\" 은 toggle, slider, choice, header 가운데 하나여야 합니다");
         p.addon.settings.push_back(made);
         p.options.push_back({own, saved, made.kind});
     }

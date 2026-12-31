@@ -28,6 +28,10 @@ struct ServerTarget {  // 서버가 다른 서버로 가라고 했을 때 (Clien
     std::string host;
     std::uint16_t port = 25565;
     std::vector<std::pair<std::string, std::string>> properties;  // 26.4 부터: 그 서버에 전할 것
+    std::string name() const {
+        const std::string at = host.find(':') == host.npos ? host : "[" + host + "]";  // IPv6
+        return port == 25565 ? at : at + ":" + std::to_string(port);
+    }
 };
 
 struct Account {  // 정품 런처가 준 것. token 이 비어 있으면 오프라인으로 들어간다. token 은 어디에도 적지 않는다

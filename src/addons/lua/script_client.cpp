@@ -62,7 +62,12 @@ int screen(lua_State* l) {
     const auto& now = view(l).at.ui.now;
     return lua_pushboolean(l, now ? now() != nullptr : self(l).screen), 1;
 }
-int time(lua_State* l) { return lua_pushinteger(l, std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count()), 1; }
+int time(lua_State* l) {  // true 를 주면 소수점까지
+    const std::chrono::duration<double, std::milli> now = Clock::now().time_since_epoch();
+    if (lua_isboolean(l, 1) && lua_toboolean(l, 1)) lua_pushnumber(l, now.count());
+    else lua_pushinteger(l, lua_Integer(now.count()));
+    return 1;
+}
 int now(lua_State* l) { return lua_pushnumber(l, double(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()) / 1000), 1; }
 int front(lua_State* l) { return lua_pushboolean(l, focused(view(l).at.window)), 1; }
 int date(lua_State* l) {
@@ -76,7 +81,6 @@ int date(lua_State* l) {
     return lua_pushlstring(l, text, std::strftime(text, sizeof text, format.c_str(), &local)), 1;
 }
 int fps(lua_State* l) { return lua_pushinteger(l, self(l).view() ? self(l).view()->fps : 0), 1; }
-int language(lua_State* l) { return lua_pushstring(l, view(l).at.ui.options.lang.c_str()), 1; }
 int version(lua_State* l) { return lua_pushliteral(l, APP_VERSION), lua_pushliteral(l, MC_NAME), 2; }
 int copy(lua_State* l) {  // 직접 누른 키와 클릭에 답할 때만
     luaL_checktype(l, 1, LUA_TSTRING);
@@ -306,7 +310,7 @@ void json(lua_State* l, int index, std::string& out) {
 void unjson(lua_State* l, const std::string& text) { decode(l, Json::parse(text)); }
 
 void openClient(lua_State* l) {
-    library(l, "client", {{"on", safe<listen>}, {"time", safe<time>}, {"now", safe<now>}, {"date", safe<date>}, {"fps", safe<fps>}, {"language", safe<language>}, {"version", safe<version>}, {"copy", safe<copy>}});
+    library(l, "client", {{"on", safe<listen>}, {"time", safe<time>}, {"now", safe<now>}, {"date", safe<date>}, {"fps", safe<fps>}, {"version", safe<version>}, {"copy", safe<copy>}});
     library(l, "chat", {{"show", safe<message>}});
     library(l, "hud", {{"title", safe<title>}, {"actionbar", safe<actionbar>}});
     library(l, "screen", {{"is_open", safe<screen>}});

@@ -449,6 +449,14 @@ class LobbyScreen final : public WidgetScreen {
         }
         int statusX = pingX-cache.width-5;
         g.text(cache.status,statusX,y+1,gray);
+        if (addons::Controls::serverAddress && !host.options.hideServerAddress) {
+            const int from = x+35+g.font.width(cache.name)+6;
+            if (statusX-6-from > 12) {
+                g.enableScissor(from,y,statusX-6,y+10);
+                g.text(data.ip,from,y+1,0xff707070);
+                g.disableScissor();
+            }
+        }
         if (my >= y && my <= y+8) {
             if (mx >= pingX && mx <= pingX+10) g.deferTooltip({visualOrder(flatten(data.pingTooltip(),g.language))},mx,my);
             else if (mx >= statusX && mx <= statusX+cache.width && !data.playerList.empty()) {

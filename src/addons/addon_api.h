@@ -74,6 +74,20 @@ struct Reconnect {
     std::function<void()> connect;
     double delay() const;
 };
+struct PackHost {  // 본체가 해 주는 일: 팩을 다시 읽기와 언어
+    using Language = std::array<std::string, 3>;  // "ko_kr", "한국어", "대한민국"
+    static inline PackHost* now = nullptr;
+    std::function<void()> reload;                             // F3+T
+    std::function<void(const std::string& code)> language;    // 고르고 저장하고 다시 읽는다
+    std::function<std::vector<Language>()> languages;
+};
+struct TransferAsk {  // 넘어갈지 묻는 화면(menus::transfer)
+    struct Status { bool known = false, online = false; int players = -1, most = -1, ping = -1; std::string version, text; };
+    std::string target;
+    virtual ~TransferAsk() = default;
+    virtual bool choose(int what) = 0;  // 0 넘어간다, 1 넘어온 것을 알리지 않고, 2 그만둔다. 처음 고른 것만 듣는다
+    virtual Status status() = 0;        // 마지막으로 들은 것. 1초가 지났으면 다시 묻는다
+};
 enum class ChunkEvent { Load, Unload, Replace };
 struct DebugLines {  // 애드온 하나가 F3 에 더하는 줄
     std::string name;
@@ -92,6 +106,7 @@ struct Controls {
     static inline bool (*title)(const char*, Component*, int*) = nullptr;
     static inline bool (*toast)(const char* kind, const Component& title, const Component* text) = nullptr;  // 게임이 알림을 띄우려 한다. 거짓이면 띄우지 않는다
     static inline void (*leaving)(const Departure&, Reconnect&) = nullptr;
+    static inline bool (*transfer)(const std::string& address, const std::string& target) = nullptr;  // 서버가 다른 서버로 보내려 한다. 참이면 플레이어에게 먼저 묻는다
     static inline bool (*press)(const std::string&, bool) = nullptr;
     static inline bool (*slot)(int, int, int) = nullptr;
     static inline bool (*screen)(ScreenHost&, Screen&, const Panel&, std::shared_ptr<Screen>&) = nullptr;
@@ -115,8 +130,11 @@ struct Controls {
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
     static inline int serverColumns = 1;  // 서버 목록의 한 줄에 많아야 몇
+    static inline bool serverAddress = false;  // 서버 목록의 이름 옆에 주소도 적는다
+    static inline bool confirmLeave = false;   // 일시 정지 화면의 연결 끊기를 누르면 한 번 묻는다
+    static inline int backgroundFps = 0;       // 창이 앞에 없을 때의 프레임 상한. 0 이면 게임대로
     // 게임의 일에 끼어드는 것 모두. 뒤에 있는 탭이 도는 동안에는 비워 둔다 (tabs.cpp)
-    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, toast, leaving, press, slot, screen, input, sound, particle, look, send, acting, lens, turn, wheel); }
+    static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, toast, leaving, transfer, press, slot, screen, input, sound, particle, look, send, acting, lens, turn, wheel); }
 };
 
 struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안에만 부른다

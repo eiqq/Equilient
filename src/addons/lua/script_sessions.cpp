@@ -1,5 +1,6 @@
 // Lua 의 sessions: 한 창에서 서버 여럿 (docs/ADDONS.md 의 Sessions). 접속과 화면은 본체(src/tabs.cpp)가 맡고 여기서는 시키고 듣기만 한다
 #include "script.h"
+#include "../../screen.h"
 
 #include <climits>
 
@@ -166,7 +167,41 @@ std::vector<TabItem> sessionMenu(const Tab& tab) {
     return all;
 }
 
+// ---- transfer: 이 세션의 앞에 넘어갈지 묻는 화면이 떠 있는 동안 ----
+TransferAsk* question(lua_State* l) {
+    auto& r = script(l).owner;
+    const auto* v = r.joined ? r.view() : nullptr;
+    return v && v->at.ui.now ? dynamic_cast<TransferAsk*>(v->at.ui.now()) : nullptr;
+}
+int target(lua_State* l) {
+    if (const auto* q = question(l)) lua_pushstring(l, q->target.c_str());
+    else lua_pushnil(l);
+    return 1;
+}
+int go(lua_State* l) {
+    if (!lua_isnoneornil(l, 1)) luaL_checktype(l, 1, LUA_TTABLE);
+    const bool quiet = lua_istable(l, 1) && option(l, 1, "quiet") && lua_toboolean(l, -1);
+    auto* q = question(l);
+    return lua_pushboolean(l, q && q->choose(quiet)), 1;
+}
+int cancel(lua_State* l) {
+    auto* q = question(l);
+    return lua_pushboolean(l, q && q->choose(2)), 1;
+}
+int status(lua_State* l) {
+    auto* q = question(l);
+    const auto s = q ? q->status() : TransferAsk::Status{};
+    if (!s.known) return lua_pushnil(l), 1;
+    lua_createtable(l, 0, 6);
+    lua_pushboolean(l, s.online), lua_setfield(l, -2, "online");
+    const std::pair<const char*, int> numbers[] = {{"players", s.players}, {"max", s.most}, {"ping", s.ping}};
+    for (const auto& [name, v] : numbers) if (v >= 0) lua_pushinteger(l, v), lua_setfield(l, -2, name);
+    if (s.online) lua_pushlstring(l, s.version.data(), s.version.size()), lua_setfield(l, -2, "version"), lua_pushlstring(l, s.text.data(), s.text.size()), lua_setfield(l, -2, "text");
+    return 1;
+}
+
 void openSessions(lua_State* l) {
+    library(l, "transfer", {{"target", safe<target>}, {"go", safe<go>}, {"cancel", safe<cancel>}, {"status", safe<status>}});
     library(l, "sessions", {{"open", safe<open>}, {"list", safe<list>}, {"get", safe<get>}, {"current", safe<current>}, {"show", safe<show>}, {"close", safe<close>}, {"chat", safe<chat>},
                             {"volume", safe<volume>}, {"picture", safe<picture>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}});
     luaL_newmetatable(l, kSession);

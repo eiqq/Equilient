@@ -153,6 +153,14 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     folder("f_noname", R"({"api": 1, "id": "noname"})");
     folder("g_wrongmc", R"({"api": 1, "id": "wrongmc", "name": "x", "minecraft": ["1.8"]})");
     folder("h_badkey", R"({"api": 1, "id": "badkey", "name": "x", "keys": [{"id": "k", "name": "K", "default": "nosuchkey"}]})");
+    const auto toggles = [](int n) {
+        std::string out;
+        for (int i = 0; i < n; i++) out += ",{\"type\": \"toggle\", \"id\": \"s" + std::to_string(i) + "\", \"name\": \"S\"}";
+        return out;
+    };
+    folder("titled", R"({"api": 1, "id": "titled", "name": "Titled", "settings": [{"type": "header", "name": {"en": "Chat", "ko": "채팅"}})" + toggles(64) + R"(, {"type": "header", "name": "Last"}]})");
+    folder("titled_many", R"({"api": 1, "id": "toomany", "name": "x", "settings": [{"type": "header", "name": "T"})" + toggles(65) + "]}");
+    folder("titled_none", R"({"api": 1, "id": "nameless", "name": "x", "settings": [{"type": "header"}]})");
     folder("i_badset", R"({"api": 1, "id": "badset", "name": "x", "settings": [{"type": "knob", "id": "s", "name": "S"}]})");
     folder("j_nomain", manifest("nomain"), "");
     folder("k_biglua", manifest("biglua"), std::string(lua::kScriptBytes + 1, ' '));
@@ -180,10 +188,10 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
         {"a_notjson", "addon.json: not valid JSON"}, {"b_noapi", "addon.json: \"api\" is missing"}, {"c_newapi", tooNew.c_str()},
         {"d_badid", "addon.json: \"id\" must be 1 to 32"}, {"e_device", "addon.json: \"id\" must be"}, {"f_noname", "addon.json: \"name\" is missing"},
         {"g_wrongmc", "addon.json: made for Minecraft 1.8, this is " MC_NAME}, {"h_badkey", "there is no key key.keyboard.nosuchkey"},
-        {"i_badset", "\"type\" must be toggle, slider or choice"}, {"j_nomain", "main.lua: the file is missing"}, {"k_biglua", "main.lua: larger than 1 MB"},
+        {"i_badset", "\"type\" must be toggle, slider, choice or header"}, {"j_nomain", "main.lua: the file is missing"}, {"k_biglua", "main.lua: larger than 1 MB"},
         {"l_notzip.eqa", "not a zip file"}, {"m_nojson.eqa", "addon.json: the file is missing"}, {"n_huge.eqa", "larger than 64 MB unpacked"}, {"o_twin1", ""},
         {"p_twin2", "addon.json: another add-on already uses the id twin"}, {"q_builtin", "addon.json: another add-on already uses the id previews"}, {"r_fine", ""},
-        {"s_slider", "settings: s: "}, {"t_bytes", "\"name\" is empty"}, {"t_deep", "addon.json: not valid JSON"}, {"t_num", "\"api\" must be a whole number"}, {"t_set", "settings: s: "}, {"u_far.eqa", "not a zip file"}};
+        {"s_slider", "settings: s: "}, {"t_bytes", "\"name\" is empty"}, {"t_deep", "addon.json: not valid JSON"}, {"t_num", "\"api\" must be a whole number"}, {"t_set", "settings: s: "}, {"titled", ""}, {"titled_many", "a list of at most 64"}, {"titled_none", "\"name\" is missing"}, {"u_far.eqa", "not a zip file"}};
     const auto found = addons::packages(at);
     check(found.size() == std::size(kWant), "점으로 시작하는 것, 꾸러미가 아닌 폴더와 파일은 보지 않는다: " + std::to_string(found.size()));
     for (std::size_t i = 0; i < found.size() && i < std::size(kWant); i++) {
@@ -192,6 +200,13 @@ static void packages() {  // 런처가 보는 것: addon.json 만 읽는다
     }
     if (found.size() == std::size(kWant)) {
         const addons::Package& fine = *found[17];
+        {
+            const addons::Addon& a = found[23]->addon;
+            const auto text = [&](const std::string& key) { for (const addons::Text& w : a.texts) if (w.key == key) return std::string(w.words.english) + "|" + w.words.hangul; return std::string(); };
+            using S = addons::Setting;
+            check(a.settings.size() == 67 && a.settings[1].kind == S::Header && a.settings[1].id == std::string("titled.-1") && a.settings[2].kind == S::Toggle && a.settings[66].kind == S::Header &&
+                  text("options.equilient.titled.-1") == "Chat|채팅" && text("options.equilient.titled.-2") == "Last|Last", "설정 사이의 제목. 64개에 세지 않는다");
+        }
         for (const char* v : kVersions) {
             const bool fits = std::string(v) == MC_NAME;
             check(!fine.addon.without.count(v) == fits && lua::one(at / "r_fine", v)->problem.empty() == fits, std::string("버전별로 켤 수 있는 패키지: ") + v);
@@ -2903,6 +2918,47 @@ static void sights(Desktop& d, lua::Script& a, lua::Script& b) {  // 월드의 �
     check(!C::lens && ask(a, "camera.time(1) camera.weather('rain') camera.hand{scale=2} world.tint('stone',0xff0000) return tostring(camera.time())") == "nil" && !view().dyes && !C::lens, "월드를 떠나면 모두 되돌아가고, 밖에서는 걸리지 않는다");
 }
 
+static void transfers(Desktop& d, lua::Script& a, lua::Script& b) {  // 서버가 다른 서버로 보내려 할 때
+    using C=addons::Controls;
+    auto& w=d.w;
+    std::int64_t now=5000;
+    const auto clock=std::exchange(w.host.millis,[&] { return now; });
+    check(!C::transfer,"아무도 듣지 않으면 묻지 않고 바로 옮긴다");
+    ask(a,"client.on('transfer',function(i) asked=i.address..'>'..i.target end)");
+    check(C::transfer && !C::transfer("here:1","there") && ask(a,"return asked")=="here:1>there","듣기만 하면 그대로 옮긴다");
+    ask(b,"client.on('transfer',function(i) return {ask=wanted} end) wanted=true");
+    if (!C::transfer) return;
+    check(C::transfer("here:1","there"),"하나라도 바라면 묻는다");
+    ask(b,"wanted=false");
+    check(!C::transfer("here:1","there"),"바라지 않으면 그대로");
+    std::vector<int> chosen;
+    const auto question=[&] { chosen.clear(), w.host.open(menus::transfer(w.host,"127.0.0.1:1",[&](int what) { chosen.push_back(what); })), d.now->tick(), d.draw(); };
+    check(ask(a,"return transfer.target()==nil and not transfer.go() and not transfer.cancel() and transfer.status()==nil")=="true","화면이 없으면 아무 일도 없다");
+    ask(a,"client.on('screen',function(i,s) if i.name=='transfer' then shown=(shown or 0)+1 extra=s:button{x=4,y=4,w=60,h=20,text='Wait',on=function() end} end end)");
+    question();
+    {
+        std::shared_ptr<Screen> layer;  // 화면을 띄우는 ScreenStack 이 하는 일
+        if (addons::Controls::screen) addons::Controls::screen(w.host,*d.now,d.now->panel(),layer);
+        check(ask(a,"return tostring(shown)..transfer.target()")=="1127.0.0.1:1" && layer && chosen.empty(),"화면을 애드온에 알리고 칸을 붙인다: "+ask(a,"return tostring(shown)"));
+        if (layer) layer->closed();
+    }
+    check(ask(a,"return tostring(transfer.go())..tostring(transfer.go())..tostring(transfer.cancel())")=="truefalsefalse" && chosen==std::vector<int>{0},"그 자리에서 전한다. 처음 고른 것만 듣는다");
+    question(),ask(a,"transfer.go{quiet=true} transfer.cancel()"),d.now->tick();
+    check(chosen==std::vector<int>{1},"먼저 고른 것");
+    question(),d.now->key({41,27}),d.now->tick();
+    check(chosen==std::vector<int>{2},"Escape 는 그만두기");
+    question(),d.click(320,175),d.now->tick();
+    check(chosen==std::vector<int>{0},"이동 단추");
+    question(),d.click(320,199),d.now->tick();
+    check(chosen==std::vector<int>{1},"알리지 않고 이동 단추");
+    question();
+    for (int i=0;i<140 && ask(a,"local s=transfer.status() return s and s.online==false and s.players==nil")!="true";i++) now+=1001,Sleep(50),d.now->tick();
+    check(ask(a,"return transfer.status().online==false")=="true","닫힌 서버의 상태");
+    w.host.open(menus::pause(w.host));
+    check(ask(a,"return transfer.target()==nil and transfer.status()==nil")=="true","화면이 닫히면 끝난다");
+    w.host.millis=clock;
+}
+
 static void departures(Desktop& d, lua::Script& a, lua::Script& b, std::unique_ptr<addons::Link>& link) {
     using D=addons::Departure;
     auto& w=d.w;
@@ -3561,6 +3617,7 @@ struct FakeWindow final : addons::WindowHost {
     void option(const std::string& name, const std::string& value) override { told += name + "=" + value + ";"; }
 };
 static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
+    using C = addons::Controls;
     FakeWindow fake;
     auto* before = std::exchange(addons::WindowHost::now, nullptr);
     check(ask(a, "return window.mode()=='windowed' and #window.monitors()==0 and window.monitor()==nil and window.size()==0") == "true", "창이 없는 곳에서도 부를 수 있다");
@@ -3582,6 +3639,53 @@ static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
     ask(a, "window.grab(true) window.minimize(false) window.title('Mine')"), ask(b, "window.minimize(true)");
     check(fake.habit.grab && fake.habit.minimize == true && fake.habit.title == "Mine", "버릇은 여럿을 모은다");
     ask(b, "window.minimize(nil)"), ask(a, "window.grab(false) window.title(nil)");
+    ask(a, "window.background_fps(30)"), ask(b, "window.background_fps(15)");
+    check(C::backgroundFps == 15 && ask(a, "return pcall(window.background_fps,4)") == "false" && ask(a, "return pcall(window.background_fps)") == "false", "뒤에 있을 때의 프레임은 작은 것이 이긴다");
+    ask(b, "window.background_fps(nil)");
+    check(C::backgroundFps == 30 && (ask(a, "window.background_fps(nil)"), C::backgroundFps == 0), "거두기");
+    ask(a, "screen.server_address(true) screen.confirm_leave(true)"), ask(b, "screen.server_address(false) screen.confirm_leave(false)");
+    check(C::serverAddress && C::confirmLeave && ask(a, "return pcall(screen.confirm_leave)") == "false", "하나라도 켜면 켠다");
+    {   // 나가기 전에 묻기
+        int left = 0;
+        const auto normal = std::exchange(d.w.host.disconnect, [&] { left++; });
+        const auto lowest = [&](int x) {  // 그 세로줄에서 가장 아래의 단추를 누른다
+            const Screen* was = d.now.get();
+            const int count = left;
+            for (int y = 358; y > 0 && d.now.get() == was && left == count; y -= 4) d.click(x, y);
+            return d.now.get() != was;
+        };
+        const auto paused = [&] { d.w.host.open(menus::pause(d.w.host)), d.draw(); };
+        paused();
+        check(lowest(320) && !left && d.now && ask(a, "return screen.title()") != "", "연결 끊기를 누르면 묻는다");
+        check(lowest(400) && !left && d.now && std::string(d.now->panel().name) == "pause", "취소하면 일시 정지 화면으로");
+        paused();
+        check(lowest(320) && !lowest(240) && left == 1, "나가겠다고 하면 나간다");
+        C::confirmLeave = false, left = 0, paused();
+        check(!lowest(320) && left == 1, "아무도 묻지 않으면 바로 나간다");
+        d.w.host.disconnect = normal, d.w.host.open(nullptr);
+    }
+    ask(a, "screen.server_address(false) screen.confirm_leave(false)");
+    check(!C::serverAddress && !C::confirmLeave, "끄면 처음으로");
+    {   // 다시 읽기와 언어
+        addons::PackHost packs;
+        std::string did;
+        packs.reload = [&] { did += "reload;"; }, packs.language = [&](const std::string& code) { did += code + ";"; };
+        packs.languages = [] { return std::vector<addons::PackHost::Language>{{"en_us", "English", "US"}, {"ko_kr", "한국어", "대한민국"}}; };
+        check(ask(a, "return #client.languages()") == "0" && ask(a, "return type(client.language())") == "string", "본체가 없는 곳에서도 부를 수 있다");
+        addons::PackHost::now = &packs;
+        check(ask(a, "return pcall(client.reload)").rfind("false", 0) == 0 && ask(a, "return pcall(client.language,'ko_kr')").rfind("false", 0) == 0 && did.empty(), "누르지 않았으면 다시 읽지 않는다");
+        a.inKey = true;
+        check(ask(a, "client.reload() local l=client.languages() return tostring(client.language('ko_kr'))..tostring(client.language('xx_xx'))..l[2].code..l[2].name..l[2].region") == "truefalseko_kr한국어대한민국" && did == "reload;ko_kr;", "키를 누른 동안에는 된다");
+        a.inKey = false, addons::PackHost::now = nullptr;
+    }
+    check(ask(a, "local t,p=client.time(),client.time(true) return math.type(client.time(0))=='integer' and math.type(t)=='integer' and math.type(p)=='float' and p-t>=0 and p-t<1000") == "true", "소수점까지의 시각");
+    {
+        Game& game = d.w.game;
+        const bool was = std::exchange(game.reducedDebug, true);
+        const std::string on = ask(a, "return server.reduced_debug()");
+        game.reducedDebug = was;
+        check(on == "true" && ask(a, "return server.reduced_debug()") == (was ? "true" : "false"), "서버가 좌표를 감추게 했나");
+    }
     check(!fake.habit.grab && fake.habit.minimize == false && fake.habit.title.empty(), "버릇을 물린다");
     ask(a, "window.minimize(nil) window.grab(true)");
 
@@ -4452,6 +4556,7 @@ static void port() {
     sights(d,a,b);
     link->event(addons::Join);
     arrival(w,a,*link);
+    transfers(d,a,b);
     departures(d,a,b,link);
 }
 

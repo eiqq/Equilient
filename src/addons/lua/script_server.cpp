@@ -27,6 +27,10 @@ std::u16string folded(const std::string& name) {  // 이름의 차례는 대소�
     return out;
 }
 
+int reducedDebug(lua_State* l) {  // 서버가 F3 의 좌표를 감추게 했나 (reducedDebugInfo)
+    const Here here(l);
+    return lua_pushboolean(l, here && here.game().reducedDebug), 1;
+}
 int scoreboard(lua_State* l) {
     enum { List, Sidebar, BelowName };
     static const char* const places[] = {"list", "sidebar", "below_name", nullptr};  // DisplaySlot 의 차례와 이름
@@ -175,7 +179,7 @@ int simulationDistance(lua_State* l) {
 
 void openServer(lua_State* l) {
     library(l, "server", {{"scoreboard", safe<scoreboard>}, {"team", safe<team>}, {"bossbars", safe<bossbars>}, {"players", safe<players>}, {"tab_list", safe<tabList>},
-                          {"view_distance", safe<viewDistance>}, {"simulation_distance", safe<simulationDistance>}});
+                          {"view_distance", safe<viewDistance>}, {"simulation_distance", safe<simulationDistance>}, {"reduced_debug", safe<reducedDebug>}});
 }
 
 }  // namespace mc::addons::lua

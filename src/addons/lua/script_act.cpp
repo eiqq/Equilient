@@ -173,6 +173,13 @@ int serverColumns(lua_State* l) {
     r.changes.serverColumns = integer(l, 1, 1, 8);
     return r.refresh(false), 0;
 }
+template <bool Adjustments::*What> int flag(lua_State* l) {
+    luaL_checktype(l, 1, LUA_TBOOLEAN);
+    auto& r = script(l).owner;
+    const bool on = lua_toboolean(l, 1) != 0;
+    if (std::exchange(r.changes.*What, on) != on) r.refresh(false);
+    return 0;
+}
 
 }  // namespace
 
@@ -181,7 +188,7 @@ void openAct(lua_State* l) {
     library(l, "player", {{"look", safe<look>}, {"select", safe<selectSlot>}, {"swap", safe<swapSlots>}});
     library(l, "chat", {{"send", safe<chat>}});
     library(l, "screen", {{"close", safe<closeMenu>}, {"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}, {"cursor", safe<cursor>}, {"hovered", safe<hovered>}, {"position", safe<position>},
-                          {"server_columns", safe<serverColumns>}});
+                          {"server_columns", safe<serverColumns>}, {"server_address", safe<flag<&Adjustments::serverAddress>>}, {"confirm_leave", safe<flag<&Adjustments::confirmLeave>>}});
     openContainer(l);
 }
 

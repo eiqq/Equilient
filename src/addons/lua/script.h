@@ -89,7 +89,8 @@ struct Adjustments {
     int history = 100, sent = 100;
     WindowHost::Habits window;
     bool bar = true;  // 창 위의 세션 줄
-    int serverColumns = 1;
+    int serverColumns = 1, backgroundFps = 0;
+    bool serverAddress = false, confirmLeave = false;
     std::string language, brand;
     std::uint64_t languageOrder = 0, brandOrder = 0;
     struct Tint { std::uint32_t color; std::uint64_t order; };
@@ -205,7 +206,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     void announce(const std::string& channel = {});        // minecraft:register. 비우면 듣는 것 모두
 };
 
-inline constexpr const char* kEvents[] = {"join", "leave", "dimension", "tick", "draw_hud", "chat", "key", "draw_world", "stop", "wheel", "control", "slot", "screen", "screen_closed", "sound", "chat_send", "tooltip", "draw_item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "toast", "session", "session_chat", "session_title", "session_menu", "focus", "turn", "screen_key", "screen_click", "screen_drag", "screen_wheel", nullptr};  // Script::Event 의 차례대로
+inline constexpr const char* kEvents[] = {"join", "leave", "dimension", "tick", "draw_hud", "chat", "key", "draw_world", "stop", "wheel", "control", "slot", "screen", "screen_closed", "sound", "chat_send", "tooltip", "draw_item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "toast", "session", "session_chat", "session_title", "session_menu", "focus", "turn", "screen_key", "screen_click", "screen_drag", "screen_wheel", "transfer", nullptr};  // Script::Event 의 차례대로
 struct ScreenLock {
     static inline int depth = 0;
     ScreenLock() { ++depth; }
@@ -213,7 +214,7 @@ struct ScreenLock {
 };
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, SessionMenu, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, SessionMenu, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Transfer, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;

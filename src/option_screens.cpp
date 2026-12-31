@@ -937,6 +937,42 @@ bool SettingsPanel::scrolled(double x, double y, double dx, double dy) {
     return handled;
 }
 
+static std::vector<LanguageRow> languageRows(const std::shared_ptr<Pack>& basePack, const std::vector<std::shared_ptr<Pack>>& enabledPacks, const Resources* resources) {
+    std::map<std::string, LanguageRow> all;
+    for (auto& row : table().languages) all.emplace(row.code, row);
+    auto read = [&](const std::shared_ptr<Pack>& pack) {
+        if (!pack) return;
+        try {
+            auto data = pack->read("assets/pack.mcmeta");
+            if (!data) data = pack->read("pack.mcmeta");
+            if (!data) return;
+            auto section = Json::first(*data);
+            if (auto* language = section.find("language")) for (auto& p : language->fields()) {
+                const auto& f = p.second;
+                all.emplace(p.first, LanguageRow{p.first, f.at("name").string(), f.at("region").string()});
+            }
+        } catch (const std::exception&) {}
+    };
+    read(basePack);
+    for (auto& pack : enabledPacks) read(pack);
+    // 시험용 리소스처럼 팩 루트가 없는 경우 실제 번역 목록을 쓴다.
+    if (all.empty() && resources) for (const auto& file : resources->list("lang", ".json")) {
+        if (file.compare(0, 15, "minecraft:lang/") != 0) continue;
+        auto code = file.substr(15, file.size() - 20);
+        // 최상위 팩이 몇 줄만 덮어써도 하위 팩의 언어 이름은 남는다.
+        LanguageRow row{code, {}, {}};
+        for (const auto& data : resources->readStack(file)) try {
+            auto json = Json::parse(data, true);
+            if (auto* name = json.find("language.name")) row.name = name->string();
+            if (auto* region = json.find("language.region")) row.region = region->string();
+        } catch (const std::exception&) {}
+        if (!row.name.empty() && !row.region.empty()) all.emplace(code, std::move(row));
+    }
+    all.emplace("en_us", LanguageRow{"en_us", "English", "US"});
+    std::vector<LanguageRow> out;
+    for (auto& row : all) out.push_back(std::move(row.second));
+    return out;
+}
 struct LanguagePanel final : MenuScreen {
     addons::Panel panel() const override { return {"options", false, "language"}; }
     const Component* screenTitle() const override { static const auto label = tr("options.language.title"); return &label; }
@@ -947,41 +983,8 @@ struct LanguagePanel final : MenuScreen {
     EditBox* search = nullptr;
     SelectionList* list = nullptr;
     void readLanguages() {
-        std::map<std::string, LanguageRow> all;
-        for (auto& row : table().languages) all.emplace(row.code, row);
-        auto read = [&](const std::shared_ptr<Pack>& pack) {
-            if (!pack) return;
-            try {
-                auto data = pack->read("assets/pack.mcmeta");
-                if (!data) data = pack->read("pack.mcmeta");
-                if (!data) return;
-                auto section = Json::first(*data);
-                if (auto* language = section.find("language")) for (auto& p : language->fields()) {
-                    const auto& f = p.second;
-                    all.emplace(p.first, LanguageRow{p.first, f.at("name").string(), f.at("region").string()});
-                }
-            } catch (const std::exception&) {}
-        };
-        read(hooks.basePack);
-        for (auto& pack : hooks.enabledPacks) read(pack);
-        // 시험용 리소스처럼 팩 루트가 없는 경우 실제 번역 목록을 쓴다.
-        if (all.empty() && host.resources) for (const auto& file : host.resources->list("lang", ".json")) {
-            if (file.compare(0, 15, "minecraft:lang/") != 0) continue;
-            auto code = file.substr(15, file.size() - 20);
-            // 최상위 팩이 몇 줄만 덮어써도 하위 팩의 언어 이름은 남는다.
-            LanguageRow row{code, {}, {}};
-            for (const auto& data : host.resources->readStack(file)) try {
-                auto json = Json::parse(data, true);
-                if (auto* name = json.find("language.name")) row.name = name->string();
-                if (auto* region = json.find("language.region")) row.region = region->string();
-            } catch (const std::exception&) {}
-            if (!row.name.empty() && !row.region.empty()) all.emplace(code, std::move(row));
-        }
-        all.emplace("en_us", LanguageRow{"en_us", "English", "US"});
-        for (auto& row : all) {
-            labels.push_back(visualOrder({{{}, utf16(row.second.name + " (" + row.second.region + ")")}}));
-            languages.push_back(std::move(row.second));
-        }
+        languages = languageRows(hooks.basePack, hooks.enabledPacks, host.resources);
+        for (const auto& row : languages) labels.push_back(visualOrder({{{}, utf16(row.name + " (" + row.region + ")")}}));
     }
     void filter(const std::string& query) {
 #if MC >= 260400
@@ -1492,6 +1495,12 @@ void PackPanel::close() {
 }
 
 }  // namespace
+
+std::vector<std::array<std::string, 3>> languageList(const std::shared_ptr<Pack>& basePack, const std::vector<std::shared_ptr<Pack>>& enabledPacks) {
+    std::vector<std::array<std::string, 3>> out;
+    for (auto& row : languageRows(basePack, enabledPacks, nullptr)) out.push_back({row.code, row.name, row.region});
+    return out;
+}
 
 std::unique_ptr<Screen> optionScreen(ScreenHost& host, OptionPage page, OptionHooks hooks) {
     if (page == Page::Language) return std::make_unique<LanguagePanel>(host, std::move(hooks));

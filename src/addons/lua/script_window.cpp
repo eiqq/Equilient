@@ -1,5 +1,6 @@
 // Lua 의 window: 전체 화면과 모니터 (docs/ADDONS.md 의 The game window). 창은 본체(src/display.cpp)가 다루고 여기서는 시키기만 한다
 #include "script.h"
+#include "../../screen.h"
 
 namespace mc::addons::lua {
 namespace {
@@ -82,9 +83,45 @@ int title(lua_State* l) {
     return r.refresh(false), 0;
 }
 
+int backgroundFps(lua_State* l) {
+    luaL_checkany(l, 1);
+    auto& r = script(l).owner;
+    const int n = lua_isnil(l, 1) ? 0 : integer(l, 1, 5, 260);  // 더 낮으면 한 장을 기다리는 동안 통신과 입력도 멈춘다
+    if (std::exchange(r.changes.backgroundFps, n) != n) r.refresh(false);
+    return 0;
+}
+
 int size(lua_State* l) {
     const auto [w, h] = WindowHost::now ? WindowHost::now->size() : std::pair(0, 0);
     return lua_pushinteger(l, w), lua_pushinteger(l, h), 2;
+}
+int reload(lua_State* l) {
+    asked(l, "client.reload");
+    if (PackHost::now) PackHost::now->reload();
+    return 0;
+}
+int language(lua_State* l) {
+    if (lua_isnoneornil(l, 1)) {
+        const auto* v = script(l).owner.view();
+        return lua_pushstring(l, v ? v->at.ui.options.lang.c_str() : "en_us"), 1;
+    }
+    const std::string code = str(l, 1, 32);
+    asked(l, "client.language");
+    const auto all = PackHost::now ? PackHost::now->languages() : std::vector<PackHost::Language>();
+    const bool known = std::any_of(all.begin(), all.end(), [&](const auto& one) { return one[0] == code; });
+    if (known) PackHost::now->language(code);
+    return lua_pushboolean(l, known), 1;
+}
+int languages(lua_State* l) {
+    lua_newtable(l);
+    int n = 0;
+    if (PackHost::now) for (const auto& one : PackHost::now->languages()) {
+        lua_createtable(l, 0, 3);
+        static const char* const names[] = {"code", "name", "region"};
+        for (std::size_t i = 0; i < 3; i++) lua_pushlstring(l, one[i].data(), one[i].size()), lua_setfield(l, -2, names[i]);
+        lua_rawseti(l, -2, ++n);
+    }
+    return 1;
 }
 int flash(lua_State*) {
     if (WindowHost::now) WindowHost::now->flash();
@@ -95,7 +132,8 @@ int flash(lua_State*) {
 
 void openWindow(lua_State* l) {
     library(l, "window", {{"mode", safe<mode>}, {"start", safe<start>}, {"monitors", safe<monitors>}, {"monitor", safe<monitor>}, {"grab", safe<grab>}, {"minimize", safe<minimize>},
-                          {"title", safe<title>}, {"size", safe<size>}, {"flash", safe<flash>}});
+                          {"title", safe<title>}, {"size", safe<size>}, {"flash", safe<flash>}, {"background_fps", safe<backgroundFps>}});
+    library(l, "client", {{"reload", safe<reload>}, {"language", safe<language>}, {"languages", safe<languages>}});
 }
 
 }  // namespace mc::addons::lua

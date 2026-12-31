@@ -3,6 +3,7 @@
 #include "chat_screen.h"
 #include "gen/packet_ids.h"
 #include "random.h"
+#include "server_ping.h"
 #include "widgets.h"
 #include <algorithm>
 #include <cmath>
@@ -285,6 +286,11 @@ public:
         add<Button>({x, y, 98, 20}, tr("menu.options"), opts.options).active = bool(opts.options);
         add<Button>({x + 106, y, 98, 20}, tr("options.worldOptions.button"), opts.worldOptions).active = bool(opts.worldOptions);
         add<Button>({x, y + 24, 204, 20}, tr("menu.disconnect"), [this] {
+            if (addons::Controls::confirmLeave)  // 애드온이 물어 달라고 했다. 글과 단추는 본체의 것이다
+                return host.open(confirm(host, Component::literal(phrase("Disconnect from this server?", "이 서버에서 나갈까요?")), {}, [&h = host, o = opts](bool yes) {
+                    if (yes) h.disconnect();
+                    else h.open(pause(h, o));
+                }, tr("menu.disconnect"), tr("gui.cancel")));
             children.back()->active = false;
             host.disconnect();
         });
@@ -504,6 +510,59 @@ public:
         g.text(title, titleX, top + 10, white);
         lines.draw(g, bodyX, top + 39);
         if (retry.connect && seconds) g.centeredText(counter, width / 2, timerY, white);
+        drawWidgets(g, x, y, a);
+    }
+};
+class Transferring final : public WidgetScreen, public addons::TransferAsk {
+    addons::Panel panel() const override { return {"transfer", true}; }
+    std::shared_ptr<ServerList> asked = std::make_shared<ServerList>();
+    ServerPing pinger;
+    std::int64_t since = 0;
+    Status last;
+    Component title = Component::literal(phrase("The server wants to send you to another server", "서버가 다른 서버로 보내려고 합니다")), where;
+public:
+    std::function<void(int)> done;
+    Transferring(ScreenHost& h, std::string to) : WidgetScreen(h) {
+        target = std::move(to);
+        where = host.options.hideServerAddress ? tr("selectServer.hiddenAddress") : Component::literal(target);
+        asked->visible.emplace_back(target, target);
+    }
+    const Component* screenTitle() const override { return &title; }
+    bool choose(int what) override {  // 그 자리에서 전한다. 미루면 그사이에 온 패킷이 답을 지운다
+        const auto answer = std::exchange(done, nullptr);
+        return answer ? answer(what), true : false;
+    }
+    void close() override { choose(2); }
+    void closed() override { pinger.cancel(); if (asked->visible[0].state == ServerData::State::Pinging) asked->visible[0].state = ServerData::State::Initial; }
+    Status status() override {
+        ServerData& s = asked->visible[0];
+        const std::int64_t time = host.millis ? host.millis() : 0;
+        if (s.state != ServerData::State::Pinging && (!since || time - since >= 1000)) s.state = ServerData::State::Initial, pinger.start(s);
+        return last;
+    }
+    void tick() override {
+        pinger.poll(*asked, [this](int, bool) {
+            const ServerData& s = asked->visible[0];
+            if (s.state == ServerData::State::Initial || s.state == ServerData::State::Pinging) return;
+            static const Language none;
+            const Language& words = host.language ? *host.language : none;
+            since = std::max<std::int64_t>(1, host.millis ? host.millis() : 0), last.known = true, last.online = s.state != ServerData::State::Unreachable;
+            last.players = last.online ? s.online : -1, last.most = last.online ? s.maximum : -1, last.ping = last.online ? int(s.ping) : -1;
+            last.version = last.online ? plainText(s.version, words) : "", last.text = last.online ? plainText(s.motd, words) : "";
+        });
+    }
+    void layout(int w, int h) override {
+        Screen::layout(w, h);
+        clearWidgets();
+        const int x = w / 2 - 100, y = h / 2 - 10;
+        add<Button>({x, y, 200, 20}, Component::literal(phrase("Go there", "이동")), [this] { choose(0); });
+        add<Button>({x, y + 24, 200, 20}, Component::literal(phrase("Go without telling it was a transfer", "넘어온 것을 알리지 않고 이동")), [this] { choose(1); });
+        add<Button>({x, y + 48, 200, 20}, tr("gui.toMenu"), [this] { choose(2); });
+    }
+    void draw(GuiGraphics& g, int x, int y, float a) override {
+        background(host, g, false);
+        g.centeredText(title, width / 2, height / 2 - 50, white);
+        g.centeredText(where, width / 2, height / 2 - 34, 0xffa0a0a0);
         drawWidgets(g, x, y, a);
     }
 };
@@ -734,6 +793,11 @@ ScreenPtr disconnected(ScreenHost& host, Component title, Component reason, Acti
     if (retry.connect && retry.delay() && host.millis) screen->since = host.millis(), screen->retry = std::move(retry);
     screen->title = std::move(title), screen->reason = std::move(reason), screen->label = std::move(button);
     screen->back = std::move(back), screen->report = std::move(report), screen->url = std::move(url);
+    return screen;
+}
+ScreenPtr transfer(ScreenHost& host, std::string target, std::function<void(int)> choose) {
+    auto screen = std::make_unique<Transferring>(host, std::move(target));
+    screen->done = std::move(choose);
     return screen;
 }
 ScreenPtr message(ScreenHost& host, Component title, bool world) {
