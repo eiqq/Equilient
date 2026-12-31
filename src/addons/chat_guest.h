@@ -40,6 +40,12 @@ struct ChatPlace {
     ToastManager* toasts = nullptr;  // 이 화면의 알림. 없을 수 있다
 };
 
+struct TabItem {
+    Component text;
+    std::optional<bool> checked;  // 있으면 앞에 네모를 그린다
+    std::function<void()> run;    // 플레이어가 눌렀다
+};
+
 struct ChatInfo {
     const char* kind = "system";
     const Component* sender = nullptr;

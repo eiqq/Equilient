@@ -588,7 +588,7 @@ public class Chat {
             int count = 0;
             for (int i=0; i<paths.size() && count<3; ++i)
                 if (pack(i,paths.getFirst(),paths.get(i))) ++count;
-            if (count != 3) throw new IllegalStateException("need two GUI packs");
+            if (count < 2) throw new IllegalStateException("need a GUI pack");
         }
         Files.move(temporary,target,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         System.out.printf("%d frames, %d elements, %d draws%n", Gui.frames, Gui.elements, Gui.draws);

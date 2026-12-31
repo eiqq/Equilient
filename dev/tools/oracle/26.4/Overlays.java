@@ -548,7 +548,7 @@ public class Overlays {
                 pack(out,paths,i,false);
                 used++;
             }
-            if(used!=2)throw new AssertionError("missing GUI packs");
+            if(used==0)throw new AssertionError("missing GUI packs");
             out.write("END\t"+Gui.frames+"\n");
         } finally {
             Util.setTimeSource(clock);

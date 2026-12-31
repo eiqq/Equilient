@@ -39,6 +39,7 @@ class RenderContext;
 struct SceneSource;
 struct ChatPlace;
 struct ChatInfo;
+struct TabItem;  // 탭을 오른쪽 단추로 눌렀을 때 뜨는 메뉴의 한 줄 (chat_guest.h)
 struct Language;
 struct ScreenHost;
 }
@@ -164,6 +165,7 @@ struct TabHost {
     static inline void (*event)(const char* kind, const Tab&) = nullptr;        // 듣는 애드온이 있을 때만
     static inline void (*chat)(const Tab&, const Component& text, const ChatInfo&, const std::string& sender, const Language*) = nullptr;
     static inline void (*title)(const Tab&, const char* kind, const Component& text, const Language*) = nullptr;  // 뒤에 있는 것의 제목과 액션바
+    static inline std::vector<TabItem> (*menu)(const Tab&) = nullptr;           // 이 탭의 메뉴에 넣을 것을 묻는다
 };
 
 // 게임 창 (display.h)

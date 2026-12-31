@@ -215,7 +215,7 @@ end)
 
 | Function | Result | What it does |
 | --- | --- | --- |
-| `sessions.open(address)` | session or nil | Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, like `file.show_folder()`. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now. |
+| `sessions.open(address)` | session or nil | Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, also one on a game screen or in a session menu. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now. |
 | `sessions.list()` | list | The open sessions from left to right. |
 | `sessions.current()` | session or nil | The one in front. |
 | `sessions.get(id)` | session or nil | The one with this number. |
@@ -268,6 +268,7 @@ The first picture of a session makes the game stop for a moment, as changing ses
 | --- | --- | --- |
 | `"session"` | `session` | A session changed. `session.kind` is `"opened"`, `"playing"`, `"shown"`, `"lost"` or `"closed"`. A session that loses its connection behind the screen stays in the list. One in front closes and makes way for the disconnect screen. `"closed"` is always the last event of a session. |
 | `"session_chat"` | `session, text, info` | A line of chat arrived behind the screen. `text` and `info` are the same as in `"chat"`. |
+| `"session_menu"` | `session` | The player clicked a session in the bar with the right mouse button. Return a list of items for its menu. See below. |
 | `"session_title"` | `session, kind, text` | A `"title"`, `"subtitle"` or `"actionbar"` arrived behind the screen, for example the place in a queue. |
 
 Everything else, such as `player`, `world`, `server`, `input`, `chat.send` and all other events, is about the session in front. When the player changes sessions, a script gets `"leave"` with `kind == "session"` and `"stop"` for the old one, then `"join"` for the new one. Check the argument before sending a command on joining, or it will be sent again on every change:
@@ -278,7 +279,24 @@ client.on("join", function(returning)
 end)
 ```
 
-The first call of any of these functions turns on the bar at the top of the window. It shows in play when there are two or more sessions, and also over chat, containers, the pause menu, the death screen, the disconnect screen and the server list. Click a session to show it. Click its cross or press the wheel to close it. The plus opens the server list in a new session.
+A menu for a session in the bar:
+
+```lua
+local quiet = {}
+client.on("session_menu", function(session)
+  return {
+    {text = "Mute", checked = quiet[session.id] == true, on = function()
+      quiet[session.id] = not quiet[session.id] or nil
+      session:volume(quiet[session.id] and 0 or 1)
+    end},
+    {text = "Reconnect", on = function() session:reconnect() end}
+  }
+end)
+```
+
+Each item has a `text` of up to 256 bytes, which can be styled, and `on`, a function to call when the player picks it. With `checked` it shows a box, ticked or empty. An add-on can have 16 items. Those of several add-ons follow each other, and **Close** always comes last. The client draws the menu, so it works wherever the bar does, also over the pause menu. Without any item the right button does nothing.
+
+The first call of any of these functions turns on the bar at the top of the window. It shows in play when there are two or more sessions, and also over chat, containers, the pause menu, the death screen, the disconnect screen and the server list. Click a session to show it. Click its cross or press the wheel to close it. The right button opens the menu of `"session_menu"`. The plus opens the server list in a new session.
 
 ### Before the game acts
 
@@ -1552,6 +1570,8 @@ Install only add-ons you trust. An add-on can read incoming chat, the address of
 ## Changes
 
 **31 December 2026, second update.** Nothing has to be changed in an add-on. `file` takes names as the player wrote them, the endings of schematics and paths into the instance that begin with `/`. `player.swap` is new. An add-on that returns `false` from `"control"` now still gets the `"key"` event of its own key on that button.
+
+**31 December 2026, third update.** `"session_menu"` is new, and `sessions.open` also works from clicks on game screens.
 
 **31 December 2026.** Many names have changed so that each function sits where you would look for it. The old names are gone, and an add-on made before that day has to be updated. Set `"api"` to `1`.
 

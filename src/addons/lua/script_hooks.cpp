@@ -326,13 +326,14 @@ void Running::hooks() {
     Controls::leaving = nullptr;
     Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr, Controls::input = nullptr;
     Controls::screen = nullptr, Controls::send = nullptr, Controls::particle = nullptr, Controls::turn = nullptr, Controls::debug = nullptr;
-    TabHost::event = nullptr, TabHost::chat = nullptr, TabHost::title = nullptr, Controls::toast = nullptr;
+    TabHost::event = nullptr, TabHost::chat = nullptr, TabHost::title = nullptr, TabHost::menu = nullptr, Controls::toast = nullptr;
     for (auto* r = runningHead; r; r = r->next) {
         if (!r->stale && r->view() && r->script && r->script->wants(Script::Leave)) Controls::leaving = leaving;
         if (!r->stale && r->view() && r->script && r->script->wants(Script::Toast)) Controls::toast = toast;
         if (r->script && r->script->wants(Script::Session)) TabHost::event = sessionEvent;  // 세션이 바뀌는 동안에는 월드에 없다
         if (r->script && r->script->wants(Script::SessionChat)) TabHost::chat = sessionChat;
         if (r->script && r->script->wants(Script::SessionTitle)) TabHost::title = sessionTitle;
+        if (r->script && r->script->wants(Script::SessionMenu)) TabHost::menu = sessionMenu;
         if (!active(*r)) continue;
         auto& s = *r->script;
         watchWorld(&s);

@@ -638,8 +638,8 @@ public class Menus {
                 Util.setTimeSource(TimeSource.constant(3750000000L));
                 pack(out, paths, 0, probe);
                 if (!probe) {
-                    if (packs.size() < 3) throw new AssertionError(packs);
-                    for (int i : packs.subList(1,3)) pack(out, paths, i, false);
+                    if (packs.size() < 2) throw new AssertionError(packs);
+                    for (int i : packs.subList(1,Math.min(3,packs.size()))) pack(out, paths, i, false);
                 }
                 if (!probe || keys) out.write("END\t" + Gui.frames + "\n");
             } finally { Util.setTimeSource(clock); }

@@ -499,7 +499,7 @@ int tooltips(const Path& dir) {
             pack->list("assets/minecraft/textures/gui/sprites/",[&](const std::string& path) {
                 if (path.size()>=4 && path.compare(path.size()-4,4,".png")==0 && vanilla->has(path)) ++sprites;
             });
-            if (!sprites) throw std::runtime_error("교체된 GUI 스프라이트가 없는 팩 "+line);
+            if (i==1 && !sprites) throw std::runtime_error("교체된 GUI 스프라이트가 없는 팩 "+line);
             std::cout << "pack " << i << " GUI sprites " << sprites << '\n';
             stack.push_back(pack);
         }

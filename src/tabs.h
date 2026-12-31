@@ -54,6 +54,7 @@ private:
     class Ask;
     struct Backstage;
     struct Box { GuiRect area, cross; int id; };         // id 0: 새 탭
+    struct Menu { int id, x; std::vector<TabItem> items; GuiRect area; };  // 탭을 오른쪽 단추로 누르면. 애드온이 넣은 줄들과 맨 아래의 닫기. area 는 지난번에 그린 자리
 
     Shell& shell;
     Front set;
@@ -63,6 +64,7 @@ private:
     Seat* turning = nullptr;                             // 지금 돌고 있는 뒤의 것
     std::vector<std::function<void()>> wanted, news;
     std::vector<Box> boxes;                              // 지난번에 그린 줄
+    std::optional<Menu> menu;
     std::set<std::string> trusted;
     std::map<std::string, std::int64_t> lent;            // 앞의 장면에 빌려준 그림의 이름과 마지막으로 찾은 때
     int made = 0, opening = 0, swallowed = 0;            // 마지막 번호 · 묻거나 고르는 중인 새 탭의 번호 · 눌림을 먹은 단추
@@ -89,6 +91,7 @@ private:
     void watch();
     bool shown(const WorldView& v) const;
     void draw(GuiGraphics& g, const WorldView& v);
+    void drawMenu(GuiGraphics& g, double mx, double my);
 };
 
 }  // namespace mc

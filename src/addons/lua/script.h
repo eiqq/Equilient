@@ -204,7 +204,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     void announce(const std::string& channel = {});        // minecraft:register. 비우면 듣는 것 모두
 };
 
-inline constexpr const char* kEvents[] = {"join", "leave", "dimension", "tick", "draw_hud", "chat", "key", "draw_world", "stop", "wheel", "control", "slot", "screen", "screen_closed", "sound", "chat_send", "tooltip", "draw_item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "toast", "session", "session_chat", "session_title", "focus", "turn", "screen_key", "screen_click", "screen_drag", "screen_wheel", nullptr};  // Script::Event 의 차례대로
+inline constexpr const char* kEvents[] = {"join", "leave", "dimension", "tick", "draw_hud", "chat", "key", "draw_world", "stop", "wheel", "control", "slot", "screen", "screen_closed", "sound", "chat_send", "tooltip", "draw_item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "toast", "session", "session_chat", "session_title", "session_menu", "focus", "turn", "screen_key", "screen_click", "screen_drag", "screen_wheel", nullptr};  // Script::Event 의 차례대로
 struct ScreenLock {
     static inline int depth = 0;
     ScreenLock() { ++depth; }
@@ -212,7 +212,7 @@ struct ScreenLock {
 };
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, SessionMenu, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -220,6 +220,8 @@ public:
     Running& owner;
     const std::shared_ptr<Pack> files;
     std::array<std::vector<int>, Events> handlers;      // client.on 으로 건 함수들 (레지스트리의 자리)
+    std::vector<int> choices;                           // 떠 있는 세션 메뉴에서 부를 함수들
+    int asked = 0;                                      // 그 메뉴의 번호. 메뉴가 바뀌거나 다시 읽으면 옛 줄은 아무 일도 하지 않는다
     std::map<std::string, std::vector<int>> listeners;  // net.on
     bool off = false;                // 꺼졌다. 다시 읽을 때까지 부르지 않는다
     bool inKey = false, gesture = false;
@@ -438,6 +440,7 @@ Data data(lua_State* l, int index, std::size_t most = kData);  // script_bytes.c
 void sessionEvent(const char* kind, const Tab& tab);
 void sessionChat(const Tab& tab, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);
 void sessionTitle(const Tab& tab, const char* kind, const Component& text, const Language* language);
+std::vector<TabItem> sessionMenu(const Tab& tab);
 void pushChat(lua_State* l, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);  // script_hud.cpp: "chat" 이 받는 text 와 info
 void openControls(lua_State* l);
 void openEntity(lua_State* l);  // entity (script_entity.cpp)

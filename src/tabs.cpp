@@ -505,6 +505,8 @@ void Tabs::run() {
 }
 
 // ---- 탭 줄 ----
+constexpr int kBar = 14, kLine = 13;  // 줄의 높이와 그 아래 메뉴의 한 줄
+
 bool Tabs::shown(const WorldView& v) const {
     if (seats.empty() || hidden || v.ui.overlay) return false;
     if (!set.play) return true;  // 로비: 서버 목록, 접속하는 중, 끊김
@@ -518,12 +520,12 @@ bool Tabs::shown(const WorldView& v) const {
 
 void Tabs::draw(GuiGraphics& g, const WorldView& v) {
     boxes.clear();
-    if (!shown(v)) return;
-    constexpr int kHeight = 14, kLeast = 28, kWidest = 118, kPlus = 14;
-    const bool menu = !shell.window.mouseGrabbed();  // 누를 수 있다
-    const int n = int(seats.size()), plus = menu && n < kMost && !opening && front ? kPlus + 1 : 0;
+    if (!shown(v)) return menu.reset();
+    constexpr int kHeight = kBar, kLeast = 28, kWidest = 118, kPlus = 14;
+    const bool usable = !shell.window.mouseGrabbed();  // 누를 수 있다
+    const int n = int(seats.size()), plus = usable && n < kMost && !opening && front ? kPlus + 1 : 0;
     const int w = std::clamp((set.play ? g.width() - 4 - plus : g.width() * 2 / 5) / n - 1, kLeast, kWidest);  // 로비에서는 가운데의 제목을 가리지 않게
-    const auto [mx, my] = menu ? v.ui.mouse() : std::pair{-1.0, -1.0};
+    const auto [mx, my] = usable ? v.ui.mouse() : std::pair{-1.0, -1.0};
     const auto inside = [mx = mx, my = my](const GuiRect& r) { return mx >= r.x && my >= r.y && mx < r.right() && my < r.bottom(); };
     g.nextStratum();
     int x = 2;
@@ -547,7 +549,7 @@ void Tabs::draw(GuiGraphics& g, const WorldView& v) {
         g.text(fitted(g.font, std::move(name), g.language, room), x + 4, 3, lost ? 0xffff5555 : here ? 0xffffffff : 0xffb8b8b8, false);
         if (over && lost && !s->reason.empty()) g.text(fitted(g.font, Component::literal(s->reason), g.language, g.width() - 8), 4, kHeight + 3, 0xffff5555, true);
         if (over) g.cursor = 11;
-        if (menu) boxes.push_back(b);
+        if (usable) boxes.push_back(b);
         x += w + 1;
     }
     if (plus) {
@@ -557,28 +559,70 @@ void Tabs::draw(GuiGraphics& g, const WorldView& v) {
         if (inside(b.area)) g.cursor = 11;
         boxes.push_back(b);
     }
+    if (menu && (!usable || !find(menu->id))) menu.reset();
+    if (menu) drawMenu(g, mx, my);
+}
+
+void Tabs::drawMenu(GuiGraphics& g, double mx, double my) {
+    const Component end = Component::literal(phrase("Close", "닫기"));
+    const int n = int(menu->items.size());
+    const bool boxed = std::any_of(menu->items.begin(), menu->items.end(), [](const TabItem& i) { return i.checked.has_value(); });
+    const int left = boxed ? 14 : 4;
+    int w = 60;
+    for (int i = 0; i <= n; i++) w = std::max(w, g.font.width(visualOrder(flatten(i < n ? menu->items[std::size_t(i)].text : end, g.language))) + left + 5);
+    w = std::min({w, 200, g.width() - 4});
+    const GuiRect a = menu->area = {std::max(2, std::min(menu->x, g.width() - w - 2)), kBar, w, (n + 1) * kLine + 3};
+    g.nextStratum();
+    g.fill(a.x - 1, a.y, a.right() + 1, a.bottom() + 1, 0xff686868);
+    g.fill(a.x, a.y, a.right(), a.bottom(), 0xf0181818);
+    if (n) g.fill(a.x + 3, a.y + n * kLine + 1, a.right() - 3, a.y + n * kLine + 2, 0xff505050);
+    for (int i = 0; i <= n; i++) {
+        const int y = a.y + i * kLine + (i == n ? 3 : 0);
+        const bool over = mx >= a.x && mx < a.right() && my >= y && my < y + kLine;
+        if (over) g.fill(a.x, y, a.right(), y + kLine, 0xff404040), g.cursor = 11;
+        if (i < n && menu->items[std::size_t(i)].checked) {
+            g.fill(a.x + 4, y + 3, a.x + 11, y + 10, 0xffb8b8b8), g.fill(a.x + 5, y + 4, a.x + 10, y + 9, 0xff181818);
+            if (*menu->items[std::size_t(i)].checked) g.fill(a.x + 6, y + 5, a.x + 9, y + 8, 0xff80ff80);
+        }
+        g.text(fitted(g.font, i < n ? menu->items[std::size_t(i)].text : end, g.language, w - left - 3), a.x + left, y + 3, 0xffffffff, false);
+    }
 }
 
 void Tabs::input(std::vector<WindowEvent>& events) {
-    if (boxes.empty() && !swallowed) return;
+    if (boxes.empty() && !swallowed && !menu) return;
     WorldView& v = view();
     const auto [w, h] = shell.window.points();
     auto [px, py] = shell.window.mouse();
     events.erase(std::remove_if(events.begin(), events.end(), [&, w = w, h = h, px = px, py = py](const WindowEvent& e) mutable {
         if (e.kind == WindowEvent::Move) px = e.x, py = e.y;
         if (e.kind == WindowEvent::ButtonUp && e.key == swallowed) return swallowed = 0, true;
+        if (e.kind == WindowEvent::KeyDown && e.key == 41 && menu) return menu.reset(), true;  // Esc 는 메뉴부터 닫는다
         if (e.kind != WindowEvent::ButtonDown || shell.window.mouseGrabbed()) return false;
         const double x = double(px) * v.ui.width / std::max(1, w), y = double(py) * v.ui.height / std::max(1, h);
         const auto in = [&](const GuiRect& r) { return x >= r.x && y >= r.y && x < r.right() && y < r.bottom(); };
+        const auto click = [&] { if (v.ui.host.sound) v.ui.host.sound("minecraft:ui.button.click", .25f, 1); };
+        const auto last = std::exchange(menu, {});  // 어디를 누르든 떠 있던 메뉴는 닫힌다
+        if (last && in(last->area)) {
+            const int n = int(last->items.size()), i = std::min(n, int(y - last->area.y) / kLine);
+            swallowed = e.key, click();
+            if (i == n) close(last->id);
+            else wanted.push_back(last->items[std::size_t(i)].run);  // 누른 것을 다 나눠 준 다음에
+            return true;
+        }
         for (const Box& b : boxes) if (in(b.area)) {
             swallowed = e.key;
             if (!b.id) open({});
             else if (e.key == 2 || in(b.cross)) close(b.id);
             else if (e.key == 1) show(b.id);
-            if (v.ui.host.sound) v.ui.host.sound("minecraft:ui.button.click", .25f, 1);
-            return true;
+            else {
+                const Seat* s = e.key == 3 && (!last || last->id != b.id) ? find(b.id) : nullptr;  // 같은 탭을 다시 누르면 닫기만 한다
+                auto items = s && addons::TabHost::menu ? addons::TabHost::menu(describe(*s)) : std::vector<TabItem>{};
+                if (items.empty()) return true;
+                menu = Menu{b.id, b.area.x, std::move(items), {}};
+            }
+            return click(), true;
         }
-        return false;
+        return last ? swallowed = e.key, true : false;
     }), events.end());
 }
 

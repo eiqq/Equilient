@@ -117,7 +117,7 @@ file = {}
 ---@class video
 video = {}
 
----Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, like `file.show_folder()`. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now.
+---Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, also one on a game screen or in a session menu. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now.
 ---@param address string
 ---@return Session|nil
 function sessions.open(address) end
@@ -272,6 +272,7 @@ function share.call(id, name, ...) end
 ---@overload fun(event: "key", fn: fun(id: string, pressed: boolean))
 ---@overload fun(event: "session", fn: fun(session: Session))
 ---@overload fun(event: "session_chat", fn: fun(session: Session, text: string, info: table))
+---@overload fun(event: "session_menu", fn: fun(session: Session))
 ---@overload fun(event: "session_title", fn: fun(session: Session, kind: string, text: string))
 ---@overload fun(event: "control", fn: fun(id: string, pressed: boolean))
 ---@overload fun(event: "slot", fn: fun(slot: integer, button: integer, action: any))

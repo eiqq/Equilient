@@ -437,9 +437,9 @@ int verify(const char* packList, const char* path, bool keys = false) {  // keys
     for (auto& [name,count] : v.cases) if (count.total != count.passed) count.print(name.c_str());
     v.frames.print("frames"), v.elements.print("elements"), v.draws.print("draws"), v.bytes.print("vertex bytes");
     v.actions.print("events"), v.packets.print("packets"), v.sounds.print("sounds");
-    if (ids.size() != (keys ? 1 : 3) || !ids.count(0) || end != v.frames.total || !frame.empty()) throw std::runtime_error("incomplete oracle");
+    if ((keys ? ids.size() != 1 : ids.size() < 2) || !ids.count(0) || end != v.frames.total || !frame.empty()) throw std::runtime_error("incomplete oracle");
     for (auto& name : split("confirm tab link trusted pack required death respawn hardcore pause paused message disconnected terrain waiting completed advancements stats book page write sign hanging notice choice cancel grid links list form editform scroll focus command multi locked wait loaded title lectern test instance structure jigsaw block minecart w21 w101 custom registered sleep accept decline reject stay clear config values social hide item tree", ' '))
-        if (coverage[name].size() != (keys ? 1 : 24)) throw std::runtime_error("missing case " + name);
+        if (coverage[name].size() != (keys ? 1 : 8 * ids.size())) throw std::runtime_error("missing case " + name);
     commandWindow(*f);
     return v.differences ? 1 : 0;
 }

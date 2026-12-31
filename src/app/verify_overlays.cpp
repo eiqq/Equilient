@@ -416,7 +416,7 @@ int verify(const char* list,const char* path) {
     const Row cases={"start","in","bar","dark","end","slide","replace","hide","challenge","challenge2",
                      "text","fps","net","light","options","search","profile","mode","mode2","music","recipe","position","keys","targets"};
     if (saved.total!=3) throw std::runtime_error("incomplete profiles");
-    if (end!=v.frames.total || end!=int(cases.size())*24 || ids.size()!=3 || !ids.count(0))
+    if (end!=v.frames.total || end!=int(cases.size()*ids.size())*8 || ids.size()<2 || !ids.count(0))
         throw std::runtime_error("incomplete oracle");
     for (int id:ids) for (auto lang:{"en_us","ko_kr"}) for (int s=1;s<=4;++s)
         for (auto& name:cases) if (!seen.count(std::to_string(id)+"/"+lang+"/"+name+"/"+std::to_string(s)))

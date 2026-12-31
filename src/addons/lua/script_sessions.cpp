@@ -41,7 +41,7 @@ int open(lua_State* l) {
     Script& s = script(l);
     const std::string address = lua_isnoneornil(l, 1) ? std::string() : str(l, 1, 255);
     if (!lua_isnoneornil(l, 1) && address.find_first_not_of(" \t") == address.npos) return luaL_argerror(l, 1, "an address is expected");
-    if (!s.inKey && !s.inClick) return luaL_error(l, "sessions.open requires a key or click");
+    if (!s.inKey && !s.inClick && !s.gesture) return luaL_error(l, "sessions.open requires a key or click");
     Tab t;
     t.id = TabHost::now ? TabHost::now->open(address) : 0;
     t.name = t.address = address, t.state = "connecting";
@@ -122,6 +122,48 @@ void sessionTitle(const Tab& tab, const char* kind, const Component& text, const
         const std::string shown = plain(text, language);
         return push(l, tab), lua_pushstring(l, kind), lua_pushlstring(l, shown.data(), shown.size()), 3;
     });
+}
+
+// 묻는 것마다 표의 목록을 돌려준다: {{text = , checked = , on = }, ...}
+std::vector<TabItem> sessionMenu(const Tab& tab) {
+    static int number = 0;
+    ScreenLock lock;
+    std::vector<TabItem> all;
+    ++number;
+    for (Running* r = runningHead; r; r = r->next) {
+        Script* s = r->script.get();
+        if (!s || r->stale || !r->view() || !s->wants(Script::SessionMenu)) continue;
+        s->asked = number;
+        const auto since = Clock::now();
+        for (std::size_t i = 0; i < s->handlers[Script::SessionMenu].size() && !s->off; i++) if (const auto had = all.size(); !s->call([&](lua_State* l) {
+            if (!i) for (const int fn : std::exchange(s->choices, {})) luaL_unref(l, LUA_REGISTRYINDEX, fn);
+            lua_rawgeti(l, LUA_REGISTRYINDEX, s->handlers[Script::SessionMenu][i]), push(l, tab), lua_call(l, 1, 1);
+            if (lua_isnil(l, -1)) return;
+            if (!lua_istable(l, -1)) luaL_error(l, "\"session_menu\" expects a list of items or nothing");
+            const int list = lua_gettop(l), n = int(luaL_len(l, list));
+            if (int(s->choices.size()) + n > 16) luaL_error(l, "a session menu can have 16 items of an add-on");
+            for (int k = 1; k <= n; k++) {
+                if (lua_rawgeti(l, list, k) != LUA_TTABLE) luaL_error(l, "\"session_menu\": item %d is not a table", k);
+                const int item = lua_gettop(l);
+                TabItem one;
+                if (!option(l, item, "text")) luaL_error(l, "\"session_menu\": item %d has no text", k);
+                one.text = styled(l, -1, 256);
+                if (option(l, item, "checked")) one.checked = lua_toboolean(l, -1) != 0;
+                if (!option(l, item, "on") || !lua_isfunction(l, -1)) luaL_error(l, "\"session_menu\": item %d has no function \"on\"", k);
+                const std::size_t at = s->choices.size();
+                s->choices.push_back(luaL_ref(l, LUA_REGISTRYINDEX));
+                one.run = [r, at, turn = number] {
+                    for (Running* x = runningHead; x; x = x->next) if (Script* now = x == r ? x->script.get() : nullptr; now && !now->off && x->view() && now->asked == turn) {
+                        const bool prior = std::exchange(now->gesture, true);  // 플레이어가 누른 것이다
+                        now->call([&](lua_State* l) { lua_rawgeti(l, LUA_REGISTRYINDEX, now->choices[at]), lua_call(l, 0, 0); });
+                        return void(now->gesture = prior);
+                    }
+                };
+                all.push_back(std::move(one)), lua_settop(l, list);
+            }
+        }, Script::left(since))) all.resize(had);  // 도중에 오류가 난 것의 줄은 넣지 않는다
+    }
+    return all;
 }
 
 void openSessions(lua_State* l) {

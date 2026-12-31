@@ -3030,7 +3030,7 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     fake.told.clear();
     check(ask(a,"two=sessions.get(2) return two:show() and sessions.show(2) and sessions.show(1) and sessions.close(1) and not sessions.close(9)")=="true" && fake.told=="show 2;show 2;show 1;close 1;close 9;","번호로도 세션으로도 부른다: "+fake.told);
     check(ask(a,"return pcall(sessions.show,'a')")=="false" && ask(a,"return pcall(sessions.close)")=="false" && ask(a,"return pcall(sessions.show,{})")=="false","세션이 아닌 것");
-    fake.told.clear();
+    fake.told.clear(), a.owner.said=0;  // 앞의 시험이 1초의 몫을 다 써 두었다
     check(ask(a,"return not two:chat('hi') and two:reconnect() and not sessions.reconnect(1) and two:rename('Mine') and two:rename() and two:move(1)")=="true" &&
           fake.told=="say hi 2;again 2;again 1;name Mine 2;name  2;move 0 2;","뒤 세션에 시키는 일: "+fake.told);
     fake.told.clear(), fake.all[1].state="playing";
@@ -3048,6 +3048,38 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     ask(a,"sessions.bar(true)");
     check(fake.line,"다시 보인다");
     // 뒤에 있는 세션의 그림
+    {
+        check(!addons::TabHost::menu,"묻는 애드온이 없으면 메뉴를 묻지 않는다");
+        ask(a,R"lua(
+          picked=""
+          client.on("session_menu",function(s)
+            asked=s.id..s.name
+            if s.id==1 then return end
+            if broken then return broken end
+            return {{text="Small",checked=picked=="",on=function() picked=picked.."small"..s.id again=sessions.open("three:3") end},{text={{text="Mute",color=0xff5555}},on=function() picked=picked.."mute" end}}
+          end)
+        )lua");
+        ask(b,"client.on('session_menu',function(s) return {{text='Other',checked=false,on=function() other=(other or 0)+1 end}} end)");
+        const auto ask2 = [&] { return addons::TabHost::menu(fake.all[1]); };
+        a.inKey=a.inClick=a.gesture=false;
+        auto items=ask2();
+        check(addons::TabHost::menu && items.size()==3 && addons::plain(items[0].text,nullptr)=="Small" && items[0].checked==true && addons::plain(items[1].text,nullptr)=="Mute" && !items[1].checked && addons::plain(items[2].text,nullptr)=="Other" && items[2].checked==false && ask(a,"return asked")=="2two",
+              "세션 메뉴: 애드온들의 줄이 차례로 이어진다");
+        fake.told.clear(), items[0].run(), items[2].run();
+        check(ask(a,"return picked..tostring(again and again.id)")=="small23" && ask(b,"return other")=="1" && fake.told=="open three:3;" && !a.gesture, "누른 줄만 돌고, 그 안에서 새 세션을 열 수 있다");
+        const auto next=ask2();
+        items[1].run(), items[2].run();
+        check(next.size()==3 && next[0].checked==false && ask(a,"return picked")=="small2" && ask(b,"return other")=="1","메뉴가 바뀌면 옛 줄은 아무 일도 하지 않는다");
+        check(addons::TabHost::menu(fake.all[0]).size()==1,"아무것도 돌려주지 않으면 그 애드온의 줄은 없다");
+        for (const char* menu : {"5","{5}","{{on=print}}","{{text='x'}}","{{text='x',on=3}}","{{text='ok',on=print},{text='x'}}"}) {
+            ask(a,std::string("broken=")+menu);
+            check(ask2().size()==1,std::string("틀린 메뉴는 넣지 않고 남의 줄은 그대로: ")+menu);
+        }
+        ask(a,"broken={} for i=1,17 do broken[i]={text='x',on=print} end");
+        check(ask2().size()==1,"한 애드온은 16줄까지");
+        a.errors=0;
+        ask(a,"broken=nil");
+    }
     check(ask(a,"return two:picture()==nil and sessions.current():picture()==nil and sessions.get(2):picture{live=true}==nil")=="true","아직 그릴 것이 없다");
     fake.drawn=true;
     check(ask(a,"return two:picture()..two:picture{live=true}..tostring(sessions.current():picture{live=true})")=="equilient:session/2equilient:session/2/live 480 270 6 30nil","그림의 이름과 정하지 않은 값");
