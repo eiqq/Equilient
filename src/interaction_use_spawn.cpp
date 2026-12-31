@@ -83,8 +83,8 @@ Box actualBox(const Game& g,const Entity& e,int flags) {
 bool spectator(const Game& g,const Entity& e,int flags) {
     if (e.id==g.playerId) return g.spectator();
     if (!(flags&Player)) return false;
-    auto i=g.players.find(e.uuid);
-    return i!=g.players.end() && i->second.gameMode==3;
+    const auto* info=g.infoOf(e);
+    return info && info->gameMode==3;
 }
 
 bool canPush(const Game& g,const Entity& e,int flags,const std::vector<int>& states) {

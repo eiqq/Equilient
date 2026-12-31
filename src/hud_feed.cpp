@@ -285,7 +285,7 @@ void HudFeed::tick() {
         return name ? *name : std::string();
     };
     std::string mine;
-    if (const auto it = game.players.find(game.myUuid); it != game.players.end()) mine = it->second.profile.string("name");
+    if (const auto* info = game.myInfo()) mine = info->profile.string("name");
     std::string side = board.slots[1];
     if (const Scoreboard::Team* t = board.teamOf(mine); t && t->color && !board.slots[std::size_t(3 + *t->color)].empty()) side = board.slots[std::size_t(3 + *t->color)];
     if (const auto o = board.objectives.find(side); o != board.objectives.end()) {

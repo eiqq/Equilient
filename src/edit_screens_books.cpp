@@ -304,9 +304,8 @@ public:
         title->setValue(draft->title);
         add<Button>({w / 2 + 2, 196, 98, 20}, Component::translatable("gui.cancel"), [this] { cancel(); });
         setFocus(title);
-        const auto& players = host.game.players;
-        const auto owner = players.find(host.game.myUuid);
-        auto name = Component::translatable("book.byAuthor", {Component::literal(owner == players.end() ? "" : owner->second.profile.string("name"))});
+        const auto* owner = host.game.myInfo();
+        auto name = Component::translatable("book.byAuthor", {Component::literal(owner ? owner->profile.string("name") : "")});
         name.style.color = 0x555555;
         author = visualOrder(flatten(name, *host.language));
         header = visualOrder(flatten(Component::translatable("book.editTitle"), *host.language));

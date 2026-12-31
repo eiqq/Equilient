@@ -308,8 +308,8 @@ double entityRange(const Entity& e) { return std::clamp(e.attribute("minecraft:e
 int gameMode(const Game& game, const Entity& e) {
     if (e.id == game.playerId) return game.gameMode;
     if (entityType(e.type).name != "minecraft:player") return -1;
-    const auto p = game.players.find(e.uuid);
-    return p == game.players.end() ? 0 : p->second.gameMode;
+    const auto* info = game.infoOf(e);
+    return info ? info->gameMode : 0;
 }
 
 struct AttackRange {

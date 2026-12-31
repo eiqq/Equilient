@@ -302,10 +302,10 @@ void GuiPictures::picture(ScreenHost& host, GuiGraphics& g, const std::string& k
             if (a.players != game.playersRevision || (drawer && a.skinsRevision != drawer->skins.revision)) {
                 a.players = game.playersRevision;
                 a.skinsRevision = drawer ? drawer->skins.revision : -1;
-                const auto p = profile(game, game.myUuid);
+                const auto* info = game.infoOf(*e);
+                const auto p = drawer ? drawer->skins.get(info ? info->profile : Nbt(), e->uuid, true) : PlayerSkin{};
                 v.skin = p.body, v.cape = p.cape, v.elytra = p.elytra, v.slim = p.slim;
-                const auto it = game.players.find(game.myUuid);
-                if (it != game.players.end()) v.name = it->second.profile.string("name");
+                if (info) v.name = info->profile.string("name");
             }
             v.data.set("DATA_PLAYER_MODE_CUSTOMISATION", host.options.modelParts);
             v.data.set("DATA_PLAYER_MAIN_HAND", host.options.get("mainHand") != "\"left\"");

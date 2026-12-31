@@ -313,8 +313,7 @@ void EntityScene::dress(Shown& s, const Entity& e, const EntityLook* style) {
     if (s.look != stamp) s.look = stamp, ++v.data.revision;  // 입은 것을 그리는 차례(Dressing)도 다시 고르게 한다
     s.data = e.revision, s.board = a.game.scoreboard.revision, s.players = a.game.playersRevision, s.skins = a.drawer.skins.revision;
     const std::string& type = entityType(e.type).name;
-    const auto listed = a.game.players.find(e.uuid);
-    const packet::PlayerInfo* info = listed == a.game.players.end() ? nullptr : &listed->second;
+    const packet::PlayerInfo* info = a.game.infoOf(e);
     std::string member = text(e.uuid);
     static const int kProfile = entityField("Mannequin.DATA_PROFILE");
     if (type == "minecraft:player") {
@@ -331,7 +330,7 @@ void EntityScene::dress(Shown& s, const Entity& e, const EntityLook* style) {
     auto shown = nameOf(e, a.game.blocks, info ? &member : nullptr, style && style->has(EntityLook::NameAlways));
     const Scoreboard& board = a.game.scoreboard;
     const Scoreboard::Team *team = board.teamOf(member), *mine = nullptr;
-    if (const auto me = a.game.players.find(a.game.myUuid); me != a.game.players.end()) mine = board.teamOf(me->second.profile.string("name"));
+    if (const auto* me = a.game.myInfo()) mine = board.teamOf(me->profile.string("name"));
     v.data.erase("nameTag"), v.data.erase("scoreText"), v.data.erase("teamVisibility");
     if (given || shown) {
         s.name = tagOf(given ? *given : Scoreboard::decorate(isFrame(type) ? nullptr : team, std::move(*shown)));

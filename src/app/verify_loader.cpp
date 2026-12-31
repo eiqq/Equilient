@@ -410,7 +410,7 @@ struct Bench {  // 작은 가짜 세계와 화면
         host.copy = [this](const std::string& text) { copied.push_back(text); };
         game.playerId = 1, game.gameMode = 1, game.myUuid[0] = 7;
         Entity& me = game.entities.add(1, game.registries.id("minecraft:entity_type", "player"));
-        me.pos = {10.5, 64, -3.5}, me.old = {10.5, 64, -4}, me.yRot = 270, me.xRot = 12, me.onGround = true;
+        me.uuid = game.myUuid, me.pos = {10.5, 64, -3.5}, me.old = {10.5, 64, -4}, me.yRot = 270, me.xRot = 12, me.onGround = true;
         packet::PlayerInfo& info = game.players[game.myUuid];
         Nbt name;
         name.type = Nbt::String, name.text = "Tester";

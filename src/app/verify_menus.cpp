@@ -199,6 +199,7 @@ struct Fixture {
         start();
         if (frame[1] == "title") {
             game.players[game.myUuid].profile = parseSnbt("{name:\"Tester\"}");
+            game.entities.add(game.playerId, game.registries.id("minecraft:entity_type", "player")).uuid = game.myUuid;
             screen->pressed({double(g.width()/2 - 80), 201, 1});
             screen->closed();
             screen = std::move(next);

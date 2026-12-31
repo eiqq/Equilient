@@ -9,9 +9,8 @@ using Team = Scoreboard::Team;
 
 const Team* direct(const Game& game, const Entity& e) {
     if (entityType(e.type).name == "minecraft:player") {
-        const auto it = game.players.find(e.uuid);
-        if (it == game.players.end()) return nullptr;
-        const auto* name = it->second.profile.find("name");
+        const auto* info = game.infoOf(e);
+        const auto* name = info ? info->profile.find("name") : nullptr;
         return name ? game.scoreboard.teamOf(name->text) : nullptr;
     }
     // Scoreboard는 문자열을 키로 받으므로 UUID 버퍼만 돌려 쓴다.
@@ -85,10 +84,7 @@ bool pushesPlayer(const Game& game, const Entity& source) {
     if (const auto* p = me->get<std::string>(pose); p && *p == "sleeping") return false;
     const auto& type = entityType(source.type).name;
     if (type == "minecraft:armor_stand" || type == "minecraft:bat" || type == "minecraft:parrot") return false;
-    if (type == "minecraft:player") {
-        const auto it = game.players.find(source.uuid);
-        if (it != game.players.end() && it->second.gameMode == 3) return false;
-    }
+    if (const auto* info = game.infoOf(source); info && info->gameMode == 3) return false;
     if (game.scoreboard.teams.empty()) return true;
     return pushableBy(teamOf(game, source), teamOf(game, *me), true, true, false);
 }

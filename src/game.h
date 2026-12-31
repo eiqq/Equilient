@@ -63,6 +63,9 @@ public:
     std::string myName;         // 서버가 확인해 준 이름
     std::vector<std::string> postEffects;    // 서버가 나에게 건 것
     std::map<Uuid, packet::PlayerInfo> players;
+    // 몸이 있는 플레이어의 프로필과 게임 모드. 서버가 목록에서 뺀 뒤에도(Citizens 의 NPC) 몸이 사라질 때까지 남는다. players 를 직접 찾는 것은 목록 자체를 볼 때만
+    const packet::PlayerInfo* infoOf(const Entity& e) const;
+    const packet::PlayerInfo* myInfo() const { const Entity* me = entities.find(playerId); return me ? infoOf(*me) : nullptr; }
     int playersChanges = 0;                  // 접속자 목록의 무엇이든(핑, 보이는 이름) 바뀔 때마다 커진다
     int playersRevision = 0;                 // 접속자가 들고 나거나 프로필, 게임 모드가 바뀔 때마다 커진다
     bool spectator() const { return gameMode == 3; }

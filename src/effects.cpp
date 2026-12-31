@@ -440,8 +440,8 @@ std::optional<PE::Entity> Effects::Binding::entity(int id) {
     out.raider=t.raider;
     if (t.item>=0) if (const auto* item=e->get<ItemStack>(t.item)) out.item=*item;
     if (t.player) {
-        const auto info=g.players.find(e->uuid);
-        out.spectator=id==g.playerId? g.spectator() : info!=g.players.end() && info->second.gameMode==3;
+        const auto* info=g.infoOf(*e);
+        out.spectator=id==g.playerId? g.spectator() : info && info->gameMode==3;
         if (id==g.playerId) {
             owner.localMotion(&out);
             if (!owner.consumingItem().empty()) out.item=owner.consumingItem();
@@ -530,8 +530,8 @@ void Effects::playerParticles(Entity& e) {
 void Effects::Binding::tickEntity(const Entity& e) {
     const auto& type=types[e.type];
     if (type.player) {
-        const auto info=g.players.find(e.uuid);
-        const bool spectator=e.id==g.playerId?g.spectator():info!=g.players.end() && info->second.gameMode==3;
+        const auto* info=g.infoOf(e);
+        const bool spectator=e.id==g.playerId?g.spectator():info && info->gameMode==3;
         if (!spectator && value<float>(e,fields.health)>0) players.push_back(e.id);
     }
     owner.entitySounds(e);

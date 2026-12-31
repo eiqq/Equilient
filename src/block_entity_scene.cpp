@@ -181,8 +181,7 @@ void BlockEntityScene::surroundings(BlockEntityAnimation& anim, const Shown& s) 
         std::optional<Double3> best;
         a.game.entities.eachActor([&](const Entity& e) {
             if (e.type != kPlayer) return;
-            const auto info = a.game.players.find(e.uuid);
-            if (info != a.game.players.end() && info->second.gameMode == 3) return;
+            if (const auto* info = a.game.infoOf(e); info && info->gameMode == 3) return;
             const Double3 d = between(middle, e.pos);
             if (square(d) < range * range && (!best || square(d) < square(*best))) best = d;
         });

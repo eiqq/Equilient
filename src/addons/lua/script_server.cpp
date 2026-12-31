@@ -35,8 +35,8 @@ int scoreboard(lua_State* l) {
     if (!at) return lua_pushnil(l), 1;
     const Scoreboard& board = at.game().scoreboard;
     const std::string* id = &board.slots[std::size_t(place)];
-    if (const auto me = at.game().players.find(at.game().myUuid); place == Sidebar && me != at.game().players.end()) {
-        const auto* mine = board.teamOf(me->second.profile.string("name"));  // 내 팀의 색에 따로 건 것이 먼저다 (Hud.extractScoreboardSidebar)
+    if (const auto* me = at.game().myInfo(); place == Sidebar && me) {
+        const auto* mine = board.teamOf(me->profile.string("name"));  // 내 팀의 색에 따로 건 것이 먼저다 (Hud.extractScoreboardSidebar)
         if (mine && mine->color && !board.slots[std::size_t(3 + *mine->color)].empty()) id = &board.slots[std::size_t(3 + *mine->color)];
     }
     const auto objective = board.objectives.find(*id);

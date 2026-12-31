@@ -58,6 +58,17 @@ void verifyOwners(Game& g) {
     if (teams::teamOf(g,a) != red) throw std::runtime_error("중간 주인의 팀");
     join("blue", "00000000-0000-0000-0000-000000000002");
     if (teams::teamOf(g,a) != &g.scoreboard.teams.at("blue") || !teams::pushesPlayer(g,a)) throw std::runtime_error("직접 지정된 팀");
+
+    // 서버가 접속자 목록에서 뺀 사람(Citizens 의 NPC): 몸이 있는 동안에는 프로필과 팀이 그대로다. 목록에 다시 넣은 것은 새 몸부터 쓴다
+    const auto name = [&](const Entity& e) { const auto* info = g.infoOf(e); return info ? info->profile.string("name") : std::string("없음"); };
+    const auto id = player.uuid;
+    g.handle(State::Play, {packets::play_in::PLAYER_INFO_REMOVE, Writer().varint(1).uuid(id).data});
+    if (g.players.count(id) || name(player) != "owner" || teams::teamOf(g,player) != red) throw std::runtime_error("목록에서 빠진 사람의 프로필");
+    g.players[id].profile = parseSnbt("{name:'other'}");
+    if (name(player) != "owner") throw std::runtime_error("다시 넣은 목록은 있던 몸을 바꾸지 않는다");
+    auto& reborn = g.entities.add(base, player.type);
+    reborn.uuid = id;
+    if (name(reborn) != "other" || teams::teamOf(g,reborn)) throw std::runtime_error("새 몸은 지금 목록의 것을 쓴다");
 }
 
 }  // namespace

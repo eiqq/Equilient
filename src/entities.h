@@ -85,6 +85,7 @@ struct CartMotion {
 struct Entity {
     int id = 0, type = 0, spawnData = 0;
     Uuid uuid{};
+    std::shared_ptr<const packet::PlayerInfo> info;  // 접속자 목록에서 빠진 뒤에도 쥐고 있는 것. 볼 때는 Game::infoOf (AbstractClientPlayer.playerInfo)
     Double3 pos{}, old{}, motion{};
     Double3 base{};  // 서버가 마지막으로 알린 자리 (VecDeltaCodec)
     float yRot = 0, xRot = 0, oldYRot = 0, oldXRot = 0, headYRot = 0, oldHeadYRot = 0;

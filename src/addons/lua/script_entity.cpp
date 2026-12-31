@@ -41,8 +41,8 @@ void beside(Look& to, const Look& next) {  // 다음 애드온의 것
 }
 Look combined(const Game& game, const Entity& e) {
     const bool self = e.id == game.playerId;  // 나는 world.entities() 에 없다. 이름을 적은 것만 따른다
-    const auto player = game.players.find(e.uuid);
-    const std::string name = player == game.players.end() ? "" : lower(player->second.profile.string("name"));
+    const auto* player = game.infoOf(e);
+    const std::string name = player ? lower(player->profile.string("name")) : "";
     Look out;
     for (const Running* r = runningHead; r; r = r->next) {
         if (!active(*r) || r->looks.empty()) continue;

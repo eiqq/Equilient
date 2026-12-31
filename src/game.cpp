@@ -63,6 +63,13 @@ void Game::enter(const packet::SpawnInfo& info, int keep, bool newWorld) {  // C
     abilities();
 }
 
+const packet::PlayerInfo* Game::infoOf(const Entity& e) const {
+    if (e.info) return e.info.get();
+    if (entityType(e.type).name != "minecraft:player") return nullptr;
+    const auto it = players.find(e.uuid);
+    return it == players.end() ? nullptr : &it->second;
+}
+
 void Game::abilities() {
     mayFly = gameMode == 1 || gameMode == 3;
     flying = gameMode == 3 || (flying && gameMode == 1);
@@ -143,8 +150,8 @@ void Game::handle(State state, const Packet& packet) {
     namespace in = packets::play_in;
     if (cameraId != playerId && (packet.id == in::SET_CAMERA || packet.id == in::PLAYER_INFO_UPDATE || packet.id == in::PLAYER_INFO_REMOVE)) {
         const Entity* e = cameraEntity();
-        const auto it = e && entityType(e->type).name == "minecraft:player" ? players.find(e->uuid) : players.end();
-        watchingSpectator = it != players.end() && it->second.gameMode == 3;
+        const packet::PlayerInfo* info = e ? infoOf(*e) : nullptr;
+        watchingSpectator = info && info->gameMode == 3;
     }
     sight.handle(packet.id, Reader(packet.body), registries, playerId, epoch, &entities, cameraId);
 }
@@ -320,7 +327,12 @@ void Game::play(const Packet& packet) {
         }
         case in::PLAYER_INFO_REMOVE:
             playersRevision++, playersChanges++;
-            for (const Uuid& id : packet::PlayerInfoRemove::read(r, registries).ids) players.erase(id);
+            for (const Uuid& id : packet::PlayerInfoRemove::read(r, registries).ids) {
+                auto gone = players.extract(id);
+                if (!gone) continue;
+                const auto kept = std::make_shared<const packet::PlayerInfo>(std::move(gone.mapped()));
+                entities.eachActor([&](const Entity& e) { if (e.uuid == id && !e.info) entities.find(e.id)->info = kept; });
+            }
             break;
         case in::UPDATE_TAGS: registries.readTags(r); break;
         default: break;
@@ -473,8 +485,8 @@ void Game::see(Sight::PlayerInput in) {
     if (const int* v = me->get<int>(kFrozen)) in.frozenTicks = *v;
     if (const int* v = me->get<int>(kFlags)) in.invisible = *v & 0x20;
     if (in.invisible)
-        if (const auto it = players.find(myUuid); it != players.end())
-            if (const Scoreboard::Team* team = scoreboard.teamOf(it->second.profile.string("name"))) in.seeFriendlyInvisibles = team->seeInvisible;
+        if (const packet::PlayerInfo* info = infoOf(*me))
+            if (const Scoreboard::Team* team = scoreboard.teamOf(info->profile.string("name"))) in.seeFriendlyInvisibles = team->seeInvisible;
     const Entity& eye = watching ? *watching : *me;
     const int x = mth::floor(eye.pos[0]), y = mth::floor(eye.pos[1] + double(eyeHeight)), z = mth::floor(eye.pos[2]);
     in.skyLight = world.skyLight(x, y, z), in.blockLight = world.blockLight(x, y, z), in.ambientLight = world.dimension().ambientLight;

@@ -124,8 +124,8 @@ void FirstPerson::draw(RenderContext& gfx, const Camera& camera, const FirstPers
     p.partialTick = partial;
     p.viewX = p.xRot = me->pitch(partial), p.viewY = me->yaw(partial);
     p.leftHanded = (watching ? watching : me)->playerLeftHanded();
-    const auto info = a.game.players.find(me->uuid);
-    const PlayerSkin skin = a.drawer.skins.get(info == a.game.players.end() ? Nbt() : info->second.profile, me->uuid, true);
+    const auto* info = a.game.infoOf(*me);
+    const PlayerSkin skin = a.drawer.skins.get(info ? info->profile : Nbt(), me->uuid, true);
     p.skin = skin.body, p.slim = skin.slim;
     p.leftSleeve = looks & 4, p.rightSleeve = looks & 8;
     p.invisible = shared & 32;

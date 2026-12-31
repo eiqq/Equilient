@@ -44,8 +44,8 @@ int place(lua_State* l, const std::optional<GlobalPos>& at) {  // x, y, z, 차�
 int name(lua_State* l) {
     const Here at(l);
     if (!at.me) return 0;
-    const auto mine = at.game.players.find(at.game.myUuid);  // 막 들어왔을 때는 접속자 목록이 아직 비어 있다
-    return text(l, mine != at.game.players.end() ? mine->second.profile.string("name") : at.game.myName);
+    const auto* mine = at.game.infoOf(*at.me);  // 막 들어왔을 때는 접속자 목록이 아직 비어 있다
+    return text(l, mine ? mine->profile.string("name") : at.game.myName);
 }
 int uuid(lua_State* l) {
     const Here at(l);
@@ -53,8 +53,8 @@ int uuid(lua_State* l) {
 }
 int myTeam(lua_State* l) {
     const Here at(l);
-    const auto mine = at.game.players.find(at.game.myUuid);
-    const std::string* team = at.me && mine != at.game.players.end() ? at.game.scoreboard.teamName(mine->second.profile.string("name")) : nullptr;
+    const auto* mine = at.me ? at.game.infoOf(*at.me) : nullptr;
+    const std::string* team = mine ? at.game.scoreboard.teamName(mine->profile.string("name")) : nullptr;
     return team ? text(l, *team) : 0;
 }
 int pos(lua_State* l) {
@@ -167,7 +167,7 @@ std::string displayName(const ScreenHost& ui, const Entity& e, bool custom) {
     static const int nameId = entityField("Entity.DATA_CUSTOM_NAME");
     if (const Nbt* tag = custom ? e.get<Nbt>(nameId) : nullptr; tag && *tag)
         return plain(Component::fromNbt(*tag), ui.language);
-    if (auto p = ui.game.players.find(e.uuid); p != ui.game.players.end()) return p->second.profile.string("name");
+    if (const auto* info = ui.game.infoOf(e)) return info->profile.string("name");
     if (ui.language) {
         std::string key = "entity." + id;
         std::replace(key.begin(), key.end(), ':', '.');
