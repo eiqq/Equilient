@@ -333,6 +333,7 @@ bool Commands::handle(int packet, Reader r, const Game& game) {
     } else if (packet == LOGIN) {
         dimensions = mc::packet::Login::read(r,game.registries).dimensions;
         permissions = false;
+        custom.clear();  // 접속마다 새 ClientSuggestionProvider 다
     } else if (packet == CUSTOM_CHAT_COMPLETIONS) {
         const int action = r.varint();
         if (action == 2) custom.clear();
@@ -345,9 +346,10 @@ bool Commands::handle(int packet, Reader r, const Game& game) {
         if (id < 0 || id != pendingId) return true;
         pendingId = -1;
         if (!result.pending) return true;
-        const int start = r.varint(), len = r.varint();
-        if (start < 0 || start > cursorPos || len < 0 || len > cursorPos-start) throw ProtocolError("명령어 제안 범위 오류");
-        const int count = countOf(r);
+        const int start = r.varint(), size = int(input.size());
+        int len = r.varint();
+        const int count = start < 0 || start > size || len < 0 ? 0 : countOf(r);  // 없는 자리의 제안은 바닐라에서도 뜨지 않을 뿐이다
+        if (count) len = std::min(len, size - start);  // Suggestion.apply: 범위가 글보다 길면 끝까지다
         const int first = result.suggestions.empty() || !count ? start : std::min(start, result.start);
         const int end = result.suggestions.empty() || !count ? start + len : std::max(start + len, result.end);
         auto expand = [&](std::string text, int a, int b) {
@@ -391,7 +393,11 @@ void Commands::readTree(Reader r, const Registries& reg) {
         if (n.kind() == 1 || n.kind() == 2) n.name = r.utf();
         if (n.kind() != 2) continue;
         n.parser = reg.name("minecraft:command_argument_type",r.varint());
+#if MC < 260400
+        if (n.parser.empty()) { n.flags &= ~3; continue; }  // 26.3 까지는 이 노드만 빠진다 (ClientboundCommandsPacket.read 가 null). 26.4 부터는 바닐라도 끊는다
+#else
         if (n.parser.empty()) throw ProtocolError("모르는 명령어 인수 형식");
+#endif
         if (starts(n.parser,"minecraft:")) n.parser.erase(0,10);
         const auto& p = n.parser;
 #if MC >= 260400  // SerializableArgumentTypes. 브리가디어의 것들도 마인크래프트의 이름으로 온다. 앞 버전의 이름으로 바꿔 두고 나머지를 함께 쓴다
@@ -460,6 +466,10 @@ void Commands::readTree(Reader r, const Registries& reg) {
         for (std::size_t i = 0; i < queue.size(); ++i)
             visit(tree[queue[i]], [&](int v) { if (!--degree[v]) queue.push_back(v); });
         if (int(queue.size()) != total) throw ProtocolError("명령어 트리 순환");
+    }
+    for (auto& n : tree) {  // NodeResolver: 이름 없는 노드(뿌리, 못 읽은 것)는 자식으로 달지 않는다
+        const auto from = edges.begin() + n.first;
+        n.count = int(std::remove_if(from, from + n.count, [&](int v) { return tree[v].kind() % 3 == 0; }) - from);
     }
     nodes.swap(tree);
     children.swap(edges);

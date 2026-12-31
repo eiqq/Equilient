@@ -194,7 +194,7 @@ void Waypoints::tick(const Entities& entities) {
     if (xpAge < 100) ++xpAge;
     jumpable = false;
     const auto* player = entities.find(entities.playerId);
-    if (!player || player->vehicle < 0) return;
+    if (!player || !player->rides()) return;
     const auto* mount = entities.find(player->vehicle);
     if (!mount || !motion::controlled(*mount, entities)) return;
     const auto& type = entityType(mount->type).name;

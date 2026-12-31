@@ -26,7 +26,7 @@ Nbt readComponentValue(Reader& r, const Registries& reg, const std::string& type
 Nbt readTag(Reader& r);  // 비어 있으면 ProtocolError
 
 std::string snbt(const Nbt& tag);      // 바닐라 Tag.toString() 과 글자까지 같다 (키는 이름순). 값 비교에도 쓴다
-Nbt parseSnbt(std::string_view text);  // snbt() 가 쓴 글을 되읽는다. 명령어의 느슨한 문법은 모른다
+Nbt parseSnbt(std::string_view text);  // SNBT 를 읽는다 (TagParser.parseFully). 틀리면 std::runtime_error 나 std::out_of_range
 std::string javaText(float v);         // Float.toString, Double.toString
 std::string javaText(double v);
 

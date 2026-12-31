@@ -102,6 +102,7 @@ void KeyBinds::bind(int i, int key) {
     ++revision;
     auto& m = mappings[i];
     m.key = key;
+    m.kept = m.typed = false;
     if (!m.name.compare(0, 10, "key.addon.")) m.clicks = 0, m.down = false;
     index();
 }
@@ -170,7 +171,7 @@ bool KeyBinds::intercept(int key, bool down, bool repeat, bool playing) {
     const auto addon = [&] {  // 막는 것은 게임의 조작뿐이다. 같은 단추에 묶인 애드온의 키는 그대로 듣는다
         auto at = std::lower_bound(byKey.begin(), byKey.end(), key, [this](int i, int k) { return mappings[i].key < k; });
         for (; at != byKey.end() && mappings[*at].key == key; ++at)
-            if (auto& m = mappings[*at]; !m.name.compare(0, 10, "key.addon.") && (!down || playing)) m.down = down, m.clicks += down;
+            if (auto& m = mappings[*at]; !m.name.compare(0, 10, "key.addon.") && (!down || playing)) m.down = down, m.typed = false, m.clicks += down;
     };
     const auto it = std::find(blocked.begin(), blocked.end(), key);
     if (it != blocked.end()) {
@@ -195,6 +196,7 @@ void KeyBinds::set(int key, bool down) {
     auto it = std::lower_bound(byKey.begin(), byKey.end(), key, [this](int i, int k) { return mappings[i].key < k; });
     for (; it != byKey.end() && mappings[*it].key == key; ++it) {
         auto& m = mappings[*it];
+        if (!down) m.typed = false;  // 치던 글자를 누르고 있으면 되풀이해서 온다. 떼기 전에는 새로 누른 것이 아니다
         if (!m.toggle) m.down = down;
         else if (down) m.down = !m.down;
     }
@@ -205,7 +207,7 @@ void KeyBinds::click(int key) {
     if (!key) return;
 #endif
     auto it = std::lower_bound(byKey.begin(), byKey.end(), key, [this](int i, int k) { return mappings[i].key < k; });
-    for (; it != byKey.end() && mappings[*it].key == key; ++it) ++mappings[*it].clicks;
+    for (; it != byKey.end() && mappings[*it].key == key; ++it) if (auto& m = mappings[*it]; !m.typed || m.name.compare(0, 10, "key.addon.")) ++m.clicks;
 }
 
 bool KeyBinds::consumeClick(int i) {
@@ -234,14 +236,15 @@ void KeyBinds::releaseAll() {
     for (auto& m : mappings) {
         if (!m.canToggle) m.clicks = 0;
         if (m.toggle && m.down) m.released = true;
-        m.down = m.held = false;
+        m.kept = m.kept || (m.down && !m.typed);
+        m.down = m.held = m.typed = false;
     }
 }
 
 void KeyBinds::releaseHeld() {
     if (asleep) return;
     blocked.clear();
-    for (auto& m : mappings) if (!m.toggle) m.down = false;
+    for (auto& m : mappings) if (m.kept = false; !m.toggle) m.down = m.typed = false;
 }
 void KeyBinds::restoreToggleStatesOnScreenClosed() {
     if (asleep) return;
@@ -257,7 +260,10 @@ void KeyBinds::resetToggleKeys() {
 
 void KeyBinds::setAll(const bool* keyboard, int count) {
     if (asleep) return;
-    for (auto& m : mappings) if (m.key > 0 && m.key < count && !m.toggle) m.down = keyboard[m.key];
+    for (auto& m : mappings) if (m.key > 0 && m.key < count && !m.toggle) {
+        m.typed = keyboard[m.key] && (m.typed || (!m.down && !m.kept));
+        m.down = keyboard[m.key], m.kept = false;
+    }
     for (auto& m : mappings) if (!m.toggle && m.name.compare(0, 10, "key.addon.") && std::find(blocked.begin(), blocked.end(), m.key) != blocked.end()) m.down = false;
 }
 

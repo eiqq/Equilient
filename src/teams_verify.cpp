@@ -73,6 +73,32 @@ void verifyOwners(Game& g) {
 
 }  // namespace
 
+// 플러그인은 가짜 엔티티에 음수 번호를 주기도 하고, 글을 바꾸려고 같은 번호와 UUID 로 다시 소환하기도 한다
+static void verifyFakes(Game& g) {
+    namespace in = packets::play_in;
+    constexpr int stand = -1, text = -77;
+    const int player = g.registries.id("minecraft:entity_type", "player"), display = g.registries.id("minecraft:entity_type", "text_display");
+    auto& mount = g.entities.add(stand, g.registries.id("minecraft:entity_type", "armor_stand"));
+    mount.pos = {100, 70, 100};
+    g.entities.add(text, player);
+    g.entities.handle(in::SET_PASSENGERS, Reader(Writer().varint(stand).varint(1).varint(text).data));
+    const Entity* rider = g.entities.find(text);
+    if (!rider || !rider->rides() || rider->vehicle != stand || g.entities.root(*rider) != stand) throw std::runtime_error("번호가 음수인 것에 태움");
+    g.entities.tick();
+    if (rider->pos[0] != 100 || rider->pos[2] != 100) throw std::runtime_error("번호가 음수인 것에 탄 자리");
+    g.entities.handle(in::SET_PASSENGERS, Reader(Writer().varint(stand).varint(0).data));
+    if (rider->rides()) throw std::runtime_error("번호가 음수인 것에서 내림");
+    int last = -1;
+    for (int i = 0; i < 3; i++) {
+        auto& e = g.entities.add(text, display);
+        g.entities.handle(in::SET_ENTITY_DATA, Reader(Writer().varint(text).u8(0xFF).data)), e.display->contentChanged = e.display->changed = true, g.entities.tick();
+        if (!e.display || e.display->contents == last) throw std::runtime_error("같은 번호로 다시 소환한 디스플레이의 내용을 가린다");
+        last = e.display->contents;
+    }
+    if (BlockEntity{}.revision == BlockEntity{}.revision) throw std::runtime_error("새로 생긴 블록 엔티티끼리 가린다");
+    g.entities.handle(in::REMOVE_ENTITIES, Reader(Writer().varint(2).varint(stand).varint(text).data));
+}
+
 int verifyDetailTeams(const std::string& path, Game& game) {
     std::ifstream file(path);
     Scoreboard::Team a, b;
@@ -86,7 +112,7 @@ int verifyDetailTeams(const std::string& path, Game& game) {
         ++checks;
     }
     if (!file.eof() || checks != 232) throw std::runtime_error(path + " 팀 검사 행 수");
-    verifyOwners(game);
+    verifyOwners(game), verifyFakes(game);
     return checks;
 }
 

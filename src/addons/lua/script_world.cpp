@@ -182,7 +182,7 @@ void describe(lua_State* l, const Here& at, const Entity& e, bool custom) {
 int vehicle(lua_State* l) {
     if (lua_gettop(l)) return luaL_error(l, "vehicle takes no arguments");
     const Here at(l);
-    const Entity* e = at.me && at.me->vehicle >= 0 ? at.game.entities.find(at.me->vehicle) : nullptr;
+    const Entity* e = at.me && at.me->rides() ? at.game.entities.find(at.me->vehicle) : nullptr;
     if (!e || e->removed) return 0;
     lua_createtable(l, 0, 7);
     field(l, "number", e->id), describe(l, at, *e, true);
@@ -439,7 +439,7 @@ void details(lua_State* l, const Here& at, const Entity& e) {  // world.entity �
     if (const Nbt* tag = e.get<Nbt>(custom); tag && *tag) parts(l, readText(*tag), words), lua_setfield(l, -2, "name_parts");
     if (const auto* mine = teams::teamOf(at.game, e))  // 길들인 것은 주인의 팀이다
         for (const auto& [id, team] : at.game.scoreboard.teams) if (&team == mine) field(l, "team", id);
-    if (e.vehicle >= 0) field(l, "vehicle", e.vehicle);
+    if (e.rides()) field(l, "vehicle", e.vehicle);
     lua_createtable(l, int(e.passengers.size()), 0);
     for (std::size_t i = 0; i < e.passengers.size(); i++) lua_pushinteger(l, e.passengers[i]), lua_rawseti(l, -2, lua_Integer(i + 1));
     lua_setfield(l, -2, "passengers");

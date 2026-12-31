@@ -180,6 +180,15 @@ int chatClick(ScreenHost& host, const Style& style, bool shift,
     return 0;
 }
 
+void chatHover(GuiGraphics& g, const Style& style, int x, int y, const ScreenHost& host) {
+    const bool advanced = host.options.advancedItemTooltips;
+    chatHover(g, style, x, y, [&](const ItemStack& stack) {
+        std::vector<StyledText> lines;
+        for (const Component& c : itemTooltip(stack, advanced, &host.game.registries, host.game.gameMode == 1)) lines.push_back(visualOrder(flatten(c, g.language)));
+        return lines;
+    }, advanced);
+}
+
 void chatHover(GuiGraphics& g, const Style& style, int x, int y,
                const std::function<std::vector<StyledText>(const ItemStack&)>& item, bool advanced) {
     if (!style.hoverEvent) return;

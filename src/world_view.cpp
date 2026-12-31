@@ -51,6 +51,8 @@ WorldView::Scene::Scene(WorldView& v)
         v.hud.hud.onSound(Component::translatable(*p.sound.subtitle), pos, p.subtitleRange, p.loop, v.shell.millis());
         v.stale = true;
     };
+    // 로비에서도 읽는다. 접속하는 도중에 온 팩의 입자가 깨졌으면 바닐라처럼 그때 그 팩만 빼야 한다. 월드에 들어가다 알면 접속이 끊긴다
+    particles.reload(resources, renderer.parts().atlases.at("minecraft:particles").atlas);
     if (!v.game.environment) {  // 로비
         music = std::make_unique<Ambience>(v.game, sound, randomSeed());
         music->screenMusic = Ambience::Music{"minecraft:music.menu", 20, 600, true};  // Musics.MENU
@@ -60,7 +62,6 @@ WorldView::Scene::Scene(WorldView& v)
     const Renderer::Parts a = renderer.parts();
     particles.clientSetting = &v.shell.options.particles;
     particles.bind(v.game.world, v.game.blocks, a.blockModels, a.itemModels, &a.atlases.at("minecraft:items").atlas);
-    particles.reload(resources, a.atlases.at("minecraft:particles").atlas);
     effects = std::make_unique<Effects>(v.game, particles, sound, &v.play, "data", randomSeed());
     effects->onRecord = [&v](const Nbt& title) {
         v.hud.hud.setOverlayMessage(Component::translatable("record.nowPlaying", {Component::fromNbt(title)}), true);

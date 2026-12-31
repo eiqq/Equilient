@@ -548,6 +548,7 @@ struct Models::Model {
             if (const std::string name = text(*p); !name.empty()) parentId = codec::id(name);
         if (const Json* t = j.find("textures"))
             for (const auto& [slot, value] : t->fields()) {
+                if (t->find(slot) != &value) continue;  // 같은 칸이 두 번이면 뒤의 것만 본다 (JsonObject.add)
                 Slot s;
                 if (value.is(Json::Type::String)) {
                     if (value.string().empty()) throw JsonError("그림 이름이 빔");
@@ -614,7 +615,7 @@ Models::Models(const Resources& resources, const Atlas& blocks, const Atlas& ite
     parallelFor(files.size(), [&](std::size_t i) {
         auto model = std::make_unique<Model>();
         try {
-            model->parse(Json::parse(resources.read(files[i]).value_or("")));
+            model->parse(Json::first(resources.read(files[i]).value_or("")));
         } catch (const JsonError&) {
             return;  // 바닐라도 이 파일만 없는 것으로 친다
         }

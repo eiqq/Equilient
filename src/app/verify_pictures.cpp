@@ -200,7 +200,7 @@ struct ScreenInput {
             inv.item(39) = src.item("head"), inv.item(38) = src.item("chest");
             inv.item(37) = src.item("legs"), inv.item(36) = src.item("feet");
             auto& e = *game.entities.find(19);
-            e.vehicle = src.riding ? 20 : -1;
+            e.vehicle = src.riding ? 20 : Entity::kNobody;
             e.data[entityField("Entity.DATA_POSE")] = std::string(src.crouching ? "crouching" : "standing");
             e.attributes["minecraft:scale"] = src.scale;
             ++e.revision;

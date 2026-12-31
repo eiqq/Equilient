@@ -38,7 +38,7 @@ void GuiGraphics::text(const Component& value, int x, int y, Color color, bool s
     text(visualOrder(flatten(value, language)), x, y, color, shadow);
 }
 void GuiGraphics::text(const std::string& value, int x, int y, Color color, bool shadow) {
-    text(visualOrder({{{}, utf16(value)}}), x, y, color, shadow);
+    text(visualOrder({{{}, utf16(value)}}, true), x, y, color, shadow);
 }
 void GuiGraphics::centeredText(const StyledText& value, int x, int y, Color color, bool shadow) {
     text(value, x - font.width(value) / 2, y, color, shadow);
@@ -47,7 +47,7 @@ void GuiGraphics::centeredText(const Component& value, int x, int y, Color color
     centeredText(visualOrder(flatten(value, language)), x, y, color, shadow);
 }
 void GuiGraphics::centeredText(const std::string& value, int x, int y, Color color, bool shadow) {
-    centeredText(visualOrder({{{}, utf16(value)}}), x, y, color, shadow);
+    centeredText(visualOrder({{{}, utf16(value)}}, true), x, y, color, shadow);
 }
 int GuiGraphics::wrappedText(const Component& value, int x, int y, int w, Color color, bool shadow) {
     for (const auto& line : font.split(flatten(value, language), w)) {

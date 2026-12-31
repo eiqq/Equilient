@@ -363,7 +363,7 @@ void Gizmos::entity(const Game& game, const Entity& e, float partial, const Enti
     struct Dot { Float3 p; std::uint32_t color; float width; };
     static_assert(sizeof(Dot) == 20);
     append(*dots, Dot{relative(at, eye), gd::dot.rgba, gd::dot.width});
-    if (e.vehicle >= 0) {
+    if (e.rides()) {
         if (const auto* vehicle = game.entities.find(e.vehicle)) {
             const auto seat = std::find(vehicle->passengers.begin(), vehicle->passengers.end(), e.id);
             const auto width = motion::size(*vehicle).width;

@@ -88,7 +88,7 @@ void updateFluids(Entity& e, const MotionContext& c) {
     const double bottom = e.pos[1] - (wind ? 0.15f : 0.0f), eye = e.pos[1] + dimensions.eyeHeight;
     const double top = bottom + dimensions.height - 0.001;
     double low = bottom + 0.001;
-    if (const Entity* v = e.vehicle >= 0 ? c.entities.find(e.vehicle) : nullptr) {
+    if (const Entity* v = e.rides() ? c.entities.find(e.vehicle) : nullptr) {
         const auto& vehicle = entityType(v->type).name;
         if ((vehicle.find("_boat") != vehicle.npos || vehicle.find("_raft") != vehicle.npos) && v->boatStatus != 1 && v->boatStatus != 2) {
             low = std::max(low, v->pos[1] + size(*v).height);

@@ -52,6 +52,7 @@ inline bool hoverable(const Style& s) { return bool(s.hoverEvent); }
 inline bool insertable(const Style& s) { return s.clickEvent || s.insertion; }  // Shift 를 누른 채
 int chatClick(ScreenHost&, const Style&, bool shift = false,
               const std::function<void(const std::string&, bool replace)>& insert = {}, ChatSession* chat = nullptr);
+void chatHover(GuiGraphics&, const Style&, int x, int y, const ScreenHost& host);  // 아이템과 고급 설명까지 설정대로
 void chatHover(GuiGraphics&, const Style&, int x, int y,
                const std::function<std::vector<StyledText>(const ItemStack&)>& item = {}, bool advanced = false);
 

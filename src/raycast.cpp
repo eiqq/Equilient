@@ -500,7 +500,7 @@ bool withinAttackReach(const Game& game, const ItemStack& weapon, Double3 hit) {
 }
 
 HitResult looking(const Game& game, const Entity& source, std::string_view held, double range, RayFluid fluid) {
-    const bool own = source.id == game.playerId && source.vehicle < 0;  // LocalPlayer.getViewXRot: 내가 걸을 때는 늘 지금의 고개다
+    const bool own = source.id == game.playerId && !source.rides();  // LocalPlayer.getViewXRot: 내가 걸을 때는 늘 지금의 고개다
     const bool head = source.id != game.playerId && facts(source).living;
     const auto from = eyePosition(source, 0);
     RayContext context{source.id == game.playerId ? held : std::string_view{}, source.pos[1]};

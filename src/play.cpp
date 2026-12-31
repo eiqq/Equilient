@@ -523,6 +523,9 @@ void Play::packet(State state, const Packet& p) {
             target.server.saveSingle(view.shell.home / "servers.dat");
             break;
         case in_::SET_CAMERA: spectate(game.cameraEntity()); break;
+        case in_::ADD_ENTITY: case in_::REMOVE_ENTITIES:  // 보던 것이 사라져 내 눈으로 돌아왔으면 그 눈의 효과도 끝난다
+            if (const Entity* e = spectated.empty() ? nullptr : game.cameraEntity(); e && e->id == game.playerId) spectate(nullptr);
+            break;
         case in_::ENTITY_EVENT: {
             Reader r(p.body);
             if (r.i32() == game.playerId && r.u8() == 35 && view.scene && view.scene->self)
@@ -748,7 +751,7 @@ void Play::keybinds(InteractionInput& in) {
     }
     for (int real = k.inventory < 0 ? 0 : keys[k.inventory].clicks; keys.consumeClick(k.inventory); --real) {
         const Entity* me = game.entities.find(game.playerId);
-        const Entity* mount = me && me->vehicle >= 0 ? game.entities.find(me->vehicle) : nullptr;
+        const Entity* mount = me && me->rides() ? game.entities.find(me->vehicle) : nullptr;
         if (mount && ownInventory(entityType(mount->type).name)) net->send(out_::PLAYER_COMMAND, Writer().varint(game.playerId).varint(5).varint(0));
         else if (real > 0) tutorial.openInventory(), ui.open(containerScreen(ui.host));
         else {

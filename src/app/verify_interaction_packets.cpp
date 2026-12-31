@@ -100,6 +100,18 @@ int main() try {
         inv.close(host.send);
     }
 
+    {   // 모루로 글을 받는 플러그인: 서버가 채워 둔 결과와 가격은 이름 칸을 맞춘 뒤에도 남는다
+        inv.handle({in::OPEN_SCREEN, Writer().varint(1).varint(g.registries.id("minecraft:menu", "anvil")).u8(Nbt::String).u16(1).raw("a", 1).data});
+        inv.slot(0) = stone;
+        inv.slot(0).components["minecraft:custom_name"] = parseSnbt("'Search'");
+        inv.slot(2) = stone;
+        inv.handle({in::CONTAINER_SET_DATA, Writer().varint(1).u16(0).u16(5).data});
+        const auto anvil = containerScreen(host);
+        anvil->layout(500, 300);
+        check(inv.slot(2).item == stone.item && inv.data(0) == 5, "anvil result of the server");
+        inv.close(host.send);
+    }
+
     entity(2, "horse");
     entity(3, "item");
     auto mount = [&](int id) { play.handle({in::MOUNT_SCREEN_OPEN, Writer().varint(7).varint(0).i32(id).data}); };
@@ -168,6 +180,22 @@ int main() try {
     chunk.i32(0).i32(0).varint(0).varint(8).i64(0);
     for (int i = 0; i < 7; ++i) chunk.varint(0);
     g.world.handle(in::LEVEL_CHUNK_WITH_LIGHT, Reader(chunk.data));
+    {   // 표지판의 내용이 청크와 따로 온다 (Paper 는 한 청크에 아주 많으면 넘친 것을 청크 뒤에 보낸다)
+        Writer section, signs;
+        section.u16(4096).u16(0).u8(0).varint(g.blocks.defaultState("minecraft:oak_sign")).u8(0).varint(0);
+        signs.i32(1).i32(0).varint(0).varint(int(section.data.size())).raw(section.data.data(), section.data.size());
+        for (int i = 0; i < 7; ++i) signs.varint(0);
+        g.world.handle(in::LEVEL_CHUNK_WITH_LIGHT, Reader(signs.data));
+        const BlockPos at{20, 3, 5};
+        const auto send = [&](const char* type) {
+            g.world.handle(in::BLOCK_ENTITY_DATA, Reader(Writer().i64(World::packed(at)).varint(g.registries.id("minecraft:block_entity_type", type)).u8(Nbt::Compound).u8(Nbt::Byte).u16(1).raw("a", 1).u8(1).u8(0).data));
+        };
+        check(!g.world.blockEntity(at), "sign without its data");
+        send("chest");
+        check(!g.world.blockEntity(at), "data of another block entity");
+        send("sign");
+        check(g.world.blockEntity(at) && g.world.blockEntity(at)->data.i32("a") == 1, "sign after its chunk");
+    }
     for (int i = 100; i < 140; ++i) {  // 높이 쌓아 태워도 맨 위까지 따라온다
         entity(i, "armor_stand").pos = {8, 2, 8};
         if (i > 100) g.handle(State::Play, {in::SET_PASSENGERS, Writer().varint(i - 1).varint(1).varint(i).data});

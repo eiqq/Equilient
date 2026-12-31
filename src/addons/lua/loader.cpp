@@ -217,7 +217,7 @@ bool hasResources(const Pack& files, bool required) {
     });
     if (required && !assets) bad("resources", "missing assets", "assets 가 없습니다");
     if (assets && files.has("resources/pack.mcmeta")) try {
-        if (!Json::parse(*files.read("resources/pack.mcmeta")).is(Type::Object)) throw std::runtime_error("metadata");
+        if (!Json::first(*files.read("resources/pack.mcmeta")).is(Type::Object)) throw std::runtime_error("metadata");
     } catch (const std::exception&) {
         bad("resources/pack.mcmeta", "invalid metadata", "팩 정보가 올바르지 않습니다");
     }

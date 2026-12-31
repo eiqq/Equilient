@@ -154,7 +154,7 @@ void sync(EntityView& v, const Entity& e, const EntityScene* scene) {
         }
     }
     v.inWater = e.inWater;
-    v.riding = e.vehicle >= 0;
+    v.riding = e.rides();
     v.data.set("isRidden", !e.passengers.empty());
 }
 }  // namespace

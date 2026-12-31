@@ -71,7 +71,7 @@ void PlayerControl::turn(double dx, double dy) {
     const float pitch = float(dy) * kTurn, yaw = float(dx) * kTurn;
     me->xRot = std::clamp(me->xRot + pitch, -90.0f, 90.0f), me->yRot += yaw;
     me->oldXRot = std::clamp(me->oldXRot + pitch, -90.0f, 90.0f), me->oldYRot += yaw;
-    if (me->vehicle < 0) return;
+    if (!me->rides()) return;
     const Entity* vehicle = game.entities.find(me->vehicle);
     if (!vehicle || !(contacts[vehicle->type] & Boat)) return;
     me->bodyYRot = vehicle->yRot;
@@ -88,7 +88,7 @@ bool PlayerControl::struck(Entity& target, int attackTicks) {
     const float delay = float(1.0 / me->attribute("minecraft:attack_speed", 4) * 20);
     const bool full = (float(attackTicks) + 0.5f) / delay > 0.9f;
     const bool critical = full && (flags & Living) && !physics.sprinting && physics.fallDistance > 0 &&
-        !me->onGround && !me->inWater && me->vehicle < 0 && !physics.climbing(*this) && !game.effects.count("minecraft:blindness");
+        !me->onGround && !me->inWater && !me->rides() && !physics.climbing(*this) && !game.effects.count("minecraft:blindness");
     const float push = float(me->attribute("minecraft:attack_knockback", 0)) / 2 + (physics.sprinting && full ? 0.5f : 0.0f);
     if (push <= 0) return critical;
     const float x = -mth::sin(me->yRot * kDegToRad), z = mth::cos(me->yRot * kDegToRad);
@@ -238,7 +238,7 @@ void PlayerControl::tick(Connection& net, std::uint8_t keys, const Interaction& 
         }
     };
     ride(false);
-    const Entity* mount = me->vehicle >= 0 ? game.entities.find(me->vehicle) : nullptr;
+    const Entity* mount = me->rides() ? game.entities.find(me->vehicle) : nullptr;
     physics.passenger = mount != nullptr;
     physics.driver = mount && motion::controlled(*mount, game.entities);
     physics.vehicleSprint = physics.driver && motion::canSprint(*mount);
@@ -248,6 +248,7 @@ void PlayerControl::tick(Connection& net, std::uint8_t keys, const Interaction& 
         physics.horizontalCollision = me->horizontalCollision;
     }
 
+    if (std::exchange(tagRevision, game.registries.tagRevision) != game.registries.tagRevision) table.retag(game.registries, game.blocks);
     physics.position = {me->pos[0], me->pos[1], me->pos[2]};
     physics.velocity = {me->motion[0], me->motion[1], me->motion[2]};
     physics.yaw = me->yRot, physics.pitch = me->xRot;

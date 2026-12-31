@@ -722,8 +722,19 @@ bool World::handle(int packet, Reader r) {
         case in::BLOCK_ENTITY_DATA: {
             const BlockPos p = unpacked(r.i64());
             const int type = r.varint();
-            if (Chunk* c = chunk(p.x >> 4, p.z >> 4))
-                if (const auto e = c->entities.find(entityKey(p)); e != c->entities.end() && e->second.type == type) load(e->second, Nbt::read(r));
+            Chunk* c = chunk(p.x >> 4, p.z >> 4);
+            if (!c) return true;
+            auto e = c->entities.find(entityKey(p));
+            const bool late = e == c->entities.end();
+            if (late) {  // Level.getBlockEntity 는 없으면 만든다. Paper 는 청크에 아주 많으면 넘친 것을 청크 뒤에 따로 보낸다
+                if (type < 0 || blocks.type(block(p.x, p.y, p.z)).blockEntity != type) return true;
+                e = c->entities.emplace(entityKey(p), BlockEntity{p, type, {}}).first;
+                if (globalTypes.count(type)) globals.insert(packed(p));
+                markBlock(p);
+            }
+            if (e->second.type != type) return true;
+            load(e->second, Nbt::read(r));
+            if (late) if (auto change = addons::Controls::block) change(*this, p, -1, type);
             return true;
         }
         default: return false;
@@ -944,9 +955,8 @@ void World::place(Decoded d) {
 void World::load(BlockEntity& e, Nbt data) {
     // 소환기 둘은 내용이 올 때마다 스스로 다시 그려 달라고 한다 (BaseSpawner.setNextSpawnData, TrialSpawnerBlockEntity.loadAdditional)
     if (e.type == trialSpawner || (e.type == mobSpawner && data.find("SpawnData"))) markBlock(e.pos);
-    static int count = 0;
     e.data = std::move(data);
-    e.revision = ++count;
+    e.revision = BlockEntity::next();
 }
 
 void World::forgetGlobals(const Chunk& c) {

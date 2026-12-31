@@ -214,7 +214,7 @@ public:
         if (cause) g.text(reason, left, 85, white);
         g.text(scoreLine, scoreX, 100, white);
         if (style(x, y, clickable)) g.cursor = 11;
-        if (const auto* s = style(x, y, hoverable)) chatHover(g, *s, x, y);
+        if (const auto* s = style(x, y, hoverable)) chatHover(g, *s, x, y, host);
     }
 };
 
@@ -628,7 +628,7 @@ public:
         for (const std::string_view path : {"texts/end.txt", "texts/credits.json", "texts/postcredits.txt"}) {
             try {
                 if (auto file = host.resources->read(path)) {
-                    if (path == "texts/credits.json") credits(Json::parse(*file));
+                    if (path == "texts/credits.json") credits(Json::first(*file));
                     else poem(*file);
                 }
             } catch (const std::exception&) {}  // 팩의 한 파일이 깨져도 다음 부분은 보인다.

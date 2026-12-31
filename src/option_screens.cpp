@@ -955,7 +955,7 @@ struct LanguagePanel final : MenuScreen {
                 auto data = pack->read("assets/pack.mcmeta");
                 if (!data) data = pack->read("pack.mcmeta");
                 if (!data) return;
-                auto section = Json::parse(*data);
+                auto section = Json::first(*data);
                 if (auto* language = section.find("language")) for (auto& p : language->fields()) {
                     const auto& f = p.second;
                     all.emplace(p.first, LanguageRow{p.first, f.at("name").string(), f.at("region").string()});
@@ -1168,7 +1168,7 @@ struct PackPanel final : MenuScreen {
     }
     void metadata(const std::string& id, Component name, const std::optional<std::string>& raw, const std::optional<std::string>& icon) {
         if (!raw) return;
-        auto root = Json::parse(*raw);
+        auto root = Json::first(*raw);
         auto& meta = root.at("pack");
         addPack(id, std::move(name), Component::fromJson(meta.at("description")), packCompatibility(meta), icon);
     }

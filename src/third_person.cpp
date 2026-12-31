@@ -33,9 +33,9 @@ const std::string& localPose(const Entity& e, int physical) {
     if (const auto* name = e.get<std::string>(pose); name && (physical < 0 || *name == "sleeping" || *name == "dying")) return *name;
     if (sleeping(e)) return poses[2];
     static const int flags = entityField("LivingEntity.DATA_LIVING_ENTITY_FLAGS");
-    if (e.vehicle < 0 && physical != PlayerPhysics::Swimming && physical != PlayerPhysics::FallFlying &&
+    if (!e.rides() && physical != PlayerPhysics::Swimming && physical != PlayerPhysics::FallFlying &&
         (motion::value<int>(e,flags) & 4)) return poses[PlayerPhysics::SpinAttack];
-    return poses[e.vehicle < 0 && physical >= 0 && physical <= PlayerPhysics::Crouching ? physical : 0];
+    return poses[!e.rides() && physical >= 0 && physical <= PlayerPhysics::Crouching ? physical : 0];
 }
 
 EntitySize playerSize(const Entity& e, const std::string& pose) {
@@ -147,7 +147,7 @@ float clipped(const Game& game, const Double3& eye, const Float3& forward, int c
 void ThirdPerson::tick(const Game& game, const PlayerPhysics* physics) {
     const auto* e = game.cameraEntity();
     if (!e) return;
-    const bool local = e->id == game.playerId && physics && e->vehicle < 0;
+    const bool local = e->id == game.playerId && physics && !e->rides();
     const auto d = local ? playerSize(*e,localPose(*e,physics->pose)) : motion::size(*e);
     oldEye = eye;
     eye += (d.eyeHeight - eye) * .5f;
@@ -170,11 +170,11 @@ float ThirdPerson::getMaxZoom(const Game& game, const Camera& camera, float dist
 Camera ThirdPerson::setup(const Game& game, float partial) const {
     if (game.tweaks.place) return game.tweaks.place->at(partial);
     Camera c;
-    const auto* followed = game.entities.find(game.tweaks.follow);
+    const auto* followed = game.tweaks.follow == ViewTweaks::kNobody ? nullptr : game.entities.find(game.tweaks.follow);
     const auto* e = followed ? followed : game.cameraEntity();
     if (!e) return c;
     const CameraType kind = followed ? CameraType::FirstPerson : type;
-    const auto* mount = e->vehicle < 0 ? nullptr : game.entities.find(e->vehicle);
+    const auto* mount = !e->rides() ? nullptr : game.entities.find(e->vehicle);
     if (!game.running()) {
         std::size_t budget = game.entities.size();
         if (!playerOnBoard(game.entities,*e,budget)) partial = 1;
@@ -206,7 +206,7 @@ Camera ThirdPerson::setup(const Game& game, float partial) const {
 }
 
 bool ThirdPerson::shouldRender(const Game& game, const Entity& e, const Camera& camera, double viewScale) const {
-    if (game.tweaks.follow == e.id) return false;  // 그 눈 안에 카메라가 있다
+    if (game.tweaks.follow == e.id && e.id != ViewTweaks::kNobody) return false;  // 그 눈 안에 카메라가 있다
     if (game.cameraEntity() != &e) return e.id != game.playerId;
     if (firstPerson(game) && !sleeping(e)) return false;
     if (e.id != game.playerId) return true;
@@ -266,7 +266,7 @@ void ThirdPerson::tickBody(EntityView& v, const Game& game, const Interaction& p
         const int bits = motion::value<int>(*e,flags);
         p = {-1,pose=="crouching",(bits&16)!=0,(bits&8)!=0,(bits&128)!=0,pose=="spin_attack",e->inWater};
     }
-    const bool riding = e->vehicle >= 0, flying = !riding && p.fallFlying;
+    const bool riding = e->rides(), flying = !riding && p.fallFlying;
     const float previousHead = fresh ? e->oldYRot : v.headYaw;
     // 수영 보간은 이동 전 자세로, 날개와 장비는 이동 후 값으로 갱신한다.
     const bool swimming = v.pose == "swimming" || (v.pose == "fall_flying" && !v.flying());

@@ -61,7 +61,7 @@ private:
     friend struct Desk;
     Bridge to;
     std::vector<std::unique_ptr<Session>> open;
-    struct Lead { int id = -1, steps = 0, ahead = 0; bool known = false, asked = false; std::array<double, 3> expected{}; } mount;
+    struct Lead { int id = 0, steps = 0, ahead = 0; std::uint64_t life = 0; bool known = false, asked = false; std::array<double, 3> expected{}; } mount;
     void lead(int steps, double ahead, int most);
     void release();
     template <class F> void each(F f);

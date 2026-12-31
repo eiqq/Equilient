@@ -217,12 +217,15 @@ void BlockEntityScene::surroundings(BlockEntityAnimation& anim, const Shown& s) 
     }
 }
 
-void BlockEntityScene::tick() {
-    const World& w = a.game.world;
+void BlockEntityScene::events() {
     for (const packet::BlockEvent& e : a.game.blockEvents) {
         const BlockPos p{e.position[0], e.position[1], e.position[2]};
         if (at(p)) animations.event(p, e.b0, e.b1);
     }
+}
+
+void BlockEntityScene::tick() {
+    const World& w = a.game.world;
     const bool sweep = ++ticks % 100 == 0;  // 없어진 것을 지우는 일은 가끔만. 틱마다 할 일은 둘레를 보는 몇 종류에만 있다
     for (auto it = shown.begin(); it != shown.end();) {
         const BlockPos p = it->second.view.pos;

@@ -252,7 +252,7 @@ void Interaction::releaseUse(bool creative,const Notify& notify) {
         if (elapsed<10 || held.nextDamageWillBreak()) return;
         const auto& me=*g.entities.find(g.playerId);
         const float strength=enchantmentValue(g.registries,held,"minecraft:trident_spin_attack_strength");
-        if (strength<=0 || me.vehicle>=0 || (!me.inWater && !inRain(g,me))) return;
+        if (strength<=0 || me.rides() || (!me.inWater && !inRain(g,me))) return;
         if (notify) {
             InteractionEvent e{};
             e.kind=InteractionEvent::Riptide, e.hand=usingHand, e.strength=strength;

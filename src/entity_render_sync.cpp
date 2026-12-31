@@ -89,7 +89,7 @@ void tick(EntityView& v, const Entity& e) {
     v.prevYaw = e.oldYRot; v.yaw = e.yRot;
     v.prevPitch = e.oldXRot; v.pitch = e.xRot;
     v.prevHeadYaw = e.oldHeadYRot; v.headYaw = e.headYRot;
-    v.riding = e.vehicle >= 0;
+    v.riding = e.rides();
     v.data.set("isVehicle", !e.passengers.empty());
     v.data.set("onGround", e.onGround);
     v.data.set("spawnData", e.spawnData);

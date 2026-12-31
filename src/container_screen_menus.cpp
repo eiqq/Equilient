@@ -301,14 +301,18 @@ void MenuControls::syncName() {
     // 입력이 바뀐 순간의 수리 결과를 보관해야 이름을 지웠을 때 비용도 되돌릴 수 있다.
     last[2] = inv.slot(2);
     basePrice = inv.data(0);
+    const int given = basePrice;
     if (!last[2].empty()) {
         auto* before = last[0].component("minecraft:custom_name");
         auto* after = last[2].component("minecraft:custom_name");
         if ((before && !after) || (!before && after) || (before && after && !same(*before,*after)))
             basePrice = std::max(0,basePrice-1);
     }
+    // 바닐라는 칸이 온 순간에 이름을 맞추므로 그 뒤에 온 서버의 결과와 가격이 이긴다 (AnvilScreen.slotChanged). 여기는 다 온 다음이니 이름이 그대로면 되돌려 놓는다
+    const auto keep = [&] { inv.slot(2) = last[2], predict(inv,0,given); };
     if (!inputChanged) {
         rename(told);
+        if (told == originalName) keep();
         return;
     }
     originalName.clear();
@@ -321,6 +325,7 @@ void MenuControls::syncName() {
     edit->setValue(originalName);
     edit->responder = std::move(tell);
     rename(originalName);
+    keep();
 #if MC >= 260400
     if (edit->editable && !host.byKeys() && m.wantFocus) m.wantFocus(edit);
 #else

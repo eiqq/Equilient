@@ -937,7 +937,7 @@ PreparedText Font::prepare(const StyledText& text, float x, float y, std::uint32
     for (const StyledRun& run : text) length += run.text.size();
     b.out.quads.reserve(length * 2);
     for (const StyledRun& run : text)
-        for (std::size_t i = 0; i < run.text.size(); i++) b.accept(i == 0, run.style, pick(run.style, run.text[i]), fonts);
+        for (std::size_t i = 0; i < run.text.size(); i++) b.accept(i == (run.back ? run.text.size() - 1 : 0), run.style, pick(run.style, run.text[i]), fonts);
     return b.finish();
 }
 
@@ -947,7 +947,7 @@ const Style* Font::under(const StyledText& text, int x, int y, const Cursor& at,
     std::vector<TextBuilder::Area> found, blanks;
     b.areas = &found, b.blanks = &blanks;
     for (const StyledRun& run : text)
-        for (std::size_t i = 0; i < run.text.size(); i++) b.accept(i == 0, run.style, pick(run.style, run.text[i]), fonts);
+        for (std::size_t i = 0; i < run.text.size(); i++) b.accept(i == (run.back ? run.text.size() - 1 : 0), run.style, pick(run.style, run.text[i]), fonts);
     const PreparedText whole = b.finish();
     if (!whole.any) return nullptr;
     // ScreenRectangle.transformMaxBounds. 경계의 반올림까지 같도록 바닐라가 행렬로 셈하는 차례를 따른다
@@ -974,7 +974,7 @@ PreparedText Font::outline(const StyledText& text, float x, float y, std::uint32
                     const Glyph g = pick(run.style, run.text[i]);
                     b.x = start + float(dx) * g.shadowOffset, b.y = y + float(dy) * g.shadowOffset;
                     start += g.width(style.bold.value_or(false));
-                    b.accept(i == 0, style, g, fonts);
+                    b.accept(i == (run.back ? run.text.size() - 1 : 0), style, g, fonts);
                 }
             }
         }

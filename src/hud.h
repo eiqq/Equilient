@@ -277,6 +277,7 @@ private:
     int menuSlot = -1, menuPage = 0;
     std::int64_t menuTime = 0;
     std::string menuTeam;
+    std::vector<HudInput::Player> menuPeople;  // 고르는 목록을 열 때의 사람들. 누가 나가도 자리가 밀리지 않는다 (TeleportToPlayerMenuCategory)
     std::array<MenuItem, 9> menuItems(const HudInput& in) const;
 
     static bool same(const Component& a, const Component& b);

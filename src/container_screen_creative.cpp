@@ -634,9 +634,11 @@ struct Tab {
     bool clicked(double mx, double my) const { return mx >= x && mx <= x + 26 && my >= y() && my <= y() + 32; }
 };
 
-std::string lower(std::string value) {
-    for (char& c : value) if (c >= 'A' && c <= 'Z') c = char(c + ('a' - 'A'));
-    return value;
+std::string lower(const std::string& value) {
+    if (std::all_of(value.begin(), value.end(), [](char c) { return std::uint8_t(c) < 128 && (c < 'A' || c > 'Z'); })) return value;
+    auto wide = utf16(value);
+    for (auto& c : wide) c = lowerCase(c);
+    return widgets::utf8(wide);
 }
 
 struct Query {

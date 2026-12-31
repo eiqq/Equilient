@@ -78,7 +78,7 @@ void Game::abilities() {
 void Game::placeSelf(const packet::PlayerPosition& p) {
     using namespace packet;
     Entity* me = entities.find(playerId);
-    if (!me || me->vehicle >= 0) return;  // 무언가에 타고 있으면 자리를 바꾸지 않는다
+    if (!me || me->rides()) return;  // 무언가에 타고 있으면 자리를 바꾸지 않는다
     const int axis[] = {kX, kY, kZ};
     const float yaw = me->yRot, pitch = me->xRot;
     for (std::size_t i = 0; i < 3; i++) {
@@ -171,6 +171,8 @@ void Game::play(const Packet& packet) {
     if (entities.handle(packet.id, r)) {
         if (packet.id == in::SET_ENTITY_DATA && r.varint() == playerId)
             if (const Entity* me = entities.find(playerId)) health = motion::value<float>(*me, hp, health);
+        if (cameraId != playerId && (packet.id == in::ADD_ENTITY || packet.id == in::REMOVE_ENTITIES))
+            if (const Entity* seen = entities.find(cameraId); !seen || seen->life != cameraLife) cameraId = playerId;
         return;
     }
     if (border.handle(packet.id, r) || scoreboard.handle(packet.id, r, registries)) return;
@@ -223,7 +225,7 @@ void Game::play(const Packet& packet) {
         }
         case in::SET_CAMERA: {
             const int id = packet::SetCamera::read(r, registries).id;
-            if (entities.find(id)) cameraId = id;
+            if (const Entity* e = entities.find(id)) cameraId = id, cameraLife = e->life;
             break;
         }
         case in::PLAYER_ABILITIES: {
@@ -460,6 +462,7 @@ void Game::tick() {
     }
     entities.context.gameTime = clocks.gameTime;
     entities.tick(running_, simulationDistance);
+    if (!entities.find(cameraId)) cameraId = playerId;  // 보던 TNT 가 터졌다
     sight.tickObserved(entities);
     if (!running_) return;
     if (const auto* me = entities.find(playerId); !ready || !me || me->removed) world.tickPistons();

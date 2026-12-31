@@ -4,6 +4,7 @@
 #include "item_stack.h"
 #include "json.h"
 #include "random.h"
+#include <limits>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -60,6 +61,7 @@ private:
 struct Dressing;  // 사람 모양이 걸친 것을 그리는 차례 (entity_render_humanoid.cpp)
 struct EntityLook;
 
+constexpr int kNoMap = std::numeric_limits<int>::min(), kAskMap = kNoMap + 1;  // 액자의 mapId: 지도가 없다, 아직 보지 않았다. 나머지는 음수도 진짜 번호다
 struct EntityView {
     int revision = -1; // Entity에서 마지막으로 읽은 메타데이터
     std::vector<EntityLeash> leashes;

@@ -3,6 +3,7 @@
 #include "blocks.h"
 #include "camera.h"
 
+#include <limits>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -33,7 +34,8 @@ struct ViewTweaks {
     };
 
     std::optional<Place> place;       // 몸에서 떼어 놓은 카메라
-    int follow = -1;                  // 이 엔티티의 눈으로 본다. 세계에 있는 것만 온다
+    static constexpr int kNobody = std::numeric_limits<int>::min();  // 플러그인의 엔티티는 번호가 음수이기도 하다
+    int follow = kNobody;                  // 이 엔티티의 눈으로 본다. 세계에 있는 것만 온다
     float light = 0;                  // 더하는 빛. 0 그대로, 1 어디서나 가장 밝게
     float fog = 1;                    // 안개까지의 거리에 곱한다
     std::optional<Float3> fogColor;
@@ -45,8 +47,8 @@ struct ViewTweaks {
     int weather = -1;                 // 보이는 날씨: 0 맑음, 1 비, 2 천둥. 음수면 게임대로
     std::shared_ptr<const Dyes> dyes; // 블록의 색. 지형에는 World::dye 가 알맞은 때에 옮긴다
 
-    bool detached() const { return place || follow >= 0; }  // 내 눈으로 보는 것이 아니다. 손과 걸음의 흔들림이 없고 내 몸이 보인다
-    void attach() { place.reset(), follow = -1; }
+    bool detached() const { return place || follow != kNobody; }  // 내 눈으로 보는 것이 아니다. 손과 걸음의 흔들림이 없고 내 몸이 보인다
+    void attach() { place.reset(), follow = kNobody; }
 };
 
 }  // namespace mc

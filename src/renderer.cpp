@@ -7,6 +7,7 @@
 #include "entity_scene.h"
 #include "profile.h"
 #include "random.h"
+#include "log.h"
 #include "scene_look.h"
 
 #include <algorithm>
@@ -14,11 +15,36 @@
 
 namespace mc {
 
+// 언어 파일이 깨졌으면 팩은 그대로 쓰고 번역만 앞의 것을 둔다 (LanguageManager.onResourceManagerReload)
+static Language words(const Resources& resources, const Baked::Packs& packs, const std::string& code) {
+    static std::unordered_map<std::string, std::string> last;
+    Language out;
+    try {
+        out = Language::load(resources, code);
+        Language::rightToLeft = false;
+        for (const auto& pack : packs) try {  // 언어의 목록은 팩마다의 pack.mcmeta 에 있다. 먼저 적힌 것이 이긴다
+            auto meta = pack->read("assets/pack.mcmeta");
+            if (!meta) meta = pack->read("pack.mcmeta");
+            const Json json = meta ? Json::first(*meta) : Json();
+            const Json *all = json.find("language"), *mine = all ? all->find(code) : nullptr;
+            if (!mine) continue;
+            Language::rightToLeft = mine->boolean("bidirectional", false);
+            break;
+        } catch (const JsonError&) {}
+    } catch (const std::exception& e) {
+        logWarn("Unable to load languages: %s (%s)", code.c_str(), e.what());
+        if (last.empty()) out = Language::load(Resources({packs.front()}), "en_us");  // 켤 때부터 깨져 있었다
+        else out.entries = last;
+    }
+    last = out.entries;
+    return out;
+}
+
 Baked::Key Baked::key(const Options& o) { return {o.mipmapLevels, o.textureFiltering == 2 ? o.maxAnisotropyBit : 0, o.lang, o.forceUnicodeFont, o.japaneseGlyphVariants}; }
 
 Baked::Baked(gpu::Device& device, const ShaderCompiler& compiler, Packs p, const Options& o, const std::filesystem::path& data, const std::filesystem::path& natives)
     : packs(std::move(p)), resources(packs), gfx(device, compiler, resources), post(gfx, resources), atlases(gfx, resources, o.mipmapLevels, o.textureFiltering == 2 ? o.maxAnisotropyBit : 0),
-      models(resources, atlases.at("minecraft:blocks").atlas, atlases.at("minecraft:items").atlas), blockModels(resources, models, data / "block_states.tsv"), language(Language::load(resources, o.lang)),
+      models(resources, atlases.at("minecraft:blocks").atlas, atlases.at("minecraft:items").atlas), blockModels(resources, models, data / "block_states.tsv"), language(words(resources, packs, o.lang)),
       fonts(resources, natives / "freetype.dll", {o.forceUnicodeFont, o.japaneseGlyphVariants}), made(key(o)) {
     fonts.sprites = [this](const std::string& id, const std::string& name) -> std::optional<FontManager::Uv> {
         const AtlasTexture* a = atlases.find(id);
@@ -204,6 +230,7 @@ void Renderer::tick(bool textures) {
     // 서버가 시간을 멈춰도(/tick freeze) 빛과 손과 플레이어는 돈다
     if (textures && game.running()) { PROFILE("  움직이는 그림"); assets->atlases.tick(); }
     { PROFILE("  엔티티 틱"); assets->entities.tick(); }
+    assets->blockEntities.events();
     if (game.running()) { PROFILE("  블록 엔티티 틱"); assets->blockEntities.tick(); }
     if (self) self->tick();
 }
@@ -445,10 +472,9 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
     const int reach = world.effectiveDistance(options.renderDistance);
     if (epoch != game.epoch || viewDistance != reach) {
         viewDistance = reach;
-        epoch = game.epoch;
+        if (std::exchange(epoch, game.epoch) != game.epoch) assets->blockEntities.clear();  // 시야 거리만 바뀌었으면 열려 있던 상자는 열린 채다
         terrain.reset();
         assets->mesher.set(assets->meshing(game, options));
-        assets->blockEntities.clear();
         const bool vanillaVertex = gfx.untouched({"core/terrain.vsh", "include/globals.glsl", "include/projection.glsl", "include/terrainglobals.glsl"});
         terrain = std::make_unique<Terrain>(gfx, world, assets->mesher, assets->blocks.atlas.width, assets->blocks.atlas.height,
                                             Terrain::Options{viewDistance, options.chunkSectionFadeInTime, vanillaVertex});

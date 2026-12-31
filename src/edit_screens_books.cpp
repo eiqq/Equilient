@@ -213,12 +213,7 @@ public:
             top += 9;
         }
         if (at(x, y, clickable)) g.cursor = 11;
-        if (const auto* style = at(x, y, hoverable)) chatHover(g, *style, x, y, [this](const ItemStack& item) {
-            std::vector<StyledText> result;
-            for (const auto& component : itemTooltip(item, false, &host.game.registries, host.game.gameMode == 1))
-                result.push_back(visualOrder(flatten(component, *host.language)));
-            return result;
-        });
+        if (const auto* style = at(x, y, hoverable)) chatHover(g, *style, x, y, host);
     }
 };
 

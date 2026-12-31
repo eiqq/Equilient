@@ -264,6 +264,7 @@ struct SetTitlesAnimation { int fadeIn = 0, stay = 0, fadeOut = 0; static SetTit
 struct ClearTitles { bool resetTimes = false; static ClearTitles read(Reader& r, const Registries& reg); };
 struct ChatBound { Nbt type, name, target; };  // type: minecraft:chat_type 의 이름(String). 내용째 오면 그 묶음
 struct SystemChat { Nbt content; bool overlay = false; static SystemChat read(Reader& r, const Registries& reg); };
+Nbt chatDecoration(Reader& r);  // ChatTypeDecoration.STREAM_CODEC. 레지스트리에 있는 것과 같은 모양으로
 struct DisguisedChat { Nbt message; ChatBound chat; static DisguisedChat read(Reader& r, const Registries& reg); };
 struct PlayerChat {
     struct Signature { int id = -1; std::optional<Bytes> full; };  // id 는 서명 캐시의 자리, -1 이면 full

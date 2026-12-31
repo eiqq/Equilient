@@ -513,7 +513,7 @@ void tickRiding(Entity& e) {
         else t = std::max(0.0f, t + ((0.8f * t * t * t - t) * 0.6f - 0.05f));
     } else if (named(e, "minecraft:strider")) {
         static const int health = entityField("LivingEntity.DATA_HEALTH_ID");
-        if (e.vehicle >= 0 || value<float>(e, health, 1) <= 0) e.walkPos = e.walkSpeed = 0;
+        if (e.rides() || value<float>(e, health, 1) <= 0) e.walkPos = e.walkSpeed = 0;
         else {
             const double x = e.pos[0] - e.old[0], z = e.pos[2] - e.old[2];
             const float speed = std::min(1.0f, float(std::sqrt(x * x + z * z)) * 4.0f);

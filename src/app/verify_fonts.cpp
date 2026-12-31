@@ -1,5 +1,6 @@
 // 검사: 컴포넌트 읽기, 언어, 폰트, 줄 나누기, 글자 정점, 글자 페이지가 진짜 바닐라(dev/tools/oracle/Fonts.java)와 비트까지 같은가.
 // 사용: verify_fonts build/fonts/oracle dev/natives/freetype.dll      하나라도 다르면 종료 코드 1
+#include "../bidi.h"
 #include "../font.h"
 
 #include <algorithm>
@@ -275,7 +276,7 @@ struct Checker {
             for (const Font::Line& line : lines) {
                 Line& l = got.emplace_back();
                 l.wrapped = line.wrapped;
-                const StyledText t = visualOrder(line.parts);
+                const StyledText t = visualOrder(line.parts, true);  // 정답의 아랍 · 히브리 글자는 일부러 순서를 바꾸지 않은 것이다 (Fonts.java 의 Route.FORWARD). 순서는 rightToLeft 가 본다
                 for (const StyledRun& s : t) l.runs.push_back(describe(s));
                 l.width = font.width(t);
                 const PreparedText p = outline ? font.outline(t, x, y, color) : font.prepare(t, x, y, color, shadow, background, mode);
@@ -313,7 +314,63 @@ struct Checker {
     }
 };
 
+// 오른쪽부터 쓰는 글. 답은 진짜 바닐라의 FormattedBidiReorder.reorder 에서 받았다 (26.3 과 26.4 가 같다). "글자:색", | 는 묶음의 첫 글자
+static void rightToLeft() {
+    struct Row { bool rtl; std::vector<std::u16string> parts; const char* want; };
+    static const Row kRows[] = {
+        {false, {u"\u0645\u0631\u062d\u0628\u0627"}, "fe8e:1 fe92:1 fea3:1 feae:1 |fee3:1"},
+        {false, {u"Wave 3: ", u"\u0645\u0631\u062d\u0628\u0627", u" 5/10"}, "|57:1 61:1 76:1 65:1 20:1 33:1 3a:1 20:1 |35:3 2f:3 31:3 30:3 |20:3 fe8e:2 fe92:2 fea3:2 feae:2 |fee3:2"},
+        {false, {u"\u05e9\u05dc\u05d5\u05dd (abc) 12"}, "|31:1 32:1 20:1 |28:1 |61:1 62:1 63:1 29:1 20:1 5dd:1 5d5:1 5dc:1 |5e9:1"},
+        {false, {u"\u0644\u0627 ok"}, "|6f:1 6b:1 20:1 |fefb:1"},
+        {false, {u"\u0645\u0631", u"\u062d\u0628\u0627"}, "fe8e:2 fe92:2 |fea3:2 feae:1 |fee3:1"},
+        {false, {u"5/10 (3)"}, "|35:1 2f:1 31:1 30:1 20:1 28:1 33:1 29:1"},
+        {false, {u"\ue001\ue002 \u05e9\u05dc\u05d5\u05dd \ue003"}, "|e001:1 e002:1 20:1 5dd:1 5d5:1 5dc:1 |5e9:1 |20:1 e003:1"},
+        {false, {u"\u00a7a\u05e9\u05dc\u00a7c\u05d5\u05dd x"}, "|78:ff5555 20:ff5555 5dd:ff5555 |5d5:ff5555 5dc:55ff55 |5e9:55ff55"},
+        {false, {u"\u0644\u0627", u"\u0628\u0628"}, "|fe90:2 fe91:1 |fefb:1"},
+        {false, {u"Hello [x]"}, "|48:1 65:1 6c:1 6c:1 6f:1 20:1 5b:1 78:1 5d:1"},
+        {false, {u"\U0001e900\U0001e901 a"}, "|61:1 20:1 1e901:1 |1e900:1"},
+        {false, {u"x\u202eabc\u202c y"}, "|78:1 63:1 62:1 61:1 |202e:1 |202c:1 20:1 79:1"},
+        {false, {u"\ud55c\uae00 ", u"\u05e9\u05dc\u05d5\u05dd", u"!"}, "|d55c:1 ae00:1 20:1 5dd:2 5d5:2 5dc:2 |5e9:2 |21:3"},
+        {false, {u"- "}, "|2d:1 20:1"},
+        {false, {u""}, ""},
+        {true, {u"\u0645\u0631\u062d\u0628\u0627"}, "fe8e:1 fe92:1 fea3:1 feae:1 |fee3:1"},
+        {true, {u"Wave 3: ", u"\u0645\u0631\u062d\u0628\u0627", u" 5/10"}, "|57:1 61:1 76:1 65:1 20:1 33:1 3a:1 20:1 |35:3 2f:3 31:3 30:3 |20:3 fe8e:2 fe92:2 fea3:2 feae:2 |fee3:2"},
+        {true, {u"\u05e9\u05dc\u05d5\u05dd (abc) 12"}, "|31:1 32:1 20:1 |28:1 |61:1 62:1 63:1 29:1 20:1 5dd:1 5d5:1 5dc:1 |5e9:1"},
+        {true, {u"\u0644\u0627 ok"}, "|6f:1 6b:1 20:1 |fefb:1"},
+        {true, {u"\u0645\u0631", u"\u062d\u0628\u0627"}, "fe8e:2 fe92:2 |fea3:2 feae:1 |fee3:1"},
+        {true, {u"5/10 (3)"}, "|28:1 |33:1 29:1 |20:1 |35:1 2f:1 31:1 30:1"},
+        {true, {u"\ue001\ue002 \u05e9\u05dc\u05d5\u05dd \ue003"}, "|e001:1 e002:1 20:1 5dd:1 5d5:1 5dc:1 |5e9:1 |20:1 e003:1"},
+        {true, {u"\u00a7a\u05e9\u05dc\u00a7c\u05d5\u05dd x"}, "|78:ff5555 20:ff5555 5dd:ff5555 |5d5:ff5555 5dc:55ff55 |5e9:55ff55"},
+        {true, {u"\u0644\u0627", u"\u0628\u0628"}, "|fe90:2 fe91:1 |fefb:1"},
+        {true, {u"Hello [x]"}, "|48:1 65:1 6c:1 6c:1 6f:1 20:1 5b:1 78:1 5d:1"},
+        {true, {u"\U0001e900\U0001e901 a"}, "|61:1 20:1 1e901:1 |1e900:1"},
+        {true, {u"x\u202eabc\u202c y"}, "|78:1 63:1 62:1 61:1 |202e:1 |202c:1 20:1 79:1"},
+        {true, {u"\ud55c\uae00 ", u"\u05e9\u05dc\u05d5\u05dd", u"!"}, "|d55c:1 ae00:1 20:1 5dd:2 5d5:2 5dc:2 |5e9:2 |21:3"},
+        {true, {u"- "}, "20:1 |2d:1"},
+        {true, {u""}, ""},
+    };
+    for (const Row& row : kRows) {
+        std::vector<mc::TextPart> parts;
+        for (const auto& text : row.parts) {
+            mc::Style style;
+            style.color = std::uint32_t(parts.size() + 1);
+            parts.push_back({style, text});
+        }
+        mc::Language::rightToLeft = row.rtl;
+        std::string got;
+        for (const mc::StyledRun& run : mc::visualOrder(parts))
+            for (std::size_t i = 0; i < run.text.size(); i++) {
+                char one[40];
+                std::snprintf(one, sizeof one, "%s%s%x:%x", got.empty() ? "" : " ", i == (run.back ? run.text.size() - 1 : 0) ? "|" : "", unsigned(run.text[i]), run.style.color.value_or(0));
+                got += one;
+            }
+        mc::Language::rightToLeft = false;
+        if (got != row.want) throw std::runtime_error(std::string("오른쪽부터 쓰는 글: 바닐라 ") + row.want + " / 우리 " + got);
+    }
+}
+
 int wmain(int argc, wchar_t** argv) try {
+    rightToLeft();
     SetConsoleOutputCP(CP_UTF8);
     if (argc != 3) return std::puts("사용: verify_fonts <oracle 폴더> <freetype.dll>"), 2;
     std::vector<std::filesystem::path> files;

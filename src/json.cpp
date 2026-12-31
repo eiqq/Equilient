@@ -11,8 +11,9 @@ public:
         if (s.substr(0, 3) == "\xEF\xBB\xBF") at = 3;
     }
 
-    Json document() {
+    Json document(bool whole = true) {
         Json j = value(0);
+        if (!whole) return j;
         space();
         if (at != s.size()) fail("something follows the end");
         return j;
@@ -205,6 +206,9 @@ private:
 };
 
 Json Json::parse(std::string_view text, bool lenient) { return JsonParser(text, lenient).document(); }
+Json Json::first(std::string_view text) { return JsonParser(text, false).document(false); }
+
+std::string Json::word() const { return is(Type::Bool) ? boolean() ? "true" : "false" : is(Type::Number) ? text : string(); }
 
 static const Json& need(const Json& j, Json::Type t, const char* what) {
     if (j.type != t) throw JsonError(std::string("JSON 값이 ") + what + " 아님");

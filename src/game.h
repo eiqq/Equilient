@@ -94,6 +94,7 @@ private:
     std::map<int, Mining> mining;  // 부수는 엔티티 번호
     std::vector<packet::BlockEvent> nextEvents;
     bool running_ = true;
+    std::uint64_t cameraLife = 0;  // SET_CAMERA 가 고른 그 몸. 같은 번호로 새로 나타난 것은 아니다
     int cameraId = -1, dying = 0;  // dying: 죽은 뒤로 흐른 틱
     bool receivedHealth = false;
     bool watchingSpectator = false;

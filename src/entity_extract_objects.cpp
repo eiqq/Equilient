@@ -62,14 +62,14 @@ void frame(EntityView& v, const EntityExtract& c, bool changed) {
     if (changed) {
         const auto& item = v.item("item");
         const auto* map = item.empty() ? nullptr : item.component("minecraft:map_id");
-        v.data.set("framedMap", map ? map->i32() : -1);
+        v.data.set("framedMap", map ? map->i32() : kNoMap);
     }
     // 지도가 액자보다 늦게 오는 경우가 있다.
-    const int requested = v.i("framedMap", -1);
-    const int map = requested >= 0 && c.maps && c.maps->info(requested) ? requested : -1;
-    if (changed || v.i("mapId", -1) != map) {
+    const int requested = v.i("framedMap", kNoMap);
+    const int map = requested != kNoMap && c.maps && c.maps->info(requested) ? requested : kNoMap;
+    if (changed || v.i("mapId", kNoMap) != map) {
         v.data.set("mapId", map);
-        if (c.blockModels) v.data.set("frameModel", c.blockModels->itemFrame(glow, map >= 0));
+        if (c.blockModels) v.data.set("frameModel", c.blockModels->itemFrame(glow, map != kNoMap));
     }
 }
 

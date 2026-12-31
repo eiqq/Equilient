@@ -113,7 +113,7 @@ bool striderCold(const Entity& e, const EntityExtract& c) {
     static const int cold = entityField("Strider.DATA_SUFFOCATING"), flags = entityField("Mob.DATA_MOB_FLAGS_ID");
     if (motion::value<int>(e, flags) & 1) return motion::value<bool>(e, cold);
     if (e.lavaDepth > 0) return false;
-    if (e.vehicle >= 0 && c.entities) {
+    if (e.rides() && c.entities) {
         const auto* lower = c.entities->find(e.vehicle);
         if (lower && lower->type == e.type && !motion::value<bool>(*lower, cold)) return false;
     }

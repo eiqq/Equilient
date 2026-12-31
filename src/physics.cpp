@@ -1,5 +1,7 @@
 #include "physics.h"
+#include "blocks.h"
 #include "matrix.h"
+#include "registries.h"
 
 #include <algorithm>
 #include <charconv>
@@ -80,6 +82,29 @@ struct Row {
     }
 };
 }  // namespace
+
+void BlockPhysics::retag(const Registries& registries, const Blocks& blocks) {  // dev/tools/oracle/BlockPhysics.java 가 태그에서 뽑은 것들
+    const auto set = [&](const char* tag, int flag, std::string_view always = {}) {
+        const auto* ids = registries.tag("minecraft:block", tag);
+        std::vector<char> on(blocks.types.size());
+        for (std::size_t i = 0; i < on.size(); i++) {
+            const std::string& name = blocks.types[i].name;
+            on[i] = (ids && ids->count(int(i))) || (!always.empty() && name.size() >= always.size() && name.compare(name.size() - always.size(), always.size(), always) == 0);
+        }
+        for (int i = std::min(size(), blocks.size()); i-- > 0;) {
+            int& flags = states[std::size_t(i)].flags;
+            flags = on[std::size_t(blocks[i].block)] ? flags | flag : flags & ~flag;
+        }
+    };
+    set("climbable", Climbable), set("can_glide_through", GlideThrough), set("suppresses_bounce", NoBounce), set("fences", Fence), set("walls", Wall, "fence_gate");
+    set("soul_speed_blocks", SoulSpeed), set("blocks_fluid_flow", FlowBarrier);
+    // 떨어진 거리를 지우는 것은 태그와 별개로 끝 차원의 관문과 차원문이 더 있다
+    std::vector<int> ends;
+    for (int i = std::min(size(), blocks.size()); i-- > 0;)
+        if (const std::string& name = blocks.type(i).name; name == "minecraft:end_gateway" || name == "minecraft:end_portal") ends.push_back(i);
+    set("fall_damage_resetting", FallReset);
+    for (const int i : ends) states[std::size_t(i)].flags |= FallReset;
+}
 
 BlockPhysics::BlockPhysics(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);

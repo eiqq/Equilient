@@ -227,7 +227,7 @@ int wmain(int argc, wchar_t** argv) try {
         for (int k = 0; k < 20; k++) hud->tick();
         if (game.gameMode == 3) game.gameMode = 0;
         std::vector<const Entity*> all;
-        game.entities.each([&](const Entity& e) { if (e.id != game.playerId && e.vehicle < 0) all.push_back(&e); });
+        game.entities.each([&](const Entity& e) { if (e.id != game.playerId && !e.rides()) all.push_back(&e); });
         int id = 1 << 24;
         for (int k = 1; k <= copies; k++)
             for (const Entity* e : all) {

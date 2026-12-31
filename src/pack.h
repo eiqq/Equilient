@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -25,6 +26,9 @@ std::pair<std::string, std::string> splitId(std::string_view id);  // 이름공�
 std::string fullId(std::string_view id);                           // "stone" -> "minecraft:stone"
 bool validNamespace(std::string_view s);
 bool validPath(std::string_view s);
+
+// 자바의 정규식을 읽는다. ponytail: 맨 앞의 (?i) 만 옮긴다. 뒤돌아보기와 \p{..} 따위는 ECMAScript 에 없어 std::regex_error 가 난다
+std::regex javaPattern(const std::string& text);
 
 class Pack {
 public:

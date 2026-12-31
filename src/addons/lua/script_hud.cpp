@@ -297,7 +297,7 @@ bool View::keys(Options& options, Hud&) {  // 틱마다, 화면이 떠 있지 �
             if (held[i]) tell(false);
             tell(true);
         }
-        if (const bool down = options.keys.isDown(bound[i]); held[i] != down && down != lifts) tell(down);
+        if (const bool down = options.keys.isPressed(bound[i]); held[i] != down && down != lifts) tell(down);
     }
     return false;
 }
@@ -333,7 +333,7 @@ bool View::down(const std::string& id, bool& known) const {
         if (on.package.keys[i].first == id) {
             known = true;
             if (const auto* screen = at.ui.now ? at.ui.now() : nullptr) return screen->slotItem(0) && !screen->textArea() && held[i];
-            return (at.ui.now || !on.screen) && (held[i] || at.ui.options.keys.isDown(bound[i]));
+            return (at.ui.now || !on.screen) && (held[i] || at.ui.options.keys.isPressed(bound[i]));
         }
     return known = false;
 }

@@ -314,10 +314,10 @@ void Link::lead(int steps, double ahead, int most) {  // GCB-mod 의 MountPredic
     const auto square = [](const Double3& v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; };
     Game& game = to.game;
     const Entity* me = game.entities.find(game.playerId);
-    Entity* v = me && me->vehicle >= 0 ? game.entities.find(me->vehicle) : nullptr;
+    Entity* v = me && me->rides() ? game.entities.find(me->vehicle) : nullptr;
     if (!v || !motion::isMob(*v) || motion::controlled(*v, game.entities) || v->glide.kind == Glide::Direct) return release();
     Glide& g = v->glide;
-    if (mount.id != v->id) release(), mount.asked = true, mount.id = v->id, mount.steps = g.steps;
+    if (mount.life != v->life) release(), mount.asked = true, mount.id = v->id, mount.life = v->life, mount.steps = g.steps;
     g.steps = steps;
     const auto target = [&] { return g.active() ? g.target.pos : v->pos; };
     const auto predict = [&](const Double3& way, double k) {
@@ -341,7 +341,7 @@ void Link::lead(int steps, double ahead, int most) {  // GCB-mod 의 MountPredic
 }
 
 void Link::release() {
-    if (Entity* old = mount.id >= 0 ? to.game.entities.find(mount.id) : nullptr) old->glide.steps = mount.steps;
+    if (Entity* old = to.game.entities.find(mount.id); old && old->life == mount.life) old->glide.steps = mount.steps;
     mount = {};
 }
 

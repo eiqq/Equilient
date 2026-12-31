@@ -22,6 +22,7 @@ public:
     Gizmos* gizmos = nullptr;
     const Interaction* play = nullptr;
 
+    void events();  // Game::tick 다음에. 시간이 멈췄어도: 뚜껑이 어디로 갈지는 바로 정해지고 움직이는 것만 멈춘다
     void tick();   // Game::tick 다음에
     void clear();  // 월드에 새로 들어갔을 때
     void submit(Features& out, const Camera& camera, float partial, const Terrain& terrain, const ItemContext& level);

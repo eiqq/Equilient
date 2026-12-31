@@ -10,6 +10,8 @@ namespace mc {
 struct PhysicsVec { double x = 0, y = 0, z = 0; };
 struct PhysicsBox { PhysicsVec min, max; };
 class PlayerPhysics;
+class Blocks;
+class Registries;
 
 struct PhysicsWorld {
     virtual ~PhysicsWorld() = default;
@@ -34,6 +36,7 @@ public:
     explicit BlockPhysics(const std::filesystem::path& path = "data/block_physics.tsv");
     int size() const { return int(states.size()); }
     bool soulSpeed(int id) const;
+    void retag(const Registries& registries, const Blocks& blocks);  // 서버가 준 태그로 바꾼다. 데이터팩이 오를 수 있는 블록을 더하기도 한다
 
 private:
     friend struct PhysicsTick;

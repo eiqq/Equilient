@@ -1,6 +1,6 @@
 #pragma once
 // 글자 컴포넌트(바닐라 Component): NBT 나 JSON 에서 읽고, 언어 파일로 번역해, 스타일이 붙은 글자 줄로 편다.
-// 아랍·히브리 문자를 오른쪽부터 놓고 이어 쓰는 일은 하지 않는다 (적힌 순서대로 나온다).
+// 아랍·히브리 문자를 오른쪽부터 놓고 이어 쓰는 일은 bidi.h 가 한다.
 #include "json.h"
 #include "nbt.h"
 #include "pack.h"
@@ -54,6 +54,7 @@ struct Language {
     std::unordered_map<std::string, std::string> entries;
     std::function<Component(const std::string& name)> keybind;  // key.jump -> 지금 배정된 키의 이름. 없으면 번역 키로 본다
 
+    static inline bool rightToLeft = false;  // 고른 언어를 오른쪽부터 쓴다 (Language.isDefaultRightToLeft)
     static Language load(const Resources& resources, const std::string& code);  // en_us 위에 code 를 얹는다
 };
 
@@ -62,14 +63,16 @@ std::vector<TextPart> flatten(const Component& component, const Language& langua
 std::string plainText(const Component& component, const Language& language);  // Component.getString (UTF-8)
 
 // 같은 스타일로 이어지는 글자들. 바닐라의 position 은 묶음마다 0 부터라, 묶음의 첫 글자만 밑줄이 1 왼쪽에서 시작한다
-struct StyledRun { Style style; std::u32string text; };
+struct StyledRun { Style style; std::u32string text; bool back = false; };  // back: 뒤집어 놓았다. 묶음의 첫 글자는 맨 오른쪽 것이다
 using StyledText = std::vector<StyledRun>;                 // 바닐라 FormattedCharSequence
-StyledText visualOrder(const std::vector<TextPart>& parts);  // Language.getVisualOrder
+StyledText visualOrder(const std::vector<TextPart>& parts, bool plain = false);  // Language.getVisualOrder. plain: 글자 그대로 그리는 것 (Font.prepareText(String)). 오른쪽부터 쓰는 언어일 때만 순서를 본다
 
 // StringDecomposer.iterateFormatted: § 코드를 풀며 글자마다 sink(UTF-16 자리, 스타일, 글자). sink 가 거짓을 내면 멈추고 거짓
 bool decompose(std::u16string_view text, Style style, const Style& reset, const std::function<bool(int, const Style&, char32_t)>& sink);
 
 std::u16string utf16(std::string_view utf8);
+char16_t lowerCase(char16_t c);  // 언어를 따지지 않는다 (Character.toLowerCase, Locale.ROOT)
+char16_t upperCase(char16_t c);
 std::u32string utf32(std::string_view utf8);
 
 }  // namespace mc

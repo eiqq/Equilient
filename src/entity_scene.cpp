@@ -1,4 +1,5 @@
 #include "entity_scene.h"
+#include "teams.h"
 #include "addons/addon_api.h"
 #include "entity_extract.h"
 #include "entity_look.h"
@@ -104,11 +105,11 @@ EntityScene::EntityScene(Assets assets) : a(assets), callbacks(assets.drawer.cal
 void EntityScene::tick() {
     for (auto it = views.begin(); it != views.end();) {
         const Entity* e = a.game.entities.find(it->first);
-        // 같은 번호로 새로 나타난 것은 나이가 되돌아간다
-        it = e && !e->display && e->age >= it->second.view.tickCount ? std::next(it) : views.erase(it);
+        it = e && !e->display && e->life == it->second.life && e->age >= it->second.view.tickCount ? std::next(it) : views.erase(it);
     }
     a.game.entities.eachActor([&](const Entity& e) {
         Shown& s = views[e.id];
+        s.life = e.life;
         EntityView& v = s.view;
         if (eyes && e.id == a.game.playerId) {
             if (a.game.ready) eyes->tickBody(v, a.game, *play);
@@ -134,7 +135,7 @@ bool EntityScene::visible(const Entity& e, const Double3& at, const Camera& came
     if (!e.passengers.empty()) {
         const auto& entities = a.game.entities;
         const auto* rider = entities.find(a.game.playerId);
-        for (auto left = entities.size(); left && rider && rider->vehicle >= 0; --left) {
+        for (auto left = entities.size(); left && rider && rider->rides(); --left) {
             if (rider->vehicle == e.id) return section();
             rider = entities.find(rider->vehicle);
         }
@@ -149,7 +150,7 @@ bool EntityScene::visible(const Entity& e, const Double3& at, const Camera& came
         if (d.width != 0 && h != 0 && !camera.sees(x - w, y - 0.5f, z - w, x + w, y + h + 0.5f, z + w)) return false;
     } else {
         const EntityType& type = entityType(e.type);
-        enum Sight : std::uint8_t { Unknown, BySize, Arrow, Frame, Bolt, Near, Knot, Hook, Dragon, Guardian, Crystal, Shulker, Trident, Sniffer, HappyGhast, Cart, LoadedCart };
+        enum Sight : std::uint8_t { Unknown, BySize, Arrow, Frame, Bolt, Near, Knot, Hook, Dragon, Guardian, Crystal, Shulker, Trident, Sniffer, HappyGhast, Sized, Cart, LoadedCart };
         static std::vector<Sight> sights;
         if (sights.size() <= std::size_t(e.type)) sights.resize(std::size_t(e.type) + 1, Unknown);
         Sight& sight = sights[std::size_t(e.type)];
@@ -160,9 +161,9 @@ bool EntityScene::visible(const Entity& e, const Double3& at, const Camera& came
                     n == "minecraft:fishing_bobber" ? Hook : n == "minecraft:firework_rocket" ? Near : n == "minecraft:leash_knot" ? Knot :
                     n == "minecraft:ender_dragon" ? Dragon : n == "minecraft:guardian" || n == "minecraft:elder_guardian" ? Guardian :
                     n == "minecraft:end_crystal" ? Crystal : n == "minecraft:shulker" ? Shulker : n == "minecraft:sniffer" ? Sniffer :
-                    n == "minecraft:happy_ghast" ? HappyGhast : n == "minecraft:minecart" ? Cart : n.find("_minecart") != n.npos ? LoadedCart : BySize;
+                    n == "minecraft:happy_ghast" ? HappyGhast : n == "minecraft:slime" || n == "minecraft:magma_cube" || n == "minecraft:sulfur_cube" ? Sized : n == "minecraft:minecart" ? Cart : n.find("_minecart") != n.npos ? LoadedCart : BySize;
         }
-        const auto dimensions = sight == Sniffer || sight == HappyGhast ? motion::size(e) : EntitySize{};
+        const auto dimensions = sight == Sniffer || sight == HappyGhast || sight == Sized ? motion::size(e) : EntitySize{};
         const double grown = dimensions.width > 0 ? 1.0 : e.scale();
         double w = dimensions.width > 0 ? dimensions.width : type.width * grown, h = dimensions.width > 0 ? dimensions.height : type.height * grown;
         double size = (w * 2 + h) / 3;  // AABB.getSize
@@ -304,7 +305,9 @@ void EntityScene::dress(Shown& s, const Entity& e, const EntityLook* style) {
     EntityView& v = s.view;
     const std::uint64_t stamp = style ? style->stamp : 0;
     v.gameTime = int(a.game.clocks.gameTime);
-    const bool same = s.look == stamp && s.data == e.revision && s.board == a.game.scoreboard.revision && s.players == a.game.playersRevision && s.skins == a.drawer.skins.revision;
+    bool lent = false;  // 주인이 나타나거나 떠났다
+    if (s.petAge >= 0 && s.petAge != e.age && s.board == a.game.scoreboard.revision) s.petAge = e.age, lent = teams::teamOf(a.game, e) != s.petTeam;
+    const bool same = !lent && s.look == stamp && s.data == e.revision && s.board == a.game.scoreboard.revision && s.players == a.game.playersRevision && s.skins == a.drawer.skins.revision;
     if (same) {
         v.seeInvisible = a.game.spectator() || s.friend_;
         holder.teamColor = s.teamColor;
@@ -330,13 +333,22 @@ void EntityScene::dress(Shown& s, const Entity& e, const EntityLook* style) {
     auto shown = nameOf(e, a.game.blocks, info ? &member : nullptr, style && style->has(EntityLook::NameAlways));
     const Scoreboard& board = a.game.scoreboard;
     const Scoreboard::Team *team = board.teamOf(member), *mine = nullptr;
+    static const int kTame = entityField("TamableAnimal.DATA_FLAGS_ID");
+    const auto* tame = e.get<int>(kTame);
+    const bool pet = !team && tame && (*tame & 4) && !board.teams.empty();
+    if (pet) team = teams::teamOf(a.game, e);  // 길들인 것은 주인의 팀이다 (TamableAnimal.getTeam)
+    s.petAge = pet ? e.age : -1, s.petTeam = team;
     if (const auto* me = a.game.myInfo()) mine = board.teamOf(me->profile.string("name"));
     v.data.erase("nameTag"), v.data.erase("scoreText"), v.data.erase("teamVisibility");
     if (given || shown) {
         s.name = tagOf(given ? *given : Scoreboard::decorate(isFrame(type) ? nullptr : team, std::move(*shown)));
         v.data["nameTag"] = string("이름");
     } else if (isFrame(type)) v.data["nameTag"] = string("");  // 액자에 붙인 이름은 뜨지 않는다
-    if (const auto line = board.belowName(member)) {
+    static const int kDescription = entityField("Mannequin.DATA_DESCRIPTION");
+    const Nbt* about = type == "minecraft:mannequin" ? e.get<Nbt>(kDescription) : nullptr;  // ClientMannequin.belowNameDisplay. 점수는 보지 않는다
+    if (type == "minecraft:mannequin") {
+        if (about && *about) s.below = tagOf(Component::fromNbt(*about)), v.data["scoreText"] = string("아래");
+    } else if (const auto line = board.belowName(member)) {
         s.below = tagOf(*line);
         v.data["scoreText"] = string("아래");
     }
@@ -439,6 +451,7 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
             return entity::effects(r);
         }
         Shown& s = views[e.id];
+        if (s.life != e.life) s = {}, s.life = e.life;  // 같은 번호의 다른 몸
         dressed = &s;
         EntityView& v = s.view;
         if (v.revision < 0) mc::tick(v, e);

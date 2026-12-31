@@ -278,7 +278,7 @@ void Interaction::initEntityUse(const std::filesystem::path& data) {
 }
 
 bool Interaction::rowing(const Entity& player) const {
-    const auto* v=player.vehicle>=0 ? g.entities.find(player.vehicle) : nullptr;
+    const auto* v=player.rides() ? g.entities.find(player.vehicle) : nullptr;
     if (!v || v->passengers.empty() || v->passengers.front()!=player.id) return false;
     const int kind=entityUse[v->type][Kind];
     return (kind==Boat || kind==ChestBoat) && (v->ridingKeys & (PlayerPhysics::Forward|PlayerPhysics::Backward|PlayerPhysics::Left|PlayerPhysics::Right));

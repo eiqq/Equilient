@@ -109,14 +109,6 @@ Nbt readNumberFormat(Reader& r, const Registries& reg) {
     return n;
 }
 
-Nbt chatDecoration(Reader& r) {
-    Nbt n = field("translation_key", string(r.utf())), parameters;
-    parameters.type = Nbt::List;
-    for (int i = wire::count(r); i > 0; i--) parameters.list.push_back(string(wire::enumName("ChatTypeDecoration.Parameter", r.varint())));
-    n.fields.emplace_back("parameters", std::move(parameters));
-    if (Nbt style = readTag(r); !style.fields.empty()) n.fields.emplace_back("style", std::move(style));
-    return n;
-}
 ChatBound chatBound(Reader& r, const Registries& reg) {
     ChatBound c;
     if (const int n = r.varint(); n == 0) {
@@ -382,6 +374,14 @@ SetText SetText::read(Reader& r, const Registries&) { return {readTag(r)}; }
 SetTitlesAnimation SetTitlesAnimation::read(Reader& r, const Registries&) { return {r.i32(), r.i32(), r.i32()}; }
 ClearTitles ClearTitles::read(Reader& r, const Registries&) { return {r.boolean()}; }
 SystemChat SystemChat::read(Reader& r, const Registries&) { return {readTag(r), r.boolean()}; }
+Nbt chatDecoration(Reader& r) {
+    Nbt n = field("translation_key", string(r.utf())), parameters;
+    parameters.type = Nbt::List;
+    for (int i = wire::count(r); i > 0; i--) parameters.list.push_back(string(wire::enumName("ChatTypeDecoration.Parameter", r.varint())));
+    n.fields.emplace_back("parameters", std::move(parameters));
+    if (Nbt style = readTag(r); !style.fields.empty()) n.fields.emplace_back("style", std::move(style));
+    return n;
+}
 DisguisedChat DisguisedChat::read(Reader& r, const Registries& reg) { return {readTag(r), chatBound(r, reg)}; }
 PlayerChat PlayerChat::read(Reader& r, const Registries& reg) {
     constexpr std::size_t kSignature = 256;

@@ -595,7 +595,7 @@ bool tickMount(Entity& e, const MotionContext& c, const Entity* player, const Mo
     if (e.standCounter > 0 && --e.standCounter == 0) update(e, horseFlags(), value<int>(e, horseFlags()) & ~32);
     if (!(value<int>(e, horseFlags()) & 32)) e.allowStandSliding = false;
     if (camel) {
-        if (value<bool>(e, dash) && e.dashCooldown < 50 && (e.onGround || e.inWater || e.inLava || e.vehicle >= 0)) update(e, dash, false);
+        if (value<bool>(e, dash) && e.dashCooldown < 50 && (e.onGround || e.inWater || e.inLava || e.rides())) update(e, dash, false);
         if (e.dashCooldown > 0) --e.dashCooldown;
         if (e.inWater && value<std::int64_t>(e, poseTime) < 0) {
             update(e, entityField("Entity.DATA_POSE"), std::string("standing"));
@@ -610,7 +610,7 @@ bool tickMount(Entity& e, const MotionContext& c, const Entity* player, const Mo
 void striderCold(Entity& e, const MotionContext& c) {
     static const int flags = entityField("Mob.DATA_MOB_FLAGS_ID"), cold = entityField("Strider.DATA_SUFFOCATING");
     if (!c.blocks || (value<int>(e, flags) & 1)) return;
-    const Entity* below = e.vehicle >= 0 ? c.entities.find(e.vehicle) : nullptr;
+    const Entity* below = e.rides() ? c.entities.find(e.vehicle) : nullptr;
     bool warm = e.lavaDepth > 0 || (below && below->type == e.type && !value<bool>(*below, cold));
     if (!warm) {
         const auto& reg = c.entities.registry();
@@ -661,7 +661,7 @@ void rideInput(Entity& e, const MotionContext& c) {
     if (!controlled(e, c.entities)) return;
     const auto& name = entityType(e.type).name;
     if (!steered(name) && mountDefaults(name)) chargeJump(e, c, name);
-    if (e.vehicle < 0) sendVehicle(e, c);
+    if (!e.rides()) sendVehicle(e, c);
 }
 
 bool vehicle(Entity& e, const MotionContext& c) {

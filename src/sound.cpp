@@ -94,14 +94,14 @@ Variant variant(const Json& j) {
 }
 
 void merge(Events& events, const std::vector<std::string>& files, const std::string& ns, const std::string& json) {
-    const Json root = Json::parse(json);
+    const Json root = Json::first(json);
     struct Registration { std::string id; Event event; bool replace; };
     std::vector<Registration> parsed;
     std::set<std::string> seen;
     for (const auto& [key, j] : root.fields()) {
         if (!j.is(Json::Type::Object) || !seen.insert(key).second) throw JsonError("소리 등록 오류");
         Event event;
-        if (const auto* sub = j.find("subtitle")) event.subtitle = sub->string();
+        if (const auto* sub = j.find("subtitle")) event.subtitle = sub->word();
         if (const auto* sounds = j.find("sounds")) {
             for (const auto& item : sounds->items()) {
                 Variant v = variant(item);

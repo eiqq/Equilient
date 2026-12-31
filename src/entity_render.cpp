@@ -36,8 +36,14 @@ const Json& EntityCallbacks::file(const std::string& id, bool meta) const {
     if (!fresh || !resources) return it->second;
     try {
         if (meta) {
-            if (const auto text = resources->readMeta(id)) it->second = Json::parse(*text);
-        } else if (const auto raw = resources->read(id)) it->second = Json::parse(*raw);
+            if (const auto text = resources->readMeta(id)) it->second = Json::first(*text);
+        } else if (const auto raw = resources->read(id)) {
+            Json read = Json::parse(*raw);
+            if (id.find(":equipment/") != id.npos)  // 층 하나가 틀리면 그 장비 정의가 통째로 없는 것이다 (EquipmentClientInfo.CODEC)
+                for (const auto& kind : read.at("layers").fields())
+                    for (const Json& layer : kind.second.items()) layer.at("texture").string();
+            it->second = std::move(read);
+        }
     } catch (const JsonError&) {}
     return it->second;
 }

@@ -29,7 +29,7 @@ std::shared_ptr<Pack> openPack(const std::filesystem::path& file) {
         auto raw = pack->read("pack.mcmeta");
         if (!raw) throw std::runtime_error("pack.mcmeta 가 없음");
         // PackMetadataSection.FALLBACK_TYPE은 버전을 못 읽어도 설명만 있으면 받는다.
-        const Json meta = Json::parse(*raw);
+        const Json meta = Json::first(*raw);
         Component::fromJson(meta.at("pack").at("description"));
         if (const auto* overlays = meta.find("overlays")) {
             for (const auto& row : overlays->at("entries").items()) {

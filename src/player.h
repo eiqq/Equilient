@@ -27,6 +27,7 @@ public:
 private:
     Game& game;
     BlockPhysics table;
+    int tagRevision = 0;
     PlayerPhysics physics;
     int life = -1;
     enum Contact { Boat = 1, Shulker = 2, Ghast = 4, Living = 8, HurtClient = 16 };

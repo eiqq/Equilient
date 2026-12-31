@@ -4,6 +4,7 @@
 #include "blocks.h"
 #include "registries.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -92,7 +93,8 @@ struct BlockEntity {
     BlockPos pos;
     int type = 0;  // minecraft:block_entity_type 번호
     Nbt data;      // 서버가 마지막으로 준 내용. 없으면 빈 값
-    int revision = 0;  // 내용이 올 때마다 다른 값이 된다
+    int revision = next();  // 새로 생기거나 내용이 올 때마다 다른 값이 된다. 같은 자리의 상자가 바로 머리로 바뀌어도 다르다
+    static int next() { static std::atomic<int> last{0}; return ++last; }
     PistonMotion piston;
 };
 

@@ -280,7 +280,7 @@ std::optional<Loaded> loadFile(const Resources& resources, const std::string& na
     float bias = 0;
     Sprite::Scaling scaling;
     if (const auto meta = resources.readMeta(file)) {
-        const Json j = Json::parse(*meta);
+        const Json j = Json::first(*meta);
         j.fields();
         if (const Json* a = j.find("animation")) {
             Animation& an = animation.emplace();
@@ -440,7 +440,7 @@ std::map<std::string, Loader> listSprites(const Resources& resources, const std:
                 } else if (type == "minecraft:filter") {
                     const Json& pattern = codec::at(s, "pattern");
                     const Json *ns = codec::find(pattern, "namespace"), *path = codec::find(pattern, "path");
-                    steps.push_back([&out, ns = std::regex(ns ? ns->string() : ""), path = std::regex(path ? path->string() : "")] {
+                    steps.push_back([&out, ns = javaPattern(ns ? ns->string() : ""), path = javaPattern(path ? path->string() : "")] {
                         for (auto it = out.begin(); it != out.end();) {
                             const auto [n, p] = splitId(it->first);
                             it = std::regex_search(n, ns) && std::regex_search(p, path) ? out.erase(it) : std::next(it);

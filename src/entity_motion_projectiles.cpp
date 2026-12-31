@@ -193,8 +193,8 @@ bool blockHit(const MotionContext& c, const Double3& from, Double3& to) {
 }
 
 int rootVehicle(const Entities& entities, const Entity* e) {
-    for (int i = 0; i < 16 && e && e->vehicle >= 0; ++i) e = entities.find(e->vehicle);
-    return e ? e->id : -1;
+    for (int i = 0; i < 16 && e && e->rides(); ++i) e = entities.find(e->vehicle);
+    return e ? e->id : Entity::kNobody;
 }
 
 bool alive(const Entity& e) {
@@ -210,7 +210,7 @@ bool entityHit(Entity& e, const MotionContext& c, Double3& to, bool arrow = fals
     if ((trident && e.dealtDamage) || c.entities.size() <= 1) return false;
     const Double3 diff = minus(to, e.pos);
     const double margin = std::clamp(float(e.age - 2) / 20, 0.0f, 0.3f);
-    const int owner = e.leftOwner ? -1 : rootVehicle(c.entities, c.entities.find(e.spawnData));
+    const int owner = e.leftOwner ? Entity::kNobody : rootVehicle(c.entities, c.entities.find(e.spawnData));
     const int pierce = arrow ? value<int>(e, fields().pierce) : 0;
     bool left = true;
     Box area = grow(bounds(e), 1);
@@ -219,7 +219,7 @@ bool entityHit(Entity& e, const MotionContext& c, Double3& to, bool arrow = fals
     std::vector<Hit> hits;
     c.entities.eachActor([&](const Entity& target) {
 #if MC >= 260400  // 겨눌 수 없는 주인과 그 일행도 본다 (Projectile.isOutsideOwnerCollisionRange)
-        if (owner >= 0 && left && rootVehicle(c.entities, &target) == owner) {
+        if (owner != Entity::kNobody && left && rootVehicle(c.entities, &target) == owner) {
             const Box b = bounds(target);
             bool near = true;
             for (std::size_t i = 0; i < 3; ++i) if (area.max[i] <= b.min[i] || area.min[i] >= b.max[i]) near = false;
@@ -232,7 +232,7 @@ bool entityHit(Entity& e, const MotionContext& c, Double3& to, bool arrow = fals
         if (isWind(n) && (isWind(name) || name == "minecraft:end_crystal")) return;
         const Box b = bounds(target);
         for (std::size_t i = 0; i < 3; ++i) if (area.max[i] <= b.min[i] || area.min[i] >= b.max[i]) return;
-        if (owner >= 0 && rootVehicle(c.entities, &target) == owner) { left = false; return; }
+        if (owner != Entity::kNobody && rootVehicle(c.entities, &target) == owner) { left = false; return; }
         if (pierce > 0 && std::find(e.pierced.begin(), e.pierced.end(), target.id) != e.pierced.end()) return;
         double t = intersection(arrow ? b : grow(b, margin), e.pos, diff);
         if (arrow && t == 1 && margin > 0) {

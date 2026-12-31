@@ -46,7 +46,7 @@ struct Check : PhysicsWorld {
     int block(int x, int y, int z) const override { return entities.context.block(x,y,z); }
     void passenger() {
         Entity* p = entities.find(entities.playerId);
-        const Entity* v = p && p->vehicle >= 0 ? entities.find(p->vehicle) : nullptr;
+        const Entity* v = p && p->rides() ? entities.find(p->vehicle) : nullptr;
         if (!v) return;
         if (!driver) driver.emplace(ground);
         driver->passenger = true;
@@ -100,7 +100,7 @@ struct Check : PhysicsWorld {
         compare("yaw",r.f32(),e.yRot); compare("pitch",r.f32(),e.xRot);
         compare("old yaw",r.f32(),e.oldYRot); compare("old pitch",r.f32(),e.oldXRot);
         compare("ground",r.boolean(),e.onGround); compare("glide",r.boolean(),e.glide.active());
-        compare("vehicle",r.i32(),e.vehicle);
+        compare("vehicle",r.i32(),e.rides() ? e.vehicle : -1);
         if (name=="end_crystal") compare("crystal time",r.i32(),e.crystalTime);
         if (r.boolean()) {
             compare("head",r.f32(),e.headYRot); compare("old head",r.f32(),e.oldHeadYRot);

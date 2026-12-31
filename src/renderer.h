@@ -64,7 +64,7 @@ public:
     bool guiSame(const std::function<void(GuiGraphics&)>& draw);  // 검사용: 지금 새로 만들어도 지난번 것과 같은가
     static int guiScale(int width, int height, const Options& options);  // Window.calculateScale
 
-    void reloadTerrain() { epoch = -1; }  // 지형을 처음부터 다시 만든다 (F3+A)
+    void reloadTerrain() { viewDistance = -1; }  // 지형을 처음부터 다시 만든다 (F3+A)
     bool busy() const { return terrain && terrain->busy(); }
     bool ready(int x, int y, int z) const { return terrain && terrain->compiled(x, y, z); }  // 이 블록이 있는 구역을 그릴 준비가 됐나
     Terrain::Stats terrainStats() { return terrain ? terrain->stats() : Terrain::Stats{}; }

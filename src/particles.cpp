@@ -519,10 +519,12 @@ void ParticleEngine::reload(const Resources& packs,const Atlas& atlas) {
         auto& def=pair.second;
         if (!def.textured) continue;
         def.frames.clear();
-        if (const auto data=packs.read("minecraft:particles/"+pair.first+".json")) {
-            const auto json=Json::parse(*data);
+        if (const auto data=packs.read("minecraft:particles/"+pair.first+".json")) try {
+            const auto json=Json::first(*data);
             if (const auto* list=codec::find(json,"textures"))
                 for (const auto& id:list->items()) def.frames.push_back(&atlas.find(codec::id(id)));
+        } catch (const JsonError& e) {  // 바닐라도 이 파일 하나 때문에 팩을 통째로 못 읽은 것으로 친다. 어느 파일인지는 기록에 남긴다
+            throw JsonError("particles/"+pair.first+".json: "+e.what());
         }
         if (def.frames.empty()) def.frames.push_back(&atlas.missing());
     }

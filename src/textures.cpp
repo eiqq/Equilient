@@ -17,7 +17,7 @@ const LoadedTexture& Textures::get(const std::string& id) {
     if (image) {
         try {
             if (const auto meta = resources.readMeta(id)) {
-                const Json json = Json::parse(*meta);
+                const Json json = Json::first(*meta);
                 if (const Json* t = json.find("texture")) {
                     sampler.linearMin = sampler.linearMag = t->boolean("blur", false);
                     sampler.repeatU = sampler.repeatV = !t->boolean("clamp", false);
@@ -52,7 +52,7 @@ std::string Textures::paletted(const std::string& base, const std::string& palet
     const auto [ns, path] = splitId(base);
     try {
         if (const auto meta = resources.readMeta(ns + ":textures/" + path + ".png")) {
-            const Json parsed = Json::parse(*meta);  // section 이 이것을 가리킨다
+            const Json parsed = Json::first(*meta);  // section 이 이것을 가리킨다
             if (const Json* section = parsed.find("palette")) from = fullId(section->string("base_palette", ""));
         }
     } catch (const JsonError&) {

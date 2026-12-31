@@ -30,7 +30,7 @@ bool hasField(const Entity& e, int index, std::string_view name) {
 }
 
 const Entity* vehicle(const Entities& world, const Entity* e) {
-    for (std::size_t n = world.size(); n && e->vehicle >= 0; --n) {
+    for (std::size_t n = world.size(); n && e->rides(); --n) {
         const auto* next = world.find(e->vehicle);
         if (!next) break;
         e = next;
@@ -79,7 +79,7 @@ bool pushesPlayer(const Game& game, const Entity& source) {
     if (game.spectator() || game.health <= 0 || source.removed || source.id == game.playerId) return false;
     const Entity* me = game.entities.find(game.playerId);
     if (!me || me->removed || !me->passengers.empty()) return false;
-    if (me->vehicle >= 0 && vehicle(game.entities, me) == vehicle(game.entities, &source)) return false;
+    if (me->rides() && vehicle(game.entities, me) == vehicle(game.entities, &source)) return false;
     static const int pose = entityField("Entity.DATA_POSE");
     if (const auto* p = me->get<std::string>(pose); p && *p == "sleeping") return false;
     const auto& type = entityType(source.type).name;

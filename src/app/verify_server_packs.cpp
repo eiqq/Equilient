@@ -1,4 +1,6 @@
 // ServerPackManager의 요청 순서, 취소, 묶음 실패와 복구. 소켓과 렌더러 없이 돌린다.
+#include "../item_codec.h"
+#include "../json.h"
 #include "../server_packs.h"
 #include "../server_list.h"
 
@@ -52,6 +54,89 @@ void zips() {
     bool refused = false;
     try { refused = !Pack::fromZip(make(false, "", "", 3), true)->read("assets/a/b.txt"); } catch (const std::exception&) { refused = true; }
     check(refused, "애드온의 꾸러미는 거짓 크기를 받지 않는다");
+}
+
+// JSON 뒤에 붙은 글. 기대하는 답은 진짜 바닐라의 GsonHelper.parse, CuboidModel, ResourceMetadata 와 StrictJsonParser 에 같은 글을 넣어 얻었다 (12/31)
+void tails() {
+    const auto takes = [](Json (*read)(std::string_view), const std::string& text) { try { return read(text).at("a").integer() == 1; } catch (const JsonError&) { return false; } };
+    const auto strict = [](std::string_view text) { return Json::parse(text); };
+    for (const char* tail : {"Taking Inventory: Painting", "}", "\n}\n", ",", "{\"a\":2}", " // x"})
+        check(takes(Json::first, std::string("{\"a\":1}") + tail) && !takes(strict, std::string("{\"a\":1}") + tail), tail);
+    check(takes(Json::first, "{\"a\":1}\n") && takes(strict, "{\"a\":1}\n"), "빈 줄");
+    for (const char* wrong : {"", "x {\"a\":1}", "{\"a\":1"}) check(!takes(Json::first, wrong), wrong);
+}
+
+// 진짜 바닐라의 TagParser.parseFully 에 같은 글을 넣어 받은 답이다 (26.3 과 26.4 가 같다). nullptr 은 거절
+void snbts() {
+    static const std::pair<const char*, const char*> kAnswers[] = {
+        {R"~({skin:blue})~", R"~({skin:"blue"})~"},
+        {R"~({skin: 'blue'})~", R"~({skin:"blue"})~"},
+        {R"~({ skin : "blue" , n : 1b , })~", R"~({n:1b,skin:"blue"})~"},
+        {R"~({a:true,b:FALSE,c:True})~", R"~({a:1b,b:0b,c:1b})~"},
+        {R"~({a:1,b:-2s,c:3L,d:4B,e:5S,f:6l,g:7i})~", R"~({a:1,b:-2s,c:3L,d:4b,e:5s,f:6L,g:7})~"},
+        {R"~({a:1.5,b:.5f,c:2.,d:3F,e:4d,f:1e3,g:1E-2f})~", R"~({a:1.5d,b:0.5f,c:2.0d,d:3.0f,e:4.0d,f:1000.0d,g:0.01f})~"},
+        {R"~({a:1_000,b:0x1F,c:0b101,d:0b,e:255ub,f:0xFFsb})~", nullptr},
+        {R"~({a:300b})~", nullptr},
+        {R"~({a:200b})~", nullptr},
+        {R"~({a:-128b})~", R"~({a:-128b})~"},
+        {R"~({a:01})~", nullptr},
+        {R"~({a:5abc})~", nullptr},
+        {R"~({a:+7})~", R"~({a:7})~"},
+        {R"~({a:[1,2,3]})~", R"~({a:[1,2,3]})~"},
+        {R"~({a:[ 1 , 2 , ]})~", R"~({a:[1,2]})~"},
+        {R"~({a:[B;1b,2b]})~", R"~({a:[B;1B,2B]})~"},
+        {R"~({a:[I; 1, 2]})~", R"~({a:[I;1,2]})~"},
+        {R"~({a:[L;1L,2]})~", R"~({a:[L;1L,2L]})~"},
+        {R"~({a:[I;1L]})~", nullptr},
+        {R"~({a:[B,C]})~", R"~({a:["B","C"]})~"},
+        {R"~({a:[Bob]})~", R"~({a:["Bob"]})~"},
+        {R"~({a:[]})~", R"~({a:[]})~"},
+        {R"~({a:{}})~", R"~({a:{}})~"},
+        {R"~({minecraft:x})~", R"~({minecraft:"x"})~"},
+        {R"~({'minecraft:x':1})~", R"~({"minecraft:x":1})~"},
+        {R"~({a b:1})~", nullptr},
+        {R"~({a:b c})~", nullptr},
+        {R"~({a:})~", nullptr},
+        {R"~({:1})~", nullptr},
+        {R"~({a:1}})~", nullptr},
+        {R"~({a:1} )~", R"~({a:1})~"},
+        {R"~( {a:1})~", R"~({a:1})~"},
+        {R"~({a:'it\'s \n \x41 \u00e9 \s|'})~", R"~({a:"it's \n A é  |"})~"},
+        {R"~({a:"\q"})~", nullptr},
+        {R"~({a-b.c+d_e:x-y.z})~", R"~({a-b.c+d_e:"x-y.z"})~"},
+        {R"~({a:minecraft:x})~", nullptr},
+        {R"~({a:"x",a:"y"})~", R"~({a:"y"})~"},
+        {R"~({a:1)~", nullptr},
+        {R"~()~", nullptr},
+        {R"~(blue)~", R"~("blue")~"},
+        {R"~(3)~", R"~(3)~"},
+        {R"~({a:-0x5})~", nullptr},
+        {R"~({a:2147483648})~", nullptr},
+        {R"~({a:9223372036854775807L})~", R"~({a:9223372036854775807L})~"},
+        {R"~({a:NaN})~", R"~({a:"NaN"})~"},
+        {R"~({a:1e400})~", nullptr},
+        {R"~({a:-})~", nullptr},
+        {R"~({a:--1})~", nullptr},
+        {R"~({a:1.2.3})~", nullptr},
+        {R"~({a:1,,b:2})~", nullptr},
+        {"{\ta:\n1}", R"~({a:1})~"},
+        {R"~({a:0})~", R"~({a:0})~"},
+        {R"~({a:-0})~", R"~({a:0})~"},
+        {R"~({a:00})~", nullptr},
+        {R"~({a:0.50})~", R"~({a:0.5d})~"},
+        {R"~({a:1f})~", R"~({a:1.0f})~"},
+        {R"~({a:_1})~", R"~({a:"_1"})~"},
+        {R"~({a:1_})~", nullptr},
+        {R"~({a:'한글'})~", R"~({a:"한글"})~"},
+        {R"~({한글:1})~", nullptr},
+    };
+    for (const char* ours : {R"~({"":1,"a b":{"":[]}})~", R"~({a:NaNd,b:Infinityf,c:-Infinityd,d:-9223372036854775808L,e:1.0E-4d,f:1.0E10f})~", R"~({a:"\x01\t\n'",b:'"',c:[B;-128B,127B],d:[L;-1L],e:["a",1,{}]})~"})
+        if (snbt(parseSnbt(ours)) != ours) throw std::runtime_error(std::string("쓴 것을 되읽음 ") + ours + " -> " + snbt(parseSnbt(ours)));
+    for (const auto& [text, want] : kAnswers) {
+        std::string got = "!";
+        try { got = snbt(parseSnbt(text)); } catch (const std::exception&) {}
+        if (got != (want ? want : "!")) throw std::runtime_error(std::string("SNBT ") + text + " -> " + got);
+    }
 }
 
 void packs() {
@@ -173,7 +258,7 @@ void servers() {
 }  // namespace
 
 int main() try {
-    zips(), packs();
+    zips(), tails(), snbts(), packs();
     vacuum();
     servers();
     return std::puts("server packs OK"), 0;

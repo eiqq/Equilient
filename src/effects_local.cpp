@@ -85,7 +85,7 @@ struct Effects::PlayerSounds {
     std::vector<BlockUse> uses;
     std::vector<unsigned short> useIndex;
     std::vector<unsigned char> flags;
-    int registryEpoch = -1, chimeTick = 0, vehicle = -1;
+    int registryEpoch = -1, tagRevision = -1, chimeTick = 0, vehicle = Entity::kNobody;
     float moveDist = 0, nextStep = 1, intensity = 0;
     double fall = 0;
     bool first = true, inWater = false, inColumn = false, inPortal = false, gliding = false, scoping = false, noSupport = false;
@@ -134,8 +134,8 @@ void Effects::resetPlayer() {
 }
 
 void Effects::PlayerSounds::prepare(const Game& g) {
-    if (!flags.empty() && registryEpoch == g.registryEpoch) return;
-    registryEpoch = g.registryEpoch;
+    if (!flags.empty() && registryEpoch == g.registryEpoch && tagRevision == g.registries.tagRevision) return;
+    registryEpoch = g.registryEpoch, tagRevision = g.registries.tagRevision;
     flags.assign(g.blocks.types.size(),0);
     auto mark = [&](const char* name, StepFlag mask) {
         if (auto ids = g.registries.tag("minecraft:block",name))
@@ -390,7 +390,7 @@ void Effects::PlayerSounds::loops(Effects& fx, const Entity& me, const PlayerPhy
         fx.start(std::move(req));
         return loop;
     };
-    const bool flying = p.fallFlying && me.vehicle < 0;
+    const bool flying = p.fallFlying && !me.rides();
     if (!gliding && flying) wings = begin("minecraft:item.elytra.flying",Source::PLAYERS,{},true);
     gliding = flying;
     if (wings && ++wings->age > 20 && !flying) wings.reset();
@@ -403,11 +403,11 @@ void Effects::PlayerSounds::loops(Effects& fx, const Entity& me, const PlayerPhy
         else if (l.age < 40) l.volume *= float(l.age-20)/20;
         l.pitch = l.volume > 0.8f ? 1.f+(l.volume-0.8f) : 1.f;
     }
-    const auto* ride = me.vehicle < 0 ? nullptr : fx.game.entities.find(me.vehicle);
+    const auto* ride = !me.rides() ? nullptr : fx.game.entities.find(me.vehicle);
     static const int silent = entityField("Entity.DATA_SILENT");
     const auto* quiet = ride ? ride->get<bool>(silent) : nullptr;
     if (vehicle != me.vehicle || !ride || (quiet && *quiet)) {
-        vehicle = ride ? me.vehicle : -1;
+        vehicle = ride ? me.vehicle : Entity::kNobody;
         riding[0].reset();
         riding[1].reset();
         if (!ride || (quiet && *quiet)) return;
@@ -596,7 +596,7 @@ void Effects::playerTick(const PlayerPhysics& p) {
     if (!me) return;
     ps->prepare(game);
     playerParticles(*me);
-    const bool mounted = me->vehicle >= 0;
+    const bool mounted = me->rides();
     const bool spectator = game.spectator() || (!mounted && p.spectator);
     const Double3 pos = mounted ? me->pos : Double3{p.position.x,p.position.y,p.position.z};
     ambience().underwater(p.underWater);

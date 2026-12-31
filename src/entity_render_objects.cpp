@@ -228,11 +228,12 @@ void itemFrame(const Render& r) {
     ItemStack temp;
     const auto& item = objectItem(v, temp);
     const int rotation = v.i("DATA_ROTATION", v.i("rotation"));
-    int mapId = v.i("mapId", -2);
-    if (mapId == -2 && r.cb.map) {
-        if (const auto* map = item.component("minecraft:map_id")) mapId = map->i32();
+    int mapId = v.i("mapId", kAskMap);
+    if (mapId == kAskMap) {
+        const auto* map = r.cb.map ? item.component("minecraft:map_id") : nullptr;
+        mapId = map ? map->i32() : kNoMap;
     }
-    if (mapId >= 0) {
+    if (mapId != kNoMap) {
         p.rotateZ(float(rotation % 4 * 2) * 360 / 8 * kDegToRad).rotateZ(kPi);
         p.scale(1.0f / 128, 1.0f / 128, 1.0f / 128).translate(-64, -64, 0).translate(0, 0, -1);
         const int lit = glow ? 15728850 : v.light;

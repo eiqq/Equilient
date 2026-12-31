@@ -302,7 +302,7 @@ int wmain(int argc, wchar_t** argv) try {
             auto pack = userPack({home, official}, *it);
             if (!pack && it->compare(0, 5, "file/") != 0 && !keep) pack = userPack({home, official}, "file/" + *it);
             if (pack) {
-                fits = packCompatibility(Json::parse(pack->read("pack.mcmeta").value_or("{}")).at("pack")).empty();
+                fits = packCompatibility(Json::first(pack->read("pack.mcmeta").value_or("{}")).at("pack")).empty();
                 keep = fits || std::find(old.begin(), old.end(), *it) != old.end();
             }
         } catch (const std::exception&) {}

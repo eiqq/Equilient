@@ -209,6 +209,7 @@ void ScreenStack::button(const WindowEvent& e, bool down) {
 
 void ScreenStack::key(const WindowEvent& e, bool down) {
     KeyBinds& keys = host.options.keys;
+    if (screen && !e.repeat) keys.inScreen(e.key);
     if ((addons::Controls::press || keys.filtering()) && keys.intercept(e.key, down, e.repeat, playable && !screen && !overlay)) return;
     if (auto layer = extra; layer && screen && !screen->choosingKey() && (e.key != 41 || layer->choosingKey()) && layer->inputCaptured()) {
         const KeyPress press{e.key, e.code, {e.mods}, e.repeat};
@@ -244,7 +245,7 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
         const std::uint64_t serial = before->serial;
         const bool notify = host.spare && !e.repeat && e.key && e.key != 41 && before->slotItem(0) && !before->textArea();
         const bool handled = down ? screen->key(press) : screen->keyUp(press);
-        if (notify && screen && screen->serial == serial && !screen->textArea()) host.spare(e.key, down);
+        if (notify && screen && screen->serial == serial && !screen->textArea()) host.spare(e.key, down), keys.inScreen(e.key, down);
         if (handled) {
             if (down && !screen) keys.set(e.key, false);
             return;

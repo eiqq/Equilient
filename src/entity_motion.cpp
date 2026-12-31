@@ -180,17 +180,17 @@ void orb(Entity& e,const MotionContext& c) {
         v={kick(),0.2f,kick()};
     }
     const Entity* target=c.entities.find(e.following);
-    if (!target || length2(difference(target->pos,e.pos))>64) {
+    if (!target || c.entities.spectates(*target) || length2(difference(target->pos,e.pos))>64) {
         target=nullptr;
         double best=64;
         c.entities.eachActor([&](const Entity& p) {
             if (entityType(p.type).name!="minecraft:player") return;
             const double d=length2(difference(p.pos,e.pos));
-            if (d<best) best=d,target=&p;
+            if (d<best && !c.entities.spectates(p)) best=d,target=&p;
         });
         static const int health = entityField("LivingEntity.DATA_HEALTH_ID");
         if (target && value<float>(*target,health,1)<=0) target=nullptr;
-        e.following=target ? target->id : -1;
+        e.following=target ? target->id : Entity::kNobody;
     }
     if (target) {
         auto to=difference(target->pos,e.pos);

@@ -204,6 +204,11 @@ std::shared_ptr<Pack> Pack::subtree(std::string_view prefix) const {
     return out;
 }
 
+std::regex javaPattern(const std::string& text) {
+    const bool any = text.compare(0, 4, "(?i)") == 0;
+    return std::regex(any ? text.substr(4) : text, any ? std::regex::ECMAScript | std::regex::icase : std::regex::ECMAScript);
+}
+
 struct Pack::Blocked { std::vector<std::pair<std::regex, std::regex>> rules; };
 
 void Pack::applyMetadata(bool whole) {
@@ -214,7 +219,7 @@ void Pack::applyMetadata(bool whole) {
     std::vector<std::string> overlays;
     if (const auto meta = files.find("pack.mcmeta"); meta != files.end()) {
         try {
-            const Json j = Json::parse(load(meta->second));
+            const Json j = Json::first(load(meta->second));
             if (const Json* o = j.find("overlays"))
                 for (const Json& e : o->at("entries").items())
                     if (applies(e)) overlays.push_back(e.at("directory").string());
@@ -222,10 +227,10 @@ void Pack::applyMetadata(bool whole) {
             overlays.clear();  // 바닐라도 못 읽으면 없는 것으로 친다
         }
         try {
-            const Json j = Json::parse(load(meta->second));
+            const Json j = Json::first(load(meta->second));
             if (const Json* f = j.find("filter")) {
                 auto all = std::make_shared<Blocked>();
-                for (const Json& b : f->at("block").items()) all->rules.emplace_back(b.string("namespace", ".*"), b.string("path", ".*"));
+                for (const Json& b : f->at("block").items()) all->rules.emplace_back(javaPattern(b.string("namespace", ".*")), javaPattern(b.string("path", ".*")));
                 blocked = std::move(all);
             }
         } catch (const std::exception&) {}  // 정규식이 틀려도 바닐라는 거르기만 없는 것으로 친다 (MultiPackResourceManager.getPackFilterSection)

@@ -56,9 +56,12 @@ private:
     BlockEntityCallbacks callbacks;
     struct Shown {
         EntityView view;
+        std::uint64_t life = 0;  // 어느 몸의 것인가 (Entity::life)
         bool hideHud = false, picked = false, highlighted = false;
         // 스킨, 이름표, 팀: 아래 다섯 가운데 하나라도 바뀌었을 때만 다시 만든다
         int data = -1, board = -1, players = -1, skins = -1;
+        int petAge = -1;                              // 제 팀이 없는 길들인 짐승: 팀을 마지막으로 본 나이. 주인이 오고 간다
+        const Scoreboard::Team* petTeam = nullptr;
         std::uint64_t look = 0;  // 그리고 애드온이 정한 모습 (EntityLook::stamp)
         Tag name, below;
         std::optional<int> teamColor;

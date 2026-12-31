@@ -107,7 +107,7 @@ std::int64_t boltSeed(LegacyRandom& random) {
 }
 
 void setPosition(Entity& e, Double3 pos) {
-    if (entityType(e.type).name == "minecraft:shulker" && e.vehicle < 0) {
+    if (entityType(e.type).name == "minecraft:shulker" && !e.rides()) {
         pos = {std::floor(pos[0]) + 0.5, std::floor(pos[1] + 0.5), std::floor(pos[2]) + 0.5};
         if (e.age && (std::floor(e.pos[0]) != std::floor(pos[0]) || std::floor(e.pos[1]) != pos[1] || std::floor(e.pos[2]) != std::floor(pos[2]))) {
             e.data[std::size_t(entityField("Shulker.DATA_PEEK_ID"))] = 0;
@@ -202,6 +202,24 @@ Double3 Entity::at(float t) const {
 
 Entities::Entities(const Registries& r) : registries(r) {}
 
+void Entities::findCrystal(Entity& e) {  // EnderDragon.checkCrystals
+    static const int kHealth = entityField("LivingEntity.DATA_HEALTH_ID"), kCrystal = registries.id("minecraft:entity_type", "end_crystal");
+    auto& d = *e.dragon;
+    if (value<float>(e, kHealth) <= 0) return;
+    if (const Entity* now = find(d.crystal); !now || now->life != d.crystalLife) d.crystal = Entity::kNobody;
+    if (e.random.nextInt(10)) return;
+    d.crystal = Entity::kNobody;
+    const EntitySize body = motion::size(e);
+    double best = std::numeric_limits<double>::max();
+    eachActor([&](const Entity& c) {
+        if (c.type != kCrystal) return;
+        const EntitySize size = motion::size(c);
+        const double x = c.pos[0] - e.pos[0], y = c.pos[1] - e.pos[1], z = c.pos[2] - e.pos[2], wide = (double(body.width) + double(size.width)) / 2 + 32;
+        if (std::abs(x) >= wide || std::abs(z) >= wide || y >= double(body.height) + 32 || y + double(size.height) <= -32) return;
+        if (const double far = x * x + y * y + z * z; far < best) best = far, d.crystal = c.id, d.crystalLife = c.life;
+    });
+}
+
 void Entity::Dragon::tick(const Entity& e) {
     static const int flags = entityField("Mob.DATA_MOB_FLAGS_ID"), health = entityField("LivingEntity.DATA_HEALTH_ID"),
                      phaseId = entityField("EnderDragon.DATA_PHASE");
@@ -239,10 +257,17 @@ Entity* Entities::find(int id) {
     return it == all.end() ? nullptr : it->second.get();
 }
 
+bool Entities::spectates(const Entity& e) const {
+    if (e.info) return e.info->gameMode == 3;
+    const auto it = profiles ? profiles->find(e.uuid) : decltype(profiles->end()){};
+    return profiles && it != profiles->end() && it->second.gameMode == 3;
+}
+
 Entity& Entities::add(int id, int type) {
     remove(id);
     auto e = std::make_unique<Entity>();
-    e->id = id, e->type = type;
+    static std::uint64_t lives = 0;
+    e->id = id, e->type = type, e->life = ++lives;
     e->data = newEntityData(type, registries);
     const std::string& name = entityType(type).name;
     e->local = playerId == id;
@@ -342,7 +367,7 @@ void Entities::seatPlayer(const Entity& vehicle) {
     Entity* p = find(playerId);
     if (!p) return;
     const Entity* v = p;
-    while (v && v->vehicle >= 0 && v->vehicle != vehicle.id) v = find(v->vehicle);
+    while (v && v->rides() && v->vehicle != vehicle.id) v = find(v->vehicle);
     if (!v || v->vehicle != vehicle.id) return;
     if (v == p) place(*p, vehicle, std::size_t(std::find(vehicle.passengers.begin(), vehicle.passengers.end(), playerId) - vehicle.passengers.begin()));
     p->old = p->pos, p->oldYRot = p->yRot, p->oldXRot = p->xRot;
@@ -417,7 +442,8 @@ void Entities::updateDisplay(Entity& e) {
     const auto& name = entityType(e.type).name;
     if (d.contentChanged) {  // 패킷 직후에도 다음 틱 전까지는 지난 그림을 쓴다
         d.contentChanged = false;
-        d.contents++;
+        static int last = 0;  // 모든 디스플레이가 함께 센다. 플러그인은 글을 바꾸려고 같은 번호와 UUID 로 다시 소환하기도 한다
+        d.contents = ++last;
         if (name == "minecraft:text_display") {
             d.text = value<Nbt>(e, f.text);
             d.lineWidth = value<int>(e, f.width);
@@ -538,11 +564,11 @@ void Entities::tickOne(Entity& e) {
         if (dx*dx + dy*dy + dz*dz >= 3.46*3.46 || (*context.blocks)[context.block(x,y,z)].block != (*context.blocks)[jukebox].block)
             e.jukebox.reset();
     }
-    if (e.vehicle >= 0) e.motion = {};
+    if (e.rides()) e.motion = {};
     if (e.display) updateDisplay(e);
     else if (!e.local) {
         simulate(e, context);
-        if (e.dragon) e.dragon->tick(e);
+        if (e.dragon) e.dragon->tick(e), findCrystal(e);
         static const int wither = registries.id("minecraft:entity_type", "wither");
         if (e.type == wither) tickWitherHeads(e, *this);
     }
@@ -568,7 +594,7 @@ void Entities::place(Entity& rider, const Entity& vehicle, std::size_t seat) {
 
 int Entities::root(const Entity& e) const {
     const Entity* p = &e;
-    for (std::size_t n = 0; p->vehicle >= 0 && n < all.size(); n++) {
+    for (std::size_t n = 0; p->rides() && n < all.size(); n++) {
         const Entity* up = find(p->vehicle);
         if (!up) break;
         p = up;
@@ -622,7 +648,7 @@ void Entities::tick(bool running, int simulationDistance) {
         if (e.damageCooldown > 0) --e.damageCooldown;
         tickOne(e);
         if (e.removed) removed.push_back(e.id);
-        if (Entity* v = e.vehicle >= 0 ? find(e.vehicle) : nullptr) {
+        if (Entity* v = e.rides() ? find(e.vehicle) : nullptr) {
             if (e.local && !v->passengers.empty() && v->passengers.front() == e.id) motion::rideInput(*v, context);
             place(e, *v, std::size_t(std::find(v->passengers.begin(), v->passengers.end(), e.id) - v->passengers.begin()));
         }
@@ -630,15 +656,15 @@ void Entities::tick(bool running, int simulationDistance) {
             if (Entity* p = find(id); p && p->vehicle == e.id && depth < kRiders) visit(*p, depth + 1);
     };
     for (std::size_t i = 0; i < order.size(); i++)
-        if (Entity& e = *order[i]; e.vehicle < 0 && (running || hasPlayer(e, 0))) visit(e, 0);
+        if (Entity& e = *order[i]; !e.rides() && (running || hasPlayer(e, 0))) visit(e, 0);
     for (int id : removed) remove(id);
 }
 
 void Entities::unlink(const Entity& e) {
     if (auto change = addons::Controls::entity) change(*this, e, false);
     for (const int p : e.passengers)
-        if (Entity* rider = find(p)) rider->vehicle = -1;
-    if (Entity* v = e.vehicle >= 0 ? find(e.vehicle) : nullptr) v->passengers.erase(std::remove(v->passengers.begin(), v->passengers.end(), e.id), v->passengers.end());
+        if (Entity* rider = find(p)) rider->vehicle = Entity::kNobody;
+    if (Entity* v = e.rides() ? find(e.vehicle) : nullptr) v->passengers.erase(std::remove(v->passengers.begin(), v->passengers.end(), e.id), v->passengers.end());
 }
 
 void Entities::remove(int id) {
@@ -659,7 +685,7 @@ bool Entities::handle(int packet, Reader r) {
             const auto p = packet::AddEntity::read(r, registries);
             if (profiles && entityType(p.type).name == "minecraft:player" && !profiles->count(p.uuid)) return true;
             Entity& e = add(p.id, p.type);
-            if (removedVehicle == p.id) removedVehicle = -1;
+            if (removedVehicle == p.id) removedVehicle = Entity::kNobody;
             e.uuid = p.uuid, e.spawnData = p.data, e.base = p.position;
             motion::vehicleMotion(e, p.movement);
             if (living(e.type)) e.bodyYRot = e.oldBodyYRot = e.headYRot = e.oldHeadYRot = p.yHeadRot;
@@ -680,7 +706,7 @@ bool Entities::handle(int packet, Reader r) {
             const auto ids = packet::RemoveEntities::read(r, registries).ids;
             std::unordered_set<const Entity*> gone;  // 수천 개가 한꺼번에 사라져도 order 는 한 번만 훑는다
             for (const int id : ids) {
-                for (const Entity* v = find(playerId); v && v->vehicle >= 0; v = find(v->vehicle))
+                for (const Entity* v = find(playerId); v && v->rides(); v = find(v->vehicle))
                     if (v->vehicle == id) { removedVehicle = id; break; }
                 if (const Entity* e = find(id)) unlink(*e), gone.insert(e);
             }
@@ -811,7 +837,7 @@ bool Entities::handle(int packet, Reader r) {
         case in::MOVE_VEHICLE: {
             const auto p = packet::MoveVehicle::read(r, registries);
             Entity* v = find(playerId);
-            while (v && v->vehicle >= 0) v = find(v->vehicle);
+            while (v && v->rides()) v = find(v->vehicle);
             if (v && v->id != playerId && motion::controlled(*v, *this)) {
                 const Double3& current = v->glide.active() ? v->glide.target.pos : v->pos;
                 double distance = 0;
@@ -944,11 +970,11 @@ bool Entities::handle(int packet, Reader r) {
             if (!v) return true;
             const auto& name = entityType(v->type).name;
             const Entity* player = find(playerId);
-            while (player && player->vehicle >= 0 && player->vehicle != v->id) player = find(player->vehicle);
+            while (player && player->rides() && player->vehicle != v->id) player = find(player->vehicle);
             const bool mounted = player && player->vehicle == v->id;
             for (const int id : v->passengers)
                 if (Entity* rider = find(id)) {
-                    rider->vehicle = -1;
+                    rider->vehicle = Entity::kNobody;
                     if (entityType(rider->type).name == "minecraft:shulker") rider->bodyYRot = rider->oldBodyYRot = 0;
                 }
             v->passengers.clear();
@@ -961,15 +987,15 @@ bool Entities::handle(int packet, Reader r) {
                     }
                     if (rider->vehicle == mount->id) continue;
                     const Entity* ancestor = mount;
-                    while (ancestor && ancestor != rider) ancestor = ancestor->vehicle >= 0 ? find(ancestor->vehicle) : nullptr;
+                    while (ancestor && ancestor != rider) ancestor = ancestor->rides() ? find(ancestor->vehicle) : nullptr;
                     if (ancestor) continue;
-                    if (Entity* before = rider->vehicle >= 0 ? find(rider->vehicle) : nullptr)
+                    if (Entity* before = rider->rides() ? find(rider->vehicle) : nullptr)
                         before->passengers.erase(std::remove(before->passengers.begin(), before->passengers.end(), id), before->passengers.end());
                     rider->vehicle = mount->id;
                     mount->passengers.push_back(id);
                     motion::mountRider(*rider, *mount);
                     if (id == playerId) {
-                        removedVehicle = -1;
+                        removedVehicle = Entity::kNobody;
                         justBoarded = !mounted;
                         if (v->cart) v->playerRotation = v->cartRotation;
                         if (!mounted && (name.find("_boat") != std::string::npos || name.find("_raft") != std::string::npos))

@@ -5,6 +5,7 @@
 
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -31,7 +32,7 @@ struct DisplayState {
     ItemStack item;
     Nbt text;
     int lineWidth = 200, style = 0;
-    int contents = 0;  // 위의 내용이 바뀔 때마다 커진다
+    int contents = 0;  // 위의 내용이 바뀔 때마다 커진다. 다른 디스플레이의 것과도 겹치지 않는다
     int background[2] = {0, 0}, opacity[2] = {-1, -1};           // 글자 디스플레이만
 
     float progress(int age, float partial) const;  // 그릴 때 부른다. 마지막 값이 다음 보간의 출발점이 되므로 기억한다
@@ -84,6 +85,7 @@ struct CartMotion {
 
 struct Entity {
     int id = 0, type = 0, spawnData = 0;
+    std::uint64_t life = 0;  // 소환된 몸마다 다르다. 같은 번호와 UUID 로 다시 온 것도 다른 몸이다
     Uuid uuid{};
     std::shared_ptr<const packet::PlayerInfo> info;  // 접속자 목록에서 빠진 뒤에도 쥐고 있는 것. 볼 때는 Game::infoOf (AbstractClientPlayer.playerInfo)
     Double3 pos{}, old{}, motion{};
@@ -94,7 +96,9 @@ struct Entity {
     int deathTime = 0;
     std::uint64_t lastTick = 0;
     int revision = 0;  // 메타데이터를 받을 때마다 커진다. 그리는 쪽이 만들어 둔 것을 다시 만들지 정한다
-    int vehicle = -1;
+    static constexpr int kNobody = std::numeric_limits<int>::min();  // 플러그인이 만든 엔티티는 번호가 음수이기도 하다
+    int vehicle = kNobody;
+    bool rides() const { return vehicle != kNobody; }
     std::vector<int> passengers;
     std::vector<EntityValue> data;                // 자리 = entityField(이름)
     std::map<std::string, ItemStack> equipment;   // "mainhand" ...
@@ -105,7 +109,7 @@ struct Entity {
     Glide glide;
     float bodyYRot = 0, oldBodyYRot = 0, stableHead = 0;
     unsigned lookAtSerial = 0;
-    int stableTicks = 0, motionSteps = 0, following = -1;
+    int stableTicks = 0, motionSteps = 0, following = kNobody;
     Double3 targetMotion{};
     bool horizontalCollision = false, verticalCollision = false, inWater = false, inLava = false, local = false, removed = false;
     Double3 stuck{};
@@ -123,6 +127,8 @@ struct Entity {
         struct Sample { double y; float yaw; };
         std::array<Sample,64> history{};
         int head = -1;
+        int crystal = kNobody;          // 회복시켜 주는 수정. 거기서 빛줄기가 온다
+        std::uint64_t crystalLife = 0;
         std::array<Double3,8> pos{}, old{};
         void tick(const Entity& e);
     };
@@ -211,7 +217,7 @@ public:
     void recordPlaying(Int3 pos, bool playing);
     bool skyFlash = false;
     std::map<std::string, double> baseAttributes;  // 내 몸의 속성에서 덧붙은 것을 뺀 값. 되살아나면 이것만 남는다
-    void clear() { all.clear(); order.clear(); actors.clear(); context.gameTime = 0; removedVehicle = -1; }
+    void clear() { all.clear(); order.clear(); actors.clear(); context.gameTime = 0; removedVehicle = Entity::kNobody; }
     MotionContext context{*this};
     bool justBoarded = false;  // SET_PASSENGERS 직후 하차 안내용
     std::uint64_t tickNumber = 0;  // 동결 중에도 플레이어와 그 탈것은 틱을 실행한다
@@ -223,6 +229,7 @@ public:
     template <class F> void each(F f) const { for (std::size_t i = 0; i < order.size(); i++) f(static_cast<const Entity&>(*order[i])); }  // 나타난 순서. 도는 동안 지우지 않는다
     template <class F> void eachActor(F f) const { for (std::size_t i = 0; i < actors.size(); i++) f(static_cast<const Entity&>(*actors[i])); }  // 디스플레이 셋만 뺀 것. 부딪히지도 겨눠지지도 않아서 그런 것을 찾을 때는 볼 까닭이 없다
     std::size_t size() const { return all.size(); }
+    bool spectates(const Entity& player) const;            // 관전 중인 플레이어
     int root(const Entity& e) const;                       // Entity.getRootVehicle 의 번호. 같으면 서로 부딪히지도 밀지도 않는다
     static constexpr int kRiders = 256;  // 바닐라는 끝까지 간다. 고리는 SET_PASSENGERS 에서 막으므로 스택이 넘치지 않을 만큼만
     void carry(const Entity& vehicle, int depth = 0);      // 틱 밖에서 움직인 것(내 몸)을 탄 것들이 따라온다
@@ -233,11 +240,12 @@ private:
     std::unordered_map<int, std::unique_ptr<Entity>> all;
     std::vector<Entity*> order;  // 나타난 차례
     std::vector<Entity*> actors;  // order 에서 디스플레이를 뺀 것
-    int removedVehicle = -1;
+    int removedVehicle = Entity::kNobody;
 
     void remove(int id);
     void unlink(const Entity& e);  // 탄 것과 태운 것의 연결을 끊는다
     void tickOne(Entity& e);
+    void findCrystal(Entity& dragon);
     void place(Entity& rider, const Entity& vehicle, std::size_t seat);
     void setData(Entity& e, std::vector<EntityDatum> values);
     void updateDisplay(Entity& e);

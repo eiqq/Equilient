@@ -19,6 +19,9 @@ public:
 
     // 틀리면 JsonError. lenient: 바닐라가 폰트와 언어 파일만 느슨하게 읽는 방식 (Gson lenient: 주석, 작은따옴표, 따옴표 없는 글자, ; 와 =)
     static Json parse(std::string_view text, bool lenient = false);
+    // 맨 앞의 값 하나만 읽고 그 뒤에 붙은 글은 보지 않는다 (GsonHelper.parse, fromJson). 바닐라는 입자, 모델, sounds.json, .mcmeta, credits.json 을 이렇게 읽고,
+    // 블록 상태, 아이템, 아틀라스, 장비, 셰이더 설정은 뒤에 무엇이 있으면 거절한다 (StrictJsonParser). 폰트와 언어 파일도 거절한다
+    static Json first(std::string_view text);
 
     Type type = Type::Null;
     bool is(Type t) const { return type == t; }
@@ -30,6 +33,7 @@ public:
     float f32() const;
     int integer() const;  // 소수는 버린다 (자바 intValue)
     const std::string& string() const;
+    std::string word() const;  // 글, 숫자, 참거짓을 글자로 (GsonHelper.convertToString). 나머지는 JsonError
     const std::vector<Json>& items() const;    // 배열
     const std::vector<Field>& fields() const;  // 객체, 적힌 순서대로
 

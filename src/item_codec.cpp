@@ -541,12 +541,20 @@ void write(const Nbt& n, std::string& out) {
     }
 }
 
+std::string utf8Of(char32_t c) {
+    if (c > 0x10FFFF) throw std::runtime_error("SNBT 가 틀림: 없는 글자 번호");
+    if (c < 0x80) return {char(c)};
+    if (c < 0x800) return {char(0xC0 | c >> 6), char(0x80 | (c & 63))};
+    if (c < 0x10000) return {char(0xE0 | c >> 12), char(0x80 | (c >> 6 & 63)), char(0x80 | (c & 63))};
+    return {char(0xF0 | c >> 18), char(0x80 | (c >> 12 & 63)), char(0x80 | (c >> 6 & 63)), char(0x80 | (c & 63))};
+}
+
 class SnbtParser {
 public:
     explicit SnbtParser(std::string_view text) : s(text) {}
     Nbt whole() {
         Nbt n = value();
-        if (at != s.size()) fail();
+        if (next(), at != s.size()) fail();
         return n;
     }
 
@@ -556,12 +564,17 @@ private:
 
     [[noreturn]] void fail() const { throw std::runtime_error("SNBT 가 틀림: " + std::string(s.substr(std::min(at, s.size()), 40))); }
     char peek() const { return at < s.size() ? s[at] : '\0'; }
+    char next() {  // 빈칸을 넘긴다
+        while (at < s.size() && (s[at] == ' ' || (s[at] >= '\t' && s[at] <= '\r'))) at++;
+        return peek();
+    }
     void expect(char c) {
-        if (peek() != c) fail();
+        if (next() != c) fail();
         at++;
     }
-    std::string word() {  // 구분 글자 앞까지
-        const std::size_t end = std::min(s.find_first_of(",:]}", at), s.size());
+    std::string word() {  // 따옴표 없는 글자 (StringReader.isAllowedInUnquotedString)
+        const std::size_t end = std::min(s.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-.+", at), s.size());
+        if (end == at) fail();
         std::string out(s.substr(at, end - at));
         at = end;
         return out;
@@ -575,31 +588,63 @@ private:
                 continue;
             }
             const char c = ++at < s.size() ? s[at] : '\0';
-            if (c == 'x') out += char(std::stoi(std::string(s.substr(at + 1, 2)), nullptr, 16)), at += 2;
-            else if (const auto k = std::string_view("btn?fr").find(c); k != std::string_view::npos) out += char(8 + k);
-            else out += c;
+            if (const int digits = c == 'x' ? 2 : c == 'u' ? 4 : c == 'U' ? 8 : 0) {
+                const std::string code(s.substr(std::min(at + 1, s.size()), std::size_t(digits)));
+                if (int(code.size()) != digits || code.find_first_not_of("0123456789abcdefABCDEF") != code.npos) fail();
+                out += utf8Of(char32_t(std::stoul(code, nullptr, 16))), at += std::size_t(digits);
+            } else if (c == 's') out += ' ';
+            else if (const auto k = std::string_view("btn?fr").find(c); k != std::string_view::npos && c != '?') out += char(8 + k);
+            else if (c == '\\' || c == '\'' || c == '"') out += c;
+            else fail();
         }
         at++;
         return out;
     }
-    std::string text() { return peek() == '"' || peek() == '\'' ? quoted() : word(); }
-    Nbt number() {
-        const std::string t = word();
-        if (t.empty()) fail();
-        const char last = t.back();
-        if (last == 'f') return real(Nbt::Float, std::stof(t));
-        if (last == 'd') return real(Nbt::Double, std::stod(t));
-        return mc::whole(last == 'b' || last == 'B' ? Nbt::Byte : last == 's' ? Nbt::Short : last == 'L' ? Nbt::Long : Nbt::Int, std::stoll(t));
+    std::string text() { return next() == '"' || peek() == '\'' ? quoted() : word(); }
+    Nbt number(std::size_t usual = 2) {  // SnbtGrammar 의 float_literal 과 integer_literal. usual: 뒤에 글자가 없는 정수의 종류 (바이트, 짧은 것, 보통, 긴 것)
+        std::string t = word();
+        if (t.front() == '_' || t.back() == '_') fail();
+        t.erase(std::remove(t.begin(), t.end(), '_'), t.end());
+        const bool minus = t[0] == '-';
+        if (minus || t[0] == '+') t.erase(0, 1);
+        if (t == "Infinityd" || t == "Infinityf") return real(t.back() == 'f' ? Nbt::Float : Nbt::Double, minus ? -HUGE_VAL : HUGE_VAL);  // snbt() 가 이렇게 적는다
+        for (char& c : t) if (c >= 'A' && c <= 'Z') c += 32;
+        const bool hex = t.compare(0, 2, "0x") == 0, binary = t.compare(0, 2, "0b") == 0 && t.size() > 2 && (t[2] == '0' || t[2] == '1');
+        const char* const allowed = hex ? "0123456789abcdef" : binary ? "01" : "0123456789";
+        const std::size_t from = hex || binary ? 2 : 0, end = std::min(t.find_first_not_of(allowed, from), t.size());
+        if (std::string tail = t.substr(end); !hex && !binary && !tail.empty() && std::string_view(".efd").find(tail[0]) != std::string_view::npos) {
+            const char kind = tail.back();
+            if (kind == 'f' || kind == 'd') t.pop_back();
+            std::size_t used = 0;
+            const std::string all = (minus ? "-" : "") + t;
+            if (t.empty() || t.find_first_not_of("0123456789.e+-") != t.npos || t.find_first_of("0123456789") == t.npos) fail();
+            const double wide = std::stod(all, &used);
+            if (used != all.size() || !std::isfinite(kind == 'f' ? double(std::stof(all)) : wide)) fail();
+            return kind == 'f' ? real(Nbt::Float, std::stof(all)) : real(Nbt::Double, wide);
+        } else {
+            if (end == from || (!from && end > 1 && t[0] == '0')) fail();
+            bool natural = hex || binary;
+            if (tail.size() > 1) natural = tail[0] == 'u', (tail[0] == 'u' || tail[0] == 's' ? void(tail.erase(0, 1)) : fail());
+            const std::size_t kind = tail.empty() ? usual : std::string_view("bsil").find(tail[0]);
+            if (kind > 3 || tail.size() > 1 || (natural && minus)) fail();
+            static constexpr Nbt::Type kinds[] = {Nbt::Byte, Nbt::Short, Nbt::Int, Nbt::Long};
+            const int bits = 8 << kind;
+            const unsigned long long size = std::stoull(t.substr(from, end - from), nullptr, hex ? 16 : binary ? 2 : 10);
+            const unsigned long long most = natural ? ~0ull >> (64 - bits) : (1ull << (bits - 1)) - !minus;
+            if (size > most) fail();
+            const std::int64_t v = std::int64_t(minus ? 0 - size : size);
+            return mc::whole(kinds[kind], kind == 0 ? std::int8_t(v) : kind == 1 ? std::int16_t(v) : kind == 2 ? std::int32_t(v) : v);
+        }
     }
     template <class F> void items(char close, F each) {
-        while (peek() != close) {
+        while (next() != close) {  // 끝에 쉼표가 남아도 된다
             each();
-            if (peek() != close) expect(',');
+            if (next() != close) expect(',');
         }
         at++;
     }
     Nbt value() {
-        switch (peek()) {
+        switch (const char c = next()) {
             case '"': case '\'': return str(quoted());
             case '{': {
                 at++;
@@ -607,23 +652,41 @@ private:
                 items('}', [&] {
                     std::string key = text();
                     expect(':');
-                    n.fields.emplace_back(std::move(key), value());
+                    Nbt read = value();
+                    const auto same = std::find_if(n.fields.begin(), n.fields.end(), [&](const auto& f) { return f.first == key; });
+                    if (same != n.fields.end()) same->second = std::move(read);  // 같은 이름이 두 번이면 뒤의 것
+                    else n.fields.emplace_back(std::move(key), std::move(read));
                 });
                 return n;
             }
             case '[': {
-                if (at + 2 < s.size() && s[at + 2] == ';') {
-                    Nbt n = make(s[at + 1] == 'B' ? Nbt::ByteArray : s[at + 1] == 'I' ? Nbt::IntArray : Nbt::LongArray);
-                    at += 3;
-                    items(']', [&] { n.numbers.push_back(number().integer); });
-                    return n;
-                }
                 at++;
+                const std::size_t start = at;
+                if (const std::size_t kind = std::string_view("BIL").find(next()); peek() && kind != std::string_view::npos) {
+                    if (at++, next() == ';') {
+                        Nbt n = make(kind == 0 ? Nbt::ByteArray : kind == 1 ? Nbt::IntArray : Nbt::LongArray);
+                        at++, items(']', [&] {
+                            next();
+                            const Nbt one = number(kind == 0 ? 0 : kind + 1);
+                            const bool small = one.type == Nbt::Byte || (kind && (one.type == Nbt::Short || one.type == Nbt::Int)) || (kind == 2 && one.type == Nbt::Long);
+                            if (!small) fail();
+                            n.numbers.push_back(one.integer);
+                        });
+                        return n;
+                    }
+                    at = start;  // B, I, L 로 시작하는 글자의 목록
+                }
                 Nbt n = make(Nbt::List);
                 items(']', [&] { n.list.push_back(value()); });
                 return n;
             }
-            default: return number();
+            default: {
+                if (std::string_view("+-.0123456789").find(c) != std::string_view::npos) return number();
+                std::string bare = word(), low = bare;  // ponytail: bool(1) 과 uuid(..) 는 모른다. 그런 팩이 나오면 SnbtOperations 를 옮긴다
+                for (char& l : low) if (l >= 'A' && l <= 'Z') l += 32;
+                if (bare == "Infinityd" || bare == "Infinityf" || bare == "NaNd" || bare == "NaNf") return real(bare.back() == 'f' ? Nbt::Float : Nbt::Double, bare[0] == 'N' ? std::nan("") : HUGE_VAL);  // snbt() 가 이렇게 적는다. 바닐라는 글자로 읽지만 팩에 이런 것을 적을 일은 없다
+                return low == "true" || low == "false" ? mc::whole(Nbt::Byte, low == "true") : str(std::move(bare));
+            }
         }
     }
 };

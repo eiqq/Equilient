@@ -277,7 +277,7 @@ LoadedTexture loadBorderTexture(gpu::Device& device, Textures& textures, const R
         if (const auto png = resources->read(name)) image = Image::decode(png->data(),png->size());
         try {
             if (const auto meta = resources->readMeta(name)) {
-                const auto json = Json::parse(*meta);
+                const auto json = Json::first(*meta);
                 if (const auto* t = json.find("texture")) {
                     s.linearMag = t->boolean("blur",false);
                     s.repeatU = s.repeatV = !t->boolean("clamp",false);

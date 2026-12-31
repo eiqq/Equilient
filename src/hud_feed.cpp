@@ -17,13 +17,14 @@ std::optional<Component> maybe(const Nbt& n) { return n ? std::optional<Componen
 
 Component HudFeed::decorate(Reader& r, Component content, Component* from) const {
     const int id = r.varint();
-    if (id == 0) throw ProtocolError("채팅 종류가 레지스트리에 없음");  // ponytail: 내용째 오는 채팅 종류. 바닐라 서버는 보내지 않는다
+    Nbt direct;  // 레지스트리에 없는 종류를 내용째 보냈다. 뒤의 것은 읽어 주는 글이다
+    if (id == 0) direct = packet::chatDecoration(r), packet::chatDecoration(r);
     Component sender = Component::fromNbt(readTag(r));
     if (from) *from = sender;
     std::optional<Component> target;
     if (r.boolean()) target = Component::fromNbt(readTag(r));
     const Nbt* type = game.registries.value("minecraft:chat_type", id - 1);
-    const Nbt* chat = type ? type->find("chat") : nullptr;
+    const Nbt* chat = id == 0 ? &direct : type ? type->find("chat") : nullptr;
     if (!chat) return content;
     std::vector<Component> with;
     if (const Nbt* parameters = chat->find("parameters"))
@@ -255,7 +256,7 @@ void HudFeed::tick() {
         if (play) hands(*me);
         else for (const auto& [slot, stack] : me->equipment) in.equipment.emplace_back(slot, stack);
         if (watching) in.borderWarning = game.border.warning(watching->pos[0], watching->pos[2]);
-        if (const Entity* mount = in.cameraPlayer && watching->vehicle >= 0 ? game.entities.find(watching->vehicle) : nullptr) {
+        if (const Entity* mount = in.cameraPlayer && watching->rides() ? game.entities.find(watching->vehicle) : nullptr) {
             static const int kHealth = entityField("LivingEntity.DATA_HEALTH_ID");
             if (const float* h = mount->get<float>(kHealth)) in.mountHealth = *h, in.mountMaxHealth = float(mount->attribute("minecraft:max_health", 20));
         }

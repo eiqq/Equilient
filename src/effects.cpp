@@ -432,7 +432,7 @@ std::optional<PE::Entity> Effects::Binding::entity(int id) {
     out.width=size.width; out.height=size.height; out.eyeHeight=size.eyeHeight;
     out.scale=e->scale(); out.yaw=e->yRot; out.pitch=e->xRot; out.bodyYaw=e->bodyYRot;
     out.age=e->age; out.gameTime=int(e->gameTime); out.random=&e->random;
-    out.inWater=e->inWater; out.inLava=e->inLava; out.onGround=e->onGround; out.passenger=e->vehicle>=0;
+    out.inWater=e->inWater; out.inLava=e->inLava; out.onGround=e->onGround; out.passenger=e->rides();
     if (!e->passengers.empty() && motion::controlled(*e,g.entities)) out.controllingPassenger=e->passengers.front();
     const int f=value<int>(*e,fields.shared);
     out.silent=value<bool>(*e,fields.silent); out.sprinting=(f&8)!=0; out.invisible=(f&32)!=0; out.onFire=(f&1)!=0; out.crouching=(f&2)!=0;
@@ -901,7 +901,7 @@ void Effects::tick() {
         }
     };
     game.entities.each([&](const Entity& e) {
-        if (e.vehicle<0 && (game.running() || b.types[e.type].player || !e.passengers.empty())) visit(visit,e,0);
+        if (!e.rides() && (game.running() || b.types[e.type].player || !e.passengers.empty())) visit(visit,e,0);
     });
     b.playerTicked=false;
     finishEntitySounds();

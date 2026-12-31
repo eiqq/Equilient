@@ -183,7 +183,7 @@ struct Tooltip {
     Lines lines;
     bool shows(const char* key) const {
         if (display.i32("hide_tooltip")) return false;
-        for (auto& name:field(display,"hidden_components").list) if (name.text==key) return false;
+        for (auto& name:field(display,"hidden_components").list) if (fullId(name.text)==key) return false;
         return true;
     }
     const Nbt& get(const char* key) const { return shows(key) ? value(s,key) : missing; }

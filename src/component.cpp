@@ -1,4 +1,5 @@
 #include "component.h"
+#include "bidi.h"
 #include "addons/addons.h"
 
 #include <algorithm>
@@ -151,7 +152,9 @@ struct Decoder {  // ComponentSerialization.CODEC
             if (type != Component::Translate) return true;
             if (const Nbt* f = text(n, "fallback")) c.fallback = f->text;
             if (const Nbt* with = n.find("with")) {
-                if (with->type != Nbt::List) fail("with 가 목록이 아님");
+                const bool array = with->type == Nbt::ByteArray || with->type == Nbt::IntArray || with->type == Nbt::LongArray;  // NbtOps.getList 는 숫자 배열도 목록으로 읽는다
+                if (with->type != Nbt::List && !array) fail("with 가 목록이 아님");
+                for (const auto number : with->numbers) c.with.push_back(Component::literal(std::to_string(number)));
                 for (const Nbt& a : with->list) c.with.push_back(argument(item(a)));
             }
             return true;
@@ -375,7 +378,7 @@ Language Language::load(const Resources& resources, const std::string& code) {
                 const Json json = Json::parse(file, true);
                 for (const auto& [key, v] : json.fields())
                     // ClientLanguage.NON_REPLACEABLE_PREFIXES: 서버가 띄운 화면이라는 알림은 팩이 바꾸지 못한다
-                    if (own || (key.compare(0, 19, "menu.custom_options") != 0 && key.compare(0, 23, "menu.custom_screen_info") != 0)) out.entries[key] = onlyStringFormats(v.is(Json::Type::Number) ? std::to_string(v.integer()) : v.is(Json::Type::Bool) ? (v.boolean() ? "true" : "false") : v.string());
+                    if (own || (key.compare(0, 19, "menu.custom_options") != 0 && key.compare(0, 23, "menu.custom_screen_info") != 0)) out.entries[key] = onlyStringFormats(v.word());
             }
         }
         if (!any && language == "en_us") throw std::runtime_error("언어 파일이 없음: en_us");  // 모르는 언어면 바닐라처럼 영어로 둔다
@@ -422,7 +425,9 @@ std::vector<TextPart> flatten(const Component& component, const Language& langua
     return std::move(f.out);
 }
 
-StyledText visualOrder(const std::vector<TextPart>& parts) {
+StyledText visualOrder(const std::vector<TextPart>& parts, bool plain) {
+    if (Language::rightToLeft || (!plain && std::any_of(parts.begin(), parts.end(), [](const TextPart& p) { return turnsText(p.text); })))
+        if (auto turned = bidi(parts, Language::rightToLeft)) return std::move(*turned);
     StyledText out;
     for (const TextPart& part : parts)
         decompose(part.text, part.style, part.style, [&](int, const Style& style, char32_t c) {
@@ -467,6 +472,13 @@ std::u32string utf32(std::string_view s) {
     }
     return out;
 }
+
+static _locale_t plainLocale() {
+    static const _locale_t locale = _create_locale(LC_CTYPE, "en-US");
+    return locale;
+}
+char16_t lowerCase(char16_t c) { return c < 128 ? char16_t(c >= u'A' && c <= u'Z' ? c + 32 : c) : char16_t(_towlower_l(wint_t(c), plainLocale())); }
+char16_t upperCase(char16_t c) { return c < 128 ? char16_t(c >= u'a' && c <= u'z' ? c - 32 : c) : char16_t(_towupper_l(wint_t(c), plainLocale())); }
 
 std::u16string utf16(std::string_view s) {
     std::u16string out;

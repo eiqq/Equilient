@@ -150,7 +150,7 @@ int place(lua_State* l) {
         else { const mc::Camera now = seen(l); p.yaw = now.yaw, p.pitch = now.pitch; }
     }
     const bool still = c.view.place && !s.canvas && !s.sketch;  // 프레임마다 도는 hud 와 world 에서는 바로 그 자리로
-    c.view.place = {still ? c.view.place->from : p, p}, c.view.follow = -1, c.order = ++order;
+    c.view.place = {still ? c.view.place->from : p, p}, c.view.follow = ViewTweaks::kNobody, c.order = ++order;
     return look(seconds()), 0;
 }
 int spin(lua_State* l) {  // 바닐라가 마우스로 몸을 돌릴 때처럼 지난 틱의 것까지 함께 돌려, 다음 틱을 기다리지 않는다
@@ -165,7 +165,7 @@ int follow(lua_State* l) {
     auto& r = script(l).owner;
     auto& c = r.changes.camera;
     if (lua_isnil(l, 1)) return c.view.attach(), look(seconds()), lua_pushboolean(l, true), 1;
-    const int id = whole(l, 1, 0, INT_MAX);
+    const int id = whole(l, 1, INT_MIN + 1, INT_MAX);
     const bool found = r.joined && game(l).health > 0 && id != game(l).playerId && game(l).entities.find(id);
     if (found) c.view.attach(), c.view.follow = id, c.order = ++order;
     return look(seconds()), lua_pushboolean(l, found), 1;
@@ -173,7 +173,7 @@ int follow(lua_State* l) {
 int away(lua_State* l) {  // 죽거나 차원을 옮기면, 따라가던 것이 사라지면 저절로 돌아온다. 그것을 알 수 있게
     auto& r = script(l).owner;
     const auto& v = r.changes.camera.view;
-    return lua_pushboolean(l, r.joined && (v.place || (v.follow >= 0 && game(l).entities.find(v.follow)))), 1;
+    return lua_pushboolean(l, r.joined && (v.place || (v.follow != ViewTweaks::kNobody && game(l).entities.find(v.follow)))), 1;
 }
 int position(lua_State* l) {
     if (!script(l).owner.joined) return 0;
@@ -256,7 +256,7 @@ Controls::Lens lens(double now) {
         }
         tinted |= !c.tints.empty();
         // 카메라의 자리는 마지막에 부른 것 하나다. 따라가던 것이 사라졌으면 내 눈으로 돌아온다
-        const bool there = c.view.place || (c.view.follow >= 0 && r->view() && r->view()->at.ui.game.entities.find(c.view.follow));
+        const bool there = c.view.place || (c.view.follow != ViewTweaks::kNobody && r->view() && r->view()->at.ui.game.entities.find(c.view.follow));
         if (there && c.order > latest) v.place = c.view.place, v.follow = c.view.follow, latest = c.order;
     }
     if (tinted) v.dyes = dyes();

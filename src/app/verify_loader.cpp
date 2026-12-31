@@ -1200,6 +1200,28 @@ static void controls(Bench& w, addons::Link& link) {
     keys.set(h,true), keys.click(h), keys.set(h,false), v.keys(w.options,w.feed.hud);  // 한 틱 안에 눌렀다 뗌
     keys.set(h,true), keys.click(h), v.keys(w.options,w.feed.hud), keys.click(h), v.keys(w.options,w.feed.hud), keys.set(h,false), v.keys(w.options,w.feed.hud);
     check(ask(s,"return events")=="hottruehotfalse" "hottrue" "hottruehottrue" "hotfalse", "key 사건 안의 key.down: 톡 누름은 사건과 같고, 누르고 있는 동안의 되풀이에서는 눌린 채다");
+    {  // 채팅을 빨리 치고 엔터를 누르면 마지막 글자가 아직 눌려 있다 (이슈 22)
+        std::vector<char> board(512);
+        const auto opens=[&]{ keys.releaseAll(), v.spare(0,false); };
+        const auto closes=[&]{ keys.setAll(reinterpret_cast<const bool*>(board.data()),512), v.keys(w.options,w.feed.hud); };
+        ask(s,"events=''");
+        opens(), keys.inScreen(h), board[std::size_t(h)]=1, closes();
+        check(ask(s,"return events=='' and not key.down('hot')")=="true", "채팅에서 치던 글자는 채팅이 닫혀도 애드온의 키가 아니다");
+        keys.set(h,true), keys.click(h), v.keys(w.options,w.feed.hud);
+        check(ask(s,"return events=='' and not key.down('hot')")=="true", "누르고 있어 되풀이해서 오는 것도");
+        board[std::size_t(h)]=0, keys.set(h,false), v.keys(w.options,w.feed.hud);
+        check(ask(s,"return events")=="", "그 글자를 떼는 것도 알리지 않는다");
+        board[std::size_t(h)]=1, keys.set(h,true), keys.click(h), v.keys(w.options,w.feed.hud);
+        check(ask(s,"return events")=="hottrue" && ask(s,"return key.down('hot')")=="true", "다시 누르면 평소대로");
+        opens(), closes();
+        check(ask(s,"return key.down('hot')")=="true", "누르고 있는 동안 화면이 떴다 닫히면 이어서 누른 것이다");
+        opens(), keys.inScreen(h), keys.inScreen(h), closes();
+        check(ask(s,"return key.down('hot')")=="false", "누르던 키를 화면에서 떼었다가 다시 친 것은 아니다");
+        board[std::size_t(h)]=0, keys.set(h,false), v.keys(w.options,w.feed.hud), ask(s,"events=''");
+        opens(), v.spare(h,true), keys.inScreen(h,true), board[std::size_t(h)]=1, closes();  // 상자에서 누른 것은 애드온이 이미 들었다
+        check(ask(s,"return key.down('hot')")=="true", "상자에서 누른 채 닫으면 뗄 때까지 눌린 채다");
+        board[std::size_t(h)]=0, keys.set(h,false), v.keys(w.options,w.feed.hud);
+    }
     check(ask(s,"return not player.swap(10,1)")=="true", "상자가 열려 있는 동안에도");
     inv.close([](int,const Writer&){});
     const auto kept = inv.item(0), helmet = inv.item(40);
@@ -1635,7 +1657,7 @@ static void more(Bench& w, lua::Script& s) {
     mount(w);
     check(ask(s,R"(local a=player.vehicle() return a.number==3 and a.id=="minecraft:horse" and a.name=="Horse" and a.health==19 and a.max_health==32
         and a.can_jump and a.jump==.5 and world.entity(3).max_health==32)")=="true", "타고 있는 말, 체력과 점프");
-    w.game.entities.find(1)->vehicle=-1;
+    w.game.entities.find(1)->vehicle=Entity::kNobody;
     spyglass(w);
     check(ask(s,"local a,n=player.using() return a and a.id=='minecraft:spyglass' and n>=1")=="true", "쓰는 망원경과 시간");
     w.play.tick([](int,const Writer&){},InteractionInput{});
@@ -3627,6 +3649,13 @@ static void gameFacts(Desktop& d, lua::Script& a, addons::Link& link) {  // 게�
         return #b==2 and b[1].text=="Dragon" and b[1].parts[1].text=="Dragon" and b[1].progress==.25 and b[1].color=="purple" and b[1].notches==10 and b[2].color=="red" and b[2].notches==0
           and t.header=="Welcome\nhere" and #t.header_parts==1 and t.footer==nil and t.footer_parts==nil
     )lua", "보스 막대, 목록의 머리글과 바닥글");
+    {  // 레지스트리에 없는 채팅 종류를 내용째 보낸다 (ChatType.DIRECT_STREAM_CODEC)
+        Writer said;
+        text(said, "hi").varint(0);
+        for (int i = 0; i < 2; i++) said.utf("%s: %s").varint(2).varint(0).varint(2).u8(Nbt::Compound).u8(Nbt::End);
+        text(said, "Bob").u8(0), w.feed.handle(in::DISGUISED_CHAT, Reader(said.data), 0), w.frame();
+        check(w.line(0) == U"Bob: hi", "내용째 온 채팅 종류");
+    }
     const auto add = [&](std::uint8_t id, const char* name) -> packet::PlayerInfo& {
         auto& p = game.players[Uuid{id}];
         p.id = {id}, p.listed = true, p.profile = parseSnbt(std::string("{name:\"") + name + "\"}");
@@ -5242,7 +5271,7 @@ static void newExamples() {
     link.tick();
     hud.draw(w.g,w.in,Hud::Health|Hud::Bars);
     check(!rider.errors && shown(HudParts::Mount) && !shown(HudParts::Jump) && shown(HudParts::Experience),"mount_hud 하트와 점프 숨김");
-    w.game.entities.find(1)->vehicle=-1;
+    w.game.entities.find(1)->vehicle=Entity::kNobody;
     key(zoom,"zoom",true);
     check(zoom.owner.changes.camera.zoom.to==4 && addons::Controls::wheel && addons::Controls::wheel(1) && zoom.owner.changes.camera.zoom.to==5,"zoom 누르기와 휠");
     key(zoom,"zoom",false);

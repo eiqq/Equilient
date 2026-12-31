@@ -56,6 +56,16 @@ void extractEntity(EntityView& v, const Entity& e, const EntityExtract& c) {
         v.extractedLooks = v.looks;
         v.extractedEpoch = c.registryEpoch;
     }
+    if (e.dragon && c.entities) {  // EnderDragonRenderer: 회복시켜 주는 수정에서 오는 빛줄기
+        const Entity* crystal = c.entities->find(e.dragon->crystal);
+        const auto place = [&](const char* key, const Double3& at) {
+            Nbt& n = v.data[key];
+            n.type = Nbt::List, n.list.resize(3);
+            for (std::size_t i = 0; i < 3; i++) n.list[i].type = Nbt::Double, n.list[i].real = at[i];
+        };
+        if (crystal && crystal->life == e.dragon->crystalLife) place("nearestCrystalPos", crystal->pos), place("nearestCrystalPrevPos", crystal->old), v.data.set("nearestCrystalTime", crystal->crystalTime);
+        else v.data.erase("nearestCrystalPos");
+    }
     if (v.riding && c.entities) {
         static const int health = entityField("LivingEntity.DATA_HEALTH_ID");
         const auto* mount = c.entities->find(e.vehicle);

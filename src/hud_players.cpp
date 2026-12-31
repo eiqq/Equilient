@@ -8,9 +8,9 @@ namespace mc {
 namespace {
 constexpr std::uint32_t white = 0xffffffff;
 int measure(GuiGraphics& g, const Component& c) { return g.font.width(visualOrder(flatten(c, g.language))); }
-std::u16string folded(const std::string& name) {
+std::u16string folded(const std::string& name) {  // String.CASE_INSENSITIVE_ORDER 가 견주는 글자
     auto s = utf16(name);
-    for (auto& c : s) if (c >= u'A' && c <= u'Z') c = char16_t(c + 32);
+    for (auto& c : s) c = lowerCase(upperCase(c));
     return s;
 }
 Component teamName(const HudInput& in, const std::string& team, const Component& player) {
@@ -194,8 +194,10 @@ std::array<Hud::MenuItem, 9> Hud::menuItems(const HudInput& in) const {
     using M = MenuItem;
     std::array<M, 9> slots;
     std::vector<M> items;
+    const bool picking = menu == Players || menu == TeamPlayers;
     std::vector<const HudInput::Player*> people;
-    for (const auto& p : in.players) if (!p.spectator && (menu == TeamPlayers ? p.team == menuTeam : p.listed)) people.push_back(&p);
+    if (picking) for (const auto& p : menuPeople) people.push_back(&p);
+    else for (const auto& p : in.players) if (!p.spectator && p.listed) people.push_back(&p);
     if (menu == Root || menu == Teams) {
         for (const auto& team : in.teams) {
             std::vector<const HudInput::Player*> members;
@@ -211,14 +213,6 @@ std::array<Hud::MenuItem, 9> Hud::menuItems(const HudInput& in) const {
                      {M::ToTeams, Component::translatable("spectatorMenu.team_teleport"), nullptr, nullptr, hasTeam}};
         }
     } else {
-        // UUID.compareTo 는 부호 있는 long 두 개를 비교한다.
-        std::stable_sort(people.begin(), people.end(), [](const auto* a, const auto* b) {
-            for (int i = 0; i < 16; ++i) {
-                const int flip = i % 8 == 0 ? 128 : 0;
-                if (a->uuid[i] != b->uuid[i]) return (a->uuid[i] ^ flip) < (b->uuid[i] ^ flip);
-            }
-            return false;
-        });
         for (const auto* p : people) items.push_back({M::Player, Component::literal(p->name), p});
     }
     if (menuPage > 0) slots[0] = {M::Previous, Component::translatable("spectatorMenu.previous_page")};
@@ -253,6 +247,17 @@ std::optional<Uuid> Hud::selectSpectator(const HudInput& in, int slot) {
     }
     menuPage = 0;
     menuSlot = -1;
+    menuPeople.clear();
+    if (menu != Players && menu != TeamPlayers) return {};
+    for (const auto& p : in.players) if (!p.spectator && (menu == TeamPlayers ? p.team == menuTeam : p.listed)) menuPeople.push_back(p);
+    // UUID.compareTo 는 부호 있는 long 두 개를 비교한다.
+    std::stable_sort(menuPeople.begin(), menuPeople.end(), [](const auto& a, const auto& b) {
+        for (int i = 0; i < 16; ++i) {
+            const int flip = i % 8 == 0 ? 128 : 0;
+            if (a.uuid[i] != b.uuid[i]) return (a.uuid[i] ^ flip) < (b.uuid[i] ^ flip);
+        }
+        return false;
+    });
     return {};
 }
 
@@ -271,7 +276,7 @@ void Hud::spectatorMenu(GuiGraphics& g, const HudInput& in, bool label) {
     const float a = std::clamp(float(menuTime - in.millis + 5000) / 2000, 0.0f, 1.0f);
     if (a < 1) in.moving();
     in.lasts(menuTime + 3000);
-    if (a <= 0) { menu = Closed; return; }
+    if (a <= 0) { menu = Closed, menuPeople.clear(); return; }
     const auto items = menuItems(in);
     const auto opacity = std::uint32_t(a * 255) << 24, color = opacity | 0xffffff;
     if (label) {

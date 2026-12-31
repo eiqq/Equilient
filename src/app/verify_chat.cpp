@@ -275,7 +275,7 @@ int verify(const std::string& list, const std::string& path) {
     std::set<int> seen;
     std::set<std::string> frames;
     int pack = -1;
-    std::string lang, request;
+    std::string lang, request, asked;
     Row header;
     Totals totals;
     for (std::string line; std::getline(file,line);) {
@@ -289,7 +289,7 @@ int verify(const std::string& list, const std::string& path) {
             int n = Reader(buf).varint();
             totals.check("command tree",session.receive(play_in::COMMANDS,Reader(buf)) && n >= 1000 && n == int(commands.size()));
         } else if (type == "Q") {
-            request = r.at(1);
+            request = asked = r.at(1);
             commands.update(host,request);
             totals.check("server requests",commands.result.pending && packet(play_out::COMMAND_SUGGESTION,r.at(2)));
             session.receive(play_in::COMMAND_SUGGESTIONS,Reader(decode(r.at(3))));
@@ -403,6 +403,19 @@ int verify(const std::string& list, const std::string& path) {
             elements.clear(); draws.clear(); header.clear(); assets->sort.clear();
         } else throw std::runtime_error("unknown row "+type);
     }
+    // 범위가 글보다 길거나 없는 자리인 제안, 모르는 인수: 바닐라는 넘어간다
+    for (const auto& [start, len, shown] : std::vector<std::array<int,3>>{{{1,1000,1}}, {{1000,1,0}}, {{-1,1,0}}}) {
+        sent.clear(), commands.update(host,""), sent.clear(), commands.update(host,asked);
+        if (sent.empty()) throw std::runtime_error("no request");
+        session.receive(play_in::COMMAND_SUGGESTIONS,Reader(Writer().varint(Reader(sent.back().second).varint()).varint(start).varint(len).varint(1).utf("zz").u8(0).data));
+        const auto& got = commands.result.suggestions;
+        totals.check("suggestion range",!commands.result.pending && std::any_of(got.begin(),got.end(),[](const auto& s) { return s.text.find("zz") != s.text.npos; }) == bool(shown),std::to_string(start));
+    }
+#if MC < 260400
+    session.receive(play_in::COMMANDS,Reader(Writer().varint(3).u8(0).varint(2).varint(1).varint(2).u8(2).varint(0).utf("odd").varint(99999).u8(5).varint(0).utf("fine").varint(0).data));
+    commands.update(host,"/f");
+    totals.check("unknown argument",commands.size() == 3 && commands.result.suggestions.size() == 1 && commands.result.suggestions[0].text.find("fine") != std::string::npos);
+#endif
     totals.label = "coverage";
     for (auto expected : std::map<std::string,int>{{"command tree",1},{"command parse",24},{"server requests",1},{"ack timing",81},
              {"CHAT",2},{"CHAT_COMMAND",2},{"CHAT_COMMAND_SIGNED",2},{"custom click",1},{"custom completions",4},

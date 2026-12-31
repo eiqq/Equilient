@@ -33,10 +33,10 @@ bool SoundFeed::handle(int id, Reader r) {
             const Entity* e = game.entities.find(entity);
             if (!e) return true;
             s.position = e->pos;
-            s.entity = [this, entity, uuid = e->uuid]() -> std::optional<SoundPosition> {
+            s.entity = [this, entity, life = e->life]() -> std::optional<SoundPosition> {
                 static const int kSilent = entityField("Entity.DATA_SILENT");
                 const Entity* now = game.entities.find(entity);
-                if (!now || now->uuid != uuid) return std::nullopt;
+                if (!now || now->life != life) return std::nullopt;
                 const bool* silent = now->get<bool>(kSilent);
                 return silent && *silent ? std::nullopt : std::optional<SoundPosition>(now->pos);
             };
