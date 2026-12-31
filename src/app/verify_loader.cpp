@@ -1192,8 +1192,37 @@ static void controls(Bench& w, addons::Link& link) {
     ChatScreen privateChat(ui,chat,w.feed.hud,"private");
     privateChat.layout(640,360), now=&privateChat;
     keys.set(h,true), keys.click(h), v.spare(h,true), v.keys(w.options,w.feed.hud), link.tick();
+    sent.clear();
+    check(ask(s,"return not player.swap(10,1)")=="true" && sent.empty(), "상자가 열려 있으면 채팅창 뒤에서도 가방의 칸을 바꾸지 않는다");
     check(ask(s,"return not key.down('hot') and events=='hottruehotfalse' and screen.title():lower()=='chat screen' and not screen.slots() and not screen.click(1)")=="true", "채팅 입력과 칸은 보이지 않는다");
     now=nullptr, keys.releaseAll(), link.tick();
+    ask(s,"events=''");
+    keys.set(h,true), keys.click(h), keys.set(h,false), v.keys(w.options,w.feed.hud);  // 한 틱 안에 눌렀다 뗌
+    keys.set(h,true), keys.click(h), v.keys(w.options,w.feed.hud), keys.click(h), v.keys(w.options,w.feed.hud), keys.set(h,false), v.keys(w.options,w.feed.hud);
+    check(ask(s,"return events")=="hottruehotfalse" "hottrue" "hottruehottrue" "hotfalse", "key 사건 안의 key.down: 톡 누름은 사건과 같고, 누르고 있는 동안의 되풀이에서는 눌린 채다");
+    check(ask(s,"return not player.swap(10,1)")=="true", "상자가 열려 있는 동안에도");
+    inv.close([](int,const Writer&){});
+    const auto kept = inv.item(0), helmet = inv.item(40);
+    inv.item(9)=newItemStack("minecraft:stone",16), inv.item(4)={}, inv.item(40)={}, sent.clear();
+    {
+        auto bag = containerScreen(ui);
+        bag->layout(400,300), now=bag.get();
+        check(ask(s,"return not player.swap(10,1)")=="true" && sent.empty(), "player.swap: 가방 화면이 떠 있으면 그 화면의 몫이다");
+        now=&privateChat;  // 채팅창에 친 명령에서 부른다. 아래도 이 화면에서
+    }
+    check(ask(s,"return player.swap(10,1) and player.item(1).id=='minecraft:stone' and player.item(10).id=='minecraft:diamond_sword'")=="true" &&
+          sent.size()==1 && sent[0].first==packets::play_out::CONTAINER_CLICK, "player.swap: 가방과 단축 칸");
+    if (sent.empty()) return;
+    Reader click(sent[0].second);
+    check(click.varint()==0 && (click.varint(),click.u16())==9 && click.u8()==0 && click.varint()==Inventory::Swap, "player.swap: 가방(0번)의 9번 칸에서 1번 키");
+    sent.clear();
+    check(ask(s,"return player.swap(1,5) and player.item(5).id=='minecraft:stone' and not player.item(1) and player.swap(5,'offhand') and player.item('offhand').count==16")=="true" && sent.size()==2, "player.swap: 단축 칸끼리와 보조 손");
+    check(ask(s,"return not player.swap(3,3) and not player.swap(20,8) and not pcall(player.swap,0,1) and not pcall(player.swap,37,1) and not pcall(player.swap,1,10) and not pcall(player.swap,1) and not pcall(player.swap,1,'head') and not pcall(player.swap,1.5,1)")=="true" && sent.size()==2,
+          "player.swap: 옮길 것이 없거나 칸이 틀리면 보내지 않는다");
+    w.game.gameMode=3;
+    check(ask(s,"return not player.swap(10,1)")=="true", "관전 중에는 바꾸지 못한다");
+    w.game.gameMode=1;
+    inv.item(0)=kept, inv.item(9)={}, inv.item(4)={}, inv.item(40)=helmet, sent.clear(), now=nullptr;
     ui.now={}, ui.turn={}, ui.say={}, ui.send={};
     const int attack = keys.find("key.attack"), use = keys.find("key.use");
     keys.click(keys[attack].key);
@@ -1243,15 +1272,24 @@ static void storage(Bench& w) {
            and file.list("d/")[1]=="test.txt" and file.read("a")=="x"
     )lua")=="true" && slurp(dir/"a")=="x", "file: 읽기, 쓰기, 덧붙이기, 순서, 바이너리");
     check(ask(s,R"lua(
-        for _,p in ipairs{"../a","a/..","./a","/a","a:stream","a\\b","a//b","c:/x","d/./n","a\0b","d/...","a.","a ",
-            "aux","com1.json","lpt0","prn","nul","CON","con.foo.bar","d/con","d/lpt9.x","a~1","한글",("a/"):rep(9).."b"} do
+        for _,p in ipairs{"../a","a/..","./a","//a","/../a","/a/../b","a:stream","a\\b","a//b","c:/x","d/./n","a\0b","d/...","a.","a ","a?","a*","a|b","a\nb","\xff",
+            "aux","com1.json","lpt0","prn","nul","CON","Nul.txt","con .txt","CONIN$","com¹","con.foo.bar","d/con","d/lpt9.x","a~1","MYLONG~2.TXT",
+            "b.{20D04FE0-3AEA-1069-A2D8-08002B30309D}/a",("a/"):rep(9).."b",("a"):rep(256)} do
           if pcall(file.read,p) or pcall(file.write,p,"x") or pcall(file.append,p,"x") or pcall(file.list,p) or pcall(file.remove,p) then return p end
         end
         return not pcall(file.write,"","x")
     )lua")=="true" && slurp(dir/"a")=="x", "file: 상위, 절대, 장치, 스트림, 빈 이름과 너무 깊은 폴더 거절");
+    second();
+    put(dir/fs::u8path("My House (2).Litematic"),"house"), put(dir/fs::u8path("성/탑 하나.schem"),"tower");
+    check(ask(s,R"lua(
+        assert(file.write("Big Name.litematic","n") and file.write("새 폴더/도면.SCHEMATIC","s") and file.remove("새 폴더/도면.SCHEMATIC") and file.remove("새 폴더"))
+        return file.read("My House (2).Litematic")=="house" and file.read("my house (2).litematic")=="house" and file.read("성/탑 하나.schem")=="tower"
+          and table.concat(file.list(),",")=="Big Name.litematic,My House (2).Litematic,a,d/,성/" and file.list("성")[1]=="탑 하나.schem"
+          and file.remove("Big Name.litematic") and file.remove("My House (2).Litematic") and file.remove("성/탑 하나.schem") and file.remove("성")
+    )lua")=="true" && !fs::exists(dir/fs::u8path("성")), "file: 플레이어가 붙인 이름 그대로(대문자, 빈칸, 한글)와 도면의 확장자");
     put(dir/"shared.lnk","kept");
     check(ask(s,R"lua(
-        for _,p in ipairs{"a.lnk","b.url","desktop.ini","c.exe","d.txt.bat","e.library-ms","f.html","g.js","shared.lnk"} do
+        for _,p in ipairs{"A.LNK","x.txt.Lnk","a.lnk","b.url","desktop.ini","c.exe","d.txt.bat","e.library-ms","f.html","g.js","shared.lnk"} do
           if pcall(file.write,p,"x") or pcall(file.append,p,"x") then return p end
         end
         return file.read("shared.lnk")=="kept" and file.remove("shared.lnk") and file.write("k.json","{}") and file.remove("k.json")
@@ -1288,6 +1326,45 @@ static void storage(Bench& w) {
     check(ask(s,"return not pcall(file.read,'big') and not pcall(file.write,'more','1') and not pcall(file.append,'big','1')")=="true" &&
           fs::file_size(dir/"big")==lua::kStored && !fs::exists(dir/"more"), "file: 이미 있던 64 MB도 센다");
     check(ask(s,"return file.write('big','a') and file.append('small','b') and file.read('big')=='a'")=="true", "덮어쓰기는 옛 크기를 뺀다");
+    second();
+    const fs::path home = w.place.home;
+    for (const char* name : {"command_history.txt","servers.dat","schematics/Old Castle.litematic","logs/latest.log","Launcher Art/a.txt","webcache2/Cookies.dat","profilekeys/a.json"}) if (!fs::exists(home/name)) put(home/name,"mine");
+    check(ask(s,R"lua(
+        for _,p in ipairs{"/command_history.txt","/COMMAND_HISTORY.TXT","/servers.dat","/options.txt","/profilekeys/a.json","/ProfileKeys/a.json","/webcache2/Cookies.dat","/WebCache2/Cookies.dat"} do
+          if pcall(file.read,p) or pcall(file.write,p,"x") or pcall(file.append,p,"x") or pcall(file.remove,p) then return p end
+        end
+        for _,p in ipairs{"/addons/other/addon.json","/ADDONS/new.txt","/addons-data/other/a.txt","/new.txt","/schematics","/schematics/a.exe","/x.{20D04FE0-3AEA-1069-A2D8-08002B30309D}/a.txt"} do
+          if pcall(file.write,p,"x") or pcall(file.append,p,"x") or (p~="/schematics/a.exe" and pcall(file.remove,p)) then return p end
+        end
+        return not file.remove("/schematics/a.exe") and not pcall(file.list,"/profilekeys") and not pcall(file.list,"/webcache2/")
+    )lua")=="true" && slurp(home/"command_history.txt")!="x", "file: 인스턴스 바로 밑의 파일, 계정의 폴더, 다른 애드온의 것은 닫혀 있다");
+    check(ask(s,R"lua(
+        local top={} for _,n in ipairs(file.list("/")) do top[n]=true end
+        assert(top["schematics/"] and top["logs/"] and not top["profilekeys/"] and not top["webcache2/"] and top["Launcher Art/"] and not top["command_history.txt"])
+        assert(file.write("/schematics/새 도면/One.litematic","1") and file.append("/schematics/새 도면/One.litematic","2"))
+        return file.read("/schematics/새 도면/One.litematic")=="12" and file.read("/Schematics/Old Castle.litematic")=="mine" and file.list("/schematics")[2]=="새 도면/" and file.list("/none")==nil
+          and file.write("/schematics/v1.2/a.txt","") and file.remove("/schematics/v1.2/a.txt") and file.remove("/schematics/v1.2") and file.list("/schematics/v1.2")==nil
+          and file.read("/none/a")==nil and file.remove("/schematics/새 도면/One.litematic") and file.remove("/schematics/새 도면")
+    )lua")=="true" && slurp(home/"schematics/Old Castle.litematic")=="mine", "file: / 는 인스턴스 폴더. 어느 폴더든 훑고 읽고 데이터 파일을 쓴다");
+    {
+        HANDLE busy = CreateFileW((home/"logs/latest.log").c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        check(busy!=INVALID_HANDLE_VALUE && ask(s,"return #file.read('/logs/latest.log')>0")=="true", "file: 클라이언트가 쓰고 있는 기록도 읽는다");
+        CloseHandle(busy);
+    }
+    second();
+    put(home/"schematics/huge.dat","x"), fs::resize_file(home/"schematics/huge.dat",lua::kStored+5);
+    check(ask(s,"return not pcall(file.append,'/schematics/huge.dat','x') and not pcall(file.read,'/schematics/huge.dat')")=="true" && fs::file_size(home/"schematics/huge.dat")==lua::kStored+5 &&
+          ask(s,"return file.write('/schematics/huge.dat','x') and file.append('/schematics/huge.dat','y') and file.read('/schematics/huge.dat')")=="xy", "file: 이미 64 MB 가 넘는 파일에는 덧붙이지 못하고 새로 쓸 수는 있다");
+    {
+        const auto to = home/"linked";
+        put(home/"schematics/mine.png","kept");
+        check(ask(s,"return not pcall(file.remove,'/schematics/mine.png')")=="true" && fs::exists(home/"schematics/mine.png"), "file: 플레이어의 폴더에서는 데이터 파일만 지운다");
+        fs::create_directory_symlink(fs::absolute(outside),to,error);
+        check((!error || junction(to,outside)) && ask(s,"return not pcall(file.read,'/linked/hidden') and not pcall(file.write,'/linked/new.txt','x') and not pcall(file.list,'/linked')")=="true" && !fs::exists(outside/"new.txt"), "file: 인스턴스 안에서도 링크는 따라가지 않는다");
+        fs::remove(to);
+    }
+    for (const char* name : {"Launcher Art","webcache2","profilekeys","schematics"}) fs::remove_all(home/name);
+    second();
     fs::create_hard_link(outside/"hidden",data/"kit.json.new");
     check(ask(s,"return not pcall(save.set,{a=7})")=="true" && !s.kept && slurp(outside/"hidden")=="outside", "save: 연결된 임시 파일은 쓰지 않고 기억도 지운다");
     fs::remove(data/"kit.json.new");
@@ -2069,6 +2146,22 @@ static void inputHooks(Desktop& d, lua::Script& a, lua::Script& z) {
     check(keys.intercept(drop,true,false,true) && keys.intercept(drop,true,true,true) && keys.intercept(drop,false,false,true) &&
           !keys.intercept(41,true,false,true) && !keys.intercept(5000,true,false,true) && !keys.intercept(drop,true,false,false) &&
           ask(a,"return pressed")=="1" && ask(z,"return presses")=="1", "거절한 키의 반복과 해제, 미지정 키, 화면과 Escape");
+    {
+        int own=-1;
+        for (int i=0; i<keys.size() && own<0; ++i) if (!keys[i].name.compare(0,10,"key.addon.")) own=i;
+        check(own>=0, "애드온의 키가 있다");
+        if (own<0) return;
+        const int before=keys[own].key, dropKey=keys.find("key.drop");
+        keys.bind(own,drop);
+        const bool first=keys.intercept(drop,true,false,true), heard=keys.isDown(own) && !keys.isDown(dropKey);
+        std::vector<char> board(512);
+        board[std::size_t(drop)]=1, keys.setAll(reinterpret_cast<const bool*>(board.data()),512);  // 화면이 닫힐 때
+        check(keys.isDown(own) && !keys.isDown(dropKey), "막은 키를 누른 채 화면이 닫혀도 애드온의 키는 눌린 채다");
+        const bool second=keys.intercept(drop,false,false,true);
+        check(first && heard && second && !keys.isDown(own) && keys.consumeClick(own) && !keys.consumeClick(own) && !keys.consumeClick(dropKey), "게임의 조작을 막아도 같은 단추에 묶인 애드온의 키는 듣는다");
+        keys.bind(own,before);
+        ask(a,"pressed=1"), ask(z,"presses=1");
+    }
     check(!keys.intercept(-1,true,false,true) && !keys.intercept(-1,false,false,true) && ask(z,"return presses")=="3",
           "공격키 오류 뒤에도 전파 및 해제");
     ask(z,"input.press('drop')");

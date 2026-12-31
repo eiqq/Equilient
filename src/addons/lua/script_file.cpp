@@ -11,32 +11,75 @@ namespace {
 [[noreturn]] void failed() { throw std::runtime_error("file: unavailable or unsafe path"); }
 bool missing() { return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; }
 
-bool valid(const std::string& name) {
-    if (name.empty() || name.size() > 64 || name.back() == '.' || name.find("..") != name.npos || name.find('/') != name.npos || !validPath(name)) return false;
-    const auto stem = name.substr(0, name.find('.'));
-    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul") return false;
-    return !(stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) && stem[3] >= '0' && stem[3] <= '9');
+std::wstring wide(const std::string& s) {  // UTF-8 이 아니면 비어 있다
+    std::wstring out(s.size(), 0);
+    out.resize(s.empty() ? 0 : std::size_t(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), out.data(), int(out.size()))));
+    return out;
 }
-std::vector<std::string> path(lua_State* l, bool list) {
-    auto name = list && lua_isnoneornil(l, 1) ? std::string() : str(l, 1, 200);
-    if (list && name.empty()) return {};
-    if (list && name.size() > 1 && name.back() == '/') name.pop_back();
+std::string narrow(std::wstring_view s) {  // 짝이 없는 글자가 들었으면 비어 있다
+    std::string out(s.size() * 3, 0);
+    out.resize(s.empty() ? 0 : std::size_t(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s.data(), int(s.size()), out.data(), int(out.size()), nullptr, nullptr)));
+    return out;
+}
+// 윈도우가 이름을 견주는 방식 그대로. 대소문자만 바꿔서 막은 이름을 비켜 가지 못한다
+bool starts(std::wstring_view name, std::wstring_view with) {
+    return name.size() >= with.size() && CompareStringOrdinal(name.data(), int(with.size()), with.data(), int(with.size()), TRUE) == CSTR_EQUAL;
+}
+bool same(std::wstring_view a, std::wstring_view b) { return a.size() == b.size() && starts(a, b); }
+
+// 플레이어가 붙인 이름은 그대로 받는다. 막는 것은 적힌 것과 다른 곳을 여는 이름뿐이다: 장치, 스트림(:), 짧은 이름(a~1), 끝의 점과 빈칸, 탐색기가 다른 것으로 여는 폴더(a.{...})
+bool valid(const std::string& name) {
+    const auto w = wide(name);
+    if (w.empty() || w.size() > 255 || w.back() == L'.' || w.back() == L' ' || w.find(L".{") != w.npos) return false;
+    for (std::size_t i = 0; i < w.size(); i++)
+        if (w[i] < 32 || std::wcschr(L"<>:\"/\\|?*", w[i]) || (w[i] == L'~' && i + 1 < w.size() && w[i + 1] >= L'0' && w[i + 1] <= L'9')) return false;
+    std::wstring_view stem = std::wstring_view(w).substr(0, w.find(L'.'));
+    while (!stem.empty() && stem.back() == L' ') stem.remove_suffix(1);
+    for (const auto* device : {L"con", L"prn", L"aux", L"nul", L"conin$", L"conout$"}) if (same(stem, device)) return false;
+    return !(stem.size() == 4 && (starts(stem, L"com") || starts(stem, L"lpt")) && std::wcschr(L"0123456789\u00b9\u00b2\u00b3", stem[3]));
+}
+
+struct Place {
     std::vector<std::string> parts;
+    bool shared = false;  // "/" 로 시작하면 인스턴스 폴더에서 센다. 아니면 이 애드온의 폴더
+};
+// 채팅에 서명하는 열쇠. 공식 런처의 .minecraft 를 인스턴스로 쓰면 로그인한 브라우저의 자료(webcache2)도 여기에 있다
+bool secret(const std::string& folder) {
+    const auto w = wide(folder);
+    return same(w, L"profilekeys") || starts(w, L"webcache");
+}
+Place path(lua_State* l, bool folder, bool changes = false) {
+    auto name = folder && lua_isnoneornil(l, 1) ? std::string() : str(l, 1, 1024);
+    Place at;
+    if (!name.empty() && name.front() == '/') at.shared = true, name.erase(0, 1);
+    if (folder && name.empty()) return at;
+    if (folder && name.size() > 1 && name.back() == '/') name.pop_back();
+    auto& parts = at.parts;
     for (std::size_t start = 0;;) {
         const auto end = name.find('/', start);
         const auto part = name.substr(start, end - start);
         if (parts.size() >= 8 || !valid(part)) luaL_argerror(l, 1, "invalid storage path");
         parts.push_back(part);
-        if (end == name.npos) return parts;
+        if (end == name.npos) break;
         start = end + 1;
     }
+    if (!at.shared) return at;
+    // 인스턴스 바로 밑의 파일은 클라이언트의 것이다. 명령 기록에는 서버의 비밀번호가 들어 있을 수 있다
+    if (!folder && parts.size() < 2) luaL_argerror(l, 1, "files directly in the instance folder are private to the client");
+    if (secret(parts[0])) luaL_argerror(l, 1, "this folder is private to the client");
+    if (changes && (same(wide(parts[0]), L"addons") || same(wide(parts[0]), L"addons-data"))) luaL_argerror(l, 1, "the folders of add-ons cannot be changed this way");
+    return at;
 }
 
 // file.show_folder 가 이 폴더를 보여 주므로, 탐색기가 보기만 해도 밖에 닿는 것(바로 가기, desktop.ini)과 누르면 실행되는 것은 쓰지 못한다
 bool plainData(const std::string& name) {
-    static constexpr std::string_view kKinds[] = {"txt", "log", "csv", "tsv", "json", "jsonl", "md", "yml", "yaml", "toml", "cfg", "conf", "properties", "dat", "bin", "nbt"};
+    static constexpr std::string_view kKinds[] = {"txt", "log", "csv", "tsv", "json", "jsonl", "md", "yml", "yaml", "toml", "cfg", "conf", "properties", "dat", "bin", "nbt",
+                                                  "litematic", "schem", "schematic"};
     const auto dot = name.rfind('.');
-    return dot == name.npos || std::find(std::begin(kKinds), std::end(kKinds), std::string_view(name).substr(dot + 1)) != std::end(kKinds);
+    if (dot == name.npos) return true;
+    auto kind = name.substr(dot + 1);
+    for (char& c : kind) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return std::find(std::begin(kKinds), std::end(kKinds), kind) != std::end(kKinds);
 }
 
 // 조상 폴더는 일을 마칠 때까지 이름을 바꾸거나 연결점으로 바꾸지 못하게 잡는다.
@@ -47,7 +90,7 @@ struct Handle {
     Handle(const Handle&) = delete;
     ~Handle() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
     bool open(const fs::path& name, DWORD access, bool folder, DWORD how = OPEN_EXISTING, DWORD share = 0) {
-        h = CreateFileW(name.c_str(), access, folder ? FILE_SHARE_READ | share : 0, nullptr, how,
+        h = CreateFileW(name.c_str(), access, folder ? FILE_SHARE_READ | share : share, nullptr, how,
                         FILE_FLAG_OPEN_REPARSE_POINT | (folder ? FILE_FLAG_BACKUP_SEMANTICS : 0), nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             if (missing() && how == OPEN_EXISTING) return false;
@@ -77,7 +120,7 @@ struct Handle {
 
 struct Folders {
     std::deque<Handle> pins;
-    int entries = 0;
+    int entries = 0, most = kStoredFiles;
     std::uint64_t bytes = 0;
     bool enter(const fs::path& p, bool create, bool count = false) {
         auto& dir = pins.emplace_back();
@@ -102,7 +145,7 @@ struct Folders {
         do {
             const std::wstring_view leaf(data.cFileName);
             if (leaf == L"." || leaf == L"..") continue;
-            if (++entries > kStoredFiles) failed();
+            if (++entries > most) failed();
             if (!(entries & 63)) script(l).check(l);
             if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
             const bool folder = data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
@@ -112,14 +155,10 @@ struct Folders {
                 bytes += size;
                 continue;
             }
-            const auto part = fs::path(leaf).u8string();
-            if (!valid(part)) {
-                if (names) continue;
-                failed();
-            }
-            if (names) names->push_back(part + (folder ? "/" : ""));
-            else {
-                const auto child = dir / part;
+            if (names) {
+                if (const auto part = narrow(leaf); valid(part)) names->push_back(part + (folder ? "/" : ""));
+            } else {
+                const auto child = dir / leaf;
                 if (!enter(child, false)) failed();
                 walk(l, child, depth + 1), pins.pop_back();
             }
@@ -131,8 +170,8 @@ struct Folders {
 int folder(lua_State* l) {
     auto& s = script(l);
     auto& r = s.owner;
-    if (lua_gettop(l)) return luaL_error(l, "file.show_folder takes no arguments");
     if (!s.inKey && !s.inClick) return luaL_error(l, "file.show_folder requires a key or click");
+    const auto place = path(l, true);
     const auto now = Clock::now();
     if (now - r.opened < std::chrono::seconds(1)) return lua_pushboolean(l, 0), 1;
     r.opened = now;
@@ -140,10 +179,14 @@ int folder(lua_State* l) {
     const auto& at = r.view()->at;
     Folders dirs;
     std::error_code error;
-    const auto root = fs::absolute(at.home / "addons-data", error);
-    if (error || !dirs.enter(root, true)) failed();
-    const auto dir = root / r.package.addon.id;
-    if (!dirs.enter(dir, true)) failed();
+    auto dir = fs::absolute(place.shared ? at.home : at.home / "addons-data", error);
+    if (error) failed();
+    if (!place.shared) {
+        if (!dirs.enter(dir, true)) failed();
+        dir /= r.package.addon.id;
+        if (!dirs.enter(dir, true)) failed();
+    }
+    for (const auto& part : place.parts) if (!dirs.enter(dir /= wide(part), false)) return lua_pushboolean(l, 0), 1;
     return lua_pushboolean(l, at.folder && at.folder(dir)), 1;
 }
 
@@ -152,7 +195,9 @@ template <Mode mode> int access(lua_State* l) {
     constexpr bool writing = mode == Write || mode == Append;
     Script& s = script(l);
     Running& on = s.owner;
-    const auto parts = path(l, mode == List);
+    const auto place = path(l, mode == List, writing || mode == Remove);
+    const auto& parts = place.parts;
+    const bool shared = place.shared;
     if constexpr (writing) if (!plainData(parts.back())) return luaL_argerror(l, 1, "only data files can be written, such as .txt, .json or .csv");
     std::size_t size = 0;
     const char* data = writing ? luaL_checklstring(l, 2, &size) : nullptr;
@@ -164,7 +209,7 @@ template <Mode mode> int access(lua_State* l) {
     s.check(l);
     if (!on.view() || on.view()->at.home.empty()) failed();
     Folders dirs;
-    auto dir = on.view()->at.home / "addons-data";
+    auto dir = on.view()->at.home;
     const auto absent = [&] {
         if constexpr (mode == List) {
             if (parts.empty()) lua_newtable(l);
@@ -174,27 +219,31 @@ template <Mode mode> int access(lua_State* l) {
         else lua_pushnil(l);
         return 1;
     };
-    if (!dirs.enter(dir, writing)) return absent();
-    dir /= on.package.addon.id;
-    if (!dirs.enter(dir, writing)) return absent();
-    if constexpr (writing) dirs.walk(l, dir, 0);
+    if (shared) dirs.most = 65536;
+    else {
+        if (!dirs.enter(dir /= "addons-data", writing)) return absent();
+        dir /= on.package.addon.id;
+        if (!dirs.enter(dir, writing)) return absent();
+        if constexpr (writing) dirs.walk(l, dir, 0);
+    }
     for (std::size_t i = 0; i < parts.size() - (mode != List); i++) {
-        dir /= parts[i];
+        dir /= wide(parts[i]);
         if (!dirs.enter(dir, writing, true)) return absent();
     }
     if constexpr (mode == List) {
         std::vector<std::string> names;
         dirs.walk(l, dir, 0, &names);
+        if (shared && parts.empty()) names.erase(std::remove_if(names.begin(), names.end(), [](const auto& n) { return n.back() != '/' || secret(n.substr(0, n.size() - 1)); }), names.end());
         std::sort(names.begin(), names.end());
         lua_createtable(l, int(names.size()), 0);
         int n = 0;
         for (const auto& name : names) lua_pushlstring(l, name.data(), name.size()), lua_rawseti(l, -2, ++n);
         return 1;
     }
-    const auto file = dir / parts.back();
+    const auto file = dir / wide(parts.back());
     Handle handle;
     if constexpr (mode == Read) {
-        if (!handle.open(file, GENERIC_READ, false)) return absent();
+        if (!handle.open(file, GENERIC_READ, false, OPEN_EXISTING, shared ? FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE : 0)) return absent();  // 클라이언트가 쓰고 있는 것(로그)도 읽는다
         if (handle.bytes > kRead) return luaL_error(l, "file: too large to read");
         luaL_Buffer buffer;
         auto* out = luaL_buffinitsize(l, &buffer, std::size_t(handle.bytes));
@@ -208,14 +257,18 @@ template <Mode mode> int access(lua_State* l) {
             if (missing()) return absent();
             failed();
         }
-        if (!handle.open(file, DELETE | FILE_READ_ATTRIBUTES, (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)) return absent();
+        const bool isFolder = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (shared && !isFolder && !plainData(parts.back())) return luaL_argerror(l, 1, "only data files can be removed here, such as .txt, .json or .csv");
+        if (!handle.open(file, DELETE | FILE_READ_ATTRIBUTES, isFolder)) return absent();
         FILE_DISPOSITION_INFO info{TRUE};
         if (!SetFileInformationByHandle(handle.h, FileDispositionInfo, &info, sizeof info)) failed();
     } else if constexpr (writing) {
         s.check(l);
         const auto permissions = GENERIC_WRITE | FILE_READ_ATTRIBUTES;
         const bool exists = handle.open(file, permissions, false);
-        if (handle.bytes > dirs.bytes || size > kStored - dirs.bytes + (mode == Write ? handle.bytes : 0)) return luaL_error(l, "file: 64 MB limit");
+        if (shared) dirs.bytes = handle.bytes;  // 플레이어의 폴더는 크기를 세지 않는다. 파일 하나의 한도만 남는다
+        const auto rest = dirs.bytes - (mode == Write ? handle.bytes : 0);
+        if (handle.bytes > dirs.bytes || rest > kStored || size > kStored - rest) return luaL_error(l, "file: 64 MB limit");
         if (!exists && (++dirs.entries > kStoredFiles || !handle.open(file, permissions, false, CREATE_NEW))) failed();
         handle.write(data, size, mode == Append);
     }

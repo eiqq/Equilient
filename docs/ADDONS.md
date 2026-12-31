@@ -97,7 +97,7 @@ A key:
 {"id": "toggle", "name": "Show or hide", "default": "h"}
 ```
 
-`id` is what the script receives and passes to `key.down` (letters, digits, `_`). `default` is the name of a key as in the game's `key.keyboard.<name>`: `a` to `z`, `0` to `9`, `f1` to `f12`, `space`, `tab`, `left.shift`, `keypad.1`, `up`, and so on. Without `default` the key starts unbound. The player can change it in Controls.
+`id` is what the script receives and passes to `key.down` (1 to 32 letters, digits or `_`). `default` is the name of a key as in the game's `key.keyboard.<name>`: `a` to `z`, `0` to `9`, `f1` to `f12`, `space`, `tab`, `left.shift`, `keypad.1`, `up`, and so on. Without `default` the key starts unbound. The player can change it in Controls.
 
 Settings:
 
@@ -107,6 +107,7 @@ Settings:
 {"type": "choice", "id": "corner", "name": "Corner", "options": ["Top left", "Top right"], "default": 1}
 ```
 
+- `id`: 1 to 32 letters, digits or `_`, each used once.
 - `toggle`: `setting(id)` gives `true` or `false`.
 - `slider`: whole numbers from `min` to `max` in steps of `step` (default 1), at most 1000 steps. `unit` is shown after the number. `setting(id)` gives the number.
 - `choice`: 2 to 16 `options`. `setting(id)` and `default` are the number of the option, counted from 1.
@@ -285,7 +286,7 @@ The new events below work while in a world. The client asks add-ons in order of 
 
 | Event | Arguments | What can change |
 | --- | --- | --- |
-| `"control"` | `id, pressed` | A control in play, with no screen open. The id is the one in Controls, for example `"key.attack"`, `"key.use"`, `"key.drop"`, `"key.hotbar.3"` or `"key.togglePerspective"`. Return `false` on a press to swallow the press, its repeats and its release. Escape and unbound buttons are private. Use `"key"` for your own bindings. |
+| `"control"` | `id, pressed` | A control in play, with no screen open. The id is the one in Controls, for example `"key.attack"`, `"key.use"`, `"key.drop"`, `"key.hotbar.3"` or `"key.togglePerspective"`. Return `false` on a press to keep the press, its repeats and its release from the game. Keys of add-ons on the same button still get their `"key"` event. Escape and unbound buttons are private. Use `"key"` for your own bindings. |
 | `"slot"` | `slot, button, action` | A player action in an open inventory or container, before the items change or a packet goes out. Return `false` to cancel. Slots start at 1 as in `screen.slots()`. A click outside gives `nil`. |
 | `"turn"` | `yaw, pitch` | The player turns the view with the mouse. The arguments are the degrees to turn, after sensitivity. Return `false` to keep the player's head still. Runs up to once per frame, so keep it short. |
 | `"screen"` | `info, s` | A game screen has been laid out, also after a resize or a reload, or when the game builds its buttons again. Add widgets now. On the first layout only, return `false` to refuse opening it. A refused server container is closed with the server too. |
@@ -529,6 +530,7 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `player.swimming()`, `player.gliding()` | boolean | Swimming flat in the water, and gliding with an elytra. |
 | `player.selected()` | 1..9 | The selected hotbar slot. |
 | `player.select(slot)` | boolean | Presses the hotbar key for slot 1 to 9. The game handles the key on its next pass through the controls. |
+| `player.swap(slot, hotbar)` | boolean | Exchanges the item in a slot from 1 to 36 with the one in hotbar slot 1 to 9 or in `"offhand"`, like the number keys in the inventory. Works without opening the inventory. `false` when there is nothing to move, while the inventory or a container is open and for spectators. Counts towards the 16 actions per tick of “Input and screens”. |
 | `player.look(yaw, pitch)` | boolean | Turns to these angles in degrees, using the same controls as the mouse. Yaw wraps around and must be between -1000000 and 1000000. Pitch must be between -90 and 90. |
 | `player.item(slot)` | table or nil | The item in a slot: `{id = "minecraft:diamond_sword", name = "Diamond Sword", count = 1, damage = 5, max_damage = 1561}`. `damage` and `max_damage` exist only for items that wear out; the uses left are `max_damage - damage`. `slot` is `"mainhand"`, `"offhand"`, `"head"`, `"chest"`, `"legs"`, `"feet"` or a number from 1 to 36 (1 to 9 is the hotbar). `nil` for an empty slot. |
 | `player.effects()` | list | `{{id = "minecraft:speed", duration = 600, beneficial = true}, ...}`. `duration` in ticks, -1 for no end. |
@@ -937,7 +939,7 @@ The largest request wins, including the player's setting. Pass `nil` to withdraw
 | `screen.cursor()` | item or nil | The stack on the cursor in a container. |
 | `screen.click(slot, button, shift)` | boolean | Presses and releases the mouse at the centre of a slot. Slot numbers start at 1, as in `screen.slots()`. Use `"left"` (default) or `"right"`, also accepted as 1 or 3. Set `shift` to `true` for a shift-click. A missing or covered slot gives `false`. |
 
-Movement, hotbar keys and turning work while playing with no screen open. Up to 16 key presses, new holds and slot clicks together per tick. A return value of `false` means the action could not be taken. Use `key.down` for the add-on's own controls.
+Movement, hotbar keys and turning work while playing with no screen open. Up to 16 key presses, new holds, slot clicks and `player.swap` together per tick. A return value of `false` means the action could not be taken. Use `key.down` for the add-on's own controls.
 
 ### Numbers in a container
 
@@ -1226,20 +1228,31 @@ Names and values are those of `options.txt`, for example `gamma` (brightness, 0 
 
 ### Files
 
-Each add-on has its own folder `addons-data/<id>/` inside the instance. Paths are relative to that folder. Use lower-case letters, digits, underscores, hyphens and dots, with `/` between names. No empty names, `.`, `..`, consecutive dots, final dots, device names such as `nul.txt`, or links. Use up to eight names of 64 characters each and 200 characters for the whole path.
+Each add-on has its own folder `addons-data/<id>/` inside the instance. A path such as `"notes/today.txt"` starts there. A path that begins with `/` starts at the instance's `.minecraft` folder instead, so an add-on can use the folders that players know:
+
+```lua
+for _, name in ipairs(file.list("/schematics") or {}) do
+  local ok, data = pcall(file.read, "/schematics/" .. name)  -- an error for a folder and above 16 MB
+  if ok and data then print(name, #data) end
+end
+```
+
+Names can be anything Windows allows, with capital letters, spaces and other alphabets, and `/` between them. Windows does not tell `A.txt` from `a.txt`. Not allowed are `.`, `..`, a final dot or space, device names such as `nul.txt`, a `~` before a digit, `.{` and links. `file.list` leaves such names out. Use up to eight names and 1024 bytes for the whole path.
+
+Some places in the instance stay closed. Files directly in `.minecraft`, such as `options.txt` and the command history, belong to the client. The folder `profilekeys` and those that begin with `webcache` hold signing keys and accounts. They are private, and `file.list("/")` leaves them out. `addons` and `addons-data` can be read but not changed with such a path. Nothing outside the instance can be reached.
 
 | Function | Result | What it does |
 | --- | --- | --- |
 | `file.read(path)` | string or nil | Reads up to 16 MB in one call. Missing files give `nil`. Strings can contain zero bytes. |
 | `file.write(path, text)` | true | Replaces a file. Creates missing folders. |
 | `file.append(path, text)` | true | Adds to the end, creating the file if needed. |
-| `file.list(path)` | list or nil | Lists the names immediately inside a folder in sorted order. Folder names end in `/`. Use `file.list("")` for the top folder. A missing subfolder gives `nil`. |
-| `file.remove(path)` | boolean | Removes one file or empty folder. Returns `false` if it was missing. |
-| `file.show_folder()` | boolean | Shows this add-on's storage folder in Explorer. Only from a `"key"` handler or a mouse click in this add-on's own screen. A second request within a second returns `false`. Takes no path. |
+| `file.list()`, `file.list(path)` | list or nil | Lists the names immediately inside a folder in sorted order. Folder names end in `/`. Use `file.list("")` for the top folder and `file.list("/")` for the folders of the instance. A missing subfolder gives `nil`. A folder of the instance can have up to 65536 entries. |
+| `file.remove(path)` | boolean | Removes one file or empty folder. Returns `false` if it was missing. With `/` in front only the kinds of files that can be written, and no folder directly in `.minecraft`. |
+| `file.show_folder()`, `file.show_folder(path)` | boolean | Shows this add-on's storage folder or a folder in it in Explorer, or one of the instance as in `file.show_folder("/schematics")`. Only from a `"key"` handler or a mouse click in this add-on's own screen. `false` when the folder is missing and for a second request within a second. |
 
-Names given to `file.write` and `file.append` end in `.txt`, `.log`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.md`, `.yml`, `.yaml`, `.toml`, `.cfg`, `.conf`, `.properties`, `.dat`, `.bin` or `.nbt`, or have no ending. Programs, shortcuts and the like cannot be written. Files the player puts into the folder can be read whatever they are called.
+Names given to `file.write` and `file.append` end in `.txt`, `.log`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.md`, `.yml`, `.yaml`, `.toml`, `.cfg`, `.conf`, `.properties`, `.dat`, `.bin`, `.nbt`, `.litematic`, `.schem` or `.schematic`, or have no ending. Programs, shortcuts and the like cannot be written. Files the player puts there can be read whatever their ending is.
 
-The folder holds up to 64 MB and 1024 entries, including subfolders. Together, writes and appends can add or replace up to 1 MB per second. At most 16 changes per second including removals. Invalid paths, access errors and exceeding a limit raise errors. Use `pcall` to handle them. The `save` table is separate.
+The add-on's own folder holds up to 64 MB and 1024 entries, including subfolders. Elsewhere in the instance only the size of a single file is limited, to 64 MB. Together, writes and appends can add or replace up to 1 MB per second. At most 16 changes per second including removals. Invalid paths, access errors and exceeding a limit raise errors. Use `pcall` to handle them. The `save` table is separate.
 
 ### Parts of the HUD
 
@@ -1528,15 +1541,17 @@ There is no counterpart to mixins, registering new blocks or items, or installin
 
 - Scripts can edit the local appearance of chat and titles, cancel a hit or skip a hand. They cannot undo a completed break, change the server's world or forge another player's chat. A bundled pack can change the look and sound of existing content while the add-on is enabled.
 
-- A script can read its package, require modules of enabled add-ons and use its own `save` table and storage folder. The only folder it can show in Explorer is its own, through `file.show_folder()`. It cannot open arbitrary files, run a program of its choice, read the environment, load native code, connect to an address without the player's consent (only `video.thumbnail` loads small pictures from YouTube without asking), choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
+- A script can read its package, require modules of enabled add-ons, use its own `save` table and storage folder, and read and write data files in the folders of the instance. It cannot reach files outside the instance, run a program of its choice, read the environment, load native code, connect to an address without the player's consent (only `video.thumbnail` loads small pictures from YouTube without asking), choose an account or read the clipboard. It can request a reconnect to the same server and account through the disconnect screen.
 - It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
 - `tostring` of a table or function does not show its memory address. A script can add its own controls to some game screens and refuse some of them. It can close a dismissible game menu. It cannot read what is written in the game's fields, or prevent pausing, disconnecting or quitting. Only the built-in key picker uses Escape to clear a binding. The `chat_send` event gets submitted messages and commands except the sign-in commands above. A player can paste into a field on an add-on screen or a multi-line field over a game screen. A single-line field over a game screen still blocks paste.
 
 Servers have their own rules about what a client may show or do. Keeping to them is up to the author of an add-on and the player who installs it.
 
-Install only add-ons you trust. An add-on can read incoming chat, the address of the server, the player list and your surroundings. It can store that information and send it to the server you are on. It can also move, click, drop items, and send chat or commands as you. Remember that scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
+Install only add-ons you trust. An add-on can read incoming chat, the address of the server, the player list and your surroundings. It can read the folders of the instance, such as logs and screenshots. It can store that information and send it to the server you are on. It can also move, click, drop items, and send chat or commands as you. Remember that scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
 
 ## Changes
+
+**31 December 2026, second update.** Nothing has to be changed in an add-on. `file` takes names as the player wrote them, the endings of schematics and paths into the instance that begin with `/`. `player.swap` is new. An add-on that returns `false` from `"control"` now still gets the `"key"` event of its own key on that button.
 
 **31 December 2026.** Many names have changed so that each function sits where you would look for it. The old names are gone, and an add-on made before that day has to be updated. Set `"api"` to `1`.
 

@@ -167,10 +167,15 @@ void KeyBinds::setToggle(int i, bool toggle) {
 
 bool KeyBinds::intercept(int key, bool down, bool repeat, bool playing) {
     if (!key || key == 41) return false;
+    const auto addon = [&] {  // 막는 것은 게임의 조작뿐이다. 같은 단추에 묶인 애드온의 키는 그대로 듣는다
+        auto at = std::lower_bound(byKey.begin(), byKey.end(), key, [this](int i, int k) { return mappings[i].key < k; });
+        for (; at != byKey.end() && mappings[*at].key == key; ++at)
+            if (auto& m = mappings[*at]; !m.name.compare(0, 10, "key.addon.") && (!down || playing)) m.down = down, m.clicks += down;
+    };
     const auto it = std::find(blocked.begin(), blocked.end(), key);
     if (it != blocked.end()) {
         if (!down) blocked.erase(it);
-        return true;
+        return addon(), true;
     }
     if (!playing || repeat || !addons::Controls::press) return false;
     bool cancel = false;
@@ -179,7 +184,7 @@ bool KeyBinds::intercept(int key, bool down, bool repeat, bool playing) {
         const auto& name = mappings[*first].name;
         if (name.compare(0, 10, "key.addon.") && name.compare(0, 10, "key.debug.") && addons::Controls::press) cancel |= !addons::Controls::press(name, down);
     }
-    if (down && cancel) blocked.push_back(key);
+    if (down && cancel) blocked.push_back(key), addon();
     return down && cancel;
 }
 
@@ -253,7 +258,7 @@ void KeyBinds::resetToggleKeys() {
 void KeyBinds::setAll(const bool* keyboard, int count) {
     if (asleep) return;
     for (auto& m : mappings) if (m.key > 0 && m.key < count && !m.toggle) m.down = keyboard[m.key];
-    for (int key : blocked) set(key, false);
+    for (auto& m : mappings) if (!m.toggle && m.name.compare(0, 10, "key.addon.") && std::find(blocked.begin(), blocked.end(), m.key) != blocked.end()) m.down = false;
 }
 
 }  // namespace mc

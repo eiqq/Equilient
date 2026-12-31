@@ -137,7 +137,7 @@ HRESULT CALLBACK dialog(HWND window, UINT what, WPARAM w, LPARAM, LONG_PTR data)
 
 bool used(const fs::path& root) {
     std::error_code e;
-    for (const auto& b : fs::directory_iterator(root / "bin", e)) if (fs::exists(b.path() / "cppclient.ready")) return true;
+    for (const auto& b : fs::directory_iterator(root / "bin", e)) if (fs::is_regular_file(b.path() / "cppclient.ready", e)) return true;  // 애드온도 폴더는 만들 수 있다
     return false;
 }
 
@@ -166,7 +166,7 @@ void migrate(const fs::path& root) {
     }
     for (const auto& i : fs::directory_iterator(all, e)) {
         const fs::path home = i.path() / ".minecraft";
-        if (fs::exists(home / "instance.json")) for (const char* tag : {"icon.png", "instance.json"}) if (fs::exists(home / tag)) shift(home / tag, i.path() / tag);
+        if (fs::is_regular_file(home / "instance.json")) for (const char* tag : {"icon.png", "instance.json"}) if (fs::is_regular_file(home / tag)) shift(home / tag, i.path() / tag);
         if (used(home)) for (const char* shared : {"accounts.json", "launcher.json", "assets", "versions", "bin"}) if (fs::exists(home / shared) && !fs::exists(root / shared)) shift(home / shared, root / shared);
     }
 }

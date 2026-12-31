@@ -119,6 +119,12 @@ int main(int argc, char** argv) try {
         }
         fs::remove_all(root), put(now / "options.txt", "multimc"), put(now / "icon.png", "theirs"), put(now.parent_path() / "instance.cfg", "x"), put(root / "accounts.json", "theirs"), migrate(root);
         check(get(now / "options.txt") == "multimc" && get(now / "icon.png") == "theirs" && get(root / "accounts.json") == "theirs", "MultiMC 의 폴더도 건드리지 않는다");
+        // 애드온은 .minecraft 안에 폴더를 만들 수 있다. 우리 파일의 이름을 한 폴더에 속아 인스턴스 밖의 것을 바꾸면 안 된다
+        lay(), migrate(root);
+        for (const char* f : {"instance.json/a.txt", "icon.png/a.txt", "bin/x/cppclient.ready/a.txt"}) put(now / f, "x");
+        fs::remove(root / "launcher.json"), put(now / "launcher.json/a.txt", "x"), migrate(root);
+        check(fs::is_regular_file(now.parent_path() / "instance.json") && get(now.parent_path() / "instance.json").find("Main") != std::string::npos && get(now.parent_path() / "icon.png") == "png" && !fs::exists(root / "launcher.json"),
+              "이름만 같은 폴더는 인스턴스 밖으로 옮기지 않는다");
     }
     fs::remove_all(at);
     std::printf("%d/%d\n", count - bad, count);

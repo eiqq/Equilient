@@ -65,6 +65,21 @@ int selectSlot(lua_State* l) {
     lua_pushinteger(l, i), lua_replace(l, 1);
     return key(l, false);
 }
+int swapSlots(lua_State* l) {  // 가방에서 칸을 가리키고 숫자 키를 누른 것과 같은 클릭. 가방(0번 창)은 화면 없이도 서버에 늘 열려 있다
+    const int slot = integer(l, 1, 1, 36);
+    static const char* const names[] = {"offhand", nullptr};
+    const int to = lua_type(l, 2) == LUA_TNUMBER ? integer(l, 2, 1, 9) - 1 : 40 + luaL_checkoption(l, 2, nullptr, names);
+    Running& on = script(l).owner;
+    const auto* screen = current(on);
+    if (!on.joined || (screen && screen->slotItem(0))) return result(l, false);  // 칸이 있는 화면은 끌던 것과 커서를 따로 쥐고 있다
+    auto& ui = host(on);
+    auto& bag = ui.play.inventory;
+    if (!ui.send || ui.game.gameMode == 3 || bag.containerId() || !bag.carried().empty() || slot - 1 == to ||
+        (bag.item(slot - 1).empty() && bag.item(to).empty()) || !action(on)) return result(l, false);
+    script(l).check(l);
+    bag.click(ui.send, slot < 10 ? slot + 35 : slot - 1, to, Inventory::Swap, ui.game.gameMode);
+    return result(l, true);
+}
 int chat(lua_State* l) {
     Running& on = script(l).owner;
     auto message = str(l, 1, 4096);
@@ -157,7 +172,7 @@ int click(lua_State* l) {
 
 void openAct(lua_State* l) {
     library(l, "input", {{"hold", safe<hold>}, {"press", safe<press>}});
-    library(l, "player", {{"look", safe<look>}, {"select", safe<selectSlot>}});
+    library(l, "player", {{"look", safe<look>}, {"select", safe<selectSlot>}, {"swap", safe<swapSlots>}});
     library(l, "chat", {{"send", safe<chat>}});
     library(l, "screen", {{"close", safe<closeMenu>}, {"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}, {"cursor", safe<cursor>}, {"hovered", safe<hovered>}, {"position", safe<position>}});
     openContainer(l);

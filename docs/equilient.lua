@@ -473,6 +473,12 @@ function player.selected() end
 ---@return boolean
 function player.select(slot) end
 
+---Exchanges the item in a slot from 1 to 36 with the one in hotbar slot 1 to 9 or in `"offhand"`, like the number keys in the inventory. Works without opening the inventory. `false` when there is nothing to move, while the inventory or a container is open and for spectators. Counts towards the 16 actions per tick of “Input and screens”.
+---@param slot integer
+---@param hotbar? integer|"offhand"
+---@return boolean
+function player.swap(slot, hotbar) end
+
 ---Turns to these angles in degrees, using the same controls as the mouse. Yaw wraps around and must be between -1000000 and 1000000. Pitch must be between -90 and 90.
 ---@param yaw number
 ---@param pitch? number
@@ -1270,19 +1276,20 @@ function file.write(path, text) end
 ---@return boolean
 function file.append(path, text) end
 
----Lists the names immediately inside a folder in sorted order. Folder names end in `/`. Use `file.list("")` for the top folder. A missing subfolder gives `nil`.
----@param path string
+---Lists the names immediately inside a folder in sorted order. Folder names end in `/`. Use `file.list("")` for the top folder and `file.list("/")` for the folders of the instance. A missing subfolder gives `nil`. A folder of the instance can have up to 65536 entries.
+---@param path? string
 ---@return table[]|nil
 function file.list(path) end
 
----Removes one file or empty folder. Returns `false` if it was missing.
+---Removes one file or empty folder. Returns `false` if it was missing. With `/` in front only the kinds of files that can be written, and no folder directly in `.minecraft`.
 ---@param path string
 ---@return boolean
 function file.remove(path) end
 
----Shows this add-on's storage folder in Explorer. Only from a `"key"` handler or a mouse click in this add-on's own screen. A second request within a second returns `false`. Takes no path.
+---Shows this add-on's storage folder or a folder in it in Explorer, or one of the instance as in `file.show_folder("/schematics")`. Only from a `"key"` handler or a mouse click in this add-on's own screen. `false` when the folder is missing and for a second request within a second.
+---@param path? string
 ---@return boolean
-function file.show_folder() end
+function file.show_folder(path) end
 
 ---Sets this add-on's offset from the usual position, in whole GUI pixels from -100000 to 100000. Right and down are positive.
 ---@param name string

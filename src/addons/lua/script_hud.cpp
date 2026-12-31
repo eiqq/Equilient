@@ -290,16 +290,14 @@ bool View::keys(Options& options, Hud&) {  // 틱마다, 화면이 떠 있지 �
         else on.lift(i);
     }
     if (at.ui.now && at.ui.now()) return false;
-    for (std::size_t i = 0; i < bound.size(); i++) {
-        const std::string& id = on.package.keys[i].first;
-        bool now = held[i];
-        for (int taps = 0; options.keys.consumeClick(bound[i]); taps++) {
+    for (const bool lifts : {false, true}) for (std::size_t i = 0; i < bound.size(); i++) {  // 뗌은 모두의 누름 다음에. M 을 누른 채 L 을 치고 한 틱 안에 다 떼어도 L 이 M 과 함께 눌린 것으로 간다
+        const auto tell = [&](bool down) { held[i] = down, key(on.script.get(), on.package.keys[i].first, down); };  // 톡 눌렀다 뗀 것도 부르는 동안의 key.down 이 사건과 같다
+        for (int taps = 0; !lifts && options.keys.consumeClick(bound[i]); taps++) {
             if (taps >= 4) continue;  // 남은 것은 비우기만 한다
-            if (now) key(on.script.get(), id, false);
-            key(on.script.get(), id, now = true);
+            if (held[i]) tell(false);
+            tell(true);
         }
-        if (now != options.keys.isDown(bound[i])) key(on.script.get(), id, now = !now);
-        held[i] = now;
+        if (const bool down = options.keys.isDown(bound[i]); held[i] != down && down != lifts) tell(down);
     }
     return false;
 }

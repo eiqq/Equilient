@@ -209,7 +209,8 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
         else textures.add(id, image, {true, true, false, false});
     };
     auto folder = [](const std::filesystem::path& path) {
-        return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+        const auto at = path / "";  // 끝의 빗금이 없으면 윈도우가 옆에 있는 같은 이름의 .exe 를 켜기도 한다
+        return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", at.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
     };
     hud.hud.guests = addons::chat({ui.host, shell.window.handle(), shell.home, texture, &hud, [](const std::string& id, std::string ogg) { SoundEngine::offer(id, std::move(ogg)); }, [this] { return scene ? &scene->sound : nullptr; }, &a.blockModels, &a.tints, watch, folder, &toasts});
     for (const BlockType& b : game.blocks.types) if (b.name == "minecraft:nether_portal") hud.portalSprite = a.blockModels.particle(b.defaultState);
