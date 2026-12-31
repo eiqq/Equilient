@@ -286,6 +286,8 @@ struct Device::Impl {
     std::uint32_t family = 0;
     VkQueue queue = VK_NULL_HANDLE;
     VmaAllocator vma = nullptr;
+    VmaPool last = nullptr;  // Keep::Last 가 모이는 덩이. 순위는 덩이째로 매긴다
+    bool ranked = false, counted = false;  // 순위를 줄 수 있나, 몫을 물을 수 있나
     std::atomic<int> messages{0};
 
     struct Frame {
@@ -391,6 +393,7 @@ struct Device::Impl {
         info.usage = usage;
         VmaAllocationCreateInfo alloc{};
         alloc.usage = VMA_MEMORY_USAGE_AUTO;
+        alloc.priority = 0.5f;
         alloc.flags = flags;
         VmaAllocationInfo got{};
         check(vmaCreateBuffer(vma, &info, &alloc, &b.handle, &b.memory, &got), "버퍼 만들기");
@@ -478,6 +481,20 @@ Device::Device(bool validation, const std::vector<const char*>& instanceExtensio
     std::vector<const char*> deviceExtensions = {VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME,
                                                  VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME};
     if (!instanceExtensions.empty()) deviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);  // 창에 그릴 때만
+    vkEnumerateDeviceExtensionProperties(d->physical, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> offered(count);
+    vkEnumerateDeviceExtensionProperties(d->physical, nullptr, &count, offered.data());
+    const auto offers = [&](const char* name) { return std::any_of(offered.begin(), offered.end(), [&](const VkExtensionProperties& e) { return !std::strcmp(e.extensionName, name); }); };
+    VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT};  // 모자라면 윈도우가 순위대로 PC 의 메모리로 옮긴다
+    pageable.pageableDeviceLocalMemory = VK_TRUE;
+    VkPhysicalDeviceMemoryPriorityFeaturesEXT priorities{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT};
+    priorities.memoryPriority = VK_TRUE;
+    d->ranked = offers(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME), d->counted = offers(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (d->ranked) {
+        deviceExtensions.push_back(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME), divisor.pNext = &priorities;
+        if (offers(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME)) deviceExtensions.push_back(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME), priorities.pNext = &pageable;
+    }
+    if (d->counted) deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     const float priority = 1;
     VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     queue.queueFamilyIndex = d->family;
@@ -501,6 +518,7 @@ Device::Device(bool validation, const std::vector<const char*>& instanceExtensio
     vma.instance = d->instance;
     vma.vulkanApiVersion = VK_API_VERSION_1_2;
     vma.pVulkanFunctions = &functions;
+    if (d->ranked) vma.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_PRIORITY_BIT;
     check(vmaCreateAllocator(&vma, &d->vma), "메모리 관리자 만들기");
 
     for (Impl::Frame& f : d->frames) {
@@ -539,6 +557,7 @@ Device::~Device() {
         vkDestroyCommandPool(d->device, f.pool, nullptr);
     }
     for (auto& [info, s] : d->samplers) vkDestroySampler(d->device, s, nullptr);
+    if (d->last) vmaDestroyPool(d->vma, d->last);
     vmaDestroyAllocator(d->vma);
     vkDestroyDevice(d->device, nullptr);
     if (d->messenger) vkDestroyDebugUtilsMessengerEXT(d->instance, d->messenger, nullptr);
@@ -569,6 +588,18 @@ std::int64_t Device::maxAllocation() const {
     return std::int64_t(std::min<VkDeviceSize>(once.maxMemoryAllocationSize, INT64_MAX));
 }
 std::uint32_t Device::maxTexelBufferElements() const { return d->properties.limits.maxTexelBufferElements; }
+Device::Memory Device::memory() const {
+    if (!d->counted) return {};
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT now{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 m{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &now};
+    vkGetPhysicalDeviceMemoryProperties2(d->physical, &m);
+    std::uint32_t own = 0;
+    for (std::uint32_t i = 0; i < m.memoryProperties.memoryHeapCount; i++) {
+        const VkMemoryHeap &a = m.memoryProperties.memoryHeaps[i], &b = m.memoryProperties.memoryHeaps[own];
+        if ((a.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && (!(b.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) || a.size > b.size)) own = i;
+    }
+    return {std::int64_t(now.heapUsage[own]), std::int64_t(now.heapBudget[own])};
+}
 std::int64_t Device::roomForTexture() const {  // 그래픽 메모리의 절반. 내장 그래픽은 PC 의 메모리를 나눠 쓰므로 모두 합친 것의 4분의 1
     VkPhysicalDeviceMemoryProperties m;
     vkGetPhysicalDeviceMemoryProperties(d->physical, &m);
@@ -621,7 +652,7 @@ BufferPtr Device::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool
     });
 }
 
-TexturePtr Device::createTexture(VkFormat format, int width, int height, VkImageUsageFlags usage, int mips, int layers) {
+TexturePtr Device::createTexture(VkFormat format, int width, int height, VkImageUsageFlags usage, int mips, int layers, Keep keep) {
     if (d->inPass) throw std::runtime_error("렌더패스 안에서 텍스처를 만들 수 없음");
     if (width<=0 || height<=0 || mips<1 || width>maxTextureSide() || height>maxTextureSide())
         throw std::runtime_error("Invalid texture dimensions");
@@ -645,7 +676,24 @@ TexturePtr Device::createTexture(VkFormat format, int width, int height, VkImage
     info.usage = usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     VmaAllocationCreateInfo alloc{};
     alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    check(vmaCreateImage(d->vma, &info, &alloc, &t.image, &t.memory, nullptr), "텍스처 만들기");
+    alloc.priority = 0.5f;
+    if (keep == Keep::Auto && (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) && width * height >= 256 * 256) keep = Keep::First;
+    if (keep == Keep::First && d->ranked) {  // 순위는 따로 잡은 것에만 듣는다. 따로 잡을 자리가 없으면 아래에서 나눠 쓴다
+        VmaAllocationCreateInfo own = alloc;
+        own.priority = 1, own.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+        if (vmaCreateImage(d->vma, &info, &own, &t.image, &t.memory, nullptr) != VK_SUCCESS) t.image = VK_NULL_HANDLE, t.memory = nullptr;
+    }
+    if (keep == Keep::Last && d->ranked) {
+        if (!d->last) {
+            VmaPoolCreateInfo pool{};
+            pool.priority = 0.1f;
+            if (vmaFindMemoryTypeIndexForImageInfo(d->vma, &info, &alloc, &pool.memoryTypeIndex) == VK_SUCCESS) vmaCreatePool(d->vma, &pool, &d->last);
+        }
+        VmaAllocationCreateInfo low = alloc;
+        low.pool = d->last;
+        if (d->last && vmaCreateImage(d->vma, &info, &low, &t.image, &t.memory, nullptr) != VK_SUCCESS) t.image = VK_NULL_HANDLE, t.memory = nullptr;
+    }
+    if (!t.image) check(vmaCreateImage(d->vma, &info, &alloc, &t.image, &t.memory, nullptr), "텍스처 만들기");
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     view.image = t.image;
     view.viewType = layers == 1 ? VK_IMAGE_VIEW_TYPE_2D : layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D_ARRAY;

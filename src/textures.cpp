@@ -90,7 +90,7 @@ void Textures::lend(const std::string& id, gpu::TexturePtr texture) {
 AtlasTexture::AtlasTexture(RenderContext& context, Atlas made) : atlas(std::move(made)), gfx(context) {
     gpu::Device& device = gfx.device;
     const int levels = atlas.mipLevel + 1;
-    image = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, atlas.width, atlas.height, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, levels);
+    image = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, atlas.width, atlas.height, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, levels, 1, gpu::Keep::Normal);  // 움직이는 그림을 그려 넣지만 화면은 아니다
     image->sampler = {false, false, false, false, 1, 0};
     std::size_t sent = 0;
     for (int m = 0; m < levels; m++) {
@@ -107,7 +107,7 @@ AtlasTexture::AtlasTexture(RenderContext& context, Atlas made) : atlas(std::move
         if (s.frames.empty()) continue;
         Animated a{&s, {}, {}};
         for (const int index : s.uniqueFrames()) {
-            auto t = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, s.width, s.height, 0, levels);
+            auto t = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, s.width, s.height, 0, levels, 1, gpu::Keep::Last);
             for (int m = 0; m < levels; m++) {
                 const Image& all = s.mips[std::size_t(m)];
                 const int w = s.width >> m, h = s.height >> m, x = (index % s.framesPerRow * s.width) >> m, y = (index / s.framesPerRow * s.height) >> m;
@@ -158,6 +158,7 @@ Atlases::Atlases(RenderContext& context, const Resources& resources, int mipmapL
         }
     }
     context.device.trim();
+    if (const auto m = context.device.memory(); m.budget) logFile("Graphics memory: using %lld of the %lld MB available to the game", static_cast<long long>(m.used >> 20), static_cast<long long>(m.budget >> 20));  // 느리다는 제보에서 넘쳤는지 가린다
 }
 
 AtlasLimits Atlases::limits(const gpu::Device& device) {  // DeviceLimits.maxTextureSizeForFormat(RGBA8_UNORM)

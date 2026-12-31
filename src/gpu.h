@@ -112,6 +112,14 @@ struct OutOfMemory : std::runtime_error {  // 그래픽 카드나 PC 의 메모�
     using std::runtime_error::runtime_error;
 };
 
+// 그래픽 메모리가 모자랄 때 무엇을 카드에 남길까. OpenGL 은 드라이버가 알아서 하지만 Vulkan 은 우리가 알려 주어야 한다. 넘치지 않으면 아무것도 달라지지 않는다
+enum class Keep {
+    Auto,    // 그려 넣는 화면이면 First, 아니면 Normal
+    First,   // 화면과 깊이: 매 프레임 여러 번 읽고 쓴다. 밀려나면 가장 아프다
+    Normal,
+    Last,    // 움직이는 그림의 장면들: 수천 장이지만 한 틱에 몇 장만 읽는다
+};
+
 class Device {
 public:
     // guarded: 셰이더가 범위 밖을 읽어도 안전하다. 조금 느려서 남이 쓴 셰이더(쉐이더팩)를 돌릴 때만 켠다
@@ -127,11 +135,13 @@ public:
     int maxTextureSide() const;            // 만들 수 있는 가장 긴 변
     std::int64_t maxAllocation() const;    // 한 번에 잡을 수 있는 메모리
     std::uint32_t maxTexelBufferElements() const;  // 셰이더가 텍셀 버퍼 하나에서 볼 수 있는 칸
+    struct Memory { std::int64_t used, budget; };  // 이 프로그램이 쓰는 그래픽 메모리와 윈도우가 지금 허락한 몫 (바이트). 모르면 둘 다 0
+    Memory memory() const;
     std::int64_t roomForTexture() const;   // 텍스처 한 장이 차지해도 버벅이지 않을 만큼
     int validationMessages() const;  // 검증 레이어가 지적한 수
 
     BufferPtr createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool cpuVisible = false);
-    TexturePtr createTexture(VkFormat format, int width, int height, VkImageUsageFlags usage, int mips = 1, int layers = 1);
+    TexturePtr createTexture(VkFormat format, int width, int height, VkImageUsageFlags usage, int mips = 1, int layers = 1, Keep keep = Keep::Auto);
     TexturePtr mipView(const TexturePtr& of, int mip, bool opaque = false);  // 밉 한 단계에 그릴 때. opaque: 적힌 투명도와 상관없이 비치지 않는 그림으로 읽는다
     VkSampler sampler(const SamplerInfo& info);
     PipelinePtr createPipeline(const PipelineInfo& info, const ShaderFiles& files, const ShaderCompiler& compiler);  // 여러 스레드에서 불러도 된다

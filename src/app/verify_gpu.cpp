@@ -45,6 +45,28 @@ static bool drawTest(gpu::Device& device, const ShaderFiles& files, const Shader
     return is(64, 64, 255, 0, 0) && is(192, 64, 0, 0, 255) && is(64, 192, 0, 0, 255) && is(192, 192, 0, 0, 255);
 }
 
+// 순위를 어떻게 주어도 그림은 같다. 순위가 듣는지는 카드가 넘칠 때만 보인다 (dev/tools/speed/big_atlas.py)
+static bool keepTest(gpu::Device& device) {
+    const auto m = device.memory();
+    std::printf("그래픽 메모리: %lld / %lld MB\n", (long long)(m.used >> 20), (long long)(m.budget >> 20));
+    std::vector<gpu::TexturePtr> made;
+    std::vector<std::vector<std::uint8_t>> want;
+    for (const gpu::Keep keep : {gpu::Keep::Auto, gpu::Keep::First, gpu::Keep::Normal, gpu::Keep::Last})
+        for (const int side : {1, 16, 300, 1600})
+            for (const VkImageUsageFlags usage : {VkImageUsageFlags(0), VkImageUsageFlags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)}) {
+                std::vector<std::uint8_t> pixels(std::size_t(side) * side * 4);
+                for (std::size_t i = 0; i < pixels.size(); i++) pixels[i] = std::uint8_t(i * 7 + made.size() * 31);
+                made.push_back(device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, side, side, usage, 1, 1, keep));
+                device.upload(*made.back(), pixels.data(), side, side);
+                want.push_back(std::move(pixels));
+            }
+    std::printf("  만든 뒤: %lld MB\n", (long long)(device.memory().used >> 20));  // 확장이 없는 카드에서는 0 이다
+    bool ok = true;
+    for (std::size_t i = 0; i < made.size(); i++) ok = ok && device.read(*made[i]) == want[i];
+    made.clear(), device.trim();
+    return ok;
+}
+
 int wmain(int argc, wchar_t** argv) try {
     SetConsoleOutputCP(CP_UTF8);
     if (argc < 3) return std::puts("사용: verify_gpu packs.txt shaderc.dll [그림.png]"), 2;
@@ -52,7 +74,8 @@ int wmain(int argc, wchar_t** argv) try {
     std::printf("그래픽 카드: %s\n", device.name().c_str());
     const ShaderCompiler compiler(argv[2]);
 
-    bool ok = true;
+    bool ok = keepTest(device);
+    std::printf("순위를 준 그림: %s\n", ok ? "맞음" : "틀림");
     bool first = true;
     for (const NamedResources& pack : loadPackList(argv[1])) {
         const ShaderFiles files = ShaderFiles::load(pack.resources);
