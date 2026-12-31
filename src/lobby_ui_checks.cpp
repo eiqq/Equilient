@@ -1,4 +1,5 @@
 #include "lobby_screens.h"
+#include "addons/addon_api.h"
 
 #include <chrono>
 #include <iostream>
@@ -151,5 +152,27 @@ void verifyLobbyServerMenus(mc::ScreenHost& base) {
     menuCheck(disk.visible[0].ip == first && joins.size() == 3 && saves == 1, "delete correct row");
     screen->closed();
     menuCheck(clicks == 13, "button sound count");
+    // 애드온이 한 줄에 여럿 놓게 했을 때 (screen.server_columns). 서버 일곱과 LAN 을 찾는 칸 = 세 줄
+    hooks.servers = std::make_shared<ServerList>();
+    for (int i = 0; i < 7; i++) hooks.servers->add(ServerData(std::to_string(i), std::to_string(i)));
+    const auto chosen = [&](int width, std::initializer_list<std::pair<int, int>> clicked, std::initializer_list<int> keys) {  // 고른 서버. 없으면 비었다
+        host.open(multiplayerScreen(host, hooks));
+        screen = std::move(next);
+        screen->layout(width, 360);
+        for (const auto& [x, y] : clicked) click(x, y);
+        for (const int key : keys) screen->key({key});
+        joins.clear();
+        screen->key({40});
+        screen->closed();
+        return joins.empty() ? std::string() : joins[0].ip;
+    };
+    addons::Controls::serverColumns = 3;  // 너비 800: 250 씩 17, 275, 533 에서
+    menuCheck(chosen(800, {{60, 45}}, {}) == "0" && chosen(800, {{400, 45}}, {}) == "1" && chosen(800, {{782, 45}}, {}) == "2" && chosen(800, {{400, 81}}, {}) == "4" && chosen(800, {{60, 117}}, {}) == "6", "server columns: click");
+    menuCheck(chosen(800, {{400, 45}, {271, 81}}, {}) == "1" && chosen(800, {{400, 45}, {600, 117}}, {}) == "1" && chosen(800, {{400, 45}, {16, 45}}, {}) == "1", "server columns: gaps");
+    menuCheck(chosen(800, {{400, 45}}, {81}) == "4" && chosen(800, {{400, 45}}, {81, 79}) == "5" && chosen(800, {{400, 45}}, {81, 82, 80}) == "0" && chosen(800, {{782, 45}}, {79}) == "3", "server columns: arrows");
+    menuCheck(chosen(800, {{782, 81}}, {81}).empty() && chosen(800, {{782, 81}}, {81, 80}) == "6", "server columns: short last line");
+    menuCheck(chosen(520, {{60, 45}}, {81}) == "2" && chosen(500, {{250, 45}}, {81}) == "1", "server columns: narrow window");
+    addons::Controls::serverColumns = 1;
+    menuCheck(chosen(800, {{400, 45}}, {81}) == "1" && chosen(800, {{400, 45}, {60, 81}}, {}) == "0", "one column without add-ons");
     std::cout << "server menus " << steps << " screens, " << joins.size() << " joins, " << clicks << " click sounds\n";
 }

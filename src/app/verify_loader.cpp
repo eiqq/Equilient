@@ -3069,6 +3069,12 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     check(!fake.line,"하나라도 감추면 감춘다");
     ask(a,"sessions.bar(true)");
     check(fake.line,"다시 보인다");
+    ask(a,"screen.server_columns(3)"), ask(b,"screen.server_columns(2)");
+    check(addons::Controls::serverColumns==3 && ask(a,"return not pcall(screen.server_columns,0) and not pcall(screen.server_columns,9) and not pcall(screen.server_columns)")=="true","서버 목록의 칸: 큰 것이 이긴다");
+    ask(a,"screen.server_columns(1)");
+    check(addons::Controls::serverColumns==2,"거두면 다른 애드온의 것");
+    ask(b,"screen.server_columns(1)");
+    check(addons::Controls::serverColumns==1,"처음으로");
     // 뒤에 있는 세션의 그림
     {
         check(!addons::TabHost::menu,"묻는 애드온이 없으면 메뉴를 묻지 않는다");

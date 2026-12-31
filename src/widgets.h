@@ -308,11 +308,14 @@ class SelectionList : public ScrollArea {
 public:
     SelectionList(ScreenHost&, GuiRect, int count, int rowHeight, int rowWidth = 220);
     int count, rowHeight, rowWidth, selected = -1, hoveredRow = -1, headerHeight = 0;
+    static constexpr int kGap = 8;
+    int columns = 1;  // 한 줄에 여럿. 바닐라의 목록은 모두 하나다. 둘 이상은 서버 목록에서만 (screen.server_columns)
     bool background = true, inWorld = true, separators = true, showSelection = true;
     std::function<void(GuiGraphics&,int,GuiRect,int,int,float)> drawRow;
     std::function<void(int)> onSelect;
     std::function<bool(int,const MousePress&)> onClick;
     void setCount(int);
+    int fullHeight() const { return headerHeight + (count + columns - 1) / columns * rowHeight + 4; }
     void select(int index);
     void ensureVisible(int index);
     GuiRect rowBox(int index) const;

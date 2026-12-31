@@ -43,7 +43,7 @@ int barHeight(const ScrollArea& area) {
 
 int barX(const ScrollArea& area) {
     if (area.scrollbarX >= 0) return area.scrollbarX;
-    if (const auto* list = dynamic_cast<const SelectionList*>(&area)) return list->rowBox(0).right() + 8;
+    if (const auto* list = dynamic_cast<const SelectionList*>(&area)) return list->rowBox(list->columns - 1).right() + 8;
     return area.box.right();
 }
 
@@ -206,19 +206,21 @@ SelectionList::SelectionList(ScreenHost& h, GuiRect b, int n, int height, int w)
 void SelectionList::setCount(int n) {
     count = std::max(0, n);
     focusable = count > 0;
-    contentHeight = headerHeight + count * rowHeight + 4;
+    contentHeight = fullHeight();
     setScroll(scroll);
     if (selected >= count) select(-1);
 }
 
 GuiRect SelectionList::rowBox(int i) const {
-    return {box.x + box.w / 2 - rowWidth / 2, box.y + 2 + headerHeight - int(scroll) + i * rowHeight, rowWidth, rowHeight};
+    const int across = columns * rowWidth + (columns - 1) * kGap;
+    return {box.x + box.w / 2 - across / 2 + i % columns * (rowWidth + kGap), box.y + 2 + headerHeight - int(scroll) + i / columns * rowHeight, rowWidth, rowHeight};
 }
 
 int SelectionList::rowAt(double x, double y) const {
     const auto first = rowBox(0);
-    if (!contains(x, y) || int(x) < first.x || int(x) >= first.right() || int(y) < first.y) return -1;
-    int i = (int(y) - first.y) / rowHeight;
+    const int across = int(x) - first.x, column = across / (rowWidth + kGap);
+    if (!contains(x, y) || across < 0 || column >= columns || across % (rowWidth + kGap) >= rowWidth || int(y) < first.y) return -1;
+    int i = (int(y) - first.y) / rowHeight * columns + column;
     return i < count ? i : -1;
 }
 
@@ -261,13 +263,17 @@ bool SelectionList::key(const KeyPress& e) {
     int next = -1;
     if (e.key == 81) next = selected + 1;
     if (e.key == 82) next = selected < 0 ? count - 1 : selected - 1;
+    if (columns > 1 && selected >= 0) {
+        next = selected + (e.key == 79 ? 1 : e.key == 80 ? -1 : e.key == 81 ? columns : -columns);
+        if (e.key == 81 && next >= count && selected / columns < (count - 1) / columns) next = count - 1;  // 마지막 줄이 덜 찼다
+    }
     keyboardFocus = true;
     select(next);
     return next >= 0 && next < count;
 }
 
 void SelectionList::render(GuiGraphics& g, int x, int y, float t) {
-    contentHeight = headerHeight + count * rowHeight + 4;
+    contentHeight = fullHeight();
     setScroll(scroll);
     hoveredRow = enabled() && (MC < 260400 || !host.byKeys()) ? rowAt(x, y) : -1;
     if (background) {
@@ -278,7 +284,7 @@ void SelectionList::render(GuiGraphics& g, int x, int y, float t) {
     g.enableScissor(std::clamp(box.x, 0, g.width()), std::clamp(box.y, 0, g.height()),
                     std::clamp(box.right(), 0, g.width()), std::clamp(box.bottom(), 0, g.height()));
     // 경계에 걸친 행까지 바닐라의 순서대로 낸다.
-    int first = std::max(0, (box.y - rowBox(0).y - 1) / rowHeight);
+    int first = std::max(0, (box.y - rowBox(0).y - 1) / rowHeight) * columns;
     for (int i = first; i < count; ++i) {
         auto r = rowBox(i);
         if (r.y > box.bottom()) break;

@@ -196,7 +196,7 @@ void Running::updateHud(Hud& hud) {
 void Running::refresh(bool send) {
     hooks();
     Controls::wheel = nullptr, Controls::lens = nullptr;
-    Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100;
+    Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100, Controls::serverColumns = 1;
     Controls::brand = Controls::language = nullptr, Controls::unsignedChat = false;
     std::uint64_t brand = 0, lang = 0;
     WindowHost::Habits window;
@@ -207,6 +207,7 @@ void Running::refresh(bool send) {
         if (!c.language.empty() && c.languageOrder > lang) Controls::language = &c.language, lang = c.languageOrder;
         Controls::chatLimit = std::max(Controls::chatLimit, c.history);
         Controls::sentLimit = std::max(Controls::sentLimit, c.sent);
+        Controls::serverColumns = std::max(Controls::serverColumns, c.serverColumns);
         Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat;
         window.grab |= c.window.grab, bar &= c.bar;
         if (c.window.minimize) window.minimize = window.minimize.value_or(false) || *c.window.minimize;

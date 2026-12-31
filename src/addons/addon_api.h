@@ -114,6 +114,7 @@ struct Controls {
     static inline bool unsignedChat = false;  // 다음 접속부터 열쇠를 알리지 않는다. 열쇠가 없으면 서명도 없다
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
+    static inline int serverColumns = 1;  // 서버 목록의 한 줄에 많아야 몇
     // 게임의 일에 끼어드는 것 모두. 뒤에 있는 탭이 도는 동안에는 비워 둔다 (tabs.cpp)
     static auto hands() { return std::tie(watchHands, tooltip, item, attack, use, broken, entity, chunk, block, title, toast, leaving, press, slot, screen, input, sound, particle, look, send, acting, lens, turn, wheel); }
 };

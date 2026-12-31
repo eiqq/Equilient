@@ -89,6 +89,7 @@ struct Adjustments {
     int history = 100, sent = 100;
     WindowHost::Habits window;
     bool bar = true;  // 창 위의 세션 줄
+    int serverColumns = 1;
     std::string language, brand;
     std::uint64_t languageOrder = 0, brandOrder = 0;
     struct Tint { std::uint32_t color; std::uint64_t order; };

@@ -1,4 +1,5 @@
 #include "lobby_screens.h"
+#include "addons/addon_api.h"
 #include "app_name.h"
 #include "random.h"
 #include "server_ping.h"
@@ -350,9 +351,14 @@ class LobbyScreen final : public WidgetScreen {
     void serverMenu() {
         int x = width/2, y = height-52;
         rows.resize(count());
+        for (auto& row : rows) row.valid = false;  // 줄의 너비가 달라졌을 수 있다
+        const int columns = std::clamp((width-32+SelectionList::kGap)/(240+SelectionList::kGap),1,addons::Controls::serverColumns);
         scanningLabel = visualOrder(flatten(tr("lanServer.scanning"),*host.language));
         heading(12,tr("multiplayer.title"));
-        list = &add<SelectionList>({0,33,width,height-93},count()+1+int(lan.servers.size()),36,305);
+        list = &add<SelectionList>({0,33,width,height-93},count()+1+int(lan.servers.size()),36,
+                                   columns == 1 ? 305 : std::min(305,(width-32-(columns-1)*SelectionList::kGap)/columns));
+        list->columns = columns;
+        list->setCount(list->count);
         list->inWorld = false;
         list->drawRow = [this](GuiGraphics& g,int i,GuiRect r,int mx,int my,float) { drawRow(g,i,r,mx,my); };
         list->onClick = [this](int i,const MousePress& e) {
@@ -388,8 +394,8 @@ class LobbyScreen final : public WidgetScreen {
         int x = box.x + 2, y = box.y + 2;
         if (i == count()) {
             static const StyledText dots[] = {plainText("O o o"),plainText("o O o"),plainText("o o O"),plainText("o O o")};
-            g.centeredText(scanningLabel,x+150,y+2,white);
-            g.centeredText(dots[std::uint64_t(now(host)/300)&3],x+150,y+17,gray);
+            g.centeredText(scanningLabel,box.x+box.w/2,y+2,white);
+            g.centeredText(dots[std::uint64_t(now(host)/300)&3],box.x+box.w/2,y+17,gray);
             return;
         }
         if (i > count()) {

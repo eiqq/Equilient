@@ -168,13 +168,20 @@ int click(lua_State* l) {
     return result(l, screen->slot(int(i) - 1, b, lua_toboolean(l, 3) != 0));
 }
 
+int serverColumns(lua_State* l) {
+    auto& r = script(l).owner;
+    r.changes.serverColumns = integer(l, 1, 1, 8);
+    return r.refresh(false), 0;
+}
+
 }  // namespace
 
 void openAct(lua_State* l) {
     library(l, "input", {{"hold", safe<hold>}, {"press", safe<press>}});
     library(l, "player", {{"look", safe<look>}, {"select", safe<selectSlot>}, {"swap", safe<swapSlots>}});
     library(l, "chat", {{"send", safe<chat>}});
-    library(l, "screen", {{"close", safe<closeMenu>}, {"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}, {"cursor", safe<cursor>}, {"hovered", safe<hovered>}, {"position", safe<position>}});
+    library(l, "screen", {{"close", safe<closeMenu>}, {"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}, {"cursor", safe<cursor>}, {"hovered", safe<hovered>}, {"position", safe<position>},
+                          {"server_columns", safe<serverColumns>}});
     openContainer(l);
 }
 

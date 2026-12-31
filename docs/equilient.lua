@@ -829,6 +829,10 @@ function screen.open(fields) end
 ---@return boolean
 function screen.is_open() end
 
+---The most servers to put side by side in the server list, 1 to 8. The game uses fewer when the window has no room for cards 240 pixels wide. The largest request of all add-ons wins and 1 withdraws it. Call it while your add-on loads: an open list changes when it is next opened or resized. The list itself stays private.
+---@param n integer
+function screen.server_columns(n) end
+
 ---The displayed heading of a container or a titled game screen while in a world. Gives `nil` with no screen or no public heading.
 ---@return string|nil
 function screen.title() end
