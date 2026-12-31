@@ -3523,7 +3523,7 @@ struct FakeWindow final : addons::WindowHost {
     Habits habit;
     Mode mode() const override { return now_; }
     void mode(Mode m) override { now_ = m, told += std::string("mode ") + kModes[m] + ";"; }
-    void start(const std::string& addon, std::optional<Mode> m) override { told += "start " + addon + " " + (m ? kModes[*m] : "nil") + ";"; }
+    void start(const std::string& addon, When when, std::optional<Mode> m) override { told += (when == Entering ? "join " : "start ") + addon + " " + (m ? kModes[*m] : "nil") + ";"; }
     std::vector<Monitor> monitors() const override { return {{"One", "One", 2560, 1440, 143.9f, true}, {"One #2", "One", 1920, 1080, 60, false}}; }
     std::string monitor() const override { return chosen; }
     bool monitor(const std::string& id) override { return id.empty() || id == "One #2" ? chosen = id, true : false; }
@@ -3548,7 +3548,9 @@ static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
     a.runningCommand = false, fake.told.clear();
     check(ask(a, "local m=window.monitors() return #m==2 and m[1].current and not m[2].current and m[2].id=='One #2' and m[2].name=='One' and m[2].width==1920 and m[2].height==1080 and m[2].rate==60") == "true", "모니터의 칸");
     ask(a, "window.start('windowed') window.start(nil) window.flash()");
-    check(fake.told == "start kit windowed;start kit nil;flash;" && ask(a, "local w,h=window.size() return w==1280 and h==720") == "true", "켤 때의 모양, 깜박임, 크기: " + fake.told);
+    ask(a, "window.start('borderless',{join=true}) window.start(nil,{join=true}) window.start('exclusive',{join=false}) window.start(nil,nil)");
+    check(ask(a, "return pcall(window.start,'borderless',true)") == "false" && ask(a, "return pcall(window.start,'borderless',{join=1})") == "false" && ask(a, "return pcall(window.start)") == "false", "들어갈 때의 모양: 잘못된 값");
+    check(fake.told == "start kit windowed;start kit nil;flash;join kit borderless;join kit nil;start kit exclusive;start kit nil;" && ask(a, "local w,h=window.size() return w==1280 and h==720") == "true", "켤 때의 모양, 깜박임, 크기: " + fake.told);
     ask(a, "window.grab(true) window.minimize(false) window.title('Mine')"), ask(b, "window.minimize(true)");
     check(fake.habit.grab && fake.habit.minimize == true && fake.habit.title == "Mine", "버릇은 여럿을 모은다");
     ask(b, "window.minimize(nil)"), ask(a, "window.grab(false) window.title(nil)");

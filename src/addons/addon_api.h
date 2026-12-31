@@ -175,7 +175,8 @@ struct WindowHost {
     virtual ~WindowHost() = default;
     virtual Mode mode() const = 0;
     virtual void mode(Mode next) = 0;                                        // F11 이나 비디오 설정에서 바꾼 것과 같다. 창은 다음 프레임에 바뀐다
-    virtual void start(const std::string& addon, std::optional<Mode>) = 0;   // 이 애드온이 켜져 있는 동안 게임은 이 모양으로 열린다. 비면 마지막 모양 그대로
+    enum When { Opening, Entering };                                         // 게임을 켤 때 · 로비에서 월드에 들어갈 때마다
+    virtual void start(const std::string& addon, When, std::optional<Mode>) = 0;  // 이 애드온이 켜져 있는 동안 그때 이 모양으로 맞춘다. 비면 있던 모양 그대로
     virtual std::vector<Monitor> monitors() const = 0;
     virtual std::string monitor() const = 0;                                 // 전체 화면에 쓰려고 골라 둔 것. 비었으면 창이 있는 곳
     virtual bool monitor(const std::string& id) = 0;                         // 그런 모니터가 없으면 거짓

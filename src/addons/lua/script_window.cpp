@@ -30,7 +30,12 @@ int mode(lua_State* l) {
 int start(lua_State* l) {
     luaL_checkany(l, 1);
     const auto next = lua_isnil(l, 1) ? std::nullopt : std::optional(named(l, 1));
-    if (WindowHost::now) WindowHost::now->start(script(l).owner.package.addon.id, next);
+    bool join = false;
+    if (!lua_isnoneornil(l, 2)) {
+        luaL_checktype(l, 2, LUA_TTABLE);
+        if (option(l, 2, "join")) luaL_argcheck(l, lua_isboolean(l, -1), 2, "join must be a boolean"), join = lua_toboolean(l, -1), lua_pop(l, 1);
+    }
+    if (WindowHost::now) WindowHost::now->start(script(l).owner.package.addon.id, join ? WindowHost::Entering : WindowHost::Opening, next);
     return 0;
 }
 

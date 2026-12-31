@@ -1201,9 +1201,10 @@ function camera.outline(color, width) end
 ---@return string
 function window.mode(name) end
 
----The mode the game opens in from now on, whatever it was closed in. It counts while this add-on is switched on. `nil` takes it back.
+---The mode the game opens in from now on, whatever it was closed in. With `{join = true}` it is instead the mode the game changes to, once, each time the player enters a world from the title screen or the server list. The two are kept apart. They count while this add-on is switched on, and `nil` takes one back.
 ---@param name string
-function window.start(name) end
+---@param options? any
+function window.start(name, options) end
 
 ---The monitors, each with `id`, `name`, `width`, `height` and `rate`. `current` is `true` for the one the window is on.
 ---@return table[]

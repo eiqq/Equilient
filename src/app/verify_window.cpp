@@ -1,4 +1,5 @@
 // 창: 가운데에 뜨는가, 마지막 크기를 기억하는가. 보이지 않는 데스크톱을 따로 만들어 거기에 띄운다
+#include "../addons/addons.h"
 #include "../display.h"
 
 #include <cstdio>
@@ -7,6 +8,8 @@
 #pragma comment(lib, "user32")
 
 using namespace mc;
+static const addons::Addon kProbe{"probe", {"Probe", "Probe"}, {"", ""}, {}, {}, nullptr};
+static const addons::Listed listed(kProbe);
 
 int main() try {
     const HDESK away = CreateDesktopW(L"equilient-check", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
@@ -75,6 +78,21 @@ int main() try {
         check(covers() && display.title("원래") == "제목", "마우스를 가두고 제목을 바꾼 채로");
         display.habits({}), display.toggle(), settle(w);
         check(display.title("원래") == "원래", "버릇을 물린다");
+        // 월드에 들어갈 때의 모양 (window.start 의 join)
+        display.frame(), display.start("probe", Display::Entering, Display::Borderless), saved = 0;  // 모니터를 고른 것이 아직 남아 있다
+        display.entered(), display.frame();
+        check(!options.fullscreen && !saved, "꺼 둔 애드온이 정한 모양은 쓰지 않는다");
+        addons::enable({"probe"});
+        display.entered(), display.frame();
+        check(covers() && saved == 1, "켜 둔 애드온이 정한 모양으로 한 번 맞춘다");
+        display.toggle(), display.frame(), settle(w);
+        check(client(w)[2] == grown[2] && !options.fullscreen, "그 뒤에 F11 로 바꾼 것은 그대로 둔다");
+        w.setFullscreen(true), settle(w);  // 창만 적힌 것과 달라졌다
+        display.start("probe", Display::Entering, Display::Windowed), display.entered(), display.frame(), settle(w);
+        check(client(w)[2] == grown[2], "적힌 모양과 같아도 창을 다시 맞춘다");
+        display.start("probe", Display::Entering, std::nullopt), saved = 0, display.entered(), display.frame();
+        check(!saved, "물리면 맞추지 않는다");
+        addons::enable({});
         const int before = saved;
         display.option("gamma", "1.0"), display.option("renderDistance", "7"), display.option("gamma", "0.25");
         check(options.get("renderDistance") != "7" && followed.empty(), "설정도 다음 프레임에");

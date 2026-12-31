@@ -798,7 +798,10 @@ int wmain(int argc, wchar_t** argv) try {
             else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
             if (!end.asked && !end.transfer && scripted && !atLobby && !tabs->any()) throw std::runtime_error("들어가지 못함");
         }
-        if (next && next->joined()) arrived(), touched = seconds();
+        if (next && next->joined()) {
+            if (!next->target.transferred) display.entered();  // 다른 서버가 넘긴 것은 놀던 도중이다
+            arrived(), touched = seconds();
+        }
         if (play && play->ending) {
             auto plan = reconnect(*play);
             const Play::Ending end = *play->ending;

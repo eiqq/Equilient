@@ -13,6 +13,7 @@ public:
     Display(Window& window, Options& options, std::function<void()> save);  // 켤 때의 모양까지 맞춘다. 창을 보인 다음에 만든다
     ~Display() override { now = nullptr; }
     void toggle();                                    // F11
+    void entered();                                   // 로비에서 월드에 들어갔다. 애드온이 정해 둔 모양이 있으면 다음 프레임에 한 번 맞춘다
     void changed(const std::string& option);          // 설정 화면에서 바꿨다. 바로 화면에 옮긴다
     std::function<void(const std::string&)> follow;   // 전체 화면이 아닌 설정을 옮기는 일. 본체가 정해 둔다
     void frame();                                     // 프레임마다 한 번. 애드온이 시킨 것을 여기서 한다: 그리는 도중에 설정이 바뀌지 않고, 창이 자리를 잡기까지 기다리는 것을 애드온의 시간에 넣지 않는다
@@ -21,7 +22,7 @@ public:
     // addons::WindowHost
     Mode mode() const override;
     void mode(Mode next) override;
-    void start(const std::string& addon, std::optional<Mode> mode) override;
+    void start(const std::string& addon, When when, std::optional<Mode> mode) override;
     std::vector<Monitor> monitors() const override { return window.monitors(); }
     std::string monitor() const override;
     bool monitor(const std::string& id) override;
@@ -32,6 +33,7 @@ public:
 
 private:
     void apply();
+    bool settle(When when);                           // 켜진 애드온들이 그때로 정해 둔 모양을 옵션에 옮긴다. 정해 둔 것이 없으면 거짓
     Window& window;
     Options& options;
     const std::function<void()> save;

@@ -1214,7 +1214,7 @@ client.on("leave", function() flying = false end)
 | --- | --- | --- |
 | `window.mode()` | string | `"windowed"`, `"borderless"` or `"exclusive"`. The last two are full screen. |
 | `window.mode(name)` | | Changes it, as F11 or the video settings would. The choice is saved. |
-| `window.start(name)` | | The mode the game opens in from now on, whatever it was closed in. It counts while this add-on is switched on. `nil` takes it back. |
+| `window.start(name, options)` | | The mode the game opens in from now on, whatever it was closed in. With `{join = true}` it is instead the mode the game changes to, once, each time the player enters a world from the title screen or the server list. The two are kept apart. They count while this add-on is switched on, and `nil` takes one back. |
 | `window.monitors()` | list | The monitors, each with `id`, `name`, `width`, `height` and `rate`. `current` is `true` for the one the window is on. |
 | `window.monitor(id)` | boolean | The monitor to use for full screen. The choice is saved. `false` when there is no such monitor. `nil` goes back to the one the window is on, which is also used while the chosen one is unplugged. |
 | `window.monitor()` | string or nil | The id chosen before. |
@@ -1226,6 +1226,8 @@ client.on("leave", function() flying = false end)
 | `window.focused()` | boolean | `true` while the game window is in front. The event `"focus"` tells when that changes. |
 
 `window.mode(name)` and `window.monitor(id)` need the player to have asked for it: call them while handling a key, a click on one of your widgets, also on a game screen, or your own command. The window changes with the next frame. `grab`, `minimize` and `title` last until the add-on stops or is loaded again. When add-ons disagree, `true` wins.
+
+`window.start(name, {join = true})` leaves the window alone while the player is in the world: another dimension, another server behind the same proxy, a transfer to another server and a session that connects behind do not count as entering, and what the player changes with F11 stays until the next time.
 
 ```lua
 client.command("borderless", {run = function()
