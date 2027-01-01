@@ -51,6 +51,9 @@ void zips() {
     check(reads(make(false, "something in front", "", -1)), "앞에 다른 것이 붙은 zip");
     check(reads(make(false, "", "/", -1)), "이름 끝에 / 를 붙인 파일");
     check(reads(make(false, "", "", 0)) && reads(make(false, "", "", 3)) && reads(make(false, "", "", 4000000000)), "거짓 크기");
+    auto few = make(false, "", "", -1);
+    few[few.size() - 12] = 1;  // 둘인데 하나라고 적혔다
+    check(reads(few), "적힌 수보다 많이 든 zip");
     bool refused = false;
     try { refused = !Pack::fromZip(make(false, "", "", 3), true)->read("assets/a/b.txt"); } catch (const std::exception&) { refused = true; }
     check(refused, "애드온의 꾸러미는 거짓 크기를 받지 않는다");
