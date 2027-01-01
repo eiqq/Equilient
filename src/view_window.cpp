@@ -44,7 +44,9 @@ ViewWindow::~ViewWindow() {
 }
 
 std::pair<int, int> ViewWindow::size() {
-    if (!hidden && SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED | SDL_WINDOW_HIDDEN)) return {0, 0};
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    if (!hidden && flags & SDL_WINDOW_HIDDEN) closed = true;  // 우리는 숨기지 않는다. 창이 없어졌다
+    if (closed || (!hidden && flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED))) return {0, 0};
     std::pair<int, int> now;
     SDL_GetWindowSizeInPixels(window, &now.first, &now.second);
     if (now != real) real = now, moved = SDL_GetTicks();
@@ -54,7 +56,7 @@ std::pair<int, int> ViewWindow::size() {
 }
 
 void ViewWindow::present(const gpu::Texture& image) {
-    screen->present(image, real.first, real.second, false);
+    if (!screen->broken) screen->present(image, real.first, real.second, false);
     if (screen->broken) throw std::runtime_error("the window is gone");
 }
 

@@ -314,6 +314,7 @@ void WorldView::peek(int width, int height, int distance, double seconds, bool w
         std::unique_ptr<HudParts> kept = std::move(parts);
         ~Plain() { parts = std::move(kept); }
     } const plain{hud.hud.custom};
+    p.options.guiScale = shell.options.guiScale, p.options.forceUnicodeFont = shell.options.forceUnicodeFont, p.options.screenScale = 0;
     hud.inGameScreen = hud.effectsOnScreen = false;  // 화면은 띄우지 않는다. 앞으로 오면 render 가 다시 정한다
     const HudInput& in = hud.input(time.world, shell.millis(), time.realtime, false, &p.renderer.seen.camera, p.renderer.seen.fov);
     p.renderer.renderGui(p.color, p.depth, [&](GuiGraphics& g) { hud.hud.draw(g, in, Hud::All & ~unsigned(Hud::Camera | Hud::Crosshair | Hud::Sleep | Hud::Tab)); });

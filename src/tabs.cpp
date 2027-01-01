@@ -41,6 +41,7 @@ struct Tabs::Seat {
     std::int64_t asked = -1000000, drawn = 0;  // 애드온이 그 그림을 마지막으로 찾은 때와 우리가 그린 때
     std::unique_ptr<ViewWindow> pane;       // 보기만 하는 창. 뒤에 있는 동안만
     addons::TabWindow paned;
+    bool docking = false;                   // 애드온이 그 창을 닫으라고 했다
     const char* told = "";                  // 마지막으로 알린 상태
     Own own;                                // 이 세션만의 설정. 앞에 있는 동안에는 Options 에 나가 있다
     bool worn = false, packed = false;      // 나가 있다 · 그 가운데 리소스팩이 있다
@@ -316,30 +317,29 @@ std::string Tabs::detach(int id, const addons::TabWindow& how) {
     if (!s) return "closed";
     if (s == front) return "in front";
     if (!s->pane) try {
+        s->drawn = 0;
         s->pane = std::make_unique<ViewWindow>(shell.device, describe(*s).name, how.at, how.width, how.height, shell.window.unseen());
     } catch (const std::exception& e) {
         return logWarn("The window of a session could not be opened: %s", e.what()), "failed";
     }
-    s->pane->closed = false, s->drawn = 0;  // 닫으라고 한 바로 다음에 다시 열기
-    return s->paned = how, std::string();
+    return s->docking = false, s->paned = how, std::string();  // 닫으라고 한 바로 다음이면 그대로 둔다
 }
 
 bool Tabs::attach(int id) {
     Seat* s = find(id);
     if (!s || !s->pane) return false;
-    return s->pane->closed = true;  // 다음 프레임에. 지금은 그리는 중일 수 있다
+    return s->docking = true;  // 다음 프레임에. 지금은 그리는 중일 수 있다
 }
 
 void Tabs::panes() {
     for (const auto& s : seats) if (s->pane) {
-        if (!s->pane->closed) {
+        if (!s->pane->closed && !s->pane->broken() && !s->docking) {
             if (std::exchange(s->pane->clicked, false)) show(s->id), shell.window.raise();
             const addons::Tab now = describe(*s);
             s->pane->title(now.name + (now.state == std::string_view("lost") ? phrase(" (disconnected)", " (연결 끊김)") : now.state == std::string_view("connecting") ? phrase(" (connecting)", " (연결 중)") : ""));
             continue;
         }
-        s->pane.reset(), tell("attached", *s);
-        if (!s->wished) s->asked = -1000000;  // 그림을 따로 찾는 애드온이 없으면 바로 버린다
+        s->pane.reset(), s->docking = false, tell("attached", *s);
     }
 }
 
@@ -495,6 +495,8 @@ void Tabs::park() {  // 앞의 것을 뒤로. 앞은 비게 된다
 
 void Tabs::bring(Seat& s) {  // 앞은 비어 있다
     forgo();  // 서버 목록만 보고 왔다
+    const bool docked = s.pane != nullptr;
+    s.pane.reset(), s.docking = false;  // 이제 놀던 창이 보여 준다. 장면을 짓기 전에 메모리를 놓는다
     trade(s), dress(s);
     shell.shown = nullptr;  // 아직 이 세션의 화면이 아니다
     front = &s, s.unread = 0, s.seen = ++looks;
@@ -502,7 +504,7 @@ void Tabs::bring(Seat& s) {  // 앞은 비어 있다
     if (set.play) set.play->back();
     if (set.next) set.next->view.hud.hud.guests.clear(), set.next->back();
     hooks.became();
-    if (s.pane) s.pane.reset(), tell("attached", s);  // 이제 놀던 창이 보여 준다
+    if (docked) tell("attached", s);
     tell("shown", s);
 }
 
@@ -576,23 +578,25 @@ void Tabs::enter(Seat& s, Play::Target to) {  // 뒤에서 다른 서버로 넘�
 void Tabs::watch() {  // 애드온이 보고 있는 뒤의 월드를 그린다. 프레임마다 하나만, 오래 기다린 것부터. 찾지 않으면 바로 멈추고 10초 뒤에 버린다
     const std::int64_t now = shell.millis();
     Seat* next = nullptr;
+    std::pair<int, int> size;  // 그 창의 크기. 창이 없거나 보이지 않으면 0, 0
     bool waited = false;
     for (const auto& s : seats) {
         if (s.get() == front || !s->play) continue;
         auto& peeking = s->play->view.peeking;
-        if (s->pane && !s->pane->closed) if (const auto [w, h] = s->pane->size(); w > 0 && h > 0) s->asked = now, s->preview.fps = std::max(s->paned.fps, s->wished ? s->wish.fps : 0);
-        if (s->play->ending || now - s->asked > 10000) {
+        const auto room = s->pane && !s->pane->closed && !s->docking ? s->pane->size() : std::pair(0, 0);
+        const bool seen = room.first > 0 && room.second > 0, sought = now - s->asked < 500;
+        if (seen) s->preview.fps = std::max(s->paned.fps, sought && s->wished ? s->wish.fps : 0);
+        if (s->play->ending || (!seen && now - (s->pane ? std::max(s->asked, s->drawn) : s->asked) > 10000)) {
             if (peeking && !std::exchange(waited, true)) shell.device.waitIdle();
             peeking.reset();
-        } else if (s->play->joined() && now - s->asked < 500 && now - s->drawn >= 1000 / s->preview.fps && (!next || s->drawn < next->drawn)) next = s.get();
+        } else if (s->play->joined() && (seen || sought) && now - s->drawn >= 1000 / s->preview.fps && (!next || s->drawn < next->drawn)) next = s.get(), size = room;
     }
     if (!next) return;
     next->drawn = now;
     if (std::exchange(next->wished, false)) next->preview = next->wish;
-    const auto room = next->pane && !next->pane->closed ? next->pane->size() : std::pair(0, 0);
-    ViewWindow* const pane = room.first > 0 && room.second > 0 ? next->pane.get() : nullptr;
+    ViewWindow* const pane = size.first > 0 && size.second > 0 ? next->pane.get() : nullptr;
     if (pane) {  // 창의 크기로 그린다. 같은 세션의 그림을 찾는 애드온도 그것을 받는다
-        std::tie(next->preview.width, next->preview.height) = room;
+        std::tie(next->preview.width, next->preview.height) = size;
         next->preview.distance = std::max(next->paned.distance, next->preview.live ? next->preview.distance : 0), next->preview.live = false;
     }
     try {
@@ -603,7 +607,7 @@ void Tabs::watch() {  // 애드온이 보고 있는 뒤의 월드를 그린다. 
     } catch (const std::exception& e) {  // 곁의 그림 때문에 게임까지 멈추지 않는다
         logWarn("The live picture of a session could not be drawn: %s", e.what());
         if (next->pane) next->pane->closed = true;
-        next->play->view.unpeek(), next->drawn = now + 10000;
+        next->play->view.unpeek(), next->drawn = now + (pane ? 0 : 10000);  // 창 때문이면 그림을 찾는 애드온은 기다리지 않는다
     }
 }
 

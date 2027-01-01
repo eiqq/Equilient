@@ -20,6 +20,7 @@ public:
     std::pair<int, int> size();        // 그릴 크기(픽셀). 내려 두었거나 다 가려졌거나 크기를 바꾸는 중이라 그릴 까닭이 없으면 0, 0
     void present(const gpu::Texture& image);  // 더 내보낼 수 없으면 예외
     void title(const std::string& text);
+    bool broken() const { return screen->broken; }
     bool clicked = false, closed = false;
 
     static bool any() { return !all.empty(); }
