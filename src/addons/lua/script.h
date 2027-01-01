@@ -7,6 +7,7 @@
 #include "../../entity_look.h"
 #include "../../gui.h"
 #include "../../hud.h"
+#include "../../view_clock.h"
 #include "../../http.h"
 #include "../../../third_party/lua/lua.h"
 #include "../../../third_party/lua/lauxlib.h"
@@ -61,7 +62,7 @@ struct Film;    // script_video.cpp
 struct Thumbs;
 struct Tone;    // script_sound.cpp
 using Clock = std::chrono::steady_clock;
-inline double seconds() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
+inline double seconds() { return ViewClock::now(); }  // 카메라와 소리가 움직이는 시계
 struct Transition {
     double from = 1, to = 1, start = 0, duration = 0;
     bool smooth = true;
@@ -288,6 +289,14 @@ public:
     int handles = LUA_NOREF;         // 그 번호 (녹화는 음수) -> Lua 의 손잡이. 약한 표라 Lua 가 버리면 사라진다
     int brush = LUA_NOREF;           // world 에 넘기는 w
     bool through = false, smooth = false;  // w:through, w:smooth
+    std::map<int, std::shared_ptr<FilmOrder>> films;  // session:export 로 켠 것들. 번호 -> 영상
+    bool shooting = false;           // 영상의 한 장을 정하는 중이다 (FilmOrder::frame)
+    void cutFilms(bool all) {  // all: 적는 일만 남은 것까지. 아니면 그 세션을 떠나 더 찍지 못하는 것만
+        for (auto& f : films) if (all || f.second->state == FilmOrder::kExporting) {
+            if (f.second->state == FilmOrder::kExporting || f.second->state == FilmOrder::kSaving) f.second->fail("cancelled");
+            f.second->frame = nullptr;  // 이 스크립트의 함수다
+        }
+    }
     std::size_t letters = 0;         // 이 장면의 세계에 적은 글자
     float partial = 1;               // 프레임마다 도는 world 안에서: 엔티티의 자리를 이만큼 보간해 준다
     int names = LUA_NOREF;           // 블록 종류마다의 이름 (world.block 이 같은 글을 다시 만들지 않게)

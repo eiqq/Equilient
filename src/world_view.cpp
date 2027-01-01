@@ -12,6 +12,7 @@
 #include "menu_screens.h"
 #include "profile.h"
 #include "random.h"
+#include "view_clock.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -71,7 +72,7 @@ WorldView::Scene::Scene(WorldView& v)
     renderer.extra = [e = effects.get(), &v, &drawer = a.drawer, &font = a.font, &scene = a.entities](Features& out, const Camera& camera, float partial) {
         e->shadows(scene.looks());
         e->submit(out, camera, partial);
-        if (v.debug.hasMarkers()) v.debug.drawMarkers(out, camera, drawer, font, v.shell.millis());
+        if (v.debug.hasMarkers() && !v.filming) v.debug.drawMarkers(out, camera, drawer, font, v.shell.millis());
     };
 }
 
@@ -386,7 +387,7 @@ Sight::Timing::Result WorldView::frameTime() {
     Sight::Timing::Result t = timing().frame(shell.millis());
     if (!reel) return t;
     if (const auto lens = addons::Controls::lens; lens && !kept) {  // 놓아 둔 카메라는 세계가 멈추거나 느려도 제 틱 사이를 잇는다
-        game.tweaks.place = lens(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()).view.place;
+        game.tweaks.place = lens(ViewClock::now()).view.place;
         if (auto& place = game.tweaks.place) place->from = place->to = place->pose(t.player);
     }
     const float still = game.running() ? reel->partial : 1;
@@ -410,12 +411,50 @@ void WorldView::above(GuiGraphics& g, float ticks) {  // Gui.extractRenderState
     shell.window.cursor(ui.now() && shell.options.get("allowCursorChanges") != "false" ? g.cursor : 0);
 }
 
-void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds) {
-    debug.beginFrame(seconds);
-    texturesMoved = false;
+void WorldView::film(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds, bool withHud) {
+    struct Shooting {  // 그리다 실패해도 화면은 제대로 돌아온다
+        WorldView& v;
+        const bool was;
+        ~Shooting() {
+            v.filming = false, v.stale = true, v.hud.hidden = was;
+            if (v.scene) v.scene->renderer.steady = false;
+        }
+    } const shooting{*this, std::exchange(hud.hidden, !withHud)};
+    filming = stale = scene->renderer.steady = true;
+    render(color, depth, time, seconds);
+}
+
+void WorldView::monitor(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const gpu::TexturePtr& picture) {
+    static constexpr const char* kName = "equilient:film";
+    fit(color);
+    if (!scene) return;
+    if (debug.visible()) inspect(reel ? reel->partial : 1);
+    scene->renderer.parts().textures.lend(kName, picture);
+    scene->renderer.blank(color, depth);
+    scene->renderer.renderGui(color, depth, [&](GuiGraphics& g) {
+        const float k = std::min(float(g.width()) / float(picture->width), float(g.height()) / float(picture->height));
+        const int w = int(float(picture->width) * k), h = int(float(picture->height) * k), x = (g.width() - w) / 2, y = (g.height() - h) / 2;
+        g.blit(kName, x, y, x + w, y + h, 0, 1, 0, 1, 0xffffffff);
+        above(g, timing().frame(shell.millis()).realtime);
+    });
+    scene->renderer.parts().textures.lend(kName, nullptr);
+    stale = true;
+}
+
+int WorldView::fit(const gpu::TexturePtr& color) {  // 화면을 창의 크기에 맞춘다
     shell.options.screenScale = ui.now() ? ui.now()->scale(color->width, color->height) : 0;
     const int scale = Renderer::guiScale(color->width, color->height, shell.options);
     ui.layout((color->width + scale - 1) / scale, (color->height + scale - 1) / scale);
+    return scale;
+}
+
+void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds) {
+    debug.beginFrame(seconds);
+    texturesMoved = false;
+    if (filming) shell.options.screenScale = 0;
+    const int scale = filming ? Renderer::guiScale(color->width, color->height, shell.options) : fit(color);
+    const auto on = [&] { return filming ? nullptr : ui.now(); };  // 그리는 도중에도 바뀐다
+    const bool f3 = debug.visible() && !filming;
     if (!scene) return shell.device.clear(*color, 0, 0, 0, 1);
     const std::int64_t millis = shell.millis();
     if (frames++; millis - counted >= 1000) {
@@ -430,11 +469,11 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     }
     if (overlay && !overlay->visible(millis)) overlay.reset(), ui.overlay = false;
     toasts.update(millis);
-    const bool paused = ui.now() && ui.now()->pauseMenu();
+    const bool paused = on() && on()->pauseMenu();
     if (paused) toasts.tickPause(millis);
-    const bool busy = overlay || (!hud.hidden && (toasts.visible(paused) || toasts.revision() != toastsShown)) || debug.visible();
+    const bool busy = overlay || (!hud.hidden && (toasts.visible(paused) || toasts.revision() != toastsShown)) || f3;
     toastsShown = toasts.revision();
-    if (debug.visible()) inspect(time.world);
+    if (f3) inspect(time.world);
     const float ticks = time.realtime;
     scene->renderer.parts().drawer.skins.offline = reel != nullptr;
     if (!game.environment || (reel && reel->veiled)) {
@@ -445,10 +484,10 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     if (reel) reel->seen = true;
     scene->self->hidden = hud.hidden;
     const bool empty = game.tweaks.hidden[ViewTweaks::Level];  // 애드온이 세계를 감췄다 (camera.show)
-    const bool axes = !empty && debug.enabled(DebugScreen::Id::Crosshair) && !(hud.hud.custom && hud.hud.custom->taken(HudParts::Crosshair));  // 애드온이 조준점을 맡았으면 F3 의 축도 그 뜻을 따른다
+    const bool axes = !empty && !filming && debug.enabled(DebugScreen::Id::Crosshair) && !(hud.hud.custom && hud.hud.custom->taken(HudParts::Crosshair));  // 애드온이 조준점을 맡았으면 F3 의 축도 그 뜻을 따른다
     scene->self->crosshair(axes && !hud.hidden && eyes.firstPerson(game) ? scale : 0);
-    scene->renderer.debug = debug.visible() ? &debug : nullptr;
-    scene->renderer.hitboxes = debug.enabled(DebugScreen::Id::EntityHitboxes), scene->renderer.chunkBorders = debug.enabled(DebugScreen::Id::ChunkBorders);
+    scene->renderer.debug = f3 ? &debug : nullptr;
+    scene->renderer.hitboxes = !filming && debug.enabled(DebugScreen::Id::EntityHitboxes), scene->renderer.chunkBorders = !filming && debug.enabled(DebugScreen::Id::ChunkBorders);
     const HitResult previous = scene->renderer.hit;
     std::string notice;
     scene->renderer.updateLook(color->width, color->height, notice);
@@ -471,36 +510,36 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     const bool tab = keys.isDown(kList);
     if (scene->renderer.parts().itemModels.inputChanged()) stale = true;
     if (!hud.hud.guests.empty()) {
-        const auto [w, h] = shell.window.size();
-        const bool seen = (!ui.now() || dynamic_cast<ChatScreen*>(ui.now())) && !shell.window.resting() && !hud.hidden;
+        const auto [w, h] = filming ? std::pair(color->width, color->height) : shell.window.size();
+        const bool seen = (!on() || dynamic_cast<ChatScreen*>(on())) && (filming || !shell.window.resting()) && !hud.hidden;
         for (const auto& guest : hud.hud.guests) if (guest->frame(Renderer::guiScale(w, h, shell.options), seen)) stale = true;
     }
-    if (!ui.now() && !busy && !stale && last.tab == tab && last.hidden == hud.hidden && shell.millis() < last.until) {
+    if (!on() && !busy && !stale && last.tab == tab && last.hidden == hud.hidden && shell.millis() < last.until) {
         scene->renderer.renderGui(color, depth, {});
         return;
     }
     stale = false;
     last = {tab, hud.hidden, 0};
-    hud.inGameScreen = ui.now() && ui.now()->inGameUi();
-    hud.effectsOnScreen = ui.now() && ui.now()->showsActiveEffects();
+    hud.inGameScreen = on() && on()->inGameUi();
+    hud.effectsOnScreen = on() && on()->showsActiveEffects();
     const HudInput& in = hud.input(time.world, shell.millis(), ticks, tab, &scene->renderer.seen.camera, scene->renderer.seen.fov);
-    auto* chatting = dynamic_cast<ChatScreen*>(ui.now());  // 채팅창은 지난 말을 스스로 그린다
+    auto* chatting = dynamic_cast<ChatScreen*>(on());  // 채팅창은 지난 말을 스스로 그린다
     if (chatting) chatting->chat.queued = in.chat.queued;
     const bool live = scene->renderer.renderGui(color, depth, [&](GuiGraphics& g) {
-        if (!menus::isLoading(ui.now())) {
+        if (!menus::isLoading(on())) {
             unsigned parts = Hud::All;
             if (axes) parts &= ~unsigned(Hud::Crosshair);
             if (chatting) parts &= ~unsigned(Hud::Chat);
             // 게임 안에서는 화면 배경을 그린 직후, 화면이 없으면 F3 위에 자막을 낸다.
-            if (in.showSubtitles && (!ui.now() || in.inGameScreen)) {
+            if (in.showSubtitles && !filming && (!on() || in.inGameScreen)) {
                 deferredSubtitles = &in;
                 parts &= ~unsigned(Hud::Subtitles);
             }
             hud.hud.draw(g, in, parts);
         }
-        above(g, ticks);
+        if (!filming) above(g, ticks);
     });
-    if (!live && !busy && !ui.now()) last.until = in.until;
+    if (!live && !busy && !on()) last.until = in.until;
 }
 
 }  // namespace mc

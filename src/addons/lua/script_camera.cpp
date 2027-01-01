@@ -149,7 +149,7 @@ int place(lua_State* l) {
         if (c.view.place) p.yaw = c.view.place->to.yaw, p.pitch = c.view.place->to.pitch;
         else { const mc::Camera now = seen(l); p.yaw = now.yaw, p.pitch = now.pitch; }
     }
-    const bool still = c.view.place && !s.canvas && !s.sketch;  // 프레임마다 도는 hud 와 world 에서는 바로 그 자리로
+    const bool still = c.view.place && !s.canvas && !s.sketch && !s.shooting;  // 프레임마다 도는 hud 와 world, 영상의 frame 에서는 바로 그 자리로
     c.view.place = {still ? c.view.place->from : p, p}, c.view.follow = ViewTweaks::kNobody, c.order = ++order;
     return look(seconds()), 0;
 }

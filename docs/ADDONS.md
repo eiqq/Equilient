@@ -435,6 +435,41 @@ Going back starts again from the beginning and runs quickly up to the point aske
 
 `"join"` comes once, when the recording opens, and `"leave"` when it closes. Asking for a reconnection there does nothing. Going to another time gives neither, and nor does a change of server inside the recording. As with every session, changing to another one and back gives them too. `"dimension"` comes when the dimension is another one than before, once after going to another time. Lines of chat reach `"chat"` while the recording runs, not while it goes to another time. An add-on that keeps a log of the chat should look at `replay.playing()` first.
 
+#### Making a video
+
+`session:export` draws the recording one picture after the other and writes an `.mp4` file without sound. The video runs evenly, no matter how long a picture takes to draw. Before it takes a picture, the client waits until the terrain is complete, but not longer than ten seconds.
+
+```lua
+-- Ten seconds at a quarter of the speed, with the camera on a circle
+local x, y, z = camera.pos()
+local job, why = s:export{file = "circle", frames = 600, fps = 60, width = 1920, height = 1080,
+  frame = function(i)
+    local a = i / 600 * 2 * math.pi
+    camera.place(x + 8 * math.cos(a), y + 3, z + 8 * math.sin(a), math.deg(a) + 90, 15)
+    return 30 + i / 60 / 4  -- this picture shows the recording at this second
+  end}
+if not job then chat.show(why) end
+```
+
+| Option | Meaning |
+| --- | --- |
+| `file` | The name, without a folder and without `.mp4`. The video is written to `/replays/video/`. |
+| `frames` | How many pictures, up to 10,000,000. |
+| `fps` | Pictures for each second of the video, 1 to 240. The default is 60. |
+| `width`, `height` | Even numbers from 64 up to 7680 and 4320. The default is 1920 by 1080. |
+| `bitrate` | Megabits per second, 1 to 400. The default depends on the size and `fps`, 20 for 1080p at 60. |
+| `hud` | With `true` the HUD is in the picture, also what add-ons draw on it. Without it there is only the world, as with F1. Screens, toasts and F3 are never in it. |
+| `frame` | Called with the number of the picture, from 1, before it is drawn. Here `camera.place` takes effect at once, without the smoothing between ticks. It may return the second of the recording the picture shows. Going on by less than two seconds plays what lies between, anything else jumps there like `session:time`. Without a result the recording runs at `session:speed()`. An error ends the export. |
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `session:export(options)` | job or nil, reason | Starts. Works only while handling a key or a click and for the recording in front. The reasons are `"not playing a recording"`, `"already exporting"` (also while the last video is still being saved), `"name taken"`, `"no space"` (less than 64 MB free) and `"the folder could not be made"`. |
+| `job:progress()` | integer, integer | The pictures taken and how many there will be. |
+| `job:state()` | string | `"exporting"`, `"saving"` after the last picture, `"saved"`, `"cancelled"`, `"the add-on failed"`, `"not enough graphics memory"` or `"the video could not be written"`. Windows N has no encoder unless the Media Feature Pack is installed, and not every size works on every computer. |
+| `job:cancel()` | boolean | Ends it, also while it is saving. Nothing is left on the disk unless the state was `"saved"`. A reload (F3+T) does the same. Closing the recording or changing to another session does it while pictures are still being taken. |
+
+While it runs, the window shows the pictures as they are taken, with screens on top, so an add-on can open one with the progress and a button to cancel. It goes on while the window is minimized. `"tick"` and the clock of cameras, screens, sounds and the other sessions follow the video and not the real time.
+
 **Playing sends nothing.** Chat, commands, `net.send` and movement go nowhere, although functions such as `chat.send` return the same as with a server. The resource packs the player had are used, in the same order, when the client still has them. A line in the chat names each one that is missing or damaged; the others still work. Skins that are not stored show the default skin, and link previews stay off. Messages that were signed are checked as far as the recording allows; the others have the mark for messages that are not secure. The recording and the server list are not changed, and the chat is not written to the log a second time.
 
 **What is in a recording.** Tell players before they give one to somebody else. It holds the chat that arrived while it ran, also private messages, the names and skins of other players, the coordinates, the inventory and every container that was opened. It does not hold the login, the account, messages as they were typed, cookies, transfers to other servers, the addresses of resource packs, dialogs, server links and the reason for a kick. Of the plugin channels it holds only `minecraft:brand` and those that a built-in add-on draws with (`minecraft:gcb` and `gcb:bulk_data` while GCB is on). Data for `net.on` is not in it.
@@ -1894,6 +1929,8 @@ Install only add-ons you trust. An add-on can read incoming chat, server address
 ## Changes
 
 **1 January 2027.** Add-ons can record a connection and play it back, hear their keys on their own screens, open a screen from the pause menu, complete any command, keep the game visible while packs load, edit chat lines, handle player screenshots, save and load whole items, set creative slots, request a server preview, declare text settings and ask to use HTTPS.
+
+**1 January 2027, third update.** Nothing has to be changed in an add-on. New is `session:export`, which makes a video of a recording.
 
 **1 January 2027, second update.** Nothing has to be changed in an add-on. New are the `"setting"` event, `origin` for reconnecting after a transfer, `insert` and `opacity` for lines of chat, `chat.write`, `first` for completions, `shot:bytes`, `icon` for buttons, Tab and a few other keys in the chat for `"screen_key"`, `info.line` in `"session_chat"`, the title screen for `"screen"` and `screen.open`, `chat.scroll` and `chat.rows`, `screen.server_sort` and `screen.server_recent`, `"world"` for `camera.show`, `method`, `file` and `reply.headers` for web requests with `file.size`, and `transfer.stay`. `"screen"` now also comes with `info.name == "title"`, so check the name if you do not already.
 

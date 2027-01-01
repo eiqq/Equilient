@@ -19,6 +19,9 @@ local Session = {}
 ---@class Recording
 local Recording = {}
 
+---@class VideoJob
+local VideoJob = {}
+
 ---@class ScreenPage
 local ScreenPage = {}
 
@@ -336,6 +339,29 @@ function Session:length() end
 ---The same as `session:length`.
 ---@param session integer|Session
 function sessions.length(session) end
+
+---Starts. Works only while handling a key or a click and for the recording in front. The reasons are `"not playing a recording"`, `"already exporting"` (also while the last video is still being saved), `"name taken"`, `"no space"` (less than 64 MB free) and `"the folder could not be made"`.
+---@param options any
+---@return VideoJob|nil
+---@return any
+function Session:export(options) end
+
+---The same as `session:export`.
+---@param session integer|Session
+function sessions.export(session, options) end
+
+---The pictures taken and how many there will be.
+---@return integer
+---@return integer
+function VideoJob:progress() end
+
+---`"exporting"`, `"saving"` after the last picture, `"saved"`, `"cancelled"`, `"the add-on failed"`, `"not enough graphics memory"` or `"the video could not be written"`. Windows N has no encoder unless the Media Feature Pack is installed, and not every size works on every computer.
+---@return string
+function VideoJob:state() end
+
+---Ends it, also while it is saving. Nothing is left on the disk unless the state was `"saved"`. A reload (F3+T) does the same. Closing the recording or changing to another session does it while pictures are still being taken.
+---@return boolean
+function VideoJob:cancel() end
 
 ---The first of the game's widgets with this id.
 ---@param id string

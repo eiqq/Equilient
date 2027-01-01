@@ -7,15 +7,12 @@
 #include "../option_screens.h"
 #include "../pack.h"
 #include "../version.h"
+#include "../video_file.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <mfapi.h>
-#include <mferror.h>
-#include <mfidl.h>
-#include <mfreadwrite.h>
-#include <wrl/client.h>
+#include <objbase.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -28,7 +25,6 @@ namespace fs = std::filesystem;
 using LP = LinkPreviews;
 using C = PreviewConfig;
 using P = addons::Previews;
-using Microsoft::WRL::ComPtr;
 static int bad = 0, count = 0;
 static void check(bool ok, const char* what) { count++, bad += !ok, ok ? 0 : std::printf("틀림: %s\n", what); }
 
@@ -158,42 +154,21 @@ static Bytes gif(int countFrames = 4) {
     return b;
 }
 
-static HRESULT movie(const fs::path& file) {
-    ComPtr<IMFSinkWriter> writer;
-    ComPtr<IMFMediaType> out, input;
-    DWORD stream = 0;
-#define TRY(call) do { const HRESULT hr = (call); if (FAILED(hr)) return hr; } while (0)
-    TRY(MFCreateSinkWriterFromURL(file.c_str(), nullptr, nullptr, &writer));
-    TRY(MFCreateMediaType(&out)); TRY(MFCreateMediaType(&input));
-    for (auto* type : {out.Get(), input.Get()}) {
-        TRY(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
-        TRY(type->SetGUID(MF_MT_SUBTYPE, type == out.Get() ? MFVideoFormat_H264 : MFVideoFormat_RGB32));
-        TRY(type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
-        TRY(MFSetAttributeSize(type, MF_MT_FRAME_SIZE, 64, 64));
-        TRY(MFSetAttributeRatio(type, MF_MT_FRAME_RATE, 25, 1));
-        TRY(MFSetAttributeRatio(type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
-    }
-    TRY(out->SetUINT32(MF_MT_AVG_BITRATE, 160000));
-    TRY(writer->AddStream(out.Get(), &stream));
-    TRY(writer->SetInputMediaType(stream, input.Get(), nullptr));
-    TRY(writer->BeginWriting());
+// 여섯 장: 갈수록 밝아지고, 위 반은 빨강, 아래 반은 파랑이 더해진다. 인코더가 없는 윈도우(N)면 거짓
+static long movie(const fs::path& file) {  // 0 이면 됐다
+    VideoFile video(file, {320, 240, 25, 4});
     for (int i = 0; i < 6; ++i) {
-        ComPtr<IMFMediaBuffer> buffer;
-        ComPtr<IMFSample> sample;
-        BYTE* data = nullptr;
-        TRY(MFCreateMemoryBuffer(64 * 64 * 4, &buffer));
-        TRY(buffer->Lock(&data, nullptr, nullptr));
-        std::memset(data, i * 40, 64 * 64 * 4);
-        TRY(buffer->Unlock());
-        TRY(buffer->SetCurrentLength(64 * 64 * 4));
-        TRY(MFCreateSample(&sample));
-        TRY(sample->AddBuffer(buffer.Get()));
-        TRY(sample->SetSampleTime(i * 400000LL));
-        TRY(sample->SetSampleDuration(400000));
-        TRY(writer->WriteSample(stream, sample.Get()));
+        VideoFile::Picture one(320 * 240 * 4);
+        for (std::size_t p = 0; p < one.size(); p += 4) {
+            const bool top = p / 4 / 320 >= 120;  // 맨 아래 줄부터다
+            one[p] = std::uint8_t(i * 20 + (top ? 120 : 0)), one[p + 1] = std::uint8_t(i * 20), one[p + 2] = std::uint8_t(i * 20 + (top ? 0 : 120)), one[p + 3] = 0;
+        }
+        for (int n = 0; n < 5000 && !video.room() && video.stage() == VideoFile::Writing; n++) Sleep(1);
+        video.add(std::move(one));
     }
-    return writer->Finalize();
-#undef TRY
+    video.finish();
+    for (int n = 0; n < 20000 && video.stage() == VideoFile::Writing; n++) Sleep(1);
+    return video.stage() == VideoFile::Saved && video.written() == 6 ? 0 : video.error() ? video.error() : E_FAIL;
 }
 
 static void media(const fs::path& home) {
@@ -217,17 +192,28 @@ static void media(const fs::path& home) {
     broken[6] = broken[7] = 255;
     check(!decode(broken) && !decode(Bytes((16 << 20) + 1)), "너무 큰 그림과 파일");
     const auto path = home / "test.mp4";
-    const auto started = MFStartup(MF_VERSION);
-    const auto hr = FAILED(started) ? started : movie(path);
-    if (hr == MF_E_TOPO_CODEC_NOT_FOUND || hr == MF_E_INVALIDMEDIATYPE || hr == REGDB_E_CLASSNOTREG)
-        std::printf("SKIP MP4 encoder unavailable (0x%08lx)\n", hr);
-    else if (FAILED(hr)) std::printf("MP4 (0x%08lx)\n", hr), check(false, "시험용 MP4 만들기");
+    fs::remove(path);
+    if (const long hr = movie(path); hr == long(0xC00D5212) || hr == long(0xC00D36B4) || hr == REGDB_E_CLASSNOTREG)  // MF_E_TOPO_CODEC_NOT_FOUND, MF_E_INVALIDMEDIATYPE
+        std::printf("SKIP MP4 encoder unavailable (0x%08lx)\n", hr), check(!fs::exists(path), "적지 못한 영상은 남지 않는다");
+    else if (hr) std::printf("MP4 (0x%08lx)\n", hr), check(false, "시험용 MP4 만들기");
     else {
+        const auto parts = [&] { int n = 0; for (const auto& e : fs::directory_iterator(home)) n += e.path().filename().u8string().find(".part") != std::string::npos; return n; };
+        check(!parts() && movie(path) == long(0x800700b7) && !parts(), "이미 있는 파일은 덮지 않는다");
+        std::ofstream(home / "gone.part.mp4") << "mine";
+        { VideoFile late(home / "late.mp4", {320, 240, 25, 4}); late.add(VideoFile::Picture(320 * 240 * 4)), late.finish(), late.drop(); }
+        check(parts() == 1 && read(home / "gone.part.mp4") == "mine", "다 넣은 뒤에 그만두어도 적다 만 것이 남지 않고, 비슷한 이름의 남의 것은 그대로다");
+        { VideoFile(home / "gone.mp4", {320, 240, 25, 4}).add(VideoFile::Picture(320 * 240 * 4)); }
+        check(!fs::exists(home / "gone.mp4") && parts() == 1, "그만둔 영상은 남지 않는다");
         auto s = read(path);
         Bytes mp4(s.begin(), s.end());
         p = decode(mp4);
-        check(p && p->frames.size() == 6 && p->ends.back() == 240 && p->frames[0].width == 64 &&
-              p->frames.front().rgba[0] < p->frames.back().rgba[0], "MF 동영상 색, 크기, 25fps");
+        const auto close = [&](int frame, int y, int r, int g, int b) {
+            const Image& one = p->frames[std::size_t(frame)];
+            const auto* at = &one.rgba[std::size_t(y * one.width + one.width / 2) * 4];
+            const bool ok = std::abs(at[0] - r) < 12 && std::abs(at[1] - g) < 12 && std::abs(at[2] - b) < 12;
+            return ok || (std::printf("  %d장 %d줄: %d %d %d, 바란 것 %d %d %d\n", frame, y, at[0], at[1], at[2], r, g, b), false);
+        };
+        check(p && p->frames.size() == 6 && p->ends.back() == 240 && p->frames[0].width == 320 && close(0, 40, 120, 0, 0) && close(0, 200, 0, 0, 120) && close(5, 40, 220, 100, 100) && close(5, 200, 100, 100, 220), "MF 동영상 색, 크기, 25fps, 위와 아래");
         p = decode(mp4, true);
         check(p && p->frames.size() == 1, "MP4 정지");
         for (const std::string url : {"i.imgur.com/abcdefg.mp4", "imgur.com/abcdefg.gifv", "x.com/name/status/28"}) {
@@ -239,7 +225,6 @@ static void media(const fs::path& home) {
             check(p && p->frames.size() == 6, url.c_str());
         }
     }
-    if (SUCCEEDED(started)) MFShutdown();
 }
 
 static void settle(LP& p, std::int64_t now) {

@@ -65,6 +65,7 @@ public:
     static int guiScale(int width, int height, const Options& options);  // Window.calculateScale
 
     void reloadTerrain() { viewDistance = -1; }  // 지형을 처음부터 다시 만든다 (F3+A)
+    bool steady = false;  // 영상을 찍는다: 새 구역이 서서히 나타나지 않는다
     bool busy() const { return terrain && terrain->busy(); }
     bool ready(int x, int y, int z) const { return terrain && terrain->compiled(x, y, z); }  // 이 블록이 있는 구역을 그릴 준비가 됐나
     Terrain::Stats terrainStats() { return terrain ? terrain->stats() : Terrain::Stats{}; }

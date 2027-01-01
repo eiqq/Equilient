@@ -330,6 +330,7 @@ Script::Script(Running& o, std::shared_ptr<Pack> f) : owner(o), files(std::move(
 
 Script::~Script() {
     flush(*this, true);  // 미뤄 둔 save 를 적는다
+    cutFilms(true);
     lua_close(L);        // __gc 가 없으니(lua_library.cpp) 닫는 동안 도는 Lua 코드는 없다
 }
 
@@ -341,12 +342,14 @@ void Script::stop(bool end) {
     detachLayer(), closeScreen(), later.clear();
     if (!std::exchange(stopped, true)) fire(Stop);
     flush(*this, true);
+    cutFilms(false);
     off |= disabled;
     owner.release();
     if (end || off) {
         owner.film.reset(), owner.silence();
         web.reset();
         for (const auto& one : std::exchange(encoding, {})) forget(one.fn);
+        cutFilms(true);
         alive.reset();
         const bool restore = language || !owner.changes.language.empty();
         owner.changes = {};

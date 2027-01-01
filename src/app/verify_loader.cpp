@@ -7104,6 +7104,38 @@ static void screening(Bench& pen) {  // pen: 채팅을 줄로 나눠 읽을 때 
     check(same && ask(*kit, "return first") == "0!0!", "다시 보기: 켠 때는 켜기 전의 것까지만이다: " + ask(*kit, "return first"));
     check(ask(*kit, "return pcall(s.speed,s,17) or pcall(s.speed,s,-1) or pcall(s.time,s,-1) or pcall(s.time,s,'x')") == "false", "시계의 인자 검사");
 
+    // 영상으로: 인자, 장마다의 시각. 본체의 주 순환(film.cpp) 대신 여기서 한 장씩 부른다
+    {
+        const auto film = [&] { return p->reel.film; };
+        check(ask(*kit, "return pcall(s.export,s,{file='x',frames=1})") == "false", "키를 누른 동안에만 찍는다");
+        kit->inKey = true;
+        check(ask(*kit, "local function no(t) return not pcall(s.export,s,t) end return no{} and no{file='x'} and no{file='../x',frames=1} and no{file='a/b',frames=1} and no{file='x',frames=0} and no{file='x',frames=1,width=101} and no{file='x',frames=1,fps=0} and no{file='x',frames=1,frame=3}") == "true" && !film(), "영상의 인자 검사");
+        check(ask(*kit, "local a,b=sessions.get(1):export{file='x',frames=1} return a==nil and b") == "not playing a recording", "서버와 이어진 세션은 찍지 못한다");
+        ask(*kit, "s:speed(0) s:time(2) seen={} job=s:export{file='clip',frames=3,fps=50,width=640,height=360,hud=true,frame=function(i) seen[#seen+1]=i camera.place(i,90,0,10*i,0) return ({2.5,2.52,4.9})[i] end}");
+        const auto order = film();
+        check(order && order->frames == 3 && order->fps == 50 && order->width == 640 && order->hud && order->bitrate == 2 && order->file == home / "replays/video/clip.mp4" && ask(*kit, "local a,b=s:export{file='y',frames=1} return b..job:state()") == "already exportingexporting", "영상을 시킨다");
+        t.until(*p);
+        bool right = order != nullptr;
+        for (int i = 0; order && i < 3; i++) {
+            right &= order->frame(i + 1, order->at), order->there = false;
+            for (int n = 0; n < 2000 && (n == 0 || p->reel.goal || !order->there); n++) t.turn(*p, 0);
+            right &= std::abs(p->reel.time - std::array{2.5, 2.52, 4.9}[std::size_t(i)]) < 1e-6;
+            order->done++;
+        }
+        check(right && ask(*kit, "return #seen==3 and seen[3]==3 and job:progress()==3 and (camera.pos())==3") == "true", "장마다 정한 시각과 카메라: " + std::to_string(p->reel.time) + " " + ask(*kit, "return #seen,job:progress()") + " " + ask(*kit, "return camera.pos()"));
+        check(ask(*kit, "return job:cancel() and job:state()=='cancelled' and not job:cancel()") == "true" && order && order->cancel, "영상을 그만둔다");
+        t.turn(*p, 0);
+        check(!film(), "그만둔 것은 놓는다");
+        ask(*kit, "job=s:export{file='clip',frames=9,frame=function() error('x') end}");
+        std::optional<double> none;
+        check(film() && !film()->frame(1, none) && !none, "frame 이 잘못되면 그만두게 한다"), kit->errors = 0;
+        if (film()) film()->cancel = true;
+        t.turn(*p, 0), put(reels / "video/there.mp4", "x");
+        check(ask(*kit, "local a,b=s:export{file='there',frames=1} return a==nil and b") == "name taken", "있는 영상은 덮지 않는다");
+        ask(*kit, "camera.place(nil) s:speed(1) s:time(0)"), t.until(*p);
+        kit->inKey = false, fs::remove_all(reels / "video");
+    }
+
     // 멈춤: 세계는 서고 애드온은 돈다. 기록된 내가 죽어 있어도 카메라를 놓을 수 있다
     const auto run = [&](int frames_, int step) { for (int i = 0; i < frames_; i++) t.turn(*p, step); };
     ask(*kit, "s:speed(0) ticks=0"), t.turn(*p, 1);
@@ -7312,7 +7344,7 @@ static void names(const fs::path& to) {
         return table.concat(all, "\n")
     )lua");
     static const std::pair<const char*, const char*> kinds[] = {{"equilient.g", "Canvas"}, {"equilient.w", "WorldCanvas"}, {"equilient.screen", "ScreenPage"}, {"equilient.widget", "Widget"}, {"equilient.piece", "Widget"},
-                                                                {"equilient.line", "ChatLine"}, {"equilient.row", "ChatRow"}, {"equilient.shot", "Screenshot"},
+                                                                {"equilient.line", "ChatLine"}, {"equilient.row", "ChatRow"}, {"equilient.film", "VideoJob"}, {"equilient.shot", "Screenshot"},
                                                                 {"equilient.picture", "Picture"}, {"equilient.video", "Video"}, {"equilient.bar", "Bar"}, {"equilient.sound", "Sound"}, {"equilient.blocks", "BlockGroup"}, {"equilient.recording", "Recording"}};
     for (const auto& [type, shown] : kinds) check(s.call([&, type = type, shown = shown](lua_State* l) {
         if (luaL_getmetatable(l, type) != LUA_TTABLE) luaL_error(l, "%s", type);

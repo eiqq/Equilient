@@ -493,7 +493,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
         if (look && look->states) terrain->trackStates(true);
         terrain->rebuilt = [this](SectionPos at, std::int64_t started) { if (!transient.empty()) transient.rebuilt(at, started); };
     }
-    terrain->setFade(options.chunkSectionFadeInTime);
+    terrain->setFade(steady ? 0 : options.chunkSectionFadeInTime);
     // 색이 바뀌면 그 블록이 든 구역을 모두 다시 만든다. 틱마다 색을 바꾸는 애드온이 있어도 먼 구역까지 차례가 오게, 앞의 것이 끝난 다음에 옮긴다
     if (game.tweaks.dyes != world.dyes && (seconds - dyed > 3 || !terrain->busy())) dyed = seconds, world.dye(game.tweaks.dyes);
     { PROFILE("월드 빛"); world.update(); }

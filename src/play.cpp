@@ -15,6 +15,7 @@
 #include "replay.h"
 #include "server_packs.h"
 #include "server_ping.h"
+#include "view_clock.h"
 #include "world_options.h"
 
 #include <fstream>
@@ -1074,7 +1075,7 @@ void Play::frame() try {
     if (!joined()) return;
     // Minecraft.runTick: 창을 떠난 지 0.5초가 지나면 일시 정지 화면
     const std::int64_t now = view.shell.millis();
-    if (view.shell.window.focused() || !view.shell.options.pauseOnLostFocus || !joined()) unfocused = now;
+    if (view.shell.window.focused() || !view.shell.options.pauseOnLostFocus || !joined() || reel.film) unfocused = now;
     else if (now - unfocused > 500 && !view.ui.now()) pause();
 #if MC >= 260400
     else if (now - unfocused > 500) view.play.cancelUse(view.ui.host.send);  // Minecraft.pauseGame 은 다른 화면이 떠 있어도 쓰던 것을 그만둔다
@@ -1095,7 +1096,7 @@ void Play::frame() try {
     game.zoom = baseZoom, game.tweaks = {};
     double sensitivity = baseZoom;
     if (addons::Controls::lens) {
-        auto lens = addons::Controls::lens(std::chrono::duration<double>(frameTime.time_since_epoch()).count());
+        auto lens = addons::Controls::lens(ViewClock::now());
         game.zoom *= lens.magnification, game.tweaks = std::move(lens.view);
         sensitivity /= lens.mouse;
     }

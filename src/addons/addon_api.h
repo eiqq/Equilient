@@ -186,7 +186,22 @@ struct Tab {
     double volume = 0;                        // 뒤에 있을 때의 소리
     bool replay = false;                      // 서버가 아니라 녹화를 다시 보는 중이다
 };
+struct FilmOrder {  // 다시 보기를 영상으로 (s:export). 위는 애드온이 정하고 아래는 본체가 적는다 (film.h)
+    static constexpr const char *kExporting = "exporting", *kSaving = "saving";
+    std::filesystem::path file;
+    int frames = 0, fps = 60, width = 1920, height = 1080, bitrate = 20;
+    bool hud = false;
+    std::function<bool(int number, std::optional<double>& at)> frame;  // 장마다 그리기 앞에 부른다. at: 이 장이 녹화의 몇 초인가. 비워 두면 빠르기대로 흐른다. 거짓이면 그만둔다
+    bool cancel = false;                      // 애드온도 켠다
+    int done = 0;
+    std::string state = kExporting;
+    std::optional<double> at;                 // 지금 찍는 장의 시각
+    bool there = false;                       // 녹화가 그 시각까지 갔다
+    void end(const char* why) { if (state == kExporting || state == kSaving) state = why; }
+    void fail(const char* why) { end(why), cancel = true; }
+};
 struct Reel {  // 다시 보는 세션의 시계 (초). speed 와 goal 은 애드온이 고치고 나머지는 본체가 적는다
+    std::shared_ptr<FilmOrder> film;          // 영상으로 뽑는 중이다
     double time = 0, length = 0, speed = 1;
     std::optional<double> goal;               // 이리로 옮겨 가는 중이다. 다 가면 비워진다
 };

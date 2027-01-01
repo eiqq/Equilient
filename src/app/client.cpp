@@ -11,8 +11,10 @@
 #include "../log.h"
 #include "../addons/addons.h"
 #include "../display.h"
+#include "../film.h"
 #include "../launcher_screen.h"
 #include "../version.h"
+#include "../view_clock.h"
 #include "../picture_file.h"
 #include "../app_name.h"
 #include "../install.h"
@@ -318,7 +320,10 @@ int wmain(int argc, wchar_t** argv) try {
     std::function<void()> choosePacks;
     bool reload = false;
     if (!plain) ServerPacks::vacuum(home / "downloads");  // 바닐라도 켤 때 한 번 치운다 (DownloadQueue 의 생성자)
-    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(seconds() * 1000); }, scripted && !GetEnvironmentVariableA("MC_SOUND", nullptr, 0), saveOptions, [&] { addonPacks = true, prunePacks(), choosePacks(), reload = true; }};
+    const auto viewSeconds = [base = ViewClock::now()] { return ViewClock::now() - base; };
+    std::unique_ptr<Film> film;                     // 다시 보기를 영상으로 찍는 중이다
+    std::vector<std::unique_ptr<Film>> developing;  // 다 찍고 적는 일만 남은 것들
+    Shell shell{window, device, compiler, options, jar, {}, home, account, [&] { return std::int64_t(viewSeconds() * 1000); }, scripted && !GetEnvironmentVariableA("MC_SOUND", nullptr, 0), saveOptions, [&] { addonPacks = true, prunePacks(), choosePacks(), reload = true; }};
     choosePacks = [&] {
         shell.packs = vanilla;
         if (addonPacks) addons::appendResources(shell.packs, false);
@@ -771,6 +776,17 @@ int wmain(int argc, wchar_t** argv) try {
         now().ui.input(events);
         if (!plain) korean = options.lang == "ko_kr";
 
+        // ---- 영상: 다시 보기를 한 장씩 (film.h) ----
+        if (film || (play && play->reel.film)) {
+            const auto order = play && !play->ending ? play->reel.film : nullptr;
+            if (film && (film->order != order || order->cancel || film->shot())) {
+                film->stop(), developing.push_back(std::move(film));
+                if (order && (order->cancel || order->state != order->kExporting)) play->reel.film.reset();
+            } else if (!film && order && !order->cancel && play->arrived() && play->view.scene) film = Film::begin(device, order, play->reel);
+            if (film) film->hold(!play->view.reloading()), film->next(play->reel);
+        }
+        if (!developing.empty()) developing.erase(std::remove_if(developing.begin(), developing.end(), [](const auto& f) { return f->developed(); }), developing.end());
+
         // ---- 시간 (DeltaTracker): 이번 프레임에 돌릴 틱. 서버가 틱을 늦추면(/tick rate) 따라 늦어진다 ----
         const Sight::Timing* clock = &now().timing();
         int ticks = now().timing().advance(shell.millis());
@@ -875,7 +891,26 @@ int wmain(int argc, wchar_t** argv) try {
 
         // ---- 그리기 ----
         const auto [w, h] = window.size();
-        if (w <= 0 || h <= 0 || (window.resting() && !scripted)) {  // 보이지 않는다. 틱과 통신만 이어 간다 (초당 10번)
+        const bool away = w <= 0 || h <= 0 || (window.resting() && !scripted);
+        const gpu::TexturePtr* picture = nullptr;  // 찍는 중이면 창에 보일 것
+        if (film && play && play->reel.film == film->order && play->view.scene && !play->view.reloading()) {  // 창을 내려 두어도 계속한다
+            const auto there = [&] { return play->arrived() && !play->reel.goal && film->order->there; };  // 세계가 그 시각이고 서버의 팩까지 걸렸다
+            if (!film->room()) {
+            } else if (!there()) Sleep(1);
+            else {
+                Renderer& renderer = play->view.scene->renderer;
+                const bool before = renderer.busy();
+                try {
+                    play->view.film(film->color, film->depth, play->view.frameTime(), viewSeconds(), film->order->hud);
+                    film->drawn(there(), play->view.game.tweaks.hidden[ViewTweaks::Level] || (!before && !renderer.busy()));
+                } catch (const std::exception& e) {
+                    logWarn("The video was given up: %s", e.what());
+                    film->order->fail("not enough graphics memory");
+                }
+            }
+            if (picture = away ? nullptr : film->peek(); !picture) { device.submit(); continue; }
+        }
+        if (away) {  // 보이지 않는다. 틱과 통신만 이어 간다 (초당 10번)
             now().unseen();
             Sleep(100);
             continue;
@@ -885,9 +920,10 @@ int wmain(int argc, wchar_t** argv) try {
             depth = device.createTexture(VK_FORMAT_D32_SFLOAT, w, h, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
             now().stale = true;
         }
-        const double shown = seconds();
+        const double shown = viewSeconds();
         shell.frameSeconds = shown - std::exchange(last, shown);
-        now().render(color, depth, now().frameTime(), shown);
+        if (picture) now().monitor(color, depth, *picture);
+        else now().render(color, depth, now().frameTime(), shown);
         if (shell.shown != color) shell.shown = color;
         if (shot) {
             shot = false;
@@ -943,7 +979,7 @@ int wmain(int argc, wchar_t** argv) try {
         if (scripted) times.push_back(float(cpuMillis() - cpu));
         const bool free = !capped;
         device.mark("화면 글자");
-        { PROFILE("내보내기"); screen.present(*color, w, h, !free && !scripted && options.enableVsync); }
+        { PROFILE("내보내기"); screen.present(*color, w, h, !free && !scripted && !film && options.enableVsync); }
         shell.presentMode = screen.mode();
 
         // ---- 프레임 상한 (FramerateLimitTracker). 창이 없는 시험은 초당 60장까지 ----
@@ -952,7 +988,7 @@ int wmain(int argc, wchar_t** argv) try {
         const bool afk = options.get("inactivityFpsLimit") == "\"afk\"";
         shell.frameLimit = window.resting() || (afk && idle > 600) ? 10 : afk && idle > 60 ? std::min(options.maxFps, 30) : play && play->joined() ? options.maxFps : 60;
         if (addons::Controls::backgroundFps && !window.focused()) shell.frameLimit = std::min(shell.frameLimit, std::min(addons::Controls::backgroundFps, 259));  // 260 은 상한이 없다는 뜻이다
-        const int limit = free ? 0 : scripted ? 60 : shell.frameLimit >= 260 ? 0 : shell.frameLimit;
+        const int limit = free || film ? 0 : scripted ? 60 : shell.frameLimit >= 260 ? 0 : shell.frameLimit;
         if (limit) {
             due = std::max(due + 1.0 / limit, seconds());
             const double wait = due - seconds();

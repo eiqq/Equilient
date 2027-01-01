@@ -3,6 +3,7 @@
 #include "../../screen.h"
 
 #include <climits>
+#include <cmath>
 
 namespace mc::addons::lua {
 namespace {
@@ -111,6 +112,68 @@ int speed(lua_State* l) {
 int length(lua_State* l) {
     const Reel* r = reel(l);
     return r ? lua_pushnumber(l, r->length) : lua_pushnil(l), 1;
+}
+
+// ---- 영상으로. 한 장씩 그려 적는 일은 본체가 한다 (film.h) ----
+constexpr const char* kFilm = "equilient.film";
+int film(lua_State* l) {
+    Script& s = script(l);
+    const auto t = find(which(l));
+    luaL_checktype(l, 2, LUA_TTABLE);
+    if (!s.inKey && !s.inClick && !s.gesture) return luaL_error(l, "session:export requires a key or click");
+    auto order = std::make_shared<FilmOrder>();
+    const auto number = [&](const char* key, int& value, int least, int most) { value = int(std::lround(numberField(l, 2, key, least, most, value))); };
+    if (!option(l, 2, "file") || lua_type(l, -1) != LUA_TSTRING) return luaL_error(l, "file: a name is expected");
+    const std::string name = str(l, -1, 1024);
+    if (!dataName(name) || !dataName(name + ".mp4")) return luaL_error(l, "file: invalid name");
+    if (!option(l, 2, "frames")) return luaL_error(l, "frames: a number is expected");
+    number("frames", order->frames, 1, 10000000), number("fps", order->fps, 1, 240), number("width", order->width, 64, 7680), number("height", order->height, 64, 4320);
+    if (order->width % 2 || order->height % 2) return luaL_error(l, "width and height have to be even");
+    order->bitrate = std::clamp(int(std::lround(order->width * double(order->height) * order->fps * .16 / 1e6)), 2, 200);
+    number("bitrate", order->bitrate, 1, 400);
+    if (option(l, 2, "hud")) order->hud = lua_toboolean(l, -1) != 0;
+    int fn = LUA_NOREF;
+    if (option(l, 2, "frame")) luaL_checktype(l, -1, LUA_TFUNCTION), fn = luaL_ref(l, LUA_REGISTRYINDEX);
+    const auto refuse = [&](const char* why) { return luaL_unref(l, LUA_REGISTRYINDEX, fn), lua_pushnil(l), lua_pushstring(l, why), 2; };
+    Reel* r = t && t->front && s.owner.joined ? TabHost::now->reel(t->id) : nullptr;
+    if (!r) return refuse("not playing a recording");
+    if ((r->film && !r->film->cancel) || std::any_of(s.films.begin(), s.films.end(), [](const auto& f) { return f.second->state == FilmOrder::kSaving; })) return refuse("already exporting");  // 앞의 것을 다 적기 전에는 그림을 더 쌓지 않는다
+    const auto folder = s.owner.view()->at.home / "replays" / "video";
+    std::error_code none;
+    std::filesystem::create_directories(folder, none);
+    order->file = folder / std::filesystem::u8path(name + ".mp4");
+    if (!std::filesystem::is_directory(folder, none)) return refuse("the folder could not be made");
+    if (std::filesystem::exists(std::filesystem::symlink_status(order->file, none))) return refuse("name taken");
+    if (const auto space = std::filesystem::space(folder, none); !none && space.available < 64u << 20) return refuse("no space");
+    if (Script* const on = &s; fn != LUA_NOREF) {
+        const std::shared_ptr<void> hold(nullptr, [on, fn](void*) { on->forget(fn); });  // 다 찍으면 함수를 놓는다
+        order->frame = [on, hold, fn](int i, std::optional<double>& at) {
+            const bool ok = on->call([&](lua_State* l) {
+                lua_rawgeti(l, LUA_REGISTRYINDEX, fn), lua_pushinteger(l, i);
+                on->shooting = true, lua_call(l, 1, 1), on->shooting = false;
+                if (!lua_isnil(l, -1)) at = range(l, -1, 0, 1e6);
+            });
+            on->shooting = false;
+            return ok && !on->off;
+        };
+    }
+    static int made = 0;
+    const int id = *static_cast<int*>(lua_newuserdatauv(l, sizeof(int), 0)) = ++made;
+    luaL_setmetatable(l, kFilm);
+    s.films[id] = r->film = std::move(order);  // 손잡이가 언제 결과를 물을지 모르니 지우지 않는다. 키를 눌러 켜는 것이라 몇 되지 않는다
+    return 1;
+}
+std::shared_ptr<FilmOrder> mine(lua_State* l) {  // 다른 표의 것이면 오류다
+    const auto& films = script(l).films;
+    const auto it = films.find(*static_cast<int*>(luaL_checkudata(l, 1, kFilm)));
+    return it == films.end() ? nullptr : it->second;
+}
+int filmProgress(lua_State* l) { const auto f = mine(l); return f ? (lua_pushinteger(l, f->done), lua_pushinteger(l, f->frames), 2) : (lua_pushnil(l), 1); }
+int filmState(lua_State* l) { const auto f = mine(l); return f ? (void)lua_pushlstring(l, f->state.data(), f->state.size()) : lua_pushnil(l), 1; }
+int filmCancel(lua_State* l) {
+    const auto f = mine(l);
+    if (!f || (f->state != FilmOrder::kExporting && f->state != FilmOrder::kSaving)) return answer(l, false);
+    return f->fail("cancelled"), answer(l, true);
 }
 
 int bar(lua_State* l) {
@@ -234,7 +297,13 @@ int status(lua_State* l) {
 void openSessions(lua_State* l) {
     library(l, "transfer", {{"target", safe<target>}, {"go", safe<go>}, {"cancel", safe<cancel>}, {"stay", safe<stay>}, {"status", safe<status>}});
     library(l, "sessions", {{"open", safe<open>}, {"list", safe<list>}, {"get", safe<get>}, {"current", safe<current>}, {"show", safe<show>}, {"close", safe<close>}, {"chat", safe<chat>},
-                            {"volume", safe<volume>}, {"picture", safe<picture>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}, {"time", safe<time>}, {"speed", safe<speed>}, {"length", safe<length>}});
+                            {"volume", safe<volume>}, {"picture", safe<picture>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}, {"time", safe<time>}, {"speed", safe<speed>}, {"length", safe<length>}, {"export", safe<film>}});
+    luaL_newmetatable(l, kFilm);
+    lua_createtable(l, 0, 3);
+    for (const Entry& e : {Entry{"progress", safe<filmProgress>}, Entry{"state", safe<filmState>}, Entry{"cancel", safe<filmCancel>}}) lua_pushcfunction(l, e.call), lua_setfield(l, -2, e.name);
+    lua_setfield(l, -2, "__index");
+    lua_pushboolean(l, 0), lua_setfield(l, -2, "__metatable");
+    lua_pop(l, 1);
     luaL_newmetatable(l, kSession);
     lua_getglobal(l, "sessions"), lua_setfield(l, -2, "__index");
     lua_pushboolean(l, 0), lua_setfield(l, -2, "__metatable");

@@ -37,6 +37,12 @@ void Play::watch() {
     const bool lobby = stage && stage != &view.ui;  // 팩을 읽는 동안에는 켠 때에서 기다린다
     const bool built = std::exchange(r.scene, view.scene.get()) != view.scene.get();
     const bool unseen = view.scene && !view.reel->seen;  // 창을 내려 둔 채로 열었다. 처음 그린 때부터 흐른다
+    if (reel.film && reel.film->cancel) reel.film->frame = nullptr, reel.film.reset();
+    if (reel.film && reel.film->at) {  // 뒤로 가거나 멀리 뛰는 것은 s:time 과 같은 길로. 앞에 시킨 것이 남아 있어도 이 장의 시각이 먼저다
+        const double aim = std::min(start + *reel.film->at * 1000, r.end()), leap = aim - r.clock;  // 깨진 녹화는 도중에 짧아진다
+        if (reel.goal || leap < -.5 || leap >= 2000) reel.goal = reel.film->there ? std::nullopt : std::optional((aim - start) / 1000);
+        else if (leap <= 1e-6) reel.film->there = true;
+    }
     const double passed = r.looked < 0 || built || unseen ? 0 : double(std::clamp<std::int64_t>(now - r.looked, 0, 250));  // 오래 멈칫해도 그만큼 건너뛰지 않는다
     r.looked = now;
     if (reel.goal && !r.rushing && std::abs(start + *reel.goal * 1000 - r.clock) < .01) reel.goal.reset();  // 이미 거기다
@@ -48,10 +54,14 @@ void Play::watch() {
         const Hush hush;
         there = roll(to);
         r.clock = there ? std::max(std::min(to, r.end()), r.ticked) : r.ticked;
-        if (there && joined()) reel.goal.reset(), r.rushing = false, r.drawn = nullptr, extensions->event(addons::Skip);
-    } else if (!behind && !lobby && reel.speed > 0) {  // 뒤에 있는 탭은 기다린다
-        const double to = std::min(r.clock + passed * reel.speed, r.end());
+        if (there && joined()) {
+            reel.goal.reset(), r.rushing = false, r.drawn = nullptr, extensions->event(addons::Skip);
+            if (reel.film) reel.film->there = true;
+        }
+    } else if (!behind && !lobby && (reel.film ? reel.film->at && !reel.film->there : reel.speed > 0)) {  // 뒤에 있는 탭은 기다린다
+        const double to = reel.film && reel.film->at ? std::clamp(start + *reel.film->at * 1000, r.clock, std::max(r.clock, r.end())) : std::min(r.clock + passed * reel.speed, r.end());
         there = roll(to);
+        if (reel.film) reel.film->there = there;
         r.clock = std::max(there ? std::min(to, r.end()) : before, r.ticked);  // 이 빠르기를 따라가지 못하면 돈 데까지다
     }
     if (there && !r.started) Replay::unreadable();  // 켠 때까지 가지 못하고 끝났다

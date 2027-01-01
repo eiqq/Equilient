@@ -115,6 +115,10 @@ public:
     std::unique_ptr<Reel> reel;
     Sight::Timing& timing() { return reel ? reel->steady : game.sight.timing; }
     Sight::Timing::Result frameTime();
+    // 영상 한 장 (film.h). 화면과 알림은 빼고, hud 가 거짓이면 F1 을 누른 것처럼 세계만
+    void film(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds, bool hud);
+    // 그동안 창에는 방금 적은 장을 깔고 그 위에 화면을 그린다
+    void monitor(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const gpu::TexturePtr& picture);
     const std::shared_ptr<Baked>& pack() const { return kept ? kept : shell.baked; }  // 이 세계가 쓰는 팩
     std::shared_ptr<const Language> words() const { return {pack(), &pack()->language}; }
     void load(const std::vector<std::shared_ptr<Pack>>& extra = {}, bool mine = false);  // extra: 서버가 준 팩. mine: 못 읽으면 내 팩부터 끈다. 아니면 서버 팩의 탓으로 보고 던진다
@@ -132,6 +136,8 @@ public:
     void tick(int halves = OfWorld | OfScreens);  // 화면과 소리. 세계의 틱은 부르는 쪽이 먼저. 다시 보기에서는 반씩 따로 돈다
     // 세계(있으면)와 그 위의 화면을 그린다
     void render(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds);
+    bool filming = false;  // film 이 render 를 부르는 동안
+    int fit(const gpu::TexturePtr& color);
     bool stale = true;  // HUD 를 다시 만들어야 한다. 틱이나 패킷이 있었다
     bool texturesMoved = false;  // 이번 프레임에 움직이는 그림을 이미 한 틱 보냈다
 
