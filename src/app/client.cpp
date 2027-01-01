@@ -807,6 +807,14 @@ int wmain(int argc, wchar_t** argv) try {
             else if (s.what == "slice") Replay::slice = std::stod(s.first);  // 다시 보기가 한 프레임에 쓰는 시간. 0 이면 하나씩이라 옮기는 도중을 오래 볼 수 있다
             else if (s.what == "sample") samplePath = s.first, sampler = std::make_unique<Sampler>(samplePath.c_str());
             else if (s.what == "quit") quit = true;
+            else if (s.what == "pane") {  // pane 번호 파일|click|close: 세션을 보기만 하는 창
+                if (const auto seen = tabs->poke(std::stoi(s.first), s.second); seen && s.second.find('.') != s.second.npos) {
+                    Image picture{seen->width, seen->height, device.read(*seen)};
+                    picture.flipVertically();
+                    for (std::size_t i = 3; i < picture.rgba.size(); i += 4) picture.rgba[i] = 255;
+                    picture.save(fs::u8path(s.second)), std::printf("창 %d %d\n", seen->width, seen->height);
+                } else std::puts(seen ? "창" : "창 없음");
+            }
             else if (s.what == "tab") {  // tab open 주소, tab show 번호, tab close 번호, tab list
                 if (s.first == "open") tabs->trust(s.second), tabs->open(s.second);
                 else if (s.first != "list") s.first == "show" ? tabs->show(std::stoi(s.second)) : tabs->close(std::stoi(s.second));

@@ -103,7 +103,7 @@ public:
         explicit Peek(WorldView& v);
     };
     std::unique_ptr<Peek> peeking;
-    void peek(int width, int height, int distance, double seconds);  // 한 장 그린다. 렌더패스 밖에서
+    void peek(int width, int height, int distance, double seconds, bool withHud = false);  // 한 장 그린다. 렌더패스 밖에서. withHud: color 에만 바닐라의 HUD 와 채팅을 얹는다
     void unpeek();
     // 다시 보기: 세계는 녹화의 시계로, 화면과 애드온과 놓아 둔 카메라는 이 시계로 늘 초당 20틱으로 돈다
     struct Reel {

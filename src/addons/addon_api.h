@@ -186,6 +186,7 @@ struct Tab {
     std::string name, address, reason;        // reason: 끊긴 까닭
     double volume = 0;                        // 뒤에 있을 때의 소리
     bool replay = false;                      // 서버가 아니라 녹화를 다시 보는 중이다
+    bool window = false;                      // 보기만 하는 창이 있다
 };
 struct FilmOrder {  // 다시 보기를 영상으로 (s:export). 위는 애드온이 정하고 아래는 본체가 적는다 (film.h)
     static constexpr const char *kExporting = "exporting", *kSaving = "saving";
@@ -210,6 +211,11 @@ struct TabPicture {  // 뒤에 있는 세션의 그림
     bool live = false;  // 뒤로 갈 때의 화면이 아니라 지금의 월드. 아래는 이때만 본다
     int width = 480, height = 270, distance = 6, fps = 30;
 };
+struct TabWindow {  // 뒤에 있는 세션을 보기만 하는 창
+    std::optional<std::pair<int, int>> at;
+    int width = 854, height = 480, distance = 10, fps = 30;
+    bool hud = true;
+};
 struct TabHost {
     virtual ~TabHost() = default;
     virtual std::vector<Tab> list() = 0;
@@ -223,6 +229,8 @@ struct TabHost {
     virtual bool move(int id, int place) = 0;                   // 왼쪽에서 몇 번째 (0부터)
     virtual bool reconnect(int id, bool origin) = 0;            // 뒤에서 끊긴 것을 같은 서버와 계정으로 다시 잇는다. origin: 다른 서버로 넘겨졌으면 처음 고른 서버로
     virtual std::string picture(int id, const TabPicture& how) = 0;  // 그릴 그림의 이름. 앞에 있거나 아직 없으면 빈 글. live 는 계속 부르는 동안만 움직인다
+    virtual std::string detach(int, const TabWindow&) { return "unsupported"; }  // 그 창을 연다. 열려 있으면 at 과 크기 말고 나머지만 바꾼다. 안 되면 까닭
+    virtual bool attach(int) { return false; }                  // 닫는다. 없었으면 거짓
     virtual void bar(bool on) = 0;                              // 창 위의 줄을 보이거나 감춘다
     virtual int watch(const std::string&) { return 0; }         // replays 폴더의 이 녹화를 새 탭에서 연다. 그 번호, 열 수 없으면 0
     virtual Reel* reel(int) { return nullptr; }                 // 다시 보는 탭이 아니면 없다

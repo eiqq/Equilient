@@ -1,4 +1,5 @@
 #include "window.h"
+#include "view_window.h"
 
 #include "version.h"
 
@@ -76,6 +77,7 @@ std::vector<WindowEvent> Window::poll() {
     out.swap(pretended);
     float lastX = mouseX, lastY = mouseY;
     for (SDL_Event e; SDL_PollEvent(&e);) {
+        if (ViewWindow::any() && ViewWindow::take(e)) continue;
         switch (e.type) {
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED: out.push_back({WindowEvent::Quit}); break;
@@ -154,7 +156,7 @@ std::pair<float, float> Window::mouse() const { return {mouseX, mouseY}; }
 
 const bool* Window::keyboard(int& count) const {
     static const bool none[1]{};
-    return asleep ? count = 1, none : SDL_GetKeyboardState(&count);
+    return asleep || (ViewWindow::any() && !focus) ? count = 1, none : SDL_GetKeyboardState(&count);
 }
 bool Window::pressed(int key) const {
     if (asleep) return false;
@@ -262,6 +264,7 @@ std::vector<Screen> screens(SDL_DisplayID current) {
         if (!mode || !name) continue;
         const auto same = std::count_if(out.begin(), out.end(), [&](const Screen& s) { return s.monitor.name == name; });
         out.push_back({all[i], {name + (same ? " #" + std::to_string(same + 1) : std::string()), name, mode->w, mode->h, mode->refresh_rate, all[i] == current}});
+        if (SDL_Rect r{}; SDL_GetDisplayBounds(all[i], &r)) out.back().monitor.x = r.x, out.back().monitor.y = r.y;
     }
     SDL_free(all);
     return out;

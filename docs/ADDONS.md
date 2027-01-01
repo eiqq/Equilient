@@ -267,7 +267,7 @@ end)
 | `sessions.get(id)` | session or nil | The one with this number. |
 | `sessions.bar(on)` | | `false` hides the bar at the top of the window, for an add-on that draws its own. One add-on is enough to hide it. |
 
-A session is a table that says how things were when you got it. It has `id`, `name`, `address`, `state` (`"connecting"`, `"playing"` or `"lost"`), `front`, `unread` and, after a lost connection, `reason`. Ask again for new values. These functions work on it at any time:
+A session is a table that says how things were when you got it. It has `id`, `name`, `address`, `state` (`"connecting"`, `"playing"` or `"lost"`), `front`, `unread`, `window` while it has a window to look at and, after a lost connection, `reason`. Ask again for new values. These functions work on it at any time:
 
 | Function | Result | What it does |
 | --- | --- | --- |
@@ -277,6 +277,8 @@ A session is a table that says how things were when you got it. It has `id`, `na
 | `session:volume(v)` | boolean | How loud the sounds sent by that server are while the session is behind the screen, from 0 to 1. They come from the direction they have around the player there and use that server's resource pack. Steps and other sounds the client makes on its own stay silent. The default is 0. |
 | `session:volume()` | number | The present value. |
 | `session:picture(options)` | string or nil | What the session looks like, for `g:image` and `w:image`. Call it each time you draw. Without options it is the last screen before the session went behind, up to 512 pixels wide. With `{live = true}` it is the world there as it is now. `nil` for the session in front and while there is nothing to show. |
+| `session:detach(options)` | boolean, string or nil | Shows the session in a window of its own, to look at. See [below](#a-window-to-look-at). `false` and the reason when it cannot. |
+| `session:attach()` | boolean | Closes that window. `false` when there was none. |
 | `session:rename(name)` | boolean | Another name for the bar and for `name`, up to 64 bytes. Leave it out to go back to the server's. |
 | `session:move(place)` | boolean | Moves it to this place in the list, counted from 1. |
 | `session:reconnect(options)` | boolean | Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on. |
@@ -312,10 +314,40 @@ The first picture of a session makes the game stop for a moment, as changing ses
 
 | Event | Arguments | When it runs |
 | --- | --- | --- |
-| `"session"` | `session` | A session changed. `session.kind` is `"opened"`, `"playing"`, `"shown"`, `"lost"` or `"closed"`. A session that loses its connection behind the screen stays in the list. One in front closes and makes way for the disconnect screen. `"closed"` is always the last event of a session. |
+| `"session"` | `session` | A session changed. `session.kind` is `"opened"`, `"playing"`, `"shown"`, `"attached"`, `"lost"` or `"closed"`. `"attached"` means that its window to look at has closed. A session that loses its connection behind the screen stays in the list. One in front closes and makes way for the disconnect screen. `"closed"` is always the last event of a session. |
 | `"session_chat"` | `session, text, info` | A line of chat arrived behind the screen. `text` and `info` are the same as in `"chat"`. `info.line` can be read and changed once that session is in front. |
 | `"session_menu"` | `session` | The player clicked a session in the bar with the right mouse button. Return a list of items for its menu. See below. |
 | `"session_title"` | `session, kind, text` | A `"title"`, `"subtitle"` or `"actionbar"` arrived behind the screen, for example the place in a queue. |
+
+#### A window to look at
+
+`session:detach{view = true}` opens a second window with what goes on in a session behind the screen: the world, the hand, the HUD and the chat, for example to watch a queue on another monitor.
+
+```lua
+client.on("session_menu", function(session)
+  if session.front then return end
+  if session.window then return {{text = "Close its window", on = function() session:attach() end}} end
+  return {{text = "Watch in a window", on = function()
+    local ok, why = session:detach{view = true, width = 640, height = 360}
+    if not ok then chat.show("No window: " .. why) end
+  end}}
+end)
+```
+
+| Option | Meaning |
+| --- | --- |
+| `view` | Must be `true`. There are only windows to look at. |
+| `x`, `y` | Where its picture begins, counted like `x` and `y` of `window.monitors()`. Leave both out and the system chooses. |
+| `width`, `height` | The size it opens with, at least 160 and 90 and at most 7680 and 4320. Default 854 and 480. The player can change it. With more pixels than 2560 × 1440 the picture is enlarged. |
+| `distance` | How many chunks far it shows, 2 to 32, but never farther than the game does. Default 10. |
+| `fps` | How often it is drawn, 1 to 240 times a second. Default 30. |
+| `hud` | `false` leaves out the HUD and the chat. |
+
+The window takes no keys and no mouse. A click on it brings the session to the front, as `session:show()` does. It closes when its session comes to the front or is closed, when the player closes it, when `session:attach()` is called or when the graphics card gives up on it. A session that loses its connection keeps the window, with a note in its title, so it goes on after `session:reconnect()`. Each time but when the session is closed there is `"session"` with `kind == "attached"`. Call `detach` again while it is open to change `distance`, `fps` and `hud`.
+
+The reason after `false` is `"in front"` for the session the player is in, `"closed"` for one that is gone and `"failed"` when the graphics card or the system refused.
+
+The HUD is the one of vanilla, without the crosshair and without what add-ons draw or move. Particles, shader packs and screen effects are missing, as in a live picture. An add-on that asks for a live picture of the same session gets that of the window, without the HUD. Each window costs about as much as a live picture of its size, so a small one with few frames is best for waiting.
 
 Everything else, such as `player`, `world`, `server`, `input`, `chat.send` and all other events, is about the session in front. When the player changes sessions, a script gets `"leave"` with `kind == "session"` and `"stop"` for the old one, then `"join"` for the new one. Check the argument before sending a command on joining, or it will be sent again on every change:
 
@@ -1663,7 +1695,7 @@ client.on("leave", function() flying = false end)
 | `window.mode()` | string | `"windowed"`, `"borderless"` or `"exclusive"`. The last two are full screen. |
 | `window.mode(name)` | | Changes it, as F11 or the video settings would. The choice is saved. |
 | `window.start(name, options)` | | The mode the game opens in from now on, whatever it was closed in. With `{join = true}` it is instead the mode the game changes to, once, each time the player enters a world from the title screen or the server list. The two are kept apart. They count while this add-on is switched on, and `nil` takes one back. |
-| `window.monitors()` | list | The monitors, each with `id`, `name`, `width`, `height` and `rate`. `current` is `true` for the one the window is on. |
+| `window.monitors()` | list | The monitors, each with `id`, `name`, `width`, `height`, `rate` and `x`, `y`, the place of its top left corner among all monitors. `current` is `true` for the one the window is on. |
 | `window.monitor(id)` | boolean | The monitor to use for full screen. The choice is saved. `false` when there is no such monitor. `nil` goes back to the one the window is on, which is also used while the chosen one is unplugged. |
 | `window.monitor()` | string or nil | The id chosen before. |
 | `window.grab(on)` | | Keeps the mouse on this monitor in borderless full screen too. Exclusive full screen always does. |
@@ -2042,6 +2074,8 @@ Servers have their own rules about what a client may show or do. Keeping to them
 Install only add-ons you trust. An add-on can read incoming chat, server addresses, the player list, your surroundings, logs and screenshots. It can send these to the game server and to any web host you allow for that add-on. It can also move, click, drop items, change creative slots and send chat or commands as you. Scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
 
 ## Changes
+
+**2 January 2027.** Nothing has to be changed in an add-on. New are `session:detach{view = true}` and `session:attach()`, which show a session in a second window to look at, and the places of the monitors in `window.monitors()`.
 
 **1 January 2027.** Add-ons can record a connection and play it back, hear their keys on their own screens, open a screen from the pause menu, complete any command, keep the game visible while packs load, edit chat lines, handle player screenshots, save and load whole items, set creative slots, request a server preview, declare text settings and ask to use HTTPS.
 

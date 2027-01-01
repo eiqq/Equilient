@@ -1298,7 +1298,7 @@ void Device::trim() {
     }
 }
 
-Swapchain::Swapchain(Device& dev, VkSurfaceKHR s) : device(dev), surface(s) {
+Swapchain::Swapchain(Device& dev, VkSurfaceKHR s, bool side) : device(dev), surface(s), aside(side) {
     VkBool32 supported = VK_FALSE;
     vkGetPhysicalDeviceSurfaceSupportKHR(device.impl().physical, device.impl().family, surface, &supported);
     if (!supported) throw std::runtime_error("This graphics card cannot draw to the window");
@@ -1338,15 +1338,16 @@ void Swapchain::create(int w, int h, bool vsync) {
     width = w, height = h, fifo = vsync, stale = false, born = frame;
     if (w == 0 || h == 0) return;  // 최소화
     std::uint32_t n = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(d.physical, surface, &n, nullptr);
+    const auto sure = [&](VkResult r) { if (aside) check(r, "곁의 창 읽기"); };
+    sure(vkGetPhysicalDeviceSurfaceFormatsKHR(d.physical, surface, &n, nullptr));
     std::vector<VkSurfaceFormatKHR> formats(n);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(d.physical, surface, &n, formats.data());
+    sure(vkGetPhysicalDeviceSurfaceFormatsKHR(d.physical, surface, &n, formats.data()));
     VkSurfaceFormatKHR format = formats.at(0);
     for (const auto& f : formats)
         if ((f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) format = f;
-    vkGetPhysicalDeviceSurfacePresentModesKHR(d.physical, surface, &n, nullptr);
+    sure(vkGetPhysicalDeviceSurfacePresentModesKHR(d.physical, surface, &n, nullptr));
     std::vector<VkPresentModeKHR> modes(n);
-    vkGetPhysicalDeviceSurfacePresentModesKHR(d.physical, surface, &n, modes.data());
+    sure(vkGetPhysicalDeviceSurfacePresentModesKHR(d.physical, surface, &n, modes.data()));
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!vsync)
         for (const auto m : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
@@ -1366,9 +1367,9 @@ void Swapchain::create(int w, int h, bool vsync) {
     info.presentMode = mode;
     info.clipped = VK_TRUE;
     check(vkCreateSwapchainKHR(d.device, &info, nullptr, &chain), "화면 버퍼 만들기");
-    vkGetSwapchainImagesKHR(d.device, chain, &n, nullptr);
+    sure(vkGetSwapchainImagesKHR(d.device, chain, &n, nullptr));
     images.resize(n);
-    vkGetSwapchainImagesKHR(d.device, chain, &n, images.data());
+    sure(vkGetSwapchainImagesKHR(d.device, chain, &n, images.data()));
     const VkSemaphoreCreateInfo s{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     acquired.resize(3);
     rendered.resize(images.size());
@@ -1391,9 +1392,10 @@ void Swapchain::show(VkCommandBuffer cmd, VkFence fence, VkImage image, int imag
     std::uint32_t index = 0;
     const std::size_t turn = frame++;
     const VkSemaphore wait = acquired[turn % acquired.size()];
-    const VkResult got = vkAcquireNextImageKHR(d.device, chain, UINT64_MAX, wait, VK_NULL_HANDLE, &index);
-    if (got == VK_ERROR_OUT_OF_DATE_KHR) {
-        stale = true;
+    const VkResult got = vkAcquireNextImageKHR(d.device, chain, aside ? 0 : UINT64_MAX, wait, VK_NULL_HANDLE, &index);
+    if (got == VK_ERROR_OUT_OF_DATE_KHR || (aside && got != VK_SUCCESS && got != VK_SUBOPTIMAL_KHR && got != VK_ERROR_DEVICE_LOST)) {
+        if (got == VK_ERROR_OUT_OF_DATE_KHR) stale = true;
+        else if (got != VK_NOT_READY && got != VK_TIMEOUT) broken = true;
         return check(vkQueueSubmit(d.queue, 1, &submit, fence), "명령 제출");
     }
     if (got != VK_SUBOPTIMAL_KHR) check(got, "화면 버퍼 얻기");
@@ -1401,7 +1403,14 @@ void Swapchain::show(VkCommandBuffer cmd, VkFence fence, VkImage image, int imag
     const VkCommandBuffer copy = copies[turn % std::size(copies)];
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    check(vkBeginCommandBuffer(copy, &begin), "명령 기록 시작");
+    const auto skip = [&] {  // 곁의 창: 옮기지 못하면 그린 것만 제출한다. 얻은 세마포어는 기다려서 비운다
+        const VkPipelineStageFlags all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        broken = true, submit.waitSemaphoreCount = 1, submit.pWaitSemaphores = &wait, submit.pWaitDstStageMask = &all;
+        check(vkQueueSubmit(d.queue, 1, &submit, fence), "명령 제출");
+    };
+    const VkResult begun = vkBeginCommandBuffer(copy, &begin);
+    if (aside && begun != VK_SUCCESS) return skip();
+    check(begun, "명령 기록 시작");
     VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -1424,7 +1433,9 @@ void Swapchain::show(VkCommandBuffer cmd, VkFence fence, VkImage image, int imag
     b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     vkCmdPipelineBarrier2KHR(copy, &dependency);
-    check(vkEndCommandBuffer(copy), "명령 기록 끝");
+    const VkResult ended = vkEndCommandBuffer(copy);
+    if (aside && ended != VK_SUCCESS) return skip();
+    check(ended, "명령 기록 끝");
 
     const VkCommandBuffer both[] = {cmd, copy};
     const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -1446,6 +1457,7 @@ void Swapchain::show(VkCommandBuffer cmd, VkFence fence, VkImage image, int imag
     const VkResult shown = vkQueuePresentKHR(d.queue, &info);
     if (shown == VK_ERROR_OUT_OF_DATE_KHR) stale = true;  // 다음 프레임에 다시 만든다
     else if (shown == VK_SUBOPTIMAL_KHR) stale = frame - born > 60;  // 새로 만들어도 그렇다는 드라이버에서 프레임마다 다시 만들지 않게
+    else if (aside && shown != VK_SUCCESS && shown != VK_ERROR_DEVICE_LOST) broken = true;
     else check(shown, "화면에 내보내기");
 }
 

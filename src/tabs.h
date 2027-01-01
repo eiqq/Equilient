@@ -50,6 +50,9 @@ public:
     bool move(int id, int place) override;
     bool reconnect(int id, bool origin) override;
     std::string picture(int id, const addons::TabPicture& how) override;
+    std::string detach(int id, const addons::TabWindow& how) override;
+    bool attach(int id) override;
+    gpu::TexturePtr poke(int id, const std::string& what);  // 시험 (ViewWindow::poke). 지금 창에 보이는 그림을 돌려준다
     void bar(bool on) override { hidden = !on; }
     int watch(const std::string& name) override;
     addons::Reel* reel(int id) override;
@@ -61,6 +64,7 @@ private:
     class Ear;
     class Ask;
     struct Backstage;
+    struct Borrowed;
     struct Box { GuiRect area, cross; int id; };         // id 0: 새 탭
     struct Menu { int id, x; std::vector<TabItem> items; GuiRect area; };  // 탭을 오른쪽 단추로 누르면. 애드온이 넣은 줄들과 맨 아래의 닫기. area 는 지난번에 그린 자리
 
@@ -102,6 +106,7 @@ private:
     void turn(Seat& s);
     void enter(Seat& s, Play::Target to);
     void watch();
+    void panes();                                        // 보기만 하는 창들을 누르거나 닫은 것
     bool shown(const WorldView& v) const;
     void draw(GuiGraphics& g, const WorldView& v);
     void drawMenu(GuiGraphics& g, double mx, double my);

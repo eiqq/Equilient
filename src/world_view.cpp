@@ -284,7 +284,7 @@ void WorldView::hum(double volume) {
     volumes();
 }
 
-void WorldView::peek(int width, int height, int distance, double seconds) {
+void WorldView::peek(int width, int height, int distance, double seconds, bool withHud) {
     if (peeking && peeking->registries != game.registryEpoch) unpeek();  // 그사이 다른 서버로 넘어갔다
     forget();  // 세계의 바뀐 구역을 이쪽이 가져간다
     if (!peeking) peeking = std::make_unique<Peek>(*this);
@@ -299,12 +299,25 @@ void WorldView::peek(int width, int height, int distance, double seconds) {
         const std::int64_t now = shell.millis();  // 앞과 같은 팩이면 움직이는 그림은 앞에서 넘긴다
         p.renderer.tick(pack() != shell.baked && now - pack()->animated >= 45 && (pack()->animated = now));
     }
-    auto& skins = p.renderer.parts().drawer.skins;
-    const bool offline = std::exchange(skins.offline, reel != nullptr);
-    p.renderer.render(game.world, p.color, p.depth, frameTime(), seconds);
-    skins.offline = offline;  // 앞에 있는 세션과 함께 쓰는 것이다
+    struct Offline {  // 앞에 있는 세션과 함께 쓰는 것이다
+        bool& now;
+        const bool was;
+        ~Offline() { now = was; }
+    } const offline{p.renderer.parts().drawer.skins.offline, std::exchange(p.renderer.parts().drawer.skins.offline, reel != nullptr)};
+    const auto time = frameTime();
+    p.renderer.render(game.world, p.color, p.depth, time, seconds);
     p.ready = p.ready || !p.renderer.busy();
     if (p.ready) shell.device.blit(*p.color, *p.picture, true);
+    if (!withHud || !p.ready || hud.hidden) return;
+    struct Plain {  // 애드온이 바꾼 것은 뺀다. 그 애드온은 앞의 세션에 있다
+        std::unique_ptr<HudParts>& parts;
+        std::unique_ptr<HudParts> kept = std::move(parts);
+        ~Plain() { parts = std::move(kept); }
+    } const plain{hud.hud.custom};
+    p.options.guiScale = shell.options.guiScale, p.options.forceUnicodeFont = shell.options.forceUnicodeFont, p.options.screenScale = 0;
+    hud.inGameScreen = hud.effectsOnScreen = false;  // 화면은 띄우지 않는다. 앞으로 오면 render 가 다시 정한다
+    const HudInput& in = hud.input(time.world, shell.millis(), time.realtime, false, &p.renderer.seen.camera, p.renderer.seen.fov);
+    p.renderer.renderGui(p.color, p.depth, [&](GuiGraphics& g) { hud.hud.draw(g, in, Hud::All & ~unsigned(Hud::Camera | Hud::Crosshair | Hud::Sleep | Hud::Tab)); });
 }
 
 void WorldView::unpeek() {
