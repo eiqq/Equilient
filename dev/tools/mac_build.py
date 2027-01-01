@@ -22,7 +22,7 @@ for v in ('data',):  # 게임에서 뽑은 표는 저장소에 없다. 소스에
     spawn.write_bytes(real.read_bytes() if real.exists() else b'G("", 0)\nL("", 0)\n')
 os.chdir(copy)
 S = pathlib.Path('src'); out = root / 'build/mac-obj'; out.mkdir(parents=True, exist_ok=True)
-FLAGS = '-std=c++17 -fobjc-arc -mmacosx-version-min=13.3 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -I src/mac/shim -include src/mac/shim/prefix.h -Wall -Wno-unknown-pragmas -Wno-format -ferror-limit=0'.split()
+FLAGS = '-std=c++17 -ffp-contract=off -fobjc-arc -mmacosx-version-min=13.3 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -I src/mac/shim -include src/mac/shim/prefix.h -Wall -Wno-unknown-pragmas -Wno-format -ferror-limit=0'.split()
 norm = lambda p: pathlib.Path(os.path.normpath(p))
 
 @functools.lru_cache(None)

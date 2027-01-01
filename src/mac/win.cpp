@@ -296,9 +296,16 @@ DWORD GetModuleFileNameW(HMODULE h, wchar_t* out, DWORD size) {
     return wcscpy(out, wide.c_str()), DWORD(wide.size());
 }
 HMODULE GetModuleHandleW(const wchar_t*) { return nullptr; }
+std::string macNatives() {  // 라이브러리가 있는 폴더: 앱 안의 Frameworks, 앱이 아니면 프로그램 옆의 mac-natives
+    wchar_t self[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const fs::path here = fs::path(self).parent_path(), inside = here.parent_path() / "Frameworks";
+    std::error_code none;
+    return (fs::is_directory(inside, none) ? inside : here / "mac-natives").string();
+}
 HMODULE LoadLibraryW(const WinPath& at) {
     fs::path to = at.text;
-    if (to.extension() == ".dll") to.replace_extension(".dylib");
+    if (to.extension() == ".dll") to = fs::path(macNatives()) / to.filename().replace_extension(".dylib");  // 윈도우의 dev/natives/X.dll
     void* h = dlopen(to.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!h) std::fprintf(stderr, "%s\n", dlerror()), last = ERROR_FILE_NOT_FOUND;
     return h;

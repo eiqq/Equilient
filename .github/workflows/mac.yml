@@ -3,6 +3,9 @@ name: mac
 on:
   push:
     branches: [mac]
+concurrency:
+  group: mac
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -12,7 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 dev/tools/mac_build.py
-      - run: otool -L build/mac-client && DYLD_LIBRARY_PATH=build/mac-natives build/mac-client -version
+      - run: |  # does it start at all
+          install_name_tool -add_rpath @executable_path/mac-natives build/mac-client 2>/dev/null || true
+          codesign -f -s - build/mac-client
+          otool -L build/mac-client | head -20
+          build/mac-client -version
       - uses: actions/upload-artifact@v4
         with:
           name: mac-client

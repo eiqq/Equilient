@@ -4,6 +4,7 @@
 
 #import <AppKit/AppKit.h>
 
+#include <dlfcn.h>
 #include <spawn.h>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -13,6 +14,7 @@
 
 extern char** environ;
 int wmain(int argc, wchar_t** argv);
+std::string macNatives();  // win.cpp
 
 namespace fs = std::filesystem;
 namespace mc::mac {
@@ -50,6 +52,11 @@ std::wstring args(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; i++) out += (i > 1 ? L" \"" : L"\"") + std::wstring(argv[i]) + L"\"";
     return out;
 }
+PFN_vkVoidFunction (*vulkan())(VkInstance, const char*) {
+    void* h = dlopen((macNatives() + "/libMoltenVK.dylib").c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!h) std::fprintf(stderr, "%s\n", dlerror());
+    return h ? reinterpret_cast<PFN_vkVoidFunction (*)(VkInstance, const char*)>(dlsym(h, "vkGetInstanceProcAddr")) : nullptr;
+}
 bool watched() {
     struct stat s{};
     return isatty(STDOUT_FILENO) || (!fstat(STDOUT_FILENO, &s) && (S_ISFIFO(s.st_mode) || S_ISREG(s.st_mode)));
@@ -79,6 +86,7 @@ void progress(const char* title, const char* text, const std::atomic<std::int64_
 }  // namespace mc::mac
 
 int main(int argc, char** argv) {
+    setenv("SDL_VULKAN_LIBRARY", (macNatives() + "/libMoltenVK.dylib").c_str(), 0);  // SDL 도 같은 것을 쓰게
     std::vector<std::wstring> wide;
     for (int i = 0; i < argc; i++) if (std::strncmp(argv[i], "-psn_", 5) != 0) wide.push_back(fs::path(argv[i]).wstring());  // 옛 Finder 가 붙이던 것
     std::vector<wchar_t*> raw;
