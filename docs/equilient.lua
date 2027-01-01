@@ -242,6 +242,24 @@ function Session:picture(options) end
 ---@param session integer|Session
 function sessions.picture(session, options) end
 
+---Shows the session in a window of its own, to look at. See below. `false` and the reason when it cannot.
+---@param options any
+---@return boolean
+---@return string|nil
+function Session:detach(options) end
+
+---The same as `session:detach`.
+---@param session integer|Session
+function sessions.detach(session, options) end
+
+---Closes that window. `false` when there was none.
+---@return boolean
+function Session:attach() end
+
+---The same as `session:attach`.
+---@param session integer|Session
+function sessions.attach(session) end
+
 ---Another name for the bar and for `name`, up to 64 bytes. Leave it out to go back to the server's.
 ---@param name string
 ---@return boolean
@@ -1568,7 +1586,7 @@ function window.mode(name) end
 ---@param options? any
 function window.start(name, options) end
 
----The monitors, each with `id`, `name`, `width`, `height` and `rate`. `current` is `true` for the one the window is on.
+---The monitors, each with `id`, `name`, `width`, `height`, `rate` and `x`, `y`, the place of its top left corner among all monitors. `current` is `true` for the one the window is on.
 ---@return table[]
 function window.monitors() end
 
