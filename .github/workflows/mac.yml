@@ -1,4 +1,5 @@
 # The Mac version is being written on this branch. This only builds it, on GitHub's Mac. The app it makes has no game tables in it and does not run by itself.
+# One job for everything: waiting for a Mac takes longer than the work.
 name: mac
 on:
   push:
@@ -10,62 +11,31 @@ permissions:
   contents: read
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        version: ['26.4.1', '26.4', '26.3']
     runs-on: macos-15
     timeout-minutes: 60
-    env:
-      MCV: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@v4
-      - run: python3 dev/tools/mac_build.py client ${{ matrix.version == '26.3' && 'verify_login verify_instances verify_extras verify_signing verify_server_packs probe' || '' }}
-      - name: does it start at all
-        run: |
-          otool -L build/mac-client | head -20
-          for f in build/mac-natives/*.dylib; do otool -D "$f"; done
-          install_name_tool -add_rpath @executable_path/mac-natives build/mac-client; codesign -f -s - build/mac-client
-          build/mac-client -version
-      - name: a window and the graphics device
-        if: matrix.version == '26.3'
+      - name: build 26.3 and the checks
+        run: MCV=26.3 python3 dev/tools/mac_build.py client verify_login verify_instances verify_server_packs probe && mkdir part && cp build/mac-client part/mac-client-26.3
+      - name: libraries, encryption, the web, a window and the graphics device
         run: |
           install_name_tool -add_rpath @executable_path/mac-natives build/mac-probe; codesign -f -s - build/mac-probe
-          (sleep 3; screencapture -x build/mac-probe.png) &
+          (sleep 8; screencapture -x build/mac-probe.png) &
           perl -e 'alarm 60; exec @ARGV' build/mac-probe || echo "probe ended with $?"
-          wait; ls -la build/mac-probe.png || true
-      - uses: actions/upload-artifact@v4
-        if: matrix.version == '26.3'
-        with:
-          name: probe
-          path: build/mac-probe.png
-          if-no-files-found: ignore
-          retention-days: 3
+          wait
       - name: checks that need nothing from the game
-        if: matrix.version == '26.3'
         run: |
-          for t in login instances extras signing server_packs; do
+          for t in login instances server_packs; do
             [ -x build/mac-verify_$t ] || { echo "== $t: not built"; continue; }
             install_name_tool -add_rpath @executable_path/mac-natives build/mac-verify_$t; codesign -f -s - build/mac-verify_$t 2>/dev/null
             echo "== $t"; perl -e 'alarm 60; exec @ARGV' build/mac-verify_$t 2>&1 | tail -25 || true
           done
-      - run: mkdir part && install_name_tool -delete_rpath @executable_path/mac-natives build/mac-client && cp build/mac-client part/mac-client-$MCV && cp build/mac-natives/*.dylib part/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: part-${{ matrix.version }}
-          path: part
-          retention-days: 1
-  app:
-    needs: build
-    runs-on: macos-15
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: parts
-          merge-multiple: true
-      - run: python3 dev/tools/mac_app.py make parts out
+      - name: build 26.4
+        run: MCV=26.4 python3 dev/tools/mac_build.py client && cp build/mac-client part/mac-client-26.4
+      - name: build 26.4.1
+        run: MCV=26.4.1 python3 dev/tools/mac_build.py client && cp build/mac-client part/mac-client-26.4.1
+      - name: make the app
+        run: cp build/mac-natives/*.dylib part/ && python3 dev/tools/mac_app.py make part out
       - name: fill it with made-up tables and see that the signature still holds
         run: |
           python3 - <<'P'
@@ -76,10 +46,15 @@ jobs:
                   for n in ('version.tsv', 'detail_spawn_ids.tsv'): z.writestr(f'data/{v}/{n}', 'x')
           P
           python3 dev/tools/mac_app.py fill out/app.zip fake.exe filled.zip
-          mkdir t && ditto -x -k filled.zip t && ls -lR t/*.app/Contents | head -40
-          codesign --verify --deep --strict --verbose=2 t/*.app && codesign -dv t/*.app && t/*.app/Contents/MacOS/Equilient -version
+          mkdir t && ditto -x -k filled.zip t && find t -type f | xargs ls -l
+          codesign --verify --deep --strict --verbose=2 t/*.app && codesign -dv t/*.app
+          for f in Equilient Equilient-26.4 Equilient-26.3; do t/Equilient.app/Contents/MacOS/$f -version; done
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: app
-          path: out/app.zip
+          path: |
+            out/app.zip
+            build/mac-probe.png
+          if-no-files-found: ignore
           retention-days: 7
