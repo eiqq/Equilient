@@ -108,6 +108,11 @@ BOOL ReadFile(HANDLE h, void* out, DWORD n, DWORD* done, void*) {
     *done = got > 0 ? DWORD(got) : 0;
     return got >= 0 || fail();
 }
+BOOL ReadFileAt(HANDLE h, void* out, DWORD n, DWORD* done, std::int64_t at) {  // 자리를 옮기지 않고
+    const ssize_t got = pread(fdOf(h), out, n, at);
+    *done = got > 0 ? DWORD(got) : 0;
+    return got >= 0 || fail();
+}
 BOOL WriteFile(HANDLE h, const void* data, DWORD n, DWORD* done, void*) {
     for (*done = 0; *done < n;) {
         const ssize_t put = write(fdOf(h), static_cast<const char*>(data) + *done, n - *done);
@@ -308,6 +313,7 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
         Sleep(5);
     }
 }
+DWORD MsgWaitForMultipleObjects(DWORD n, const HANDLE* all, BOOL, DWORD ms, DWORD) { return n ? WaitForSingleObject(*all, std::min<DWORD>(ms, 100)) : (Sleep(std::min<DWORD>(ms, 100)), WAIT_TIMEOUT); }
 void Sleep(DWORD ms) { ms ? (void)usleep(useconds_t(std::min<DWORD>(ms, 1000000) * 1000)) : (void)sched_yield(); }
 DWORD GetCurrentProcessId() { return DWORD(getpid()); }
 DWORD GetCurrentThreadId() {
@@ -339,7 +345,8 @@ std::string macNatives() {  // 라이브러리가 있는 폴더: 앱 안의 Fram
 }
 HMODULE LoadLibraryW(const WinPath& at) {
     fs::path to = at.text;
-    if (to.extension() == ".dll") to = fs::path(macNatives()) / to.filename().replace_extension(".dylib");  // 윈도우의 dev/natives/X.dll
+    if (to.filename() == "icu.dll") to = "/usr/lib/libicucore.A.dylib";  // 아랍어, 히브리어의 차례와 모양 (bidi.cpp)
+    else if (to.extension() == ".dll") to = fs::path(macNatives()) / to.filename().replace_extension(".dylib");  // 윈도우의 dev/natives/X.dll
     void* h = dlopen(to.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!h) std::fprintf(stderr, "%s\n", dlerror()), last = ERROR_FILE_NOT_FOUND;
     return h;
@@ -496,6 +503,7 @@ int DnsQuery_A(const char* name, WORD type, DWORD, void*, PDNS_RECORDA* out, voi
         const unsigned char* d = ns_rr_rdata(r);
         auto* one = new DNS_RECORDA{};
         if (dn_expand(ns_msg_base(message), ns_msg_end(message), d + 6, one->name, sizeof one->name) < 0) { delete one; continue; }
+        if (!one->name[0]) std::strcpy(one->name, ".");  // "여기에는 서버가 없다"
         one->wType = DNS_TYPE_SRV, one->Data.SRV = {one->name, WORD(d[0] << 8 | d[1]), WORD(d[2] << 8 | d[3]), WORD(d[4] << 8 | d[5])};
         *to = one, to = &one->pNext;
     }

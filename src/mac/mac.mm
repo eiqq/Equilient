@@ -7,10 +7,13 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <spawn.h>
+#include <cerrno>
+#include <cstring>
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -43,10 +46,16 @@ unsigned long run(const fs::path& program, const std::wstring& args, bool wait) 
     for (std::string& a : all) raw.push_back(a.data());
     raw.push_back(nullptr);
     pid_t pid = 0;
-    if (const int e = posix_spawn(&pid, program.c_str(), nullptr, nullptr, raw.data(), environ)) throw std::runtime_error("Could not start " + program.string() + ": " + std::strerror(e));
+    posix_spawn_file_actions_t out;  // 따로 도는 게임은 제 로그에 적는다. 런처의 로그 파일을 물려주지 않는다
+    posix_spawn_file_actions_init(&out);
+    if (!wait) for (const int fd : {1, 2}) posix_spawn_file_actions_addopen(&out, fd, "/dev/null", O_WRONLY, 0);
+    const int e = posix_spawn(&pid, program.c_str(), &out, nullptr, raw.data(), environ);
+    posix_spawn_file_actions_destroy(&out);
+    if (e) throw std::runtime_error("Could not start " + program.string() + ": " + std::strerror(e));
     int status = 0;
-    if (wait) waitpid(pid, &status, 0);
-    return wait && WIFEXITED(status) ? unsigned(WEXITSTATUS(status)) : 0;
+    if (!wait) return std::thread([pid] { waitpid(pid, nullptr, 0); }).detach(), 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(status) ? unsigned(WEXITSTATUS(status)) : 1;
 }
 std::wstring args(int argc, wchar_t** argv) {
     std::wstring out;

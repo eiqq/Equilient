@@ -32,6 +32,9 @@ struct Node {
     }
 };
 Node& of(HINTERNET h) { return *static_cast<Node*>(h); }
+DWORD why(CURLcode c) {  // 오류 글에 적는 번호. 이름, 연결, 시간, 인증서만 윈도우의 것으로
+    return c == CURLE_COULDNT_RESOLVE_HOST ? 12007 : c == CURLE_COULDNT_CONNECT ? 12029 : c == CURLE_OPERATION_TIMEDOUT ? 12002 : c == CURLE_SSL_CONNECT_ERROR || c == CURLE_PEER_FAILED_VERIFICATION ? 12175 : 13000 + DWORD(c);
+}
 bool fail(DWORD e) { return SetLastError(e), false; }
 std::size_t onHeader(char* p, std::size_t, std::size_t n, void* to) {
     Node& r = *static_cast<Node*>(to);
@@ -102,7 +105,7 @@ BOOL WinHttpReceiveResponse(HINTERNET h, void*) {  // 여기서 보내고, 머�
     else if (r.method != "GET" || !r.body.empty()) curl_easy_setopt(c, CURLOPT_POSTFIELDS, r.body.data()), curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, curl_off_t(r.body.size()));
     curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, r.method.c_str());
     if (curl_multi_add_handle(r.multi, c) != CURLM_OK) return fail(12029);
-    while (!r.headed && !r.over) if (!step(r)) return fail(12000 + DWORD(r.result));
+    while (!r.headed && !r.over) if (!step(r)) return fail(why(r.result));
     return !r.raw.empty() || fail(12152);
 }
 BOOL WinHttpQueryHeaders(HINTERNET h, DWORD what, const wchar_t*, void* out, DWORD* bytes, DWORD* index) {
@@ -142,7 +145,7 @@ BOOL WinHttpQueryDataAvailable(HINTERNET h, DWORD* ready) {
     Node& r = of(h);
     while (r.inbox.size() == r.taken && !r.over) step(r);
     *ready = DWORD(std::min<std::size_t>(r.inbox.size() - r.taken, 1u << 16));
-    return *ready || r.result == CURLE_OK || fail(12000 + DWORD(r.result));
+    return *ready || r.result == CURLE_OK || fail(why(r.result));
 }
 BOOL WinHttpReadData(HINTERNET h, void* out, DWORD n, DWORD* done) {
     Node& r = of(h);
@@ -152,12 +155,10 @@ BOOL WinHttpReadData(HINTERNET h, void* out, DWORD n, DWORD* done) {
             if (r.paused && r.inbox.size() == r.taken) r.paused = false, curl_easy_pause(r.easy, CURLPAUSE_CONT);
             return TRUE;
         }
-        if (r.over) return r.result == CURLE_OK || fail(12000 + DWORD(r.result));
+        if (r.over) return r.result == CURLE_OK || fail(why(r.result));
         step(r);
     }
 }
 BOOL ReadFile(HANDLE h, void* out, DWORD n, DWORD* done, OVERLAPPED* at) {
-    LARGE_INTEGER to;
-    to.QuadPart = LONGLONG(ULONGLONG(at->OffsetHigh) << 32 | at->Offset);
-    return SetFilePointerEx(h, to, nullptr, FILE_BEGIN) && ReadFile(h, out, n, done, static_cast<void*>(nullptr));
+    return ReadFileAt(h, out, n, done, std::int64_t(ULONGLONG(at->OffsetHigh) << 32 | at->Offset));
 }

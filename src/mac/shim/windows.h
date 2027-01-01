@@ -62,6 +62,7 @@ enum GET_FILEEX_INFO_LEVELS { GetFileExInfoStandard };
 HANDLE CreateFileW(const WinPath& at, DWORD access, DWORD share, void*, DWORD how, DWORD flags, HANDLE);
 BOOL CloseHandle(HANDLE h);
 BOOL ReadFile(HANDLE h, void* out, DWORD n, DWORD* done, void*);
+BOOL ReadFileAt(HANDLE h, void* out, DWORD n, DWORD* done, std::int64_t at);
 BOOL WriteFile(HANDLE h, const void* data, DWORD n, DWORD* done, void*);
 BOOL SetFilePointerEx(HANDLE h, LARGE_INTEGER to, LARGE_INTEGER* now, DWORD from);
 BOOL SetEndOfFile(HANDLE h);
@@ -161,8 +162,7 @@ inline BOOL SetConsoleOutputCP(UINT) { return TRUE; }
 inline BOOL EmptyWorkingSet(HANDLE) { return TRUE; }
 constexpr int THREAD_PRIORITY_HIGHEST = 2;
 constexpr DWORD QS_ALLINPUT = 0x4ff;
-inline DWORD MsgWaitForMultipleObjects(DWORD, const HANDLE*, BOOL, DWORD ms, DWORD) { return Sleep(ms < 1 ? ms : 1), WAIT_TIMEOUT; }  // 입력이 오면 깨는 대신 1ms 씩 잔다
-inline DWORD MsgWaitForMultipleObjectsEx(DWORD, const HANDLE*, DWORD ms, DWORD, DWORD) { return Sleep(ms < 1 ? ms : 1), WAIT_TIMEOUT; }
+DWORD MsgWaitForMultipleObjects(DWORD n, const HANDLE* all, BOOL, DWORD ms, DWORD);  // 입력이 와도 깨지 않는다. 그래서 100ms 까지만 기다린다
 constexpr DWORD MWMO_INPUTAVAILABLE = 4;
 inline void YieldProcessor() {
 #if defined(__aarch64__)
