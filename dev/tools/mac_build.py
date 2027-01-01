@@ -22,7 +22,7 @@ for v in ('data',):  # 게임에서 뽑은 표는 저장소에 없다. 소스에
     spawn.write_bytes(real.read_bytes() if real.exists() else b'G("", 0)\nL("", 0)\n')
 os.chdir(copy)
 S = pathlib.Path('src'); out = root / 'build/mac-obj'; out.mkdir(parents=True, exist_ok=True)
-FLAGS = '-std=c++17 -fobjc-arc -mmacosx-version-min=12.0 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -I src/mac/shim -include src/mac/shim/prefix.h -Wall -Wno-unknown-pragmas -Wno-format -ferror-limit=0'.split()
+FLAGS = '-std=c++17 -fobjc-arc -mmacosx-version-min=13.3 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -I src/mac/shim -include src/mac/shim/prefix.h -Wall -Wno-unknown-pragmas -Wno-format -ferror-limit=0'.split()
 norm = lambda p: pathlib.Path(os.path.normpath(p))
 
 @functools.lru_cache(None)
@@ -37,6 +37,8 @@ def headers(path):
 def needs(c):
     more = set(S.glob('addons/*/*.cpp')) if c == S / 'addons/addons.cpp' else set()
     for h in headers(c):
+        if h.name == 'volk.h': more.add(pathlib.Path('third_party/volk/volk.c'))
+        elif h.name == 'vk_mem_alloc.h': more.add(S / 'vma_impl.cpp')
         if h.parts[0] == 'src': more |= {p for p in [h.with_suffix('.cpp'), *h.parent.glob(h.stem + '_*.cpp')] if p.exists() and not p.stem.endswith('_verify')}
     return more
 def units(main):
@@ -47,7 +49,7 @@ def units(main):
     mine = {p.stem: p for p in (S / 'mac').glob('*') if p.suffix in ('.cpp', '.mm')}
     return [mine.pop(c.stem, c) if c.parent.name != 'app' else c for c in list(seen)] + [p for p in mine.values() if not (S / f'{p.stem}.cpp').exists() and not list(S.glob(f'addons/**/{p.stem}.cpp'))]
 def compile(c):
-    r = subprocess.run(['clang++', *FLAGS, '-c', str(c), '-o', str(out / ('_'.join(c.parts[1:]) + '.o'))], capture_output=True, encoding='utf-8', errors='replace')
+    r = subprocess.run(['clang', '-O2', '-DVK_NO_PROTOTYPES', '-Ithird_party/vulkan', '-mmacosx-version-min=13.3', '-c', str(c), '-o', str(out / (c.stem + '.c.o'))] if c.suffix == '.c' else ['clang++', *FLAGS, '-c', str(c), '-o', str(out / ('_'.join(c.parts[1:]) + '.o'))], capture_output=True, encoding='utf-8', errors='replace')
     return c, [l for l in r.stderr.splitlines() if ' error: ' in l]
 
 todo = units(S / 'app' / f'{sys.argv[1] if len(sys.argv) > 1 else "client"}.cpp')
@@ -55,4 +57,23 @@ with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool: done = list(
 bad = sorted([(len(e), c.as_posix(), e) for c, e in done if e], reverse=True)
 print(f'파일 {len(todo)}개 가운데 {len(bad)}개가 컴파일되지 않음, 오류 {sum(b[0] for b in bad)}개')
 for n, c, e in bad: print(f'\n== {c} ({n})', *[l.split(' error: ')[0].split('/')[-1] + ' ' + l.split(' error: ')[1] for l in e[:12]], sep='\n')
-sys.exit(bool(bad))
+if bad: sys.exit(1)
+
+# ---- 잇기. 라이브러리는 모장이 마인크래프트와 함께 나눠 주는 맥의 것이다. 검사값을 본다 ----
+import hashlib, io, json, platform, urllib.request, zipfile
+get = lambda u: urllib.request.urlopen(u, timeout=60).read(); natives = root / 'build/mac-natives'; natives.mkdir(parents=True, exist_ok=True); arm = platform.machine() == 'arm64'
+LIBS = {'sdl': ('libSDL3.dylib', 'libSDL3.dylib'), 'freetype': ('libfreetype.dylib', 'freetype.dylib'), 'openal': ('libopenal.dylib', 'OpenAL.dylib'), 'shaderc': ('libshaderc.dylib', 'shaderc.dylib'), 'vulkan': ('libMoltenVK.dylib', 'libMoltenVK.dylib')}
+about = json.loads(get(next(v['url'] for v in json.loads(get('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'))['versions'] if v['id'] == '26.3')))
+for l in about['libraries']:
+    m = re.fullmatch(r'org\.lwjgl:lwjgl-(\w+):[^:]+:natives-macos' + ('-arm64' if arm else ''), l['name'])
+    if not m or m[1] not in LIBS: continue
+    a = l['downloads']['artifact']; jar = get(a['url'])
+    if hashlib.sha1(jar).hexdigest() != a['sha1']: sys.exit(f'{l["name"]}: 검사값이 다름')
+    z = zipfile.ZipFile(io.BytesIO(jar)); inside = [n for n in z.namelist() if n.endswith('.dylib')]; print(m[1], inside)
+    one = next((n for n in inside if n.endswith('/' + LIBS[m[1]][0])), None)
+    if not one: sys.exit(f'{m[1]}: {LIBS[m[1]][0]} 가 없음')
+    (natives / LIBS[m[1]][1]).write_bytes(z.read(one))
+program = sys.argv[1] if len(sys.argv) > 1 else 'client'; exe = root / 'build' / f'mac-{program}'
+r = subprocess.run(['clang++', '-mmacosx-version-min=13.3', *map(str, sorted({out / (c.stem + '.c.o') if c.suffix == '.c' else out / ('_'.join(c.parts[1:]) + '.o') for c in todo})), str(natives / 'libSDL3.dylib'), '-lcurl', '-lresolv', '-licucore',
+                    *[w for f in ('AppKit', 'Foundation', 'CoreFoundation', 'CoreGraphics', 'Security', 'ImageIO', 'UniformTypeIdentifiers') for w in ('-framework', f)], '-Wl,-rpath,@executable_path/../Frameworks', '-Wl,-dead_strip', '-o', str(exe)], capture_output=True, encoding='utf-8', errors='replace')
+print(r.stderr[-6000:]); print('이어짐' if r.returncode == 0 else '잇지 못함', exe.name, exe.stat().st_size if exe.exists() else ''); sys.exit(r.returncode)

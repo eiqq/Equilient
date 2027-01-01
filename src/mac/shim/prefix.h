@@ -33,6 +33,8 @@
 #define _towlower_l towlower_l
 #define _towupper_l towupper_l
 #define _create_locale(kind, name) newlocale(LC_CTYPE_MASK, "en_US.UTF-8", nullptr)
+template <std::size_t N> int wcscpy_s(wchar_t (&to)[N], const wchar_t* from) { return wcslcpy(to, from, N) < N ? 0 : ERANGE; }
+template <std::size_t N> int wcscpy_s(wchar_t (&to)[N], const char* from) { return wcslcpy(to, std::filesystem::path(from).wstring().c_str(), N) < N ? 0 : ERANGE; }
 inline int fopen_s(std::FILE** out, const char* at, const char* how) { return (*out = std::fopen(at, how)) ? 0 : errno; }
 template <std::size_t N> int getenv_s(std::size_t* n, char (&out)[N], const char* name) {
     const char* v = std::getenv(name);

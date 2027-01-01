@@ -114,7 +114,7 @@ BOOL WinHttpQueryHeaders(HINTERNET h, DWORD what, const wchar_t*, void* out, DWO
         return *static_cast<DWORD*>(out) = DWORD(status), TRUE;
     }
     if (kind != WINHTTP_QUERY_RAW_HEADERS_CRLF) {
-        const char* name = kind == WINHTTP_QUERY_LOCATION ? "location" : kind == WINHTTP_QUERY_CONTENT_TYPE ? "content-type" : "content-length";
+        const char* name = kind == WINHTTP_QUERY_LOCATION ? "location" : kind == WINHTTP_QUERY_CONTENT_TYPE ? "content-type" : kind == WINHTTP_QUERY_TRANSFER_ENCODING ? "transfer-encoding" : "content-length";
         bool found = false;
         DWORD seen = 0;
         for (std::size_t at = 0; at < r.raw.size() && !found;) {
@@ -136,6 +136,12 @@ BOOL WinHttpQueryHeaders(HINTERNET h, DWORD what, const wchar_t*, void* out, DWO
     const DWORD need = DWORD((wide.size() + 1) * sizeof(wchar_t));
     if (!out || *bytes < need) return *bytes = need, fail(ERROR_INSUFFICIENT_BUFFER);
     return std::memcpy(out, wide.c_str(), need), *bytes = need - DWORD(sizeof(wchar_t)), TRUE;
+}
+BOOL WinHttpQueryDataAvailable(HINTERNET h, DWORD* ready) {
+    Node& r = of(h);
+    while (r.inbox.size() == r.taken && !r.over) step(r);
+    *ready = DWORD(std::min<std::size_t>(r.inbox.size() - r.taken, 1u << 16));
+    return *ready || r.result == CURLE_OK || fail(12000 + DWORD(r.result));
 }
 BOOL WinHttpReadData(HINTERNET h, void* out, DWORD n, DWORD* done) {
     Node& r = of(h);

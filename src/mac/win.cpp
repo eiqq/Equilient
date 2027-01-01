@@ -461,3 +461,40 @@ int DnsQuery_A(const char* name, WORD type, DWORD, void*, PDNS_RECORDA* out, voi
     return *out ? 0 : 9003;
 }
 void DnsFree(void* list, DNS_FREE_TYPE) { for (auto* r = static_cast<PDNS_RECORDA>(list); r;) delete std::exchange(r, r->pNext); }
+
+int IdnToAscii(DWORD, const wchar_t* in, int n, wchar_t* out, int room) {  // RFC 3492. 소문자로 바꾼 다음에
+    std::u32string text;
+    for (int i = 0; i < n; i++) text += char32_t(towlower(wint_t(in[i])));
+    std::string made;
+    for (const char32_t c : text) if (c < 128) made += char(c);
+    const std::size_t plain = made.size();
+    std::size_t done = plain;
+    if (plain) made += '-';
+    char32_t code = 128;
+    std::uint64_t delta = 0, bias = 72;
+    const auto digit = [](std::uint64_t d) { return char(d < 26 ? 'a' + d : '0' + d - 26); };
+    while (done < text.size()) {
+        char32_t next = 0x110000;
+        for (const char32_t c : text) if (c >= code && c < next) next = c;
+        delta += std::uint64_t(next - code) * (done + 1), code = next;
+        for (const char32_t c : text) {
+            if (c < code) delta++;
+            if (c != code) continue;
+            std::uint64_t q = delta;
+            for (std::uint64_t k = 36;; k += 36) {
+                const std::uint64_t t = k <= bias ? 1 : k >= bias + 26 ? 26 : k - bias;
+                if (q < t) break;
+                made += digit(t + (q - t) % (36 - t)), q = (q - t) / (36 - t);
+            }
+            made += digit(q);
+            std::uint64_t d = done == plain ? delta / 700 : delta / 2, k = 0;
+            for (d += d / (done + 1); d > 455; k += 36) d /= 35;
+            bias = k + 36 * d / (d + 38), delta = 0, done++;
+        }
+        delta++, code++;
+    }
+    made = "xn--" + made;
+    if (int(made.size()) > room) return last = ERROR_INSUFFICIENT_BUFFER, 0;
+    for (std::size_t i = 0; i < made.size(); i++) out[i] = wchar_t(made[i]);
+    return int(made.size());
+}

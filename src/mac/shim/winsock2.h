@@ -38,6 +38,8 @@ inline int ioctlsocket(SOCKET s, unsigned long what, u_long* on) { int v = int(*
 #define SO_EXCLUSIVEADDRUSE SO_KEEPALIVE  // 맥은 SO_REUSEADDR 를 켜지 않으면 본래 혼자 쓴다. 해가 없는 것을 대신 켠다
 inline int getsockname(int s, sockaddr* out, int* n) { socklen_t k = socklen_t(*n); const int r = getsockname(s, out, &k); return *n = int(k), r; }
 inline int getsockopt(int s, int level, int name, char* out, int* n) { socklen_t k = socklen_t(*n); const int r = getsockopt(s, level, name, static_cast<void*>(out), &k); return *n = int(k), r; }
+inline ssize_t recvfrom(int s, void* to, int n, int flags, sockaddr* from, int* size) { socklen_t k = socklen_t(*size); const ssize_t r = recvfrom(s, to, std::size_t(n), flags, from, &k); return *size = int(k), r; }
+inline const char* InetNtopA(int family, const void* in, char* out, std::size_t n) { return inet_ntop(family, in, out, socklen_t(n)); }
 inline int select(int, fd_set* r, fd_set* w, fd_set* e, const timeval* t) { timeval copy = t ? *t : timeval{}; return select(FD_SETSIZE, r, w, e, t ? &copy : nullptr); }
 inline int setsockopt(int s, int level, int name, const char* v, std::size_t n) {
     if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO) && n == sizeof(DWORD)) {

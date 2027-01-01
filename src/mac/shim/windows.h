@@ -5,7 +5,12 @@
 #include <cstdint>
 #include <string>
 
-using BOOL = int; using BYTE = unsigned char; using WORD = unsigned short; using DWORD = unsigned long; using UINT = unsigned; using LONG = long; using ULONG = unsigned long; using INT = int;
+#ifdef __OBJC__
+#include <objc/objc.h>  // 거기의 BOOL 은 bool 이다. 둘이 함께 쓰는 구조체에는 INT 로 적는다
+#else
+using BOOL = int;
+#endif
+using BYTE = unsigned char; using WORD = unsigned short; using DWORD = unsigned long; using UINT = unsigned; using LONG = long; using ULONG = unsigned long; using INT = int;
 using WCHAR = wchar_t; using LONGLONG = long long; using ULONGLONG = unsigned long long; using DWORD64 = unsigned long long; using SIZE_T = std::size_t; using INT_PTR = std::intptr_t; using UINT_PTR = std::uintptr_t;
 using LPARAM = std::intptr_t; using WPARAM = std::uintptr_t; using LRESULT = std::intptr_t; using BOOLEAN = unsigned char; using UINT32 = unsigned; using HRESULT = long; using NTSTATUS = long;
 using HANDLE = void*; using HWND = void*; using HMODULE = void*; using HINSTANCE = void*; using LPVOID = void*; using LPCWSTR = const wchar_t*; using LPWSTR = wchar_t*; using PUCHAR = unsigned char*; using PWSTR = wchar_t*;
@@ -145,7 +150,7 @@ struct RECT { LONG left, top, right, bottom; };
 inline BOOL GetClientRect(HWND, RECT* out) { return *out = {}, TRUE; }  // 창 위에 띄우는 유튜브에만 쓴다. 맥에는 아직 없다
 inline BOOL IsIconic(HWND) { return FALSE; }
 HWND GetForegroundWindow();
-struct SHFILEOPSTRUCTW { HWND hwnd; UINT wFunc; const wchar_t *pFrom, *pTo; UINT fFlags; BOOL fAnyOperationsAborted; };
+struct SHFILEOPSTRUCTW { HWND hwnd; UINT wFunc; const wchar_t *pFrom, *pTo; UINT fFlags; INT fAnyOperationsAborted; };
 enum : UINT { FO_DELETE = 3, FOF_SILENT = 4, FOF_NOCONFIRMATION = 0x10, FOF_ALLOWUNDO = 0x40, FOF_NOERRORUI = 0x400, FOF_WANTNUKEWARNING = 0x4000 };
 int SHFileOperationW(SHFILEOPSTRUCTW* job);  // 휴지통으로 보내는 것만
 constexpr UINT MB_ICONERROR = 0x10, MB_ICONWARNING = 0x30, MB_YESNO = 4;
@@ -155,3 +160,15 @@ inline BOOL AllowSetForegroundWindow(DWORD) { return TRUE; }
 inline BOOL SetConsoleOutputCP(UINT) { return TRUE; }
 inline BOOL EmptyWorkingSet(HANDLE) { return TRUE; }
 constexpr int THREAD_PRIORITY_HIGHEST = 2;
+constexpr DWORD QS_ALLINPUT = 0x4ff;
+inline DWORD MsgWaitForMultipleObjects(DWORD, const HANDLE*, BOOL, DWORD ms, DWORD) { return Sleep(ms < 1 ? ms : 1), WAIT_TIMEOUT; }  // 입력이 오면 깨는 대신 1ms 씩 잔다
+inline DWORD MsgWaitForMultipleObjectsEx(DWORD, const HANDLE*, DWORD ms, DWORD, DWORD) { return Sleep(ms < 1 ? ms : 1), WAIT_TIMEOUT; }
+constexpr DWORD MWMO_INPUTAVAILABLE = 4;
+inline void YieldProcessor() {
+#if defined(__aarch64__)
+    __asm__ volatile("yield");
+#else
+    __asm__ volatile("pause");
+#endif
+}
+int IdnToAscii(DWORD, const wchar_t* in, int n, wchar_t* out, int room);  // 이름 한 토막을 xn-- 로
