@@ -66,6 +66,8 @@ public:
     std::optional<Ending> ending;        // 끝났다. asked: 스스로 나왔다
     int attempt = 0;
     std::optional<ServerTarget> hold;    // 서버가 이리로 보내려 한다. 애드온이 물어 달라고 해서 플레이어의 답을 기다린다
+    bool holdStays = false;              // 그 물음에서 Esc 는 여기 남는 것이다
+    bool returns = false;                // 다른 서버로 들어가다 취소하면 이 서버로 돌아온다. 애드온이 부탁했을 때만
     addons::Reconnect finish();
     void leave() { ending = Ending{{}, {}, true, {}}; }
     void pause();

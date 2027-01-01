@@ -24,7 +24,7 @@ template<class Fn> bool ask(Script::Event e, Fn handle, bool player = false, boo
     for (auto* r = runningHead; r; r = r->next) {
         if (!ready(*r) || !r->script->wants(e)) continue;
         auto& s = *r->script;
-        const auto start = Clock::now();
+        const auto start = Script::now();
         const auto& list = s.handlers[e];
         for (std::size_t i = 0, n = list.size(); i < n && !s.off; ++i) {
             bool cancel = false;
@@ -141,17 +141,23 @@ bool toast(const char* kind, const Component& title, const Component* text) {
         lua_call(l, text ? 3 : 2, 1);
     }, false, attached);  // 서버에 들어서면서 뜨는 것도 있어서 아직 월드에 없어도 묻는다
 }
-bool transfer(const std::string& address, const std::string& target) {
+int transfer(const std::string& address, const std::string& target) {
     ScreenLock lock;
-    bool wanted = false;
+    bool wanted = false, stay = false, back = false;
     ask(Script::Transfer, [&](lua_State* l) {
         lua_createtable(l, 0, 2);
         lua_pushlstring(l, address.data(), address.size()), lua_setfield(l, -2, "address");
         lua_pushlstring(l, target.data(), target.size()), lua_setfield(l, -2, "target");
         lua_call(l, 1, 1);
-        if (lua_istable(l, -1) && option(l, -1, "ask")) wanted |= lua_toboolean(l, -1) != 0, lua_pop(l, 1);
+        if (!lua_istable(l, -1)) return;
+        if (option(l, -1, "ask")) wanted |= lua_toboolean(l, -1) != 0, lua_pop(l, 1);  // 먼저 읽는다. escape 를 잘못 적었다고 물음까지 없애지 않는다
+        if (option(l, -1, "back")) back |= lua_toboolean(l, -1) != 0, lua_pop(l, 1);
+        if (option(l, -1, "escape") && lua_toboolean(l, -1)) {  // escape = 켰나 and "stay" 처럼 적기도 한다
+            if (lua_type(l, -1) != LUA_TSTRING || str(l, lua_gettop(l), 16) != "stay") luaL_error(l, "\"transfer\": escape can only be \"stay\"");
+            stay = true;
+        }
     });
-    return wanted;
+    return (!wanted ? Controls::Follow : stay ? Controls::AskOrStay : Controls::AskFirst) | (back ? Controls::Back : 0);
 }
 std::string resource(lua_State* l, int index) {
     luaL_checktype(l, index, LUA_TSTRING);
@@ -190,7 +196,7 @@ void leaving(const Departure& info, Reconnect& plan) {
         if (!s || !r->view() || r->stale || s->stopping || !s->wants(Script::Leave)) continue;
         if (!r->joined && info.kind != Departure::Failed && !info.attempt) continue;
         const auto& list = s->handlers[Script::Leave];
-        const auto start = Clock::now();
+        const auto start = Script::now();
         const auto& address = info.address.empty() ? r->view()->at.ui.address : info.address;
         double wait = 0;
         bool home = false;

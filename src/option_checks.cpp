@@ -130,6 +130,27 @@ void verifyLobbyOptions() {
         ++names;
     }
     expectSetting(names == 255, "SDL names");
+    {  // 세션 하나만의 설정: 쓰는 동안에도 파일에는 원래 값
+        Options p;
+        p.save(path);
+        const std::string before = settingsFile(path);
+        p.lend({{"renderDistance", "4"}, {"resourcePacks", Options::packList({"file/A \"b\".zip"})}, {"soundCategory_master", "0.25"}});
+        expectSetting(p.renderDistance == 4 && p.resourcePacks == std::vector<std::string>{"file/A \"b\".zip"} && p.soundVolumes[0] == .25 && p.get("graphicsPreset") == Options().get("graphicsPreset"), "lent");
+        expectSetting(p.save(path) && settingsFile(path) == before, "lent save");
+        p.set("renderDistance", "6");
+        expectSetting(p.save(path) && settingsFile(path) == before, "lent change stays out of the file");
+        p.set("gamma", "1.0");
+        auto own = p.giveBack();
+        expectSetting(own.size() == 3 && own[0].second == "6" && p.renderDistance == Options().renderDistance && p.resourcePacks.empty() && p.get("gamma") == "1.0" && p.giveBack().empty(), "given back");
+        for (const char* name : {"mouseWheelSensitivity", "fovEffectScale", "darknessEffectScale", "chatOpacity", "entityDistanceScaling", "fov", "glintSpeed"})  // 몇 번을 오가도 원래 값 그대로
+            for (const char* value : {"0.537", "0.081", "0.3", "0.9"}) {
+                p.set(name, value);
+                const std::string was = p.get(name);
+                own = {{name, "1.0"}};
+                for (int i = 0; i < 20; i++) p.lend(own), own = p.giveBack();
+                expectSetting(p.get(name) == was && own.front().second == "1.0", std::string("lent and returned ") + name + " " + was + " " + p.get(name));
+            }
+    }
     int presets = 0;
     for (int column = 0; column < 3; ++column) {
         o.applyPreset(std::array<const char*, 3>{"fast", "fancy", "fabulous"}[column]);

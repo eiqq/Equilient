@@ -541,7 +541,8 @@ public:
         return answer ? answer(what), true : false;
     }
     bool over = false;  // 여기 남기로 했다. 이 화면을 그리는 도중에도 고르므로 다음 틱에 닫는다. 그사이 다른 물음이 위에 떴으면 그것이 닫힌 다음에
-    void close() override { choose(2); }
+    bool stays = false;  // Esc 는 이 서버에 남는 것이다. 애드온이 부탁했을 때만
+    void close() override { choose(stays ? 3 : 2); }
     void closed() override { pinger.cancel(); if (asked->visible[0].state == ServerData::State::Pinging) asked->visible[0].state = ServerData::State::Initial; }
     Status status() override {
         ServerData& s = asked->visible[0];
@@ -805,9 +806,9 @@ ScreenPtr disconnected(ScreenHost& host, Component title, Component reason, Acti
     screen->back = std::move(back), screen->report = std::move(report), screen->url = std::move(url);
     return screen;
 }
-ScreenPtr transfer(ScreenHost& host, std::string target, std::function<void(int)> choose) {
+ScreenPtr transfer(ScreenHost& host, std::string target, std::function<void(int)> choose, bool escapeStays) {
     auto screen = std::make_unique<Transferring>(host, std::move(target));
-    screen->done = std::move(choose);
+    screen->done = std::move(choose), screen->stays = escapeStays;
     return screen;
 }
 ScreenPtr message(ScreenHost& host, Component title, bool world) {

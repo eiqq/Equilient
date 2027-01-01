@@ -59,8 +59,15 @@ struct Options {
     static std::optional<Range> range(const std::string& name);  // 켜고 끄는 것이면 없다
     static std::optional<std::string> valid(const std::string& name, const std::string& value);  // 게임이 받는 값이면 options.txt 에 적히는 모양. 범위 밖이면 없다 (set 은 그럴 때 처음 값으로 되돌린다)
     void set(const std::string& name, const std::string& value);
+    // 세션 하나만의 설정 (tabs.h). 그 세션이 앞에 있는 동안 빌려 쓰고, 파일에는 늘 원래 값을 적는다. 그동안 플레이어가 그 설정을 바꾸면 그 세션의 것이 바뀐다
+    using Own = std::vector<std::pair<std::string, std::string>>;  // 이름과 options.txt 의 모양. 같은 이름은 한 번만
+    void lend(Own own);
+    Own giveBack();                                                // 빌려 쓰던 값을 돌려주고 원래대로. 빌린 것이 없으면 빈 것
+    static std::string packList(const std::vector<std::string>& ids);  // resourcePacks 의 모양
     void applyPreset(const std::string& name, bool anisotropyIssues = false, const std::function<void(const std::string&)>& changed = {});
 private:
+    Own lent;  // 빌려 쓰는 동안: 이름과 원래 값
+    void trade(Own& with);
     std::vector<std::string> values, unknown;
     void assign(const std::string& name, const std::string& value);
 };

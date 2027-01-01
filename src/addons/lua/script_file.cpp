@@ -183,6 +183,7 @@ int folder(lua_State* l) {
     auto& r = s.owner;
     if (!s.inKey && !s.inClick) return luaL_error(l, "file.show_folder requires a key or click");
     const auto place = path(l, true);
+    const Script::Waiting disk(s);
     const auto now = Clock::now();
     if (now - r.opened < std::chrono::seconds(1)) return lua_pushboolean(l, 0), 1;
     r.opened = now;
@@ -218,9 +219,10 @@ template <Mode mode> int access(lua_State* l) {
         on.writes++, on.wrote += size;
     }
     s.check(l);
-    if (!on.view() || on.view()->at.home.empty()) failed();
+    const Script::Waiting disk(s);
+    auto dir = s.home();
+    if (dir.empty()) failed();
     Folders dirs;
-    auto dir = on.view()->at.home;
     const auto absent = [&] {
         if constexpr (mode == List) {
             if (parts.empty()) lua_newtable(l);
@@ -323,8 +325,8 @@ static bool writeData(const fs::path& path, const std::string& data) try {
     return MoveFileExW(next.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 } catch (const std::exception&) { return false; }
 
-bool readSaved(Script& s, std::string& out) { return readData(s.store, out); }
-bool writeSaved(Script& s) { return writeData(s.store, *s.kept); }
+bool readSaved(Script& s, std::string& out) { const Script::Waiting disk(s); return readData(s.store, out); }
+bool writeSaved(Script& s) { const Script::Waiting disk(s); return writeData(s.store, *s.kept); }
 bool privateSettings(const fs::path& file, std::string& data, bool write) {
     return write ? writeData(file, data) : readData(file, data);
 }

@@ -393,6 +393,7 @@ Picture* newPicture(lua_State* l, int w, int h) {
 Picture* picture(lua_State* l, int index) { return static_cast<Picture*>(luaL_testudata(l, index, kImage)); }
 
 void Script::pollShots() {
+    hear();
     for (std::size_t i = 0; i < encoding.size() && !off && !stopping && !owner.stale;) {
         if (encoding[i].data.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { i++; continue; }
         const Encoding one = encoding[i];
@@ -410,7 +411,7 @@ bool screenshot(const Image& picture) {
     bool save = true;
     for (auto* r = runningHead; r; r = r->next) if (attached(*r) && r->script->wants(Script::Screenshot)) {
         auto& s = *r->script;
-        const auto since = Clock::now();
+        const auto since = Script::now();
         const auto& handlers = s.handlers[Script::Screenshot];
         for (std::size_t i = 0, n = handlers.size(); i < n && !s.off; ++i) {
             bool no = false;
@@ -465,7 +466,7 @@ const std::vector<Mark>& View::sketch(float partial) {
     marks.clear(), next.clear(), marked = on.ticks;
     s->sketch = &marks, s->stack = &next, s->smooth = false, s->letters = 0, s->partial = partial, stowed = 0;
     const auto& handlers = s->handlers[Script::World];
-    const auto since = Clock::now();
+    const auto since = Script::now();
     for (std::size_t i = 0; i < handlers.size() && !s->off; i++) {
         const auto start = marks.size(), blocks = next.size(), items = stowed;
         s->through = false;

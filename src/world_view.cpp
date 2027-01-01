@@ -29,10 +29,10 @@ std::int64_t randomSeed() {
     return v;
 }
 
-SoundDevice soundDevice(const Shell& s) {
+SoundDevice soundDevice(const Shell& s, bool tape = false) {  // tape: 스피커로 나가지 않으니 대본 시험에서도 낸다
     std::string name;
     try { name = Json::parse(s.options.get("soundDevice")).string(); } catch (const std::exception&) {}
-    return {s.silent ? std::filesystem::path() : std::filesystem::path("dev/natives/OpenAL.dll"), name, s.options.directionalAudio, 30};
+    return {s.silent && !tape ? std::filesystem::path() : std::filesystem::path("dev/natives/OpenAL.dll"), name, s.options.directionalAudio, 30, tape};
 }
 std::string chosenDevice(const Shell& s) { return s.options.get("soundDevice") + (s.options.directionalAudio ? "+" : ""); }  // 설정에서 바꾸면 달라진다
 
@@ -325,7 +325,7 @@ void WorldView::whenCovered(std::function<void()> action) {
 void WorldView::volumes() {
     if (!scene && !quiet) return;
     for (int i = 0; i <= int(SoundSource::UI); i++) {
-        const float v = shell.silent ? 0.0f : float(shell.options.soundVolumes[std::size_t(i)]);
+        const float v = shell.silent && !(scene && scene->sound.taping()) ? 0.0f : float(shell.options.soundVolumes[std::size_t(i)]);
         if (scene) scene->sound.setVolume(SoundSource(i), v);
         else quiet->sound.setVolume(SoundSource(i), i ? v : v * float(loudness));  // 첫째가 전체 음량이다
     }
@@ -409,6 +409,11 @@ void WorldView::above(GuiGraphics& g, float ticks) {  // Gui.extractRenderState
     if (debug.visible() && (!hud.hidden || ui.now()) && !dynamic_cast<const DebugOptionsScreen*>(ui.now())) debug.draw(g, looked);
     if (deferredSubtitles) ui.host.subtitles(g);
     shell.window.cursor(ui.now() && shell.options.get("allowCursorChanges") != "false" ? g.cursor : 0);
+}
+
+void WorldView::tape(bool on) {
+    if (!scene || scene->sound.taping() == on) return;
+    scene->sound.restart(soundDevice(shell, on)), volumes();
 }
 
 void WorldView::film(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds, bool withHud) {

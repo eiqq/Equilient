@@ -101,6 +101,7 @@ public:
     static bool (*write)(void* file, const void* data, unsigned size);
 
 private:
+    friend class RecordingWriter;
     using Clock = std::chrono::steady_clock;
     struct Disk;
     const Game& game;
@@ -128,6 +129,29 @@ private:
     void add(State state, int id, const Bytes& body);
     void flush(const std::filesystem::path& name = {}, std::shared_ptr<void> claim = {});
     void end(Progress::Stage why);
+};
+
+// 녹화를 새로 짓는다 (일꾼의 replay.write). 틱의 번호와 시각은 여기서 다시 매기고, 팩의 목록은 지나가는 것에서 모은다. 내용은 보지 않는다: 읽는 쪽이 남이 준 파일로 여긴다
+class RecordingWriter {
+public:
+    RecordingWriter(const std::filesystem::path& folder, const RecordingHead& like);
+    ~RecordingWriter();  // finish 하지 않았으면 파일이 남지 않는다
+    RecordingWriter(const RecordingWriter&) = delete;
+    bool room() const;   // 디스크가 따라왔다
+    void add(double seconds, State state, int id, const Bytes& body);  // 틱이면 body 는 u8 하나 (내 몸이 움직이는 틱인가)
+    bool started() const { return begun; }
+    void finish(const std::filesystem::path& file, std::shared_ptr<void> claim);  // Recording::reserve 로 맡은 이름. 끝나면 progress 가 Saved 나 그 뒤의 것이 된다
+    const std::shared_ptr<RecordingProgress> progress = std::make_shared<RecordingProgress>();
+
+private:
+    const std::shared_ptr<Recording::Disk> disk;
+    RecordingHead head;
+    RecordingChunk from;
+    Writer pending;
+    double zero = 0;
+    int ticks = 0, ms = -1;
+    bool begun = false;
+    void flush(const std::filesystem::path& name = {}, std::shared_ptr<void> claim = {});
 };
 
 }  // namespace mc

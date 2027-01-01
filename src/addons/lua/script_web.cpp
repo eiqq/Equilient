@@ -238,7 +238,7 @@ void deliver(Script& s, int fn, const char* error, const std::shared_ptr<Result>
         lua_pushlstring(l, reply.body.data(), reply.body.size()), lua_setfield(l, -2, "body");
         lua_pushlstring(l, reply.type.data(), reply.type.size()), lua_setfield(l, -2, "type");
         lua_call(l, 1, 0);
-    }, Script::left(Clock::now()));
+    }, Script::left(Script::now()));
     s.received.reset();
 }
 }  // namespace

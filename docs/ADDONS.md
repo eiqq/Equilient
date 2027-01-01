@@ -136,7 +136,7 @@ Not available: `io`, `os`, `debug`, `package`, `dofile`, `loadfile`, `collectgar
 
 Limits:
 
-- One call from the client (one event) may run for 100 ms; loading `main.lua` may take 2 s. A script that runs longer is stopped, also in the middle of a long `string`, `table` or `coroutine` function.
+- One call from the client (one event) may run for 100 ms; loading `main.lua` may take 2 s. A script that runs longer is stopped, also in the middle of a long `string`, `table` or `coroutine` function. Time spent waiting for the disk in `file` and `save` does not count, up to one second for each call.
 - 64 MB of memory per add-on.
 - An add-on that runs out of time or memory, or raises 10 errors, is switched off until the next reload (`F3+T`) or restart. A chat line says so. Errors you catch yourself with `pcall` do not count.
 
@@ -169,7 +169,7 @@ General rules of the functions below:
 | `"draw_world"` | `w` | The world is drawn. See "Drawing in the world". |
 | `"chat"` | `text`, `info` | A chat or system message arrived. Handlers receive plain text and its styled parts. Lines written by add-ons are skipped. See "Chat" below for the return value. |
 | `"title"` | `kind, text, info` | A title, subtitle, action bar, time change or clear. |
-| `"transfer"` | `info` | The server is about to send the player to another server. Return `{ask = true}` to let the player decide. See “Asking before a transfer” below. |
+| `"transfer"` | `info` | The server is about to send the player to another server. Return `{ask = true}` to let the player decide, and `escape = "stay"` with it to make Escape stay here. With `back = true`, cancelling on the way leads back here. See “Asking before a transfer” below. |
 | `"toast"` | `kind, title, text` | The game is about to show a toast. Return `false` to keep it away. See "Bars, F3 and toasts". |
 | `"tooltip"` | `stack, lines, info` | Change an item tooltip in place. |
 | `"draw_item"` | `g, stack, where` | Draw over an item icon. The result is recorded. |
@@ -223,6 +223,10 @@ end)
 
 The screen names the target and offers **Go there**, **Go without telling it was a transfer** and **Back to Server List**. The player stays connected to the old server until one of them is chosen. If that connection ends meanwhile, the question stays, without the add-ons. Transfers before the player has entered a world, and in sessions behind the screen, are not asked about.
 
+Escape does the same as **Back to Server List**. With `{ask = true, escape = "stay"}` it does the same as `transfer.stay()` instead. One add-on that returns it is enough, but `escape` alone does not open the question.
+
+Leaving the connecting screen with **Cancel** normally ends at the title screen or the server list. With `{back = true}`, which works with and without `ask`, the button is called **Back to the last server** and joins the server the player was on again, with the same account and as an ordinary connection. Cancelling that one leads to the server list. If the new server refuses the player, nothing changes. One add-on that returns it is enough.
+
 These functions work while that screen is open. Otherwise they give `nil` or `false`. The screen itself is reported to `"screen"` as `transfer`, where you can add your own controls in the left margin.
 
 | Function | Result | What it does |
@@ -236,7 +240,7 @@ These functions work while that screen is open. Otherwise they give `nil` or `fa
 
 ### Sessions
 
-With sessions, one window stays connected to several servers at once. A session is one connection with its own world, player, account and chat. There can be up to eight, and they share the settings, resource packs and add-ons of the instance. One is in front. The others keep their connection, their world and their chat, without a picture. An open chest, a death screen or a question from the server waits in its session until the player comes back.
+With sessions, one window stays connected to several servers at once. A session is one connection with its own world, player, account and chat. There can be up to eight, and they share the settings, resource packs and add-ons of the instance, unless a session is opened with [settings of its own](#settings-of-one-session). One is in front. The others keep their connection, their world and their chat, without a picture. An open chest, a death screen or a question from the server waits in its session until the player comes back.
 
 ```lua
 client.on("key", function(id, pressed)
@@ -257,7 +261,7 @@ end)
 
 | Function | Result | What it does |
 | --- | --- | --- |
-| `sessions.open(address)` | session or nil | Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, also one on a game screen or in a session menu. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now. |
+| `sessions.open(address, options)` | session or nil | Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, also one on a game screen or in a session menu. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now. |
 | `sessions.list()` | list | The open sessions from left to right. |
 | `sessions.current()` | session or nil | The one in front. |
 | `sessions.get(id)` | session or nil | The one with this number. |
@@ -340,6 +344,28 @@ Each item has a `text` of up to 256 bytes, which can be styled, and `on`, a func
 
 The first call of any of these functions turns on the bar at the top of the window. It shows in play when there are two or more sessions, and also over chat, containers, the pause menu, the death screen, the disconnect screen and the server list. Click a session to show it. Click its cross or press the wheel to close it. The right button opens the menu of `"session_menu"`. The plus opens the server list in a new session.
 
+### Settings of one session
+
+`sessions.open` takes settings and resource packs that count only for the new session. This opens a server to wait on, which needs little:
+
+```lua
+sessions.open("play.example.com", {
+  options = {renderDistance = 4, maxFps = 60},
+  packs = {"Simple.zip"},
+  shaders = false
+})
+```
+
+| Option | Meaning |
+| --- | --- |
+| `options` | Game settings with the names and values of `options.set`, except `graphicsPreset`. The server is told this render distance too. |
+| `packs` | The resource packs in place of those the player chose, from bottom to top. The names are those in the folder `resourcepacks`, as `file.list("/resourcepacks")` gives them, or `"programmer_art"` and `"high_contrast"`. `{}` is for none. Packs of add-ons and of the server still apply. |
+| `shaders` | `true` or `false` turns the shaders on or off. They can only be on when the add-on Shaders is switched on in the launcher. |
+
+What you leave out stays as in the other sessions. These values are used for this session alone and are not written to `options.txt`. When the player or a script changes one of them in that session, the change stays with that session. They last until the session is closed, also when it moves to another server or is joined again. A wrong name or value and a pack that does not exist raise an error.
+
+Different packs take their own graphics memory, and the first time they are loaded the game stops for a moment. Changing between the sessions afterwards does not load them again. Without an address the settings go to the server that the player picks.
+
 ### Recording
 
 An add-on can write a connection to a file: everything the server sends that can be seen or heard, and the player's own movements, hands and inventory. The files are in the folder `replays` of the instance and end in `.eqr`.
@@ -392,7 +418,7 @@ The reasons of `replay.record` are `"not armed"` (this connection was not follow
 | `size`, `recording` | Bytes on the disk, and whether it is being written now. |
 | `packs` | A list of the server's resource packs, each with `hash` and `present`: whether the client still has the file. `hash` is empty when the server gave none and the player did not use the pack. |
 
-`file.remove("/replays/" .. name .. ".eqr")` deletes a recording that is not being written. Files that end in `.eqr` anywhere else cannot be removed, and add-ons cannot write such files. Keep markers and titles next to them, as in `file.write("/replays/" .. name .. ".json", text)`.
+`file.remove("/replays/" .. name .. ".eqr")` deletes a recording that is not being written. Files that end in `.eqr` anywhere else cannot be removed, and `file` cannot write such files. To change what is in a recording, see "Changing a recording" below. Keep markers and titles next to them, as in `file.write("/replays/" .. name .. ".json", text)`.
 
 The size depends on how far the player travels more than on the time: about 9 KB for each new chunk. A recording ends at 2 GB. When the game or the computer stops suddenly, the recording can be used up to about the last second. Writing runs beside the game, which never waits for the disk.
 
@@ -437,7 +463,7 @@ Going back starts again from the beginning and runs quickly up to the point aske
 
 #### Making a video
 
-`session:export` draws the recording one picture after the other and writes an `.mp4` file without sound. The video runs evenly, no matter how long a picture takes to draw. Before it takes a picture, the client waits until the terrain is complete, but not longer than ten seconds.
+`session:export` draws the recording one picture after the other and writes an `.mp4` file. The video runs evenly, no matter how long a picture takes to draw. Before it takes a picture, the client waits until the terrain is complete, but not longer than ten seconds.
 
 ```lua
 -- Ten seconds at a quarter of the speed, with the camera on a circle
@@ -459,13 +485,14 @@ if not job then chat.show(why) end
 | `width`, `height` | Even numbers from 64 up to 7680 and 4320. The default is 1920 by 1080. |
 | `bitrate` | Megabits per second, 1 to 400. The default depends on the size and `fps`, 20 for 1080p at 60. |
 | `hud` | With `true` the HUD is in the picture, also what add-ons draw on it. Without it there is only the world, as with F1. Screens, toasts and F3 are never in it. |
+| `sound` | With `true` the sounds of the game are in the video, as loud as the player has set them and heard from where the camera is. They do not come out of the speakers meanwhile. Each picture gets its share of the sound, so both always fit together. Sounds keep their normal pitch at any speed, and a jump in time cuts them off. Without it the video has no sound. |
 | `frame` | Called with the number of the picture, from 1, before it is drawn. Here `camera.place` takes effect at once, without the smoothing between ticks. It may return the second of the recording the picture shows. Going on by less than two seconds plays what lies between, anything else jumps there like `session:time`. Without a result the recording runs at `session:speed()`. An error ends the export. |
 
 | Function | Result | What it does |
 | --- | --- | --- |
 | `session:export(options)` | job or nil, reason | Starts. Works only while handling a key or a click and for the recording in front. The reasons are `"not playing a recording"`, `"already exporting"` (also while the last video is still being saved), `"name taken"`, `"no space"` (less than 64 MB free) and `"the folder could not be made"`. |
 | `job:progress()` | integer, integer | The pictures taken and how many there will be. |
-| `job:state()` | string | `"exporting"`, `"saving"` after the last picture, `"saved"`, `"cancelled"`, `"the add-on failed"`, `"not enough graphics memory"` or `"the video could not be written"`. Windows N has no encoder unless the Media Feature Pack is installed, and not every size works on every computer. |
+| `job:state()` | string | `"exporting"`, `"saving"` after the last picture, `"saved"`, `"cancelled"`, `"the add-on failed"`, `"not enough graphics memory"`, `"the sound could not be made"` or `"the video could not be written"`. Windows N has no encoder unless the Media Feature Pack is installed, and not every size works on every computer. |
 | `job:cancel()` | boolean | Ends it, also while it is saving. Nothing is left on the disk unless the state was `"saved"`. A reload (F3+T) does the same. Closing the recording or changing to another session does it while pictures are still being taken. |
 
 While it runs, the window shows the pictures as they are taken, with screens on top, so an add-on can open one with the progress and a button to cancel. It goes on while the window is minimized. `"tick"` and the clock of cameras, screens, sounds and the other sessions follow the video and not the real time.
@@ -473,6 +500,54 @@ While it runs, the window shows the pictures as they are taken, with screens on 
 **Playing sends nothing.** Chat, commands, `net.send` and movement go nowhere, although functions such as `chat.send` return the same as with a server. The resource packs the player had are used, in the same order, when the client still has them. A line in the chat names each one that is missing or damaged; the others still work. Skins that are not stored show the default skin, and link previews stay off. Messages that were signed are checked as far as the recording allows; the others have the mark for messages that are not secure. The recording and the server list are not changed, and the chat is not written to the log a second time.
 
 **What is in a recording.** Tell players before they give one to somebody else. It holds the chat that arrived while it ran, also private messages, the names and skins of other players, the coordinates, the inventory and every container that was opened. It does not hold the login, the account, messages as they were typed, cookies, transfers to other servers, the addresses of resource packs, dialogs, server links and the reason for a kick. Of the plugin channels it holds only `minecraft:brand` and those that a built-in add-on draws with (`minecraft:gcb` and `gcb:bulk_data` while GCB is on). Data for `net.on` is not in it.
+
+#### Changing a recording
+
+A [worker](#workers) can read a recording piece by piece and write a new one. Cutting, leaving out the chat or hiding names are all done this way. The old recording stays as it is.
+
+`cut.lua`
+```lua
+-- worker.start("cut.lua", {from = "castle", to = "castle short", first = 60, last = 90}, print)
+local job = ...
+local old = assert(replay.read(job.from))
+local new = assert(replay.write(job.to, old))
+local quiet = {}
+for _, name in ipairs{"system_chat", "player_chat", "disguised_chat", "set_action_bar_text", "set_title_text", "sound", "sound_entity"} do
+  quiet[replay.packet(name)] = true
+end
+local began = false
+for seconds, kind, id, data in old.next, old do
+  if seconds > job.last then break end
+  if kind == "tick" and seconds >= job.first and not began then
+    new:add(seconds, "start")
+    began = true
+  end
+  -- What came before has to stay, because it holds the world. Only what was said and heard is left out
+  if kind ~= "start" and (began or kind ~= "play" or not quiet[id]) then new:add(seconds, kind, id, data) end
+end
+assert(new:close())
+```
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `replay.read(name)` | reader or nil, reason | Opens a recording. The reasons are `"no such recording"`, `"being recorded"` and that it was made with another version of the game. |
+| `reader:next()` | seconds, kind, id, data | The next piece, or `nil` at the end. `seconds` counts from the start of the recording and is negative for what came before it. |
+| `reader:close()` | | Closes it. The end of the worker does that too. |
+| `replay.write(name, reader)` | writer or nil, reason | Begins a new recording with the version, server and date of the one in `reader`. The reasons are `"name taken"` and `"no space"`. The file appears when it is closed. |
+| `writer:add(seconds, kind, id, data)` | | Adds a piece in the form in which `reader:next` gives it. The first one is where the new file begins, and time never goes back. |
+| `writer:close()` | boolean, reason | Finishes the file and waits until it is on the disk. Without this nothing is left of it. |
+| `replay.packet(name, phase)` | integer or nil | The number of a packet in this version of the game, such as `"system_chat"`, for comparing it with `id`. `phase` is `"play"`, the default, or `"configuration"`. |
+
+`replay.list`, `replay.info` and `replay.rename` work in a worker too. The kinds of pieces:
+
+| `kind` | What it is |
+| --- | --- |
+| `"play"`, `"configuration"` | A packet of the server. `id` is its number and `data` its bytes, for `bytes.unpack`. |
+| `"tick"` | A tick of the game. `data` is `false` while the player's body was not there yet, as after joining. |
+| `"start"` | The recording begins here. Everything before is only used to build the world. There is exactly one, and a writer needs it. Put it in front of a tick. |
+| `"body"`, `"item"`, `"act"`, `"me"`, `"pack"` | The player's own movements, inventory slots, hands, name and the resource packs in use. They belong to the tick before them. Pass them on unchanged or leave them out. |
+
+Packets differ between versions of the game, so look at `id` and `data` only with that in mind. The part before the start stays in the file, also with everything you do not leave out.
 
 ### Before the game acts
 
@@ -674,6 +749,46 @@ end)
 | `require "id:sub.file"` | module | Loads `sub/file.lua` from an enabled add-on once in the caller's state. Code uses the caller's storage, permissions and limits. An unprefixed `require` in that file looks in the library. |
 | `share.offer(name, fn)` | | Makes a function in your state available to other add-ons. Pass `nil` to withdraw it. Up to 64 functions, with names of 1 to 64 letters, digits, underscores, dots or hyphens. |
 | `share.call(id, name, ...)` | results or nil | Calls the offered function. A missing add-on or function gives `nil`. Arguments and results are copies. Use nil, booleans, finite numbers, strings and tables as for `json.encode`. Up to 1024 values and 4 MB in each direction. Errors and time count for the caller. Calls in a circle, into a stopping add-on or more than 12 levels deep raise an error. |
+
+### Workers
+
+A worker is a second script of your add-on that runs beside the game on its own thread. It can work for minutes and never costs a frame. Use one for large files, long calculations and for changing recordings.
+
+`main.lua`
+```lua
+local helper, why = worker.start("count.lua", {file = "big.txt"}, function(message, reason)
+  if message then chat.show("Lines so far: " .. message)
+  elseif reason ~= "done" then chat.show("It did not work: " .. reason) end
+end)
+```
+
+`count.lua`
+```lua
+local job = ...
+local n = 0
+for _ in file.read(job.file):gmatch("\n") do
+  n = n + 1
+  if n % 100000 == 0 then worker.send(n) end
+end
+worker.send(n)
+```
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `worker.start(file, value, fn)` | worker or nil, reason | Runs a file of the add-on in a new worker, which gets a copy of `value` as `...`. `fn(message)` is called on a later tick for every message of the worker, in order. At the end `fn(nil, reason)` comes once: `"done"`, `"stopped"`, or the error with its line, which is also in the log. Gives `nil, "too many workers"` when four are running. |
+| `helper:send(value)` | boolean | Puts a copy of a value into the queue of the worker. `false` when it has ended or when 64 MB are waiting there. |
+| `helper:stop()` | boolean | Stops it, also in the middle of a loop. `false` when it has ended or was stopped before. |
+
+These two exist only in the worker:
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `worker.receive(seconds)` | value or nil | Takes the next value out of the queue and waits for one if there is none. With `seconds` it waits no longer than that and then gives `nil`. |
+| `worker.send(value)` | | Sends a message to the add-on. When 64 MB are waiting, it waits until there is room. |
+
+Values are copied, nothing is shared. They can be booleans, numbers, strings with any bytes, and tables of these, up to about 40 MB each. A message cannot be `nil`; the first value for `worker.start` can.
+
+**A worker cannot touch the game.** It has the functions of Lua, `require` for files of the same add-on, `print`, `json`, `bytes`, `crypto`, `file` and a part of `replay`, and nothing else. Send it what it needs to know, and do what it finds out in `fn`. It has 64 MB of memory of its own and no limit of time. An error ends only the worker. Workers go on when the player leaves a server. A reload (F3+T), switching the add-on off and closing the game stop them.
 
 ### client
 
@@ -1929,6 +2044,8 @@ Install only add-ons you trust. An add-on can read incoming chat, server address
 ## Changes
 
 **1 January 2027.** Add-ons can record a connection and play it back, hear their keys on their own screens, open a screen from the pause menu, complete any command, keep the game visible while packs load, edit chat lines, handle player screenshots, save and load whole items, set creative slots, request a server preview, declare text settings and ask to use HTTPS.
+
+**1 January 2027, fourth update.** Nothing has to be changed in an add-on. `sessions.open` takes settings and resource packs for one session. `"transfer"` takes `escape` and `back`. Waiting for the disk no longer counts towards the 100 ms. New are workers, which run beside the game, `replay.read` and `replay.write` for changing recordings, and `sound` for `session:export`.
 
 **1 January 2027, third update.** Nothing has to be changed in an add-on. New is `session:export`, which makes a video of a recording.
 

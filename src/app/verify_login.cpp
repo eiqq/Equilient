@@ -1,5 +1,7 @@
 // 로그인과 계정 저장 검사. 마이크로소프트 대신 흉내 낸 답을 준다. 브라우저 대신 이 프로그램이 localhost 로 돌아온다
 #include "../accounts.h"
+#include "../encode.h"
+#include "../wardrobe.h"
 #include "../json.h"
 
 #include <chrono>
@@ -123,6 +125,138 @@ int main(int argc, char** argv) {
         httpAsk("GET", "http://localhost:" + r.substr(r.rfind("%3A") + 3) + "/?error=access_denied&state=" + query(opened, "state"), {});
         for (int i = 0; i < 200 && !in.done(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         check(in.done() && !in.player() && in.why() == Why::Cancelled, "거절");
+    }
+    {  // 스킨과 망토
+        using namespace wardrobe;
+        struct Mojang {
+            std::vector<Request> asked;
+            std::string skin = "http://textures.minecraft.net/texture/aa", cape = "";
+            bool slim = false, silent = false, unreachable = false;
+            int status = 200, capeStatus = 200;
+            std::string now() const {
+                return R"({"id":"0","name":"T","skins":[{"id":"1","state":"INACTIVE","url":"http://textures.minecraft.net/texture/old","variant":"SLIM"})" + (skin.empty() ? std::string() : R"(,{"id":"2","state":"ACTIVE","url":")" + skin + R"(","variant":")" + (slim ? "SLIM" : "CLASSIC") + "\"}") +
+                       R"(],"capes":[{"id":"11-aa","state":")" + (cape == "11-aa" ? "ACTIVE" : "INACTIVE") + R"(","url":"http://textures.minecraft.net/texture/c1","alias":"Migrator"},{"id":"22-bb","state":")" + (cape == "22-bb" ? "ACTIVE" : "INACTIVE") + R"(","url":"http://textures.minecraft.net/texture/c2","alias":"Vanilla"}]})";
+            }
+            HttpReply operator()(const Request& r) {
+                asked.push_back(r);
+                if (unreachable) throw std::runtime_error("secret-in-exception");
+                const bool cloak = r.url.find("/capes/") != r.url.npos;
+                if (const int s = cloak ? capeStatus : status; s != 200) return {s, "secret body"};
+                if (r.method == "POST") skin = "http://textures.minecraft.net/texture/new", slim = r.body.find("\r\nslim\r\n") != r.body.npos;
+                if (r.method == "DELETE") (cloak ? cape : skin).clear();
+                if (r.method == "PUT") cape = Json::parse(r.body).at("capeId").string();
+                return {200, silent && r.method != "GET" ? "" : now()};
+            }
+        } m;
+        const std::filesystem::path folder = "build/login/skins";
+        std::filesystem::remove_all(folder);
+        int fetched = 0;
+        const auto paint = [](std::uint8_t red, int height = 64) {  // 한 가지 색의 스킨
+            Image i{64, height, std::vector<std::uint8_t>(std::size_t(64 * height * 4), 255)};
+            for (std::size_t k = 0; k < i.rgba.size(); k += 4) i.rgba[k] = red;
+            return i;
+        };
+        const auto pngOf = [](const Image& i) {
+            const std::filesystem::path at = "build/login/one.png";
+            std::filesystem::create_directories(at.parent_path()), i.save(at);
+            std::ifstream in(at, std::ios::binary);
+            return Bytes(std::istreambuf_iterator<char>(in), {});
+        };
+        const Bytes worn = pngOf(paint(10)), png = pngOf(paint(20));
+        const auto holds = [](const std::string& body, const Bytes& b) { return body.find(std::string(b.begin(), b.end())) != body.npos; };
+        const Fetch get = [&](const std::string& url) { return fetched++, check(url.find("//textures.minecraft.net/") != url.npos, "입던 것을 받는다"), worn; };
+        const auto saved = [&] { int n = 0; std::error_code none; for (const auto& e : std::filesystem::directory_iterator(folder, none)) n += e.path().extension() == ".png"; return n; };
+        Look now = look(std::ref(m), "TOK");
+        check(now.skin == m.skin && !now.slim && now.capes.size() == 2 && now.capes[1].name == "Vanilla" && !now.capes[1].on, "지금 모습");
+        check(m.asked[0].method == "GET" && m.asked[0].url == "https://api.minecraftservices.com/minecraft/profile" && m.asked[0].bearer == "TOK", "묻는 모양");
+        m.asked.clear();
+        Change c;
+        c.png = png, c.slim = true, c.cape = "22-bb";
+        Outcome o = apply(std::ref(m), get, "TOK", c, folder, "T/e");
+        check(o.trouble.empty() && o.look.slim && o.look.skin == m.skin && o.look.capes[1].on && saved() == 1, "스킨과 망토를 함께");
+        const Request& up = m.asked[1];
+        check(up.method == "POST" && up.url == "https://api.minecraftservices.com/minecraft/profile/skins" && up.type.find("multipart/form-data; boundary=") == 0, "올리는 주소");
+        const std::string edge = "--" + up.type.substr(up.type.find('=') + 1);
+        check(up.body == edge + "\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\nslim\r\n" + edge + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n" + std::string(png.begin(), png.end()) + "\r\n" + edge + "--\r\n", "올리는 몸");
+        check(m.asked[2].method == "PUT" && m.asked[2].url == "https://api.minecraftservices.com/minecraft/profile/capes/active" && m.asked[2].type == "application/json" && m.asked.size() == 3, "망토를 단다. 답에 모습이 있으면 다시 묻지 않는다");
+        for (const Request& r : m.asked) check(r.url.find("TOK") == r.url.npos && r.body.find("TOK") == r.body.npos, "토큰은 머리글에만");
+        check(m.asked[0].method == "GET", "바꾸기 바로 앞에 지금 것을 다시 묻는다");
+        c = {}, c.slim = false, c.seen = "elsewhere", m.asked.clear(), fetched = 0;
+        {
+            bool stopped = false;
+            try { apply(std::ref(m), get, "TOK", c, folder, "T/e"); } catch (const Trouble&) { stopped = m.asked.size() == 1; }
+            check(stopped, "그사이 다른 곳에서 갈아입었으면 그것의 팔을 바꾸지 않는다"), m.asked.clear();
+        }
+        c.seen = m.skin;
+        o = apply(std::ref(m), get, "TOK", c, folder, "T/e");
+        check(!o.look.slim && fetched == 1 && m.asked.size() == 2 && holds(m.asked[1].body, worn) && saved() == 1, "팔만 바꾸면 입던 것을 다시 올린다");
+        c = {}, c.bare = true, c.cape = "", m.silent = true, m.asked.clear();
+        o = apply(std::ref(m), get, "TOK", c, folder, "T/e");
+        check(o.look.skin.empty() && !o.look.capes[1].on && m.asked.size() == 5 && m.asked[1].method == "DELETE" && m.asked[1].url == "https://api.minecraftservices.com/minecraft/profile/skins/active" && m.asked[2].method == "GET" && m.asked[3].url == "https://api.minecraftservices.com/minecraft/profile/capes/active", "기본 스킨과 망토 벗기. 답이 비었으면 다시 묻는다");
+        m = {}, now = look(std::ref(m), "TOK"), c = {}, c.png = png, c.slim = false, c.cape = "11-aa", m.capeStatus = 500;
+        o = apply(std::ref(m), get, "TOK", c, folder, "T/e");
+        {  // 기본 스킨은 보관하지 않는다
+            Mojang fresh_;
+            const int before = saved();
+            Change next;
+            next.png = pngOf(paint(77));
+            const Fetch steve = [&](const std::string&) { return pngOf(paint(66)); };
+            apply(std::ref(fresh_), steve, "TOK", next, folder, "T", {{"steve", false, {}, paint(66)}});
+            check(saved() == before, "입던 것이 기본 스킨이면 보관함에 넣지 않는다");
+            apply(std::ref(fresh_), steve, "TOK", next, folder, "T");
+            check(saved() == before + 1, "아니면 넣는다");
+        }
+        check(!o.trouble.empty() && o.look.skin == m.skin && o.look.skin != now.skin, "스킨만 되고 망토는 안 된 때");
+        const auto says = [&](auto change, const Change& what) {
+            Mojang bad_;
+            change(bad_);
+            try { apply(std::ref(bad_), get, "TOK", what, folder, "T"); } catch (const Trouble& e) { return check(std::string(e.what()).find("secret") == std::string::npos, "까닭에 비밀이 담기지 않는다"), std::string(e.what()); }
+            return std::string();
+        };
+        check(says([](Mojang& x) { x.status = 401; }, c).find("sign in") != std::string::npos && says([](Mojang& x) { x.status = 429; }, c).find("too often") != std::string::npos && says([](Mojang& x) { x.status = 400; }, c).find("400") != std::string::npos && says([](Mojang& x) { x.unreachable = true; }, c).find("reach") != std::string::npos, "안 된 까닭");
+        Mojang safe_;
+        bool spared = false;
+        try { apply(std::ref(safe_), [](const std::string&) -> Bytes { throw std::runtime_error("x"); }, "TOK", c, folder, "T"); } catch (const Trouble&) { spared = safe_.asked.size() == 1; }
+        check(spared, "입던 것을 저장하지 못하면 바꾸지 않는다");
+        Image thin_{64, 64, std::vector<std::uint8_t>(64 * 64 * 4, 255)};
+        check(!thin(thin_), "보통 팔");
+        for (int y = 20; y < 32; y++) for (int x = 54; x < 56; x++) thin_.rgba[std::size_t(y * 64 + x) * 4 + 3] = 0;
+        check(thin(thin_), "얇은 팔");
+        {  // 보관함
+            std::filesystem::remove_all(folder);
+            check(kept(folder).empty(), "없는 폴더");
+            check(keep(pngOf(paint(9)), false, folder / "names", "Con").filename() == "_Con.png" && kept(folder / "names").size() == 1, "윈도우가 쓰지 못하는 이름");
+            const auto shelf = kept(folder / "names");
+            check(keep(pngOf(paint(9)), false, folder / "names", "again", false, &shelf).filename() == "_Con.png", "읽어 둔 보관함에서 찾는다");
+            const auto a = keep(pngOf(paint(1)), false, folder, "a/b:c");
+            check(a.filename() == "a_b_c.png" && keep(pngOf(paint(1)), true, folder, "other") == a && kept(folder).size() == 1, "같은 그림은 한 번만");
+            check(keep(pngOf(paint(1)), true, folder, "other", true).filename() == "a_b_c-slim.png" && keep(pngOf(paint(1)), false, folder, "other", true) == a, "입던 팔이 틀림없으면 있던 것에도 적는다");
+            const auto b = keep(pngOf(paint(2)), true, folder, "a/b:c"), c_ = keep(pngOf(thin_), true, folder, "thin"), d = keep(pngOf(paint(3, 32)), false, folder, "");
+            check(b.filename() == "a_b_c-slim.png" && c_.filename() == "thin.png" && d.filename() == "skin.png", "그림으로 알 수 없는 팔만 이름에 적는다");
+            using std::filesystem::last_write_time;
+            const auto now_ = last_write_time(a);
+            last_write_time(b, now_ + std::chrono::seconds(9)), last_write_time(c_, now_ - std::chrono::seconds(9)), last_write_time(d, now_ - std::chrono::seconds(99));
+            paint(4).save(folder / "ok.png"), last_write_time(folder / "ok.png", now_ + std::chrono::seconds(99));
+            std::ofstream(folder / "junk.png") << "x", std::ofstream(folder / "note.txt") << "x", Image{128, 128, std::vector<std::uint8_t>(128 * 128 * 4, 255)}.save(folder / "big.png");
+            auto all_ = kept(folder);
+            check(all_.size() == 5 && all_[0].name == "ok" && all_[1].name == "a_b_c" && all_[1].slim && !all_[2].slim && all_[3].slim && all_[4].image.height == 32, "새것부터. 스킨이 아닌 것은 뺀다");
+            check(arms(all_[1], false).filename() == "a_b_c (2).png" && arms(all_[3], false).filename() == "thin-wide.png" && arms(all_[2], false) == a, "다르게 입은 팔을 적는다");
+            Image clear = paint(5), other = clear;
+            clear.rgba[3] = other.rgba[3] = 0, clear.rgba[0] = 1, other.rgba[0] = 99;
+            check(same(clear, other) && !same(paint(5), clear) && !same(paint(5), paint(6)), "비치는 곳의 색은 보지 않는다");
+            std::filesystem::remove_all(folder);
+        }
+        std::filesystem::create_directories(folder), thin_.save(folder / "a.png"), Image{64, 32, std::vector<std::uint8_t>(64 * 32 * 4, 255)}.save(folder / "b.png"), Image{128, 128, std::vector<std::uint8_t>(128 * 128 * 4, 255)}.save(folder / "c.png");
+        const auto file = [&](const char* name) { std::ifstream in(folder / name, std::ios::binary); return Bytes(std::istreambuf_iterator<char>(in), {}); };
+        const auto refuses = [](const Bytes& b) { try { read(b); } catch (const Trouble&) { return true; } return false; };
+        Bytes vast = file("a.png");
+        vast[18] = 0x59, vast[22] = 0x59;  // 머리에 적힌 크기만 22848x22848
+        check(refuses(vast), "풀면 몇 GB 가 되는 그림은 풀지 않는다");
+        check(thin(read(file("a.png"))) && read(file("b.png")).height == 32 && !thin(read(file("b.png"))) && refuses(file("c.png")) && refuses({'x'}) && refuses({}), "스킨으로 쓸 수 있는 그림");
+        const auto back = unbase64(textures("http://a/b", true, "http://a/c"));
+        check(back && Json::parse({reinterpret_cast<const char*>(back->data()), back->size()}).at("textures").at("SKIN").at("metadata").at("model").string() == "slim", "textures 속성");
+        for (const char* other : {"https://example.com/a", "http://textures.minecraft.net.example.com/a", "file:///c:/a"}) { bool no = false; try { fetch(other); } catch (const std::exception&) { no = true; } check(no, "다른 곳에서는 받지 않는다"); }
+        std::filesystem::remove_all(folder);
     }
     {  // 저장
         const std::filesystem::path file = "build/login/accounts.json";

@@ -171,6 +171,19 @@ static long movie(const fs::path& file) {  // 0 이면 됐다
     return video.stage() == VideoFile::Saved && video.written() == 6 ? 0 : video.error() ? video.error() : E_FAIL;
 }
 
+static bool spoken(const fs::path& file) {  // 2초: 1초에 화면이 하얘지고 삑 소리가 난다
+    VideoFile video(file, {320, 240, 30, 4, true});
+    for (int i = 0, at = 0; i < 60; ++i) {
+        VideoFile::Sound pcm(std::size_t(VideoFile::kRate / 30) * 2);
+        for (std::size_t s = 0; s < pcm.size(); s += 2, at++) if (at >= VideoFile::kRate) pcm[s] = pcm[s + 1] = std::int16_t(at / 24 % 2 ? 12000 : -12000);
+        for (int n = 0; n < 5000 && !video.room() && video.stage() == VideoFile::Writing; n++) Sleep(1);
+        video.add(VideoFile::Picture(320 * 240 * 4, std::uint8_t(i < 30 ? 0 : 255)), std::move(pcm));
+    }
+    video.finish();
+    for (int n = 0; n < 20000 && video.stage() == VideoFile::Writing; n++) Sleep(1);
+    return video.stage() == VideoFile::Saved;
+}
+
 static void media(const fs::path& home) {
     LP::Progress progress;
     auto decode = [&](Bytes b, bool still = false) { return LP::decode(std::make_shared<Bytes>(std::move(b)), 960, still, progress); };
@@ -197,6 +210,8 @@ static void media(const fs::path& home) {
         std::printf("SKIP MP4 encoder unavailable (0x%08lx)\n", hr), check(!fs::exists(path), "적지 못한 영상은 남지 않는다");
     else if (hr) std::printf("MP4 (0x%08lx)\n", hr), check(false, "시험용 MP4 만들기");
     else {
+        fs::remove(home / "spoken.mp4");
+        check(spoken(home / "spoken.mp4"), "소리가 든 영상");
         const auto parts = [&] { int n = 0; for (const auto& e : fs::directory_iterator(home)) n += e.path().filename().u8string().find(".part") != std::string::npos; return n; };
         check(!parts() && movie(path) == long(0x800700b7) && !parts(), "이미 있는 파일은 덮지 않는다");
         std::ofstream(home / "gone.part.mp4") << "mine";

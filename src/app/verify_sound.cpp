@@ -245,6 +245,35 @@ void lifecycle(const SoundBank& bank, Count& c) {
     c.check(full && !e.play(click) && !e.play(song), "정적·스트리밍 풀 독립");
 }
 
+void tapes(const SoundBank& bank, Count& c) {  // 영상에 넣을 소리: 장치 없이, 받은 만큼만 시간이 간다
+    SoundDevice options;
+    options.dll = "dev/natives/OpenAL.dll", options.tape = true;
+    auto click = request("ui.button.click", SoundSource::UI);
+    click.relative = true, click.attenuation = Attenuation::NONE;
+    auto song = request("music.menu", SoundSource::MUSIC);
+    const auto run = [&](int ms) {
+        SoundEngine e(bank);
+        e.restart(options);
+        std::vector<std::int16_t> all;
+        for (int i = 0; i < 90; i++) {
+            if (i == 10) e.play(click);
+            if (i == 40) e.play(song);
+            e.tick(), std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+            const auto one = e.render(i % 2 ? 799 : 801);
+            all.insert(all.end(), one.begin(), one.end());
+        }
+        c.check(e.taping() && e.error().empty() && e.render(0).empty(), "영상의 소리 " + e.error());
+        return all;
+    };
+    const auto a = run(0), b = run(12);
+    if (a.size() != 90 * 1600 || b.size() != a.size()) return c.check(false, "영상의 소리를 받지 못함");
+    const auto loud = [&](int from, int to) { int most = 0; for (int i = from * 1600; i < to * 1600; i++) most = std::max(most, std::abs(int(a[std::size_t(i)]))); return most; };
+    c.check(a.size() == 90 * 1600 && loud(0, 10) < 4 && loud(10, 11) > 100 && loud(35, 40) < 4 && loud(40, 90) > 20, "낸 장부터 들린다 " + std::to_string(loud(0, 10)) + " " + std::to_string(loud(10, 11)) + " " + std::to_string(loud(35, 40)) + " " + std::to_string(loud(40, 90)));
+    c.check(a == b, "그리는 빠르기가 달라도 같은 소리다");
+    SoundEngine e(bank);
+    c.check(!e.taping() && e.render(5).empty(), "장치가 없으면 빈 것을 준다");
+}
+
 void nullOutput(const SoundBank& bank, Count& c) {
     using namespace std::chrono_literals;
     if (_putenv_s("ALSOFT_DRIVERS", "null") || !SetEnvironmentVariableW(L"ALSOFT_DRIVERS", L"null"))
@@ -378,6 +407,7 @@ int wmain(int argc, wchar_t** argv) try {
                      choice.subtitle == std::string("check.") + kind, std::string("다른 이름공간 참조 ") + kind);
     }
     decode(jobs, files);
+    tapes(first.bank, checks);
     if (null) nullOutput(first.bank, checks);
     coverage.print("목록");
     events.print("선택");

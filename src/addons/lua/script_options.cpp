@@ -19,13 +19,7 @@ const Options& options(lua_State* l) {
     if (!v) throw std::runtime_error("not available now");
     return v->at.ui.options;
 }
-std::string named(lua_State* l) {
-    luaL_checktype(l, 1, LUA_TSTRING);
-    const std::string name = str(l, 1, 64);
-    const auto all = Options::names();
-    if (!open(name) || std::find(all.begin(), all.end(), name) == all.end()) luaL_argerror(l, 1, ("no setting named '" + name + "'").c_str());
-    return name;
-}
+std::string named(lua_State* l) { return optionName(l, 1, 1); }
 
 int get(lua_State* l) {
     const std::string value = options(l).get(named(l));
@@ -38,14 +32,8 @@ int get(lua_State* l) {
     return 1;
 }
 int set(lua_State* l) {
-    const std::string name = named(l);
-    std::string value;
-    if (lua_isboolean(l, 2)) value = lua_toboolean(l, 2) ? "true" : "false";
-    else if (lua_type(l, 2) == LUA_TNUMBER) lua_pushvalue(l, 2), value = lua_tostring(l, -1), lua_pop(l, 1);
-    else luaL_checktype(l, 2, LUA_TSTRING), value = '"' + str(l, 2, 64) + '"';
-    const auto fine = Options::valid(name, value);
-    if (!fine) return luaL_argerror(l, 2, "the game does not accept this value");
-    if (WindowHost::now && options(l).get(name) != *fine) WindowHost::now->option(name, *fine);
+    const std::string name = named(l), value = optionValue(l, 2, name, 2);
+    if (WindowHost::now && options(l).get(name) != value) WindowHost::now->option(name, value);
     return 0;
 }
 int range(lua_State* l) {
@@ -69,6 +57,23 @@ int names(lua_State* l) {
 }
 
 }  // namespace
+
+std::string optionName(lua_State* l, int index, int argument) {
+    luaL_argcheck(l, lua_type(l, index) == LUA_TSTRING, argument, "the name of a setting is expected");
+    const std::string name = str(l, index, 64);
+    const auto all = Options::names();
+    if (!open(name) || std::find(all.begin(), all.end(), name) == all.end()) luaL_argerror(l, argument, ("no setting named '" + name + "'").c_str());
+    return name;
+}
+std::string optionValue(lua_State* l, int index, const std::string& name, int argument) {
+    std::string value;
+    if (lua_isboolean(l, index)) value = lua_toboolean(l, index) ? "true" : "false";
+    else if (lua_type(l, index) == LUA_TNUMBER) lua_pushvalue(l, index), value = lua_tostring(l, -1), lua_pop(l, 1);
+    else luaL_argcheck(l, lua_type(l, index) == LUA_TSTRING, argument, "a boolean, a number or a string is expected"), value = '"' + str(l, index, 64) + '"';
+    const auto fine = Options::valid(name, value);
+    if (!fine) luaL_argerror(l, argument, ("the game does not accept this value for '" + name + "'").c_str());
+    return *fine;
+}
 
 void openOptions(lua_State* l) { library(l, "options", {{"get", safe<get>}, {"set", safe<set>}, {"range", safe<range>}, {"names", safe<names>}}); }
 

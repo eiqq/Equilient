@@ -16,6 +16,7 @@ public:
 
     const std::shared_ptr<addons::FilmOrder> order;
     gpu::TexturePtr color, depth;  // 여기에 그린다
+    std::function<VideoFile::Sound(int frames)> ears;  // 다음 이만큼의 소리 (SoundEngine::render). order->sound 일 때만 부른다
 
     void hold(bool on);                          // 시계를 쥔다. 팩을 다시 읽는 동안에는 놓는다: 덮는 화면이 제 시간으로 움직여야 한다
     void next(const addons::Reel& reel);         // 한 바퀴의 처음: 앞 장을 적었으면 시계를 한 장만큼 올리고 다음 장의 시각을 정한다

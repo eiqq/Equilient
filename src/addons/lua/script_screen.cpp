@@ -798,7 +798,7 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
             auto& p = *pages.emplace_back(std::make_unique<Page>(host, s));
             p.Screen::layout(width, height);
             p.background = false, p.attached = p.building = true, s.layer = &p, p.under = &under, p.locked = info.protectedMenu;
-            const auto start = Clock::now();
+            const auto start = Script::now();
             const auto& list = s.handlers[Script::ScreenEvent];
             for (std::size_t i = 0, n = list.size(); i < n && !s.off; ++i) {
                 bool veto = false;

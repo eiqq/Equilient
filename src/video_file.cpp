@@ -47,11 +47,11 @@ bool VideoFile::room() {
     std::lock_guard guard(lock);
     return now == Writing && !closed && queue.size() < kWaiting;
 }
-bool VideoFile::add(Picture rgba) {
+bool VideoFile::add(Picture rgba, Sound pcm) {
     {
         std::lock_guard guard(lock);
         if (now != Writing || closed) return false;
-        queue.push_back(std::move(rgba));
+        queue.emplace_back(std::move(rgba), std::move(pcm));
     }
     more.notify_all();
     return true;
@@ -119,27 +119,45 @@ long VideoFile::write() {
     TRY(out->SetUINT32(MF_MT_AVG_BITRATE, UINT32(shape.bitrate) * 1000000u));
     TRY(out->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High));
     TRY(input->SetUINT32(MF_MT_DEFAULT_STRIDE, UINT32(-LONG(w * 4))));  // 맨 아래 줄부터
+    ComPtr<IMFMediaType> spoken, raw;
+    if (shape.sound) for (const bool aac : {true, false}) {
+        auto& type = aac ? spoken : raw;
+        TRY(MFCreateMediaType(&type));
+        TRY(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
+        TRY(type->SetGUID(MF_MT_SUBTYPE, aac ? MFAudioFormat_AAC : MFAudioFormat_PCM));
+        TRY(type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16));
+        TRY(type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kRate));
+        TRY(type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2));
+        TRY(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, aac ? 24000 : kRate * 4));  // 192 kbps. 윈도우의 인코더가 받는 것 가운데 가장 크다
+        if (!aac) TRY(type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4));
+    }
     ComPtr<IMFSinkWriter> writer;
-    DWORD stream = 0;
+    DWORD stream = 0, voice = 0;
     const auto begin = [&]() -> HRESULT {
         writer.Reset();
         TRY(MFCreateSinkWriterFromURL(part.c_str(), nullptr, how.Get(), &writer));
         TRY(writer->AddStream(out.Get(), &stream));
         TRY(writer->SetInputMediaType(stream, input.Get(), nullptr));
+        if (shape.sound) {
+            TRY(writer->AddStream(spoken.Get(), &voice));
+            TRY(writer->SetInputMediaType(voice, raw.Get(), nullptr));
+        }
         return writer->BeginWriting();
     };
     if (FAILED(begin())) {  // 그래픽카드의 인코더가 이 크기를 못 하거나 다른 것이 쓰고 있다. 윈도우의 것으로
         TRY(how->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, FALSE));
         TRY(begin());
     }
+    LONGLONG heard = 0;
     for (int i = 0;; i++) {
         Picture one;
+        Sound pcm;
         {
             std::unique_lock guard(lock);
             more.wait(guard, [&] { return closed || !queue.empty(); });
             if (dropped) return S_OK;
             if (queue.empty()) break;
-            one = std::move(queue.front()), queue.pop_front();
+            one = std::move(queue.front().first), pcm = std::move(queue.front().second), queue.pop_front();
         }
         const DWORD size = w * h * 4;
         if (one.size() != size) return E_INVALIDARG;
@@ -157,6 +175,20 @@ long VideoFile::write() {
         TRY(sample->SetSampleTime(at));
         TRY(sample->SetSampleDuration((i + 1) * 10000000LL / fps - at));
         TRY(writer->WriteSample(stream, sample.Get()));
+        if (const DWORD bytes = DWORD(pcm.size() * 2); shape.sound && bytes) {
+            TRY(MFCreateMemoryBuffer(bytes, &buffer));
+            TRY(buffer->Lock(&to, nullptr, nullptr));
+            std::memcpy(to, pcm.data(), bytes);
+            TRY(buffer->Unlock());
+            TRY(buffer->SetCurrentLength(bytes));
+            TRY(MFCreateSample(&sample));
+            TRY(sample->AddBuffer(buffer.Get()));
+            const LONGLONG since = heard * 10000000LL / kRate;
+            heard += LONGLONG(pcm.size() / 2);
+            TRY(sample->SetSampleTime(since));
+            TRY(sample->SetSampleDuration(heard * 10000000LL / kRate - since));
+            TRY(writer->WriteSample(voice, sample.Get()));
+        }
         std::lock_guard guard(lock);
         count = i + 1;
     }

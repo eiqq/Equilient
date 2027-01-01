@@ -423,7 +423,7 @@ void pushChat(lua_State* l, const Component& what, const ChatInfo& info, const s
 void View::filter(const Component& line, const ChatInfo& info, ChatEdit& edit) {
     Script* s = on.script.get();
     if (!s || !s->wants(Script::Chat)) return;
-    const auto since = Clock::now();
+    const auto since = Script::now();
     const auto& list = s->handlers[Script::Chat];
     std::string sender;
     if (info.uuid) {
@@ -486,7 +486,7 @@ bool View::paint(GuiGraphics& g, int fn, const std::function<int(lua_State*)>& p
     ScreenLock lock;
     auto& s = *on.script;
     const auto from = out.size();
-    const auto since = Clock::now();
+    const auto since = Script::now();
     Canvas page{*this, g, out, budget};
     out.push_back([](GuiGraphics& to) { to.push(); });
     const bool ok = s.call([&](lua_State* l) {
@@ -495,7 +495,7 @@ bool View::paint(GuiGraphics& g, int fn, const std::function<int(lua_State*)>& p
         lua_rawgeti(l, LUA_REGISTRYINDEX, fn), lua_rawgeti(l, LUA_REGISTRYINDEX, s.pen);
         lua_call(l, 1 + (push ? push(l) : 0), 0);
     }, Script::left(since - budget.spent));
-    budget.spent += Clock::now() - since;
+    budget.spent += Script::now() - since;
     if (ok) page.close(), animate |= page.smooth;
     else out.resize(from);
     return ok;

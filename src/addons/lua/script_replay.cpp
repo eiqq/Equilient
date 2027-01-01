@@ -1,6 +1,7 @@
 // Lua 의 replay: 접속을 파일로 남기고 알아본다 (docs/ADDONS.md 의 Recording). 적는 일은 본체(src/recording.cpp)가 한다
 #include "script.h"
 
+#include "../../gen/packet_ids.h"
 #include "../../recording.h"
 #include "../../screen.h"
 #include "../../server_packs.h"
@@ -22,8 +23,8 @@ std::string named(lua_State* l) {
     return name;
 }
 fs::path folder(lua_State* l) {
-    const View* v = script(l).owner.view();
-    return v && !v->at.home.empty() ? v->at.home / Recording::kFolder : fs::path();
+    const fs::path home = script(l).home();
+    return home.empty() ? home : home / Recording::kFolder;
 }
 
 int arm(lua_State* l) {
@@ -161,9 +162,135 @@ int open(lua_State* l) {
     return t.id ? pushSession(l, t) : refuse("no free session");
 }
 
+// ---- 일꾼이 녹화의 내용을 읽고 쓴다 ----
+constexpr const char *kReader = "equilient.recording_reader", *kWriter = "equilient.recording_writer";
+constexpr const char* kOwn[] = {"me", "body", "item", "act", "start", "pack"};  // Own 의 차례
+constexpr std::size_t kTapes = 16, kMost = 16u << 20;
+
+}  // namespace
+
+struct Tape {
+    std::unique_ptr<RecordingFile> in;
+    std::vector<Captured> now;  // 읽은 덩어리
+    std::size_t chunk = 0, at = 0;
+    int ms = 0;
+    std::unique_ptr<RecordingWriter> out;
+    fs::path file;
+    std::shared_ptr<void> claim;
+};
+
+namespace {
+template <bool writer> std::shared_ptr<Tape>& tape(lua_State* l) {
+    auto& one = script(l).tapes.at(std::size_t(*static_cast<int*>(luaL_checkudata(l, 1, writer ? kWriter : kReader))));
+    if (!one) luaL_error(l, "this recording is closed");
+    return one;
+}
+int place(lua_State* l, std::shared_ptr<Tape> t, const char* kind) {
+    auto& all = script(l).tapes;
+    if (std::count_if(all.begin(), all.end(), [](const auto& one) { return one != nullptr; }) >= std::ptrdiff_t(kTapes)) return luaL_error(l, "replay: too many open recordings");
+    *static_cast<int*>(lua_newuserdatauv(l, sizeof(int), 0)) = int(all.size()), luaL_setmetatable(l, kind);
+    return all.push_back(std::move(t)), 1;
+}
+int refuse(lua_State* l, const std::string& why) { return lua_pushnil(l), lua_pushlstring(l, why.data(), why.size()), 2; }
+
+int read(lua_State* l) {
+    const fs::path at = folder(l) / fs::u8path(named(l) + Recording::kEnding);
+    std::error_code none;
+    if (fs::symlink_status(at, none).type() != fs::file_type::regular) return refuse(l, "no such recording");
+    if (Recording::busy(at)) return refuse(l, "being recorded");
+    auto t = std::make_shared<Tape>();
+    try { t->in = std::make_unique<RecordingFile>(at); } catch (const ProtocolError&) { return refuse(l, "no such recording"); }
+    if (!t->in->head.playable()) return refuse(l, "made with Minecraft " + t->in->head.game);
+    return place(l, std::move(t), kReader);
+}
+int next(lua_State* l) {
+    Tape& t = *tape<false>(l);
+    const auto strange = [](const Captured& c) { return c.state == State::Own && (c.packet.id < 0 || std::size_t(c.packet.id) >= std::size(kOwn)); };
+    while (t.at == t.now.size() || strange(t.now[t.at])) {
+        script(l).check(l);
+        if (t.at < t.now.size()) { t.at++; continue; }
+        if (t.chunk == t.in->chunks.size()) return lua_pushnil(l), 1;
+        t.at = 0, t.ms = std::max(t.ms, t.in->chunks[t.chunk].ms);
+        try { t.now = t.in->read(t.chunk++); } catch (const ProtocolError&) { t.now.clear(); return luaL_error(l, "the recording is damaged"); }
+    }
+    const Captured& c = t.now[t.at++];
+    const Bytes& b = c.packet.body;
+    const bool tick = c.state == State::Tick, own = c.state == State::Own;
+    if (tick && b.size() == 5) t.ms = Reader(b).i32();
+    if (own && c.packet.id == Own::Start) t.ms = t.in->head.startMs;  // 켠 때가 0초다. 앞 틱과 다음 틱의 사이에 있다
+    lua_pushnumber(l, (t.ms - t.in->head.startMs) / 1000.0);
+    lua_pushstring(l, tick ? "tick" : own ? kOwn[c.packet.id] : c.state == State::Configuration ? "configuration" : "play");
+    tick || own ? lua_pushnil(l) : lua_pushinteger(l, c.packet.id);
+    tick ? lua_pushboolean(l, b.size() == 5 && b[4]) : (void)lua_pushlstring(l, reinterpret_cast<const char*>(b.data()), b.size());
+    return 4;
+}
+int write(lua_State* l) {
+    const std::string name = named(l);
+    const RecordingHead like = (lua_remove(l, 1), tape<false>(l))->in->head;
+    auto t = std::make_shared<Tape>();
+    t->file = folder(l) / fs::u8path(name + Recording::kEnding);
+    std::error_code none;
+    if (t->claim = Recording::reserve(t->file); !t->claim || fs::exists(fs::symlink_status(t->file, none))) return refuse(l, "name taken");
+    if (const auto left = fs::space(t->file.parent_path(), none); !none && left.available < Recording::waiting) return refuse(l, "no space");
+    t->out = std::make_unique<RecordingWriter>(t->file.parent_path(), like);
+    return place(l, std::move(t), kWriter);
+}
+int add(lua_State* l) {
+    Tape& t = *tape<true>(l);
+    const double seconds = range(l, 2, -1e7, 1e7);
+    const std::string kind = str(l, 3, 32);
+    std::size_t size = 0;
+    const auto data = [&] {
+        const char* text = luaL_checklstring(l, 5, &size);
+        if (size > kMost) luaL_argerror(l, 5, "too large");
+        return Bytes(text, text + size);
+    };
+    if (const int stage = t.out->progress->stage; stage >= RecordingProgress::Saved) return luaL_error(l, "%s", RecordingProgress::kStages[stage]);
+    while (!t.out->room()) Sleep(1), script(l).check(l);
+    if (kind == "tick") return t.out->add(seconds, State::Tick, 0, Bytes(1, std::uint8_t(lua_isnone(l, 5) || lua_toboolean(l, 5)))), 0;
+    if (kind == "play" || kind == "configuration") return t.out->add(seconds, kind == "play" ? State::Play : State::Configuration, integer(l, 4, 0, 1000), data()), 0;
+    const auto own = std::find(std::begin(kOwn), std::end(kOwn), kind);
+    if (own == std::end(kOwn)) return luaL_argerror(l, 3, "unknown kind");
+    const int id = int(own - std::begin(kOwn));
+    if (id == Own::Start && t.out->started()) return luaL_error(l, "a recording has only one start");
+    return t.out->add(seconds, State::Own, id, id == Own::Start ? Bytes() : data()), 0;
+}
+int closeReader(lua_State* l) { return tape<false>(l).reset(), 0; }
+int closeWriter(lua_State* l) {
+    const auto t = std::exchange(tape<true>(l), nullptr);  // 안 되면 여기서 사라지고 파일도 남지 않는다
+    if (!t->out->started()) return luaL_error(l, "the recording has no start");
+    t->out->finish(t->file, std::move(t->claim));
+    while (t->out->progress->stage < RecordingProgress::Saved) Sleep(1), script(l).check(l);
+    const int stage = t->out->progress->stage;
+    if (stage == RecordingProgress::Saved) return lua_pushboolean(l, 1), 1;
+    return lua_pushboolean(l, 0), lua_pushstring(l, RecordingProgress::kStages[stage]), 2;
+}
+int packet(lua_State* l) {  // 이름 -> 이 버전의 번호
+    const std::string name = str(l, 1, 64), phase = lua_isnoneornil(l, 2) ? "play" : str(l, 2, 32);
+    const auto find = [&](const auto& names) {
+        const auto it = std::find(std::begin(names), std::end(names), name);
+        return it == std::end(names) ? lua_pushnil(l) : lua_pushinteger(l, it - std::begin(names)), 1;
+    };
+    if (phase != "play" && phase != "configuration") return luaL_argerror(l, 2, "\"play\" or \"configuration\" is expected");
+    return phase == "play" ? find(packets::play_in::kNames) : find(packets::configuration_in::kNames);
+}
+
 }  // namespace
 
 void openReplay(lua_State* l) {
+    if (script(l).hire) {
+        library(l, "replay", {{"list", safe<list>}, {"info", safe<info>}, {"rename", safe<rename>}, {"packet", safe<packet>}, {"read", safe<read>}, {"write", safe<write>}});
+        for (const bool writer : {false, true}) {
+            luaL_newmetatable(l, writer ? kWriter : kReader);
+            lua_newtable(l);
+            lua_pushcfunction(l, writer ? safe<add> : safe<next>), lua_setfield(l, -2, writer ? "add" : "next");
+            lua_pushcfunction(l, writer ? safe<closeWriter> : safe<closeReader>), lua_setfield(l, -2, "close");
+            lua_setfield(l, -2, "__index");
+            lua_pushboolean(l, 0), lua_setfield(l, -2, "__metatable");
+            lua_pop(l, 1);
+        }
+        return;
+    }
     library(l, "replay", {{"arm", safe<arm>}, {"record", safe<record>}, {"list", safe<list>}, {"info", safe<info>}, {"open", safe<open>}, {"recording", safe<recording>}, {"playing", safe<playing>}, {"rename", safe<rename>}});
     luaL_newmetatable(l, kRecording);
     lua_newtable(l);

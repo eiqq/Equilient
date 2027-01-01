@@ -509,7 +509,7 @@ void tooltip(GuiGraphics& g, const ItemStack& stack, ItemLines& lines) {
             if (weight(stack)>(2u<<20)) continue;
             tip = {stack,lines.slot,screen,input,++revision,shift,advanced,false,r->ticks,lines.rows};
             const auto& list=s.handlers[Script::Tooltip];
-            const auto start=Clock::now();
+            const auto start=Script::now();
             for (std::size_t i=0,n=list.size();i<n && !s.off;++i) {
                 Edit edit{g,tip.rows};
                 bool again=false;

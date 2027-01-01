@@ -214,7 +214,7 @@ bool turned(double yaw, double pitch) {
     for (auto* r = runningHead; r; r = r->next) {
         Script* s = r->script.get();
         if (!active(*r) || !s->wants(Script::Turn)) continue;
-        const auto since = Clock::now();
+        const auto since = Script::now();
         const auto& list = s->handlers[Script::Turn];
         for (std::size_t i = 0; i < list.size() && !s->off; i++) s->call([&](lua_State* l) {
             lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]), lua_pushnumber(l, yaw), lua_pushnumber(l, pitch), lua_call(l, 2, 1);

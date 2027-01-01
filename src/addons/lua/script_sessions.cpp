@@ -1,6 +1,8 @@
 // Lua 의 sessions: 한 창에서 서버 여럿 (docs/ADDONS.md 의 Sessions). 접속과 화면은 본체(src/tabs.cpp)가 맡고 여기서는 시키고 듣기만 한다
 #include "script.h"
+#include "../../options.h"
 #include "../../screen.h"
+#include "../addons.h"
 
 #include <climits>
 #include <cmath>
@@ -40,13 +42,63 @@ std::optional<Tab> find(int id) {
 }
 int answer(lua_State* l, bool ok) { return lua_pushboolean(l, ok), 1; }
 
+// sessions.open 의 둘째 인자 {options = {...}, packs = {...}, shaders = false}: 그 세션이 앞에 있는 동안만의 것
+TabHost::Own ownOf(lua_State* l, int at, const std::filesystem::path& home) {
+    TabHost::Own out;
+    if (lua_isnoneornil(l, at) || lua_type(l, at) == LUA_TNUMBER) return out;  // open(address:gsub(" ", "")) 는 바꾼 수까지 넘긴다
+    luaL_checktype(l, at, LUA_TTABLE);
+    if (option(l, at, "options")) {
+        luaL_argcheck(l, lua_istable(l, -1), at, "'options' must be a table of settings");
+        const int table = lua_gettop(l);
+        for (lua_pushnil(l); lua_next(l, table); lua_pop(l, 1)) {
+            const int value = lua_gettop(l);
+            const std::string name = optionName(l, value - 1, at);
+            if (name == "graphicsPreset") luaL_argerror(l, at, "'graphicsPreset' stands for many settings. Name those you want");
+            out.emplace_back(name, optionValue(l, value, name, at));
+        }
+        lua_pop(l, 1);
+    }
+    if (option(l, at, "packs")) {
+        luaL_argcheck(l, lua_istable(l, -1) && lua_rawlen(l, -1) <= 64, at, "'packs' must be a list of up to 64 names");
+        std::vector<std::string> ids;
+        const int table = lua_gettop(l);
+        lua_Integer keys = 0;
+        for (lua_pushnil(l); lua_next(l, table); lua_pop(l, 1)) keys++;
+        luaL_argcheck(l, keys == lua_Integer(lua_rawlen(l, table)), at, "'packs' must be a list of names");
+        for (lua_Integer i = 1, n = lua_Integer(lua_rawlen(l, table)); i <= n; i++, lua_pop(l, 1)) {
+            lua_rawgeti(l, table, i);
+            luaL_argcheck(l, lua_type(l, -1) == LUA_TSTRING, at, "'packs' must be a list of names");
+            std::string name = str(l, lua_gettop(l), 255);
+            if (name == "programmer_art" || name == "high_contrast") { ids.push_back(name); continue; }
+            if (name.compare(0, 5, "file/") == 0) name.erase(0, 5);   // options.txt 에 적히는 모양
+            if (!name.empty() && name.back() == '/') name.pop_back();  // file.list 가 주는 폴더의 모양
+            std::error_code none;
+            const bool plain = !name.empty() && name != "." && name != ".." && name.find_first_of("/\\:") == name.npos;
+            if (!plain || !std::filesystem::exists(home / "resourcepacks" / std::filesystem::u8path(name), none)) luaL_argerror(l, at, ("no resource pack named '" + name + "'").c_str());
+            ids.push_back("file/" + name);
+        }
+        lua_pop(l, 1);
+        // 만든 버전이 달라도 쓰겠다고 한 것으로 친다. 팩 화면에서 물음에 답한 것과 같다
+        out.emplace_back("resourcePacks", Options::packList(ids)), out.emplace_back("incompatibleResourcePacks", Options::packList(ids));
+    }
+    if (option(l, at, "shaders")) {
+        luaL_argcheck(l, lua_isboolean(l, -1), at, "'shaders' must be true or false");
+        const bool on = lua_toboolean(l, -1) != 0;
+        if (addons::on("shaders")) out.emplace_back("equilient.shaders", on ? "true" : "false");
+        else if (on) luaL_argerror(l, at, "the add-on Shaders is switched off");
+        lua_pop(l, 1);
+    }
+    return out;
+}
 int open(lua_State* l) {
     Script& s = script(l);
     const std::string address = lua_isnoneornil(l, 1) ? std::string() : str(l, 1, 255);
     if (!lua_isnoneornil(l, 1) && address.find_first_not_of(" \t") == address.npos) return luaL_argerror(l, 1, "an address is expected");
     if (!s.inKey && !s.inClick && !s.gesture) return luaL_error(l, "sessions.open requires a key or click");
+    const View* v = s.owner.view();
+    TabHost::Own own = ownOf(l, 2, v ? v->at.home : std::filesystem::path());
     Tab t;
-    t.id = TabHost::now ? TabHost::now->open(address) : 0;
+    t.id = TabHost::now ? TabHost::now->open(address, std::move(own)) : 0;
     t.name = t.address = address, t.state = "connecting";
     return t.id ? push(l, t) : (lua_pushnil(l), 1);
 }
@@ -132,6 +184,7 @@ int film(lua_State* l) {
     order->bitrate = std::clamp(int(std::lround(order->width * double(order->height) * order->fps * .16 / 1e6)), 2, 200);
     number("bitrate", order->bitrate, 1, 400);
     if (option(l, 2, "hud")) order->hud = lua_toboolean(l, -1) != 0;
+    if (option(l, 2, "sound")) order->sound = lua_toboolean(l, -1) != 0;
     int fn = LUA_NOREF;
     if (option(l, 2, "frame")) luaL_checktype(l, -1, LUA_TFUNCTION), fn = luaL_ref(l, LUA_REGISTRYINDEX);
     const auto refuse = [&](const char* why) { return luaL_unref(l, LUA_REGISTRYINDEX, fn), lua_pushnil(l), lua_pushstring(l, why), 2; };
@@ -225,7 +278,7 @@ std::vector<TabItem> sessionMenu(const Tab& tab) {
         Script* s = r->script.get();
         if (!s || r->stale || !r->view() || !s->wants(Script::SessionMenu)) continue;
         s->asked = number;
-        const auto since = Clock::now();
+        const auto since = Script::now();
         for (std::size_t i = 0; i < s->handlers[Script::SessionMenu].size() && !s->off; i++) if (const auto had = all.size(); !s->call([&](lua_State* l) {
             if (!i) for (const int fn : std::exchange(s->choices, {})) luaL_unref(l, LUA_REGISTRYINDEX, fn);
             lua_rawgeti(l, LUA_REGISTRYINDEX, s->handlers[Script::SessionMenu][i]), push(l, tab), lua_call(l, 1, 1);

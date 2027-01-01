@@ -169,6 +169,7 @@ void manifest(Loaded& p, const Pack& files, const std::string& version) {
         bad(std::string("not valid JSON (") + e.what() + ")", std::string("JSON이 아닙니다 (") + e.what() + ")");
     }
     if (!j.is(Type::Object)) bad("must be an object {...}", "{...} 여야 합니다");
+    if (const Json* given = j.find("id"); given && given->is(Type::String) && named(given->string(), kId) && !device(given->string())) p.addon.id = keep(p, given->string()), p.known = true;  // 아래에서 틀려도 누구인지는 안다
     if (const int api = whole(need(j, "api"), "\"api\"", 1, 1000000); api > kApi) bad("needs api " + std::to_string(api) + ", but this Equilient has api " + std::to_string(kApi) + ". Look for a newer version of the add-on", "api " + std::to_string(api) + "용인데 이 Equilient는 api " + std::to_string(kApi) + "입니다. 애드온의 새 판을 찾아 보세요");
     if (const Json* order = j.find("resources")) {
         if (!order->is(Type::String) || order->string() != "top") bad("resources", "expected top", "top 만 쓸 수 있습니다");
@@ -176,7 +177,7 @@ void manifest(Loaded& p, const Pack& files, const std::string& version) {
     }
     const std::string id = text(need(j, "id"), "\"id\"");
     if (!named(id, kId) || device(id)) bad("\"id\" must be 1 to 32 of a-z, 0-9, _ and -: " + id, "\"id\" 는 a-z, 0-9, _, - 로 1~32자여야 합니다: " + id);
-    p.addon.id = keep(p, id);
+    p.addon.id = keep(p, id), p.known = true;
     p.addon.name = words(p, need(j, "name"), "\"name\"");
     if (const Json* about = j.find("description")) p.addon.about = words(p, *about, "\"description\"", 200, true);
     if (const Json* v = j.find("version")) p.version = text(*v, "\"version\"", 24);

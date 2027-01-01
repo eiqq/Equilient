@@ -14,11 +14,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <future>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
+#include <thread>
 #include <variant>
 
 namespace mc {
@@ -141,12 +146,13 @@ struct Mark {  // 세계에 그릴 것 하나 (world 의 w). 블록은 수천 �
 };
 
 struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프로그램이 끝날 때까지 있다
-    explicit Running(Loaded& p);
+    explicit Running(Loaded& p, bool worker = false);  // worker: 일꾼의 것. 게임에 붙지 않고, 세고 적는 데에만 쓴다
     ~Running();
     Running(const Running&) = delete;
 
     Loaded& package;
-    Running* next;
+    const bool worker;
+    Running* next = nullptr;
     std::unique_ptr<Script> script;       // 첫 장면에서 만들어 다시 읽기(F3+T)나 끝까지 간다
     std::vector<View*> views;             // 살아 있는 화면들 (로비, 접속). 맨 뒤가 지금 것
     bool stale = false;                   // 다음 장면을 만들 때 디스크에서 다시 읽는다
@@ -224,15 +230,48 @@ struct ScreenLock {
     ScreenLock() { ++depth; }
     ~ScreenLock() { --depth; }
 };
+struct Hire {  // 일꾼 하나 (worker.start). 게임 스레드와 일꾼의 스레드가 함께 본다
+    static constexpr std::size_t kQueue = 64u << 20;
+    struct Pipe {
+        std::deque<std::string> items;  // ValuesCopy 로 싼 값 하나씩
+        std::size_t bytes = 0;
+        bool room(std::size_t more) const { return items.empty() || bytes + more <= kQueue; }
+        void put(std::string one) { bytes += one.size(), items.push_back(std::move(one)); }
+        std::string take() {
+            std::string one = std::move(items.front());
+            bytes -= one.size(), items.pop_front();
+            return one;
+        }
+    };
+    std::mutex lock;  // 아래 넷을 지킨다
+    std::condition_variable wake;
+    Pipe in, out;     // 일꾼에게 · 일꾼에게서
+    bool ended = false;
+    std::string why;  // 끝난 까닭
+    std::atomic<bool> stop{false};
+    std::filesystem::path home;
+    std::thread thread;
+    int fn = LUA_NOREF;  // 알릴 함수. 게임 스레드만 본다
+    void quit() { { const std::lock_guard guard(lock); stop = true; } wake.notify_all(); }
+    ~Hire() { quit(); if (thread.joinable()) thread.join(); }
+};
+
 class Script {
 public:
     enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, SessionMenu, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Transfer, Screenshot, ScreenshotSaved, Suggest, Setting, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
+    Script(Running& owner, std::shared_ptr<Pack> files, Hire& hire);  // 일꾼: 제 스레드에서 만들고 돌리고 버린다. 게임은 만지지 못한다
     ~Script();
     Script(const Script&) = delete;
 
     Running& owner;
     const std::shared_ptr<Pack> files;
+    Hire* const hire = nullptr;                         // 일꾼이면 제 일
+    std::map<int, std::shared_ptr<Hire>> hires;         // worker.start 로 쓴 일꾼들
+    void hear();                                        // 그들이 보낸 것을 알린다
+    int heard = 0;                                      // 마지막으로 들은 일꾼
+    std::vector<std::shared_ptr<struct Tape>> tapes;     // 일꾼이 연 녹화 (script_replay.cpp)
+    std::filesystem::path home() const;                 // 인스턴스의 게임 폴더. 아직 없으면 빈 길
     std::array<std::vector<int>, Events> handlers;      // client.on 으로 건 함수들 (레지스트리의 자리)
     std::vector<int> choices;                           // 떠 있는 세션 메뉴에서 부를 함수들
     int asked = 0;                                      // 그 메뉴의 번호. 메뉴가 바뀌거나 다시 읽으면 옛 줄은 아무 일도 하지 않는다
@@ -313,7 +352,22 @@ public:
     std::shared_ptr<const void> alive;  // hud.toast 가 띄운 알림은 이것이 없어지면 함께 사라진다. 처음 띄울 때 생긴다
 
     bool wants(Event e) const { return !off && !handlers[e].empty(); }
-    bool late() const { return Clock::now() >= deadline; }
+    // 디스크를 기다린 시간은 애드온이 쓴 것이 아니다 (백신이 쓰기를 붙잡는 일이 있다). 한 번의 부름에서 1초까지 빼 준다
+    struct Waiting {
+        Script& s;
+        const bool outer;
+        explicit Waiting(Script& script) : s(script), outer(!s.waiting) { if (outer) s.waiting = Clock::now(); }
+        ~Waiting() {
+            if (!outer) return;
+            const auto took = std::min(Clock::now() - *std::exchange(s.waiting, std::nullopt), s.slack);
+            s.slack -= took, s.deadline += took, excused += took;
+        }
+        Waiting(const Waiting&) = delete;
+    };
+    static constexpr Clock::duration kSlack = std::chrono::seconds(1);
+    static inline thread_local Clock::duration excused{};                               // 지금까지 빼 준 것을 모두 더한 것
+    static Clock::time_point now() { return Clock::now() - excused; }      // 빼 준 동안에는 가지 않는 시계. 사건 하나를 듣는 함수가 여럿이면 이것으로 남은 시간을 나눈다 (left)
+    bool late() const { if (hire) return hire->stop; const auto now = Clock::now(); return now - (waiting ? std::min(now - *waiting, slack) : Clock::duration::zero()) >= deadline; }
     // Lua 의 명령을 거치지 않는 긴 일(패턴 찾기, 큰 메모리, 코루틴으로 넘어가기)이 묻는다. look 이 거짓이면 시계는 보지 않는다.
     // 늦었으면 이번 부름은 시간을 다 쓴 것이고, 지금 도는 스레드는 바로 다음 명령에서 멈춘다. 오류를 pcall 로 삼켜도 이어 가지 못한다
     bool overdue(bool look = true) {
@@ -337,9 +391,9 @@ public:
         }, &body, ms);
     }
     // 한 사건을 듣는 함수가 여럿이면 그 시간을 나눠 쓴다. 함수를 많이 걸어 한도를 늘리지 못한다
-    static int left(Clock::time_point since) { return std::max(0, kCallMs - int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - since).count())); }
+    static int left(Clock::time_point since) { return std::max(0, kCallMs - int(std::chrono::duration_cast<std::chrono::milliseconds>(now() - since).count())); }
     template <class Push> void fire(Event e, Push&& push) {  // push: 인자를 쌓고 그 수를 준다
-        const auto since = Clock::now();
+        const auto since = now();
         for (std::size_t i = 0; i < handlers[e].size() && !off; i++)
             call([&](lua_State* l) { lua_rawgeti(l, LUA_REGISTRYINDEX, handlers[e][i]), lua_call(l, push(l), 0); }, left(since));
     }
@@ -348,12 +402,17 @@ public:
 private:
     lua_State* L = nullptr;
     Clock::time_point deadline;
+    std::optional<Clock::time_point> waiting;  // 디스크를 기다리기 시작한 때
+    Clock::duration slack = kSlack;            // 이번 부름에서 더 빼 줄 수 있는 시간
     int limit = kCallMs;
     bool spent = false;
     std::set<std::string> told;  // 플레이어에게 이미 알린 오류
 
+    void birth();
     bool guarded(lua_CFunction body, void* arg, int ms);
     void failed(int status);
+    void report(const std::string& whole);  // 오류를 로그에, 처음 보는 것이면 플레이어에게도
+    Clock::duration ran{};  // 시간을 다 쓴 부름이 쓴 시간. 디스크를 기다린 것은 뺀다
     void open(lua_State* l);
     static void* allot(void* self, void* block, std::size_t before, std::size_t after);
     static void hook(lua_State* l, lua_Debug*);
@@ -476,6 +535,8 @@ void pollWeb(Script& s, ScreenHost& ui);
 void openSound(lua_State* l);   // sound, particles (script_sound.cpp)
 void openWindow(lua_State* l);  // window (script_window.cpp)
 void openOptions(lua_State* l); // options (script_options.cpp)
+void openWorker(lua_State* l);  // worker (script_worker.cpp)
+void openJson(lua_State* l);
 void openCrypto(lua_State* l);  // crypto (script_crypto.cpp)
 void openBytes(lua_State* l);   // bytes (script_bytes.cpp)
 void openReplay(lua_State* l);  // replay (script_replay.cpp)
@@ -534,6 +595,8 @@ bool dataName(const std::string& name);          // script_file.cpp: 폴더와 �
 bool focused(const void* window);                // script_file.cpp: 이 창이 앞에 있는가. 영상 플레이어처럼 이 창에 든 것을 눌러도 앞이다
 std::optional<Uuid> uuidFrom(const std::string& text);
 const std::pair<const Uuid, packet::PlayerInfo>* listed(const Game& game, const std::string& who);  // 접속자 목록에서 이름이나 UUID 로 찾은 사람
+std::string optionName(lua_State* l, int index, int argument);                            // 스크립트가 바꿔도 되는 게임 설정의 이름 (script_options.cpp). 아니면 이 인자의 오류
+std::string optionValue(lua_State* l, int index, const std::string& name, int argument);  // 스크립트의 값을 options.txt 의 모양으로. 게임이 받지 않는 값이면 오류
 inline bool option(lua_State* l, int index, const char* name) {
     index = lua_absindex(l, index);
     lua_pushstring(l, name);

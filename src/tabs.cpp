@@ -39,6 +39,9 @@ struct Tabs::Seat {
     bool wished = false;
     std::int64_t asked = -1000000, drawn = 0;  // 애드온이 그 그림을 마지막으로 찾은 때와 우리가 그린 때
     const char* told = "";                  // 마지막으로 알린 상태
+    Own own;                                // 이 세션만의 설정. 앞에 있는 동안에는 Options 에 나가 있다
+    bool worn = false, packed = false;      // 나가 있다 · 그 가운데 리소스팩이 있다
+    std::vector<std::shared_ptr<Pack>> packs;  // packed: 뒤에 있으면 이 세션의 팩, 앞에 있으면 함께 쓰는 팩. 같은 것을 들고 있어야 바꿀 때마다 다시 읽지 않는다. 비었으면 설정대로 다시 연다
     std::unique_ptr<WorldView> lobby;       // 아래는 뒤에 있는 동안에만. 앞에 있을 때는 Front 에 나가 있다
     std::unique_ptr<Play> play, next;
     Account account;
@@ -186,10 +189,10 @@ void Tabs::tell(const char* kind, const Seat& s) {
 void Tabs::trust(const std::string& address) { trusted.insert(lower(address)); }
 
 // ---- 시킨 일. 애드온이나 화면이 부른 자리에서 바로 하지 않고 run 에서 한다 ----
-int Tabs::open(const std::string& address) {
+int Tabs::open(const std::string& address, Own own) {
     claim();
     if (opening || int(seats.size()) >= kMost || (!address.empty() && !parseServerAddress(address))) return 0;
-    opening = ++made;
+    opening = ++made, wearing = std::move(own), aimed = !address.empty();
     wanted.push_back([this, id = opening, address] { ask(id, address); });
     return opening;
 }
@@ -340,6 +343,10 @@ void Tabs::ask(int id, const std::string& address) {
     v.ui.open(std::move(screen));
 }
 
+bool Tabs::playing() const {
+    return std::any_of(seats.begin(), seats.end(), [this](const auto& s) { return s.get() != front && s->play && !s->play->ending && s->play->joined() && s->play->target.replay.empty(); });
+}
+
 void Tabs::forgo() {
     pictured = false;
     const int id = std::exchange(opening, 0);
@@ -348,7 +355,7 @@ void Tabs::forgo() {
         t.id = id, t.state = "lost", t.replay = reeling.has_value();
         news.push_back([t] { if (addons::TabHost::event) addons::TabHost::event("closed", t); });
     }
-    reeling.reset();
+    reeling.reset(), wearing.clear();
 }
 
 void Tabs::start(const std::string& address, int account) {
@@ -368,7 +375,12 @@ void Tabs::claim() {
     shell.over = [this](GuiGraphics& g, const WorldView& v) { draw(g, v); };
 }
 
+void Tabs::resume() {
+    if (!opening && !lost.empty()) opening = ++made, wearing = lost;
+}
+
 void Tabs::entering(const Play::Target& to) {
+    if (!turning) lost.clear();
     if (!any() && !opening) return;
     Seat* s = turning ? turning : front;
     const bool fresh = !s;
@@ -376,7 +388,8 @@ void Tabs::entering(const Play::Target& to) {
         seats.push_back(std::make_unique<Seat>());
         s = front = seats.back().get();
         s->id = opening ? opening : ++made, s->told = "connecting", s->seen = ++looks;
-        opening = 0, reeling.reset();
+        s->own = std::exchange(wearing, {}), s->packed = std::any_of(s->own.begin(), s->own.end(), [](const auto& o) { return o.first == "resourcePacks"; });
+        opening = 0, reeling.reset(), dress(*s);
         if (!shell.over) shell.over = [this](GuiGraphics& g, const WorldView& v) { draw(g, v); };  // 타이틀에서 연 것이 첫 탭이다
     }
     s->replay = !to.replay.empty();
@@ -389,6 +402,24 @@ void Tabs::entering(const Play::Target& to) {
 void Tabs::trade(Seat& s) {
     std::swap(set.lobby, s.lobby), std::swap(set.play, s.play), std::swap(set.next, s.next), std::swap(shell.account, s.account);
 }
+
+void Tabs::dress(Seat& s) {
+    if (s.own.empty()) return;
+    s.worn = true, shell.options.lend(std::exchange(s.own, {}));
+    if (!s.packed) return;
+    std::swap(shell.packs, s.packs);
+    if (shell.packs.empty()) hooks.packs();
+}
+
+void Tabs::undress(Seat& s) {
+    if (!std::exchange(s.worn, false)) return;
+    s.own = shell.options.giveBack();
+    if (!s.packed) return;
+    std::swap(shell.packs, s.packs);
+    if (shell.packs.empty()) hooks.packs();
+}
+
+void Tabs::repack() { for (const auto& s : seats) s->packs.clear(); }
 
 void Tabs::park() {  // 앞의 것을 뒤로. 앞은 비게 된다
     shell.options.keys.releaseAll(), shell.window.grabMouse(false), shell.window.textInput(false);
@@ -407,13 +438,13 @@ void Tabs::park() {  // 앞의 것을 뒤로. 앞은 비게 된다
     }
     if (set.lobby) set.lobby->rest(words);
     s.account = shell.account;
-    trade(s);
+    trade(s), undress(s);
     front = nullptr;
 }
 
 void Tabs::bring(Seat& s) {  // 앞은 비어 있다
     forgo();  // 서버 목록만 보고 왔다
-    trade(s);
+    trade(s), dress(s);
     shell.shown = nullptr;  // 아직 이 세션의 화면이 아니다
     front = &s, s.unread = 0, s.seen = ++looks;
     if (set.lobby) set.lobby->load(), set.lobby->ui.refresh();
@@ -436,17 +467,30 @@ bool Tabs::ended(const Play::Ending& end, const Language* language) {
     front->reason = addons::plain(end.reason, language);
     if (!end.asked && front->told != std::string_view("lost")) tell("lost", *front);
     tell("closed", *front);
+    const bool worn = front->worn;
+    undress(*front);
+    if (!end.asked) lost = front->own;
     seats.erase(std::find_if(seats.begin(), seats.end(), [this](const auto& p) { return p.get() == front; }));
     front = nullptr;
     Seat* best = nullptr;
     for (const auto& s : seats) if (!best || s->seen > best->seen) best = s.get();
-    if (!away || !best) return false;
+    if (!away || !best) {
+        if (worn && set.lobby && !set.play) set.lobby->load(), set.lobby->ui.refresh();  // 옮겨 가다가 못 들어갔다. 로비는 그 세션의 팩으로 지었다
+        return false;
+    }
     set.next.reset(), set.play.reset(), set.lobby.reset();
     return bring(*best), true;
 }
 
 // ---- 돌리기 ----
 void Tabs::turn(Seat& s) {  // 창을 내려 두었을 때의 주 순환과 같다: 받고, 틱을 돌고, 그리지 않는다
+    struct Borrowed {  // 그 세션의 설정으로 돈다. 앞의 세션만의 것이 채팅이나 서버에 알리는 시야에 섞이지 않게. 팩은 앞에 올 때
+        Options& options;
+        Own &mine, front;
+        const bool on;
+        Borrowed(Options& o, Own& own, bool yes) : options(o), mine(own), on(yes) { if (on) front = options.giveBack(), options.lend(std::exchange(mine, {})); }
+        ~Borrowed() { if (on) mine = options.giveBack(), options.lend(std::move(front)); }
+    } borrowed(shell.options, s.own, !s.own.empty() || (front && front->worn));
     trade(s), turning = &s;
     int ticks = view().timing().advance(shell.millis());
     if (set.next) set.next->view.timing().advance(shell.millis());

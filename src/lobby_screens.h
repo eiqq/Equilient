@@ -27,7 +27,8 @@ struct LobbyHooks {
 std::unique_ptr<Screen> titleScreen(ScreenHost&, LobbyHooks = {});
 std::unique_ptr<Screen> multiplayerScreen(ScreenHost&, LobbyHooks = {});
 std::unique_ptr<Screen> directJoinScreen(ScreenHost&, LobbyHooks = {});
+// back: 취소하면 놀던 서버로 돌아간다. 단추의 글만 다르다
 std::unique_ptr<Screen> connectingScreen(ScreenHost&, std::function<Component()> status,
-                                         std::function<void()> cancel, LobbyHooks = {});
+                                         std::function<void()> cancel, LobbyHooks = {}, bool back = false);
 
 }  // namespace mc

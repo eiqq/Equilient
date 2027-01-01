@@ -22,21 +22,26 @@ public:
         std::function<void(const std::string&)> watch;  // 로비에서 이 녹화를 연다
         std::function<void(int)> choose;               // 이제부터 들어가는 곳에는 이 계정으로
         std::function<void()> became;                  // 앞의 것이 바뀌어 shell.account 도 바뀌었다
+        std::function<void()> packs;                   // 지금 설정의 resourcePacks 대로 shell.packs 를 채운다
     };
     Tabs(Shell& shell, Front front, Hooks hooks);
     ~Tabs() override;
 
     bool any() const { return !seats.empty(); }
+    bool playing() const;                                // 뒤에 있는 것 가운데 하나라도 서버의 월드에 있다
     bool busy() const { return any() || opening || !wanted.empty() || !news.empty() || !lent.empty(); }
     void run();                                          // 프레임마다 한 번, 앞의 것을 바꿔도 되는 자리에서: 시킨 일을 하고 뒤의 것들을 돌린다
     void input(std::vector<WindowEvent>& events);        // 탭 줄을 누른 것은 빼낸다
     void entering(const Play::Target& to);               // 앞에서 이 서버로 들어가기 시작했다
     bool ended(const Play::Ending& end, const Language* language);  // 앞의 접속이 끝났다. 참이면 다른 탭을 앞으로 가져왔으니 로비를 열지 않는다
     void trust(const std::string& address);              // 묻지 않고 연다 (대본)
+    void bare() { if (aimed) forgo(); }                  // 애드온이 정한 서버에 들어가기 전에 그만두었다. 다음에 고르는 서버는 그 탭이 아니다
+    void resume();                                       // 방금 끊긴 앞의 세션을 다시 잇는다. 그 세션만의 설정도 이어진다
+    void repack();                                       // 팩과 애드온을 다시 읽는다 (F3+T). 다른 세션의 것도 다음에 앞으로 올 때 다시 연다
 
     // addons::TabHost
     std::vector<addons::Tab> list() override;
-    int open(const std::string& address) override;
+    int open(const std::string& address, Own own = {}) override;
     bool show(int id) override;
     bool close(int id) override;
     bool say(int id, const std::string& text) override;
@@ -70,9 +75,11 @@ private:
     std::optional<Menu> menu;
     std::set<std::string> trusted;
     std::map<std::string, std::int64_t> lent;            // 앞의 장면에 빌려준 그림의 이름과 마지막으로 찾은 때
+    Own wearing, lost;                                   // 열려는 새 탭만의 설정 · 방금 끊긴 앞의 세션의 것
     std::optional<addons::Reel> reeling;                 // 열려는 새 탭이 녹화다. 접속이 생기기 전에 애드온이 시킨 것을 받아 둔다
     int made = 0, opening = 0, swallowed = 0;            // 마지막 번호 · 묻거나 고르는 중인 새 탭의 번호 · 눌림을 먹은 단추
     std::uint64_t looks = 0;
+    bool aimed = false;                                  // 열려는 새 탭의 주소를 애드온이 정했다
     bool closing = false, hidden = false, pictured = false;  // pictured: 새 탭을 묻는 창이 뜨기 앞의 화면을 이미 남겼다
 
     Seat* find(int id) const;
@@ -85,6 +92,8 @@ private:
     void start(const std::string& address, int account);
     void forgo();                                        // 새 탭을 열지 않기로 했다
     void trade(Seat& s);
+    void dress(Seat& s);                                 // 앞에 온 세션만의 설정과 팩으로
+    void undress(Seat& s);                               // 물러나기 전에 모두가 함께 쓰는 것으로 되돌린다
     void park();
     void bring(Seat& s);
     void drop(Seat& s);

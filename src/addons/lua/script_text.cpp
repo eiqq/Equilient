@@ -262,7 +262,7 @@ bool titleEvent(const char* kind, Component* text, int* times) {
     const char* fields[] = {"fade_in","stay","fade_out"};
     for (auto* r=runningHead; r; r=r->next) if (active(*r) && r->script->wants(Script::Title)) {
         auto& s = *r->script;
-        const auto start = Clock::now();
+        const auto start = Script::now();
         const auto& handlers = s.handlers[Script::Title];
         for (std::size_t i=0,n=handlers.size(); i<n && !s.off; ++i) {
             bool veto = false;

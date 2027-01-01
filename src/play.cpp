@@ -273,7 +273,7 @@ void Play::askTransfer() {  // 묻는 동안 이 서버와는 이어져 있다. 
         if (what == 3) return;  // 버리고 남는다
         if (to && what < 2) moveTo(std::move(*to), what == 1);
         else leave();
-    }));
+    }, holdStays));
 }
 
 addons::Reconnect Play::finish() {
@@ -456,8 +456,11 @@ void Play::receive(double seconds) try {
         if (session->transfer) {
             ServerTarget to = *std::exchange(session->transfer, std::nullopt);
             if (hold) continue;  // 앞의 것을 묻는 중이다
-            if (!joined() || behind || !addons::Controls::transfer || !addons::Controls::transfer(view.ui.host.address, to.name())) return moveTo(std::move(to));
-            hold = std::move(to), askTransfer();
+            using C = addons::Controls;
+            const int wish = joined() && !behind && C::transfer ? C::transfer(view.ui.host.address, to.name()) : C::Follow;
+            returns = (wish & C::Back) != 0;
+            if (!(wish & C::AskFirst)) return moveTo(std::move(to));
+            hold = std::move(to), holdStays = (wish & C::AskOrStay) == C::AskOrStay, askTransfer();
         }
         // 다음 화면 패킷을 받기 전에 로비에서 월드로 호스트와 자원을 넘긴다.
         if (joined() && (stage != &view.ui || registries != view.game.registryEpoch)) break;

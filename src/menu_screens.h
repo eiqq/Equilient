@@ -43,8 +43,8 @@ void demoEvent(ScreenHost&, Hud&, float value);
 ScreenPtr death(ScreenHost&, std::optional<Component> cause, int score, bool hardcore = false);
 ScreenPtr disconnected(ScreenHost&, Component title, Component reason, Action back = {},
                        std::string reportLink = {}, Action openReport = {}, Component button = Component::translatable("gui.toMenu"), addons::Reconnect retry = {});
-// 서버가 다른 서버로 보내려 할 때, 애드온이 물어 달라고 했으면. choose: 0 넘어간다, 1 넘어온 것을 알리지 않고, 2 그만둔다
-ScreenPtr transfer(ScreenHost&, std::string target, std::function<void(int what)> choose);
+// 서버가 다른 서버로 보내려 할 때, 애드온이 물어 달라고 했으면. choose: 0 넘어간다, 1 넘어온 것을 알리지 않고, 2 그만둔다, 3 여기 남는다. escapeStays: Esc 는 2 가 아니라 3 이다
+ScreenPtr transfer(ScreenHost&, std::string target, std::function<void(int what)> choose, bool escapeStays = false);
 ScreenPtr message(ScreenHost&, Component title, bool inWorld = false);
 ScreenPtr reconfiguring(ScreenHost&, Action disconnect);
 ScreenPtr waiting(ScreenHost&, Component title, Component message = {}, Component label = {}, Action button = {},

@@ -21,6 +21,7 @@ public:
     // profile: minecraft:profile 구성요소와 같은 모양. 다 받기 전이거나 없으면 기본 스킨이다.
     // signedOnly: 접속자의 스킨은 서명된 것만 쓴다 (머리와 마네킹은 가리지 않는다)
     PlayerSkin get(const Nbt& profile, const Uuid& id, bool signedOnly);
+    void worn(const Uuid& id, const std::string& textures);  // 이 사람이 방금 갈아입었다. 모장의 답은 바로 새로워지지 않는다
     void poll();  // 렌더패스 밖에서 프레임마다: 다 받은 그림을 올린다
     bool offline = false;  // 받아 둔 것만 쓴다 (다시 보기). 없는 것은 풀린 다음에 받는다
     int revision = 0;  // 새 그림이 올라갈 때마다 커진다. get 의 답이 달라졌을 수 있다

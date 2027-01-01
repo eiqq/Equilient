@@ -80,7 +80,7 @@ void enter(lua_State* l);  // 이제 이 스레드(코루틴)가 돈다
 void hooked(lua_State* l) { l->allowhook = 1; }
 }
 static int eqLate(size_t work) {  // work: 이번 걸음이 다룰 바이트. 크면 바로 시계를 보고, 아니면 1024 걸음마다
-    static unsigned steps = 0;
+    static thread_local unsigned steps = 0;
     return mc::addons::lua::late(work >= 0x10000 || (++steps & 0x3ff) == 0);
 }
 static const char* eqText(lua_State* L, int arg, size_t* size) {  // 큰 글을 다루는 함수는 들어갈 때 시간을 본다

@@ -83,6 +83,7 @@ struct SoundDevice {
     std::string name;
     bool hrtf = false;
     int silentChannels = 30;
+    bool tape = false;          // 장치로 내지 않고 render 로 받는다. 시간도 받은 만큼만 간다
 };
 struct SoundLimits { int fixed, streaming; };
 
@@ -98,6 +99,9 @@ public:
     struct Stats { int fixed = 0, streams = 0, buffers = 0; std::int64_t bytes = 0; };
     Stats stats() const;
     void restart(const SoundDevice& device);
+    static constexpr int kTape = 48000;        // render 의 초당 표본. 왼쪽과 오른쪽이 번갈아 온다
+    bool taping() const;
+    std::vector<std::int16_t> render(int frames);  // tape 로 열었을 때: 다음 이만큼을 섞는다. 읽는 중인 소리를 기다린다. 못 하면 빈 것
     bool deviceChanged() const;                // 장치가 뽑혔거나 기본 장치가 바뀌었다. restart 하면 새 장치로 연다
     std::vector<std::string> devices() const;  // 고를 수 있는 장치
     void setListener(SoundListener listener);

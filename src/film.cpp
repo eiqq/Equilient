@@ -28,7 +28,7 @@ std::unique_ptr<Film> Film::begin(gpu::Device& device, const std::shared_ptr<Fil
 Film::Film(gpu::Device& d, std::shared_ptr<FilmOrder> what, double from)
     : order(std::move(what)), color(d.createTexture(kColor, order->width, order->height, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)),
       depth(d.createTexture(VK_FORMAT_D32_SFLOAT, order->width, order->height, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)), device(d),
-      picture(d.mipView(d.createTexture(kColor, order->width, order->height, 0), 0, true)), video(order->file, {order->width, order->height, order->fps, order->bitrate}), at(from) {
+      picture(d.mipView(d.createTexture(kColor, order->width, order->height, 0), 0, true)), video(order->file, {order->width, order->height, order->fps, order->bitrate, order->sound}), at(from) {
     device.clear(*color, 0, 0, 0, 1);  // 첫 장을 그리기 전에도 창에 보인다
     hold(true), begun = ViewClock::real();
 }
@@ -74,7 +74,11 @@ void Film::drawn(bool there, bool complete) {
     const double now = ViewClock::real();
     if (!arrived) arrived = now;
     if (!complete && now - arrived < kPatience) return;
-    if (!video.add(device.read(*color))) return;
+    if (!video.room()) return;  // 소리는 한 번 받으면 시간이 간다
+    const auto heard = [&](std::int64_t pictures) { return pictures * VideoFile::kRate / order->fps; };  // 나누어떨어지지 않는 나머지는 다음 장으로
+    VideoFile::Sound pcm;
+    if (order->sound && (pcm = ears(int(heard(order->done + 1) - heard(order->done)))).empty()) return order->fail("the sound could not be made");
+    if (!video.add(device.read(*color), std::move(pcm))) return;
     ready = true, waited += now - asked, fetched += ViewClock::real() - now;
     if (++order->done < order->frames) return;
     last = true, order->state = FilmOrder::kSaving;

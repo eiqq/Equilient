@@ -20,7 +20,7 @@ bool wheel(double amount) {
         if (!r->joined || !s || !s->wants(Script::Wheel) || !r->view()) continue;
         const auto& now = r->view()->at.ui.now;
         if (now ? now() != nullptr : r->screen) continue;
-        const auto since = Clock::now();
+        const auto since = Script::now();
         const auto& list = s->handlers[Script::Wheel];
         for (std::size_t i = 0; i < list.size() && !s->off; i++) s->call([&](lua_State* l) {
             lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]), lua_pushnumber(l, amount), lua_call(l, 1, 1);

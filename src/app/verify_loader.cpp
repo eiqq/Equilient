@@ -697,6 +697,34 @@ static void hostile(Bench& w, addons::Link& link) {  // 멈추지는 않는 것�
     fs::remove_all(kept);
 }
 
+static const char* const kCutting = R"lua(
+local job = ...
+local r = assert(replay.read(job.from))
+local w, why = replay.write(job.to, r)
+if not w then return worker.send(why) end
+local quiet = {}
+for _, name in ipairs{"system_chat", "player_chat", "disguised_chat", "set_action_bar_text", "sound"} do quiet[assert(replay.packet(name))] = true end
+local began, n = job.first == nil, 0
+for seconds, kind, id, data in r.next, r do
+  if job.last and seconds > job.last then break end
+  if not began and kind == "tick" and seconds >= job.first then w:add(seconds, "start") began = true end
+  if job.first == nil or (kind ~= "start" and (began or kind ~= "play" or not quiet[id])) then w:add(seconds, kind, id, data) n = n + 1 end
+end
+worker.send(n)
+local ok, bad = w:close()
+worker.send(ok and "closed" or bad)
+)lua";
+static void hired(const fs::path& at) {  // 일꾼이 돌릴 것들 (workers)
+    put(at / "echo.lua", "local first, rest = ... worker.send{first=first, n=select('#',...)} for v in worker.receive do if v=='end' then break end worker.send(v) end");
+    put(at / "broken.lua", "worker.send('before')\nlocal x = nil\nx.y = 1");
+    put(at / "busy.lua", "worker.send('on') while true do pcall(function() while true do end end) end");
+    put(at / "flood.lua", "local big=('x'):rep(1<<20) for i=1,200 do worker.send(big) end");
+    put(at / "endless.lua", "while true do worker.send('x') end");
+    put(at / "alone.lua", "worker.send(world==nil and player==nil and chat==nil and client==nil and net==nil and web==nil and camera==nil and replay.open==nil and replay.record==nil and file~=nil and json~=nil and bytes~=nil and crypto~=nil and worker.start==nil) "
+                            "file.write('made.txt','by a worker') worker.send(file.read('made.txt')) worker.send(require('lib').answer) worker.send(pcall(require,'other:x')) worker.send(worker.receive(0)==nil) worker.send(select(2,pcall(worker.send,print)))");
+    put(at / "lib.lua", "return {answer=42}"), put(at / "cut.lua", kCutting);
+}
+
 static void game() {
     const fs::path home = kRoot / "home", at = home / "addons";
     put(at / "hello/addon.json", R"({"api": 1, "id": "hello", "name": {"en": "Hello", "ko": "인사"}, "description": {"en": "Says hello.", "ko": "인사를 합니다."}, "version": "1.0", "author": "Steve", "minecraft": [")" MC_NAME R"("],
@@ -717,7 +745,7 @@ static void game() {
         "web":["api.example.com","other.example.com","refused.example.com"],
         "settings":[{"type":"text","id":"words","name":"Words","default":"ok","max":4},
                     {"type":"text","id":"key","name":"API key","secret":true}])"));
-    put(at / "kit/main.lua", "return");
+    put(at / "kit/main.lua", "return"), hired(at / "kit");
     put(at / "kit/pictures/dot.png", dot());
     for (const char* example : {"coords", "armor", "minimap"}) fs::copy(project / "examples/addons" / example, at / example, fs::copy_options::recursive);
     put(at / "finder/addon.json", R"json({
@@ -2979,6 +3007,30 @@ static void sights(Desktop& d, lua::Script& a, lua::Script& b) {  // 월드의 �
     check(!C::lens && ask(a, "camera.time(1) camera.weather('rain') camera.hand{scale=2} world.tint('stone',0xff0000) return tostring(camera.time())") == "nil" && !view().dyes && !C::lens, "월드를 떠나면 모두 되돌아가고, 밖에서는 걸리지 않는다");
 }
 
+static void disk(lua::Script& a) {  // 디스크를 기다린 시간은 애드온의 100 ms 에서 뺀다. 1초까지
+    using lua::Script;
+    using namespace std::chrono;
+    const auto slow=[&](int wait,int work) {
+        bool late=false;
+        a.call([&](lua_State* l) {
+            { const Script::Waiting one(lua::script(l)); { const Script::Waiting inner(lua::script(l)); std::this_thread::sleep_for(milliseconds(wait)); } late=lua::script(l).late(); }
+            std::this_thread::sleep_for(milliseconds(work)), late=late || lua::script(l).late();
+        });
+        const bool off=std::exchange(a.off,false);
+        return std::pair{late,off};
+    };
+    check(slow(250,0)==std::pair{false,false},"디스크가 늦은 것은 애드온의 잘못이 아니다");
+    check(slow(0,150)==std::pair{true,true},"스크립트가 쓴 시간은 그대로 센다");
+    check(slow(150,150)==std::pair{true,true},"기다린 다음에 쓴 시간도 센다");
+    check(slow(1250,0)==std::pair{true,true},"끝없이 봐주지는 않는다");
+    const lua_CFunction wait=[](lua_State* s) -> int { const Script::Waiting one(lua::script(s)); return std::this_thread::sleep_for(milliseconds(150)),0; };
+    a.call([wait](lua_State* l) { lua_pushcfunction(l,wait),lua_setglobal(l,"slowly"); });
+    ask(a,"heard=0 client.on('transfer',function() if slowly then slowly() end end) client.on('transfer',function() heard=heard+1 end)");
+    addons::Controls::transfer("here:1","there");
+    check(!a.off && ask(a,"return heard")=="1","앞의 함수가 기다린 시간은 같은 사건을 듣는 다음 함수의 몫에서도 뺀다"),a.off=false;
+    ask(a,"slowly=nil");
+}
+
 static void transfers(Desktop& d, lua::Script& a, lua::Script& b) {  // 서버가 다른 서버로 보내려 할 때
     using C=addons::Controls;
     auto& w=d.w;
@@ -2992,6 +3044,20 @@ static void transfers(Desktop& d, lua::Script& a, lua::Script& b) {  // 서버�
     check(C::transfer("here:1","there"),"하나라도 바라면 묻는다");
     ask(b,"wanted=false");
     check(!C::transfer("here:1","there"),"바라지 않으면 그대로");
+    ask(b,"client.on('transfer',function() return odd end) odd={ask=true,escape=false}");
+    check(C::transfer("here:1","there")==C::AskFirst,"escape=false 는 적지 않은 것과 같다");
+    ask(b,"odd={ask=true,escape='leave'}");
+    check(C::transfer("here:1","there")==C::AskFirst,"escape 를 잘못 적어도 묻기는 한다");
+    ask(b,"odd=nil");
+    ask(a,"client.on('transfer',function() return {escape='stay'} end)");
+    check(C::transfer("here:1","there")==C::Follow,"묻자는 애드온이 없으면 Esc 를 부탁해도 바로 옮긴다");
+    ask(b,"wanted=true");
+    check(C::transfer("here:1","there")==C::AskOrStay,"하나라도 남기를 바라면 Esc 는 남는 것이다");
+    ask(b,"wanted=false client.on('transfer',function() return {back=home} end) home=true");
+    check(C::transfer("here:1","there")==C::Back,"묻지 않고 넘어가다 취소하면 돌아온다");
+    ask(b,"wanted=true");
+    check(C::transfer("here:1","there")==(C::AskOrStay|C::Back),"물음과 함께 쓴다");
+    ask(b,"home=nil");
     std::vector<int> chosen;
     const auto question=[&] { chosen.clear(), w.host.open(menus::transfer(w.host,"127.0.0.1:1",[&](int what) { chosen.push_back(what); })), d.now->tick(), d.draw(); };
     check(ask(a,"return transfer.target()==nil and not transfer.go() and not transfer.cancel() and not transfer.stay() and transfer.status()==nil")=="true","화면이 없으면 아무 일도 없다");
@@ -3008,6 +3074,8 @@ static void transfers(Desktop& d, lua::Script& a, lua::Script& b) {  // 서버�
     check(chosen==std::vector<int>{1},"먼저 고른 것");
     question(),d.now->key({41,27}),d.now->tick();
     check(chosen==std::vector<int>{2},"Escape 는 그만두기");
+    chosen.clear(),w.host.open(menus::transfer(w.host,"127.0.0.1:1",[&](int what) { chosen.push_back(what); },true)),d.now->tick(),d.draw(),d.now->key({41,27}),d.now->tick();
+    check(chosen==std::vector<int>{3} && !d.now,"부탁받았으면 Escape 는 여기 남기. 화면도 닫힌다");
     question(),check(ask(a,"return tostring(transfer.stay())..tostring(transfer.stay())..tostring(transfer.go())")=="truefalsefalse" && chosen==std::vector<int>{3},"여기 남기");
     check(d.now!=nullptr,"고른 자리에서는 닫지 않는다");
     if (d.now) d.now->tick(), check(!d.now,"다음 틱에 닫는다");
@@ -3155,7 +3223,8 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
         bool line = true;
         bool tell(const std::string& what, int id, bool ok) { return told += what + " " + std::to_string(id) + ";", ok; }
         std::vector<addons::Tab> list() override { return all; }
-        int open(const std::string& to) override { return told += "open " + to + ";", to == "full" ? 0 : 3; }
+        Own own;
+        int open(const std::string& to, Own o) override { return own = std::move(o), told += "open " + to + ";", to == "full" ? 0 : 3; }
         bool show(int id) override { return tell("show", id, id == 1 || id == 2); }
         bool close(int id) override { return tell("close", id, id == 1); }
         bool say(int id, const std::string& text) override { return tell("say " + text, id, id == 2 && all[1].state == std::string_view("playing")); }
@@ -3175,6 +3244,19 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     addons::TabHost::now=&fake;
     check(ask(a,"local s=sessions.open('three:3') return s.id==3 and s.state=='connecting' and s.address=='three:3' and sessions.open().id==3 and sessions.open('full')==nil")=="true" && fake.told=="open three:3;open ;open full;","키를 누른 동안에는 연다: "+fake.told);
     check(ask(a,"return pcall(sessions.open,'  ')")=="false" && ask(a,"return pcall(sessions.open,('x'):rep(300))")=="false","빈 주소와 너무 긴 주소");
+    {  // 그 세션만의 설정과 팩
+        const auto packs = a.owner.view()->at.home / "resourcepacks";
+        std::filesystem::create_directories(packs / "Folder"), std::ofstream(packs / "Own One.zip") << "x";
+        check(ask(a,"return sessions.open('o',{options={renderDistance=4,bobView=false,renderClouds='fast'},packs={'Own One.zip','file/Folder','Folder/','programmer_art'}}).id")=="3","그 세션만의 설정으로 연다");
+        std::map<std::string,std::string> own(fake.own.begin(),fake.own.end());
+        check(own.size()==5 && own["renderDistance"]=="4" && own["bobView"]=="false" && own["renderClouds"]=="\"fast\"" && own["resourcePacks"]=="[\"file/Own One.zip\",\"file/Folder\",\"file/Folder\",\"programmer_art\"]" && own["incompatibleResourcePacks"]==own["resourcePacks"],"넘기는 모양: "+own["resourcePacks"]);
+        check(ask(a,"return sessions.open('o',{packs={}}).id")=="3" && fake.own==addons::TabHost::Own{{"resourcePacks","[]"},{"incompatibleResourcePacks","[]"}},"팩을 모두 빼기");
+        check(ask(a,"return sessions.open('o',{}).id==3 and sessions.open('o',{shaders=false}).id")=="3" && fake.own.empty(),"빈 것. 쉐이더 애드온이 꺼져 있으면 끌 것도 없다");
+        check(ask(a,"return sessions.open(('a b'):gsub(' ','')).id")=="3","바꾼 수까지 넘기는 옛 버릇");
+        for (const char* wrong : {"{options={nothing=1}}","{options={renderDistance=9999}}","{options={lang='ko_kr'}}","{options={graphicsPreset='fast'}}","{options={4}}","{options=1}","{packs='a'}","{packs={'../a'}}","{packs={'none.zip'}}","{packs={4}}","{packs={''}}","{packs={'..'}}","{packs={name='Folder'}}","{shaders=true}","{shaders=1}","'5'"})
+            check(ask(a,"return pcall(sessions.open,'o',"+std::string(wrong)+")")=="false","틀린 것: "+std::string(wrong));
+        std::filesystem::remove(packs / "Own One.zip"), std::filesystem::remove(packs / "Folder");
+    }
     a.inKey=false;
     check(ask(a,"local ok,why=pcall(sessions.open,'x') return not ok and why:find('key or click')~=nil")=="true","키나 클릭 없이는 열 수 없다");
     check(ask(a,"local t=sessions.list() return #t==2 and t[1].id==1 and t[1].front and t[1].state=='playing' and t[1].name=='one' and t[1].address=='one:1' and t[1].reason==nil and "
@@ -4638,7 +4720,7 @@ static void port() {
     sights(d,a,b);
     link->event(addons::Join);
     arrival(w,a,*link);
-    transfers(d,a,b);
+    transfers(d,a,b), disk(a);
     departures(d,a,b,link);
 }
 
@@ -6974,6 +7056,53 @@ static std::map<std::string, std::string> folder(const fs::path& at) {
     return out;
 }
 
+// 일꾼 (worker.start): 값, 오류, 멈추기, 그리고 녹화의 내용을 읽고 써서 자르기. 답: 자른 녹화가 잘 됐나
+static void workers(lua::Script& s, const fs::path& reels) {
+    const auto until = [&](const std::string& done) {  // 길어도 5초. 녹화를 쓰는 것은 더
+        for (const auto begun = lua::Clock::now(); ask(s, "return not not (" + done + ")") != "true" && lua::Clock::now() - begun < std::chrono::seconds(reels.empty() ? 5 : 30);) Sleep(1), s.hear();
+        if (ask(s, "return not not (" + done + ")") != "true") for (const auto& [id, h] : s.hires) std::printf("  일꾼 %d: 끝 %d, 나갈 것 %zu, 들어올 것 %zu, %s\n", id, h->ended, h->out.items.size(), h->in.items.size(), h->why.c_str());
+        return ask(s, "return not not (" + done + ")") == "true";
+    };
+    ask(s, "got,over={},nil function hear(v,why) if v==nil then over=why else got[#got+1]=v end end");
+    check(ask(s, "w=worker.start('echo.lua',{a={1,2.5,true},b='\\0\\255'},hear) return w:send(7) and w:send{x='y'} and w:send('end')") == "true" && until("over") && ask(s, "return over=='done' and #got==3 and got[1].n==1 and got[1].first.a[2]==2.5 and got[1].first.b=='\\0\\255' and math.type(got[2])=='integer' and got[3].x=='y' and not w:send(1) and not w:stop()") == "true", "일꾼과 값을 주고받는다: " + ask(s, "return over"));
+    ask(s, "got,over={},nil worker.start('alone.lua',nil,hear)");
+    { const bool ok = until("over") && ask(s, "return over=='done' and got[1]==true and got[2]=='by a worker' and got[3]==42 and got[4]==false and got[5]==true and got[6]:find('cannot be passed on')~=nil") == "true"; check(ok, "일꾼은 게임을 보지 못하고, 파일과 제 모듈은 쓴다: " + ask(s, "return json.encode(got)..tostring(over)")); }
+    ask(s, "got,over={},nil worker.start('broken.lua',nil,hear)");
+    { const bool ok = until("over") && ask(s, "return got[1]=='before' and over:find('broken.lua:3:',1,true)~=nil") == "true" && !s.off; check(ok, "일꾼의 오류는 어느 줄인지까지 알린다: " + ask(s, "return over")); }
+    ask(s, "got,over={},nil w=worker.start('busy.lua',nil,hear)");
+    check(until("got[1]") && ask(s, "return w:stop()") == "true" && until("over") && ask(s, "return over") == "stopped", "끝없이 도는 일꾼도 멈춘다");
+    ask(s, "got,over={},nil worker.start('flood.lua',nil,function(v,why) if v then got[1]=(got[1] or 0)+#v else over=why end end)"), Sleep(300);
+    const auto begun = lua::Clock::now();
+    s.hear();
+    const double once = std::chrono::duration<double, std::milli>(lua::Clock::now() - begun).count();
+    check(once < 60 && until("over") && ask(s, "return got[1]==200<<20 and over=='done'") == "true", "쏟아 내도 게임은 기다리지 않고, 빠지는 것도 없다: " + std::to_string(once) + " ms");
+    check(ask(s, "ends=0 got={} local function count(v) if v==nil then ends=ends+1 end end for i=1,4 do got[i]=worker.start('busy.lua',nil,count) end local a,why=worker.start('echo.lua',nil,count) for i=1,4 do got[i]:stop() end return why") == "too many workers" && until("ends==4"), "한꺼번에 넷까지");
+    // 하나가 쉬지 않고 보내고 그것을 받는 데 오래 걸려도 다른 것의 답이 온다
+    ask(s, "got,over={},nil w=worker.start('endless.lua',nil,function(v) if v then local t=client.time() while client.time()-t<25 do end end end) worker.start('echo.lua',5,function(v,why) if v==nil then over=why elseif v.first==5 then got[1]=v end end):send('end')");
+    check(until("over") && ask(s, "return got[1]~=nil and over=='done' and w:stop() and not w:stop()") == "true", "바쁜 일꾼이 다른 일꾼을 막지 못한다");
+    for (const auto begun = lua::Clock::now(); !s.hires.empty() && lua::Clock::now() - begun < std::chrono::seconds(5);) Sleep(1), s.hear();
+    check(ask(s, "return pcall(worker.start,'none.lua',nil,hear) or pcall(worker.start,'../x.lua',nil,hear) or pcall(worker.start,'echo.lua',nil) or pcall(worker.start,'echo.lua',print,hear)") == "false", "worker.start 의 인자");
+    if (reels.empty()) return;
+    const auto cut = [&](const std::string& job) {
+        ask(s, "got,over={},nil worker.start('cut.lua'," + job + ",hear)");
+        return until("over") ? ask(s, "return tostring(got[#got])..' '..over") : "끝나지 않는다";
+    };
+    const std::string whole = cut("{from='Film',to='Same'}"), part = cut("{from='Film',to='Part',first=9.4,last=21.3}"), taken = cut("{from='Film',to='Part'}"), none = cut("{from='None',to='x'}");
+    check(whole == "closed done" && part == "closed done" && taken == "name taken done" && none.find("no such recording") != none.npos, "녹화를 새로 쓴다: " + whole + " / " + part + " / " + taken + " / " + none);
+    if (whole != "closed done" || part != "closed done") return;
+    RecordingFile a(reels / "Film.eqr"), b(reels / "Same.eqr"), c(reels / "Part.eqr");
+    const auto all = [](RecordingFile& f) { std::vector<Captured> out; for (std::size_t i = 0; i < f.chunks.size(); i++) for (auto& one : f.read(i)) out.push_back(std::move(one)); return out; };
+    const auto x = all(a), y = all(b);
+    bool same = x.size() == y.size();
+    const int shift = same && !x.empty() ? a.chunks[0].ms : 0;
+    for (std::size_t i = 0; same && i < x.size(); i++) same = x[i].state == y[i].state && x[i].packet.id == y[i].packet.id && (x[i].state == State::Tick ? std::abs(Reader(x[i].packet.body).i32() - shift - Reader(y[i].packet.body).i32()) <= 1 && x[i].packet.body[4] == y[i].packet.body[4] : x[i].packet.body == y[i].packet.body);
+    check(same && a.head.game == b.head.game && a.head.server == b.head.server && a.head.date == b.head.date && std::abs(a.head.length() - b.head.length()) < .002 && a.head.packs.size() == b.head.packs.size(), "그대로 베끼면 같은 녹화다: " + std::to_string(x.size()) + " " + std::to_string(y.size()));
+    check(std::abs(c.head.length() - 11.9) < .1 && fs::file_size(reels / "Part.eqr") < fs::file_size(reels / "Film.eqr"), "자른 녹화의 길이: " + std::to_string(c.head.length()));
+    int parts = 0;
+    for (const auto& e : fs::directory_iterator(reels)) parts += e.path().extension() == ".part";
+    check(!parts, "쓰다 만 파일은 남지 않는다");
+}
+
 static void screening(Bench& pen) {  // pen: 채팅을 줄로 나눠 읽을 때 쓴다
     const fs::path home = kRoot / "screen", reels = home / "replays";
     Theatre t(home);
@@ -7069,7 +7198,7 @@ static void screening(Bench& pen) {  // pen: 채팅을 줄로 나눠 읽을 때 
         addons::Reel* on = nullptr;
         std::string watched;
         std::vector<addons::Tab> list() override { return all; }
-        int open(const std::string&) override { return 0; }
+        int open(const std::string&, Own) override { return 0; }
         bool show(int) override { return false; }
         bool close(int) override { return false; }
         bool say(int, const std::string&) override { return false; }
@@ -7212,6 +7341,7 @@ static void screening(Bench& pen) {  // pen: 채팅을 줄로 나눠 읽을 때 
     check(p->reel.time > 9.9 && p->view.frameTime().delta <= 10, "최소화했다 돌아올 때");
     std::printf("다시 보기: %.1f초, %d틱, %.1f MB. 여는 데 %.0f ms (%d프레임), 끝까지 몰아가기 %.0f ms, 가장 오래 걸린 프레임 %.0f ms\n", p->reel.length, f.ticks, double(whole.size()) / 1e6, opening, frames, rush, t.worst);
     for (const Trip& one : trips) std::printf("   %.1f -> %.1f초: %.0f ms, %d프레임\n", one.from, one.to, one.cost, one.frames);
+    workers(*kit, reels);
     // 애드온이 시켜도 나가지 않는다. 디스크도 그대로다
     check(ask(*kit, "chat.send('hello') net.send('a:b','x') return rejoined==0 and moved") != "false" && ask(*kit, "player.look(0,0) input.press('attack') return true") == "true", "다시 보는 동안 시킨 것");
     run(5, 50);
@@ -7225,6 +7355,16 @@ static void screening(Bench& pen) {  // pen: 채팅을 줄로 나눠 읽을 때 
     p->leave(), t.turn(*p, 16);
     check(p->ending && p->ending->asked && !p->finish().delay() && ask(*kit, "return left") == "left", "옮기는 도중에 나간다. 다시 이으려 하지 않는다: " + ask(*kit, "return left"));
     p.reset();
+    if (fs::exists(reels / "Part.eqr")) {
+        auto part = t.open(reels / "Part.eqr");
+        t.until(*part);
+        const std::string opened = digest(*part);
+        t.to(*part, part->reel.length);  // 21.3초 앞의 마지막 틱까지다
+        check(!part->ending && opened == straight[0] && digest(*part) == straight[2], "자른 녹화의 처음과 끝은 원본의 그때와 같다\n   " + opened + "\n   " + straight[0]);
+        part.reset();
+        for (const char* name : {"Part.eqr", "Same.eqr"}) fs::remove(reels / name);
+        fs::remove_all(home / "addons-data");
+    }
     for (int i = 0; i < 3; i++) { auto q = t.open(reels / "Film.eqr"); for (int k = 0; k < i; k++) t.turn(*q, 16); }  // 여는 도중에도
     {  // 잘린 것
         auto cut = t.open(reels / "Cut.eqr");
@@ -7345,12 +7485,23 @@ static void names(const fs::path& to) {
     )lua");
     static const std::pair<const char*, const char*> kinds[] = {{"equilient.g", "Canvas"}, {"equilient.w", "WorldCanvas"}, {"equilient.screen", "ScreenPage"}, {"equilient.widget", "Widget"}, {"equilient.piece", "Widget"},
                                                                 {"equilient.line", "ChatLine"}, {"equilient.row", "ChatRow"}, {"equilient.film", "VideoJob"}, {"equilient.shot", "Screenshot"},
-                                                                {"equilient.picture", "Picture"}, {"equilient.video", "Video"}, {"equilient.bar", "Bar"}, {"equilient.sound", "Sound"}, {"equilient.blocks", "BlockGroup"}, {"equilient.recording", "Recording"}};
+                                                                {"equilient.picture", "Picture"}, {"equilient.video", "Video"}, {"equilient.bar", "Bar"}, {"equilient.sound", "Sound"}, {"equilient.blocks", "BlockGroup"}, {"equilient.recording", "Recording"}, {"equilient.worker", "Worker"}};
     for (const auto& [type, shown] : kinds) check(s.call([&, type = type, shown = shown](lua_State* l) {
         if (luaL_getmetatable(l, type) != LUA_TTABLE) luaL_error(l, "%s", type);
         lua_getfield(l, -1, "__index");
         for (lua_pushnil(l); lua_next(l, -2); lua_pop(l, 1)) out += std::string("\n") + shown + ":" + lua_tostring(l, -2);
     }), std::string("물건의 함수: ") + type);
+    {  // 일꾼에게만 있는 것
+        lua::Hire hire;
+        lua::Running own(s.owner.package, true);
+        lua::Script inside(own, s.owner.package.open(), hire);
+        out += "\n" + ask(inside, "local all={} for _,lib in ipairs{'worker','replay','file','json','bytes','crypto'} do for name in pairs(_G[lib]) do all[#all+1]=lib..'.'..name end end return table.concat(all,'\\n')");
+        for (const auto& [type, shown] : {std::pair{"equilient.recording_reader", "RecordingReader"}, {"equilient.recording_writer", "RecordingWriter"}}) check(inside.call([&, type = type, shown = shown](lua_State* l) {
+            if (luaL_getmetatable(l, type) != LUA_TTABLE) luaL_error(l, "%s", type);
+            lua_getfield(l, -1, "__index");
+            for (lua_pushnil(l); lua_next(l, -2); lua_pop(l, 1)) out += std::string("\n") + shown + ":" + lua_tostring(l, -2);
+        }), std::string("물건의 함수: ") + type);
+    }
     for (const char* e : lua::kEvents) if (e) out += std::string("\non ") + e;
     std::ofstream file(to, std::ios::binary);
     file << out;
@@ -7365,6 +7516,15 @@ int main(int argc, char** argv) try {
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     kRoot += L"_" + fs::path(self).parent_path().filename().wstring();
+    if (argc > 1 && std::string(argv[1]) == "--workers") {  // 일꾼만 빨리
+        fs::remove_all(kRoot);
+        put(kRoot / "names/all/addon.json", manifest("all")), put(kRoot / "names/all/main.lua", ""), hired(kRoot / "names/all");
+        addons::load(kRoot / "names", {});
+        Bench w;
+        w.feed.hud.guests = addons::chat(w.place);
+        fs::create_directories(w.place.home), replays::workers(w.script("all"), {});
+        return std::printf("%d/%d\n", count - bad, count), bad ? 1 : 0;
+    }
     if (argc > 2 && std::string(argv[1]) == "--names") return names(argv[2]), bad ? 1 : 0;
     if (argc > 1 && std::string(argv[1]) == "--crash") return replays::crash(kRoot / "crash"), 1;
     if (argc > 1) {  // 딸린 프로세스: 덫 하나

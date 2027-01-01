@@ -8,6 +8,7 @@ namespace mc {
 std::optional<Image> decodePicture(const Bytes& data, int width, int height);  // JPEG, PNG, GIF, WebP ... 크면 이 크기에 들게 줄인다. 그림이 아니면 빈 값. 아무 스레드에서나
 std::optional<std::string> encodePicture(const Image& image, bool jpeg, int quality, int width);  // PNG 나 JPEG 로. 이 너비를 넘으면 줄인다. 비침은 버린다. 아무 스레드에서나
 bool copyPicture(const Image& image);                                          // 클립보드로
-std::optional<std::filesystem::path> chooseFile(void* window, bool addon);     // 그림이나 애드온(.eqa). 그만두면 빈 값
+enum class Ask { Picture, Addon, Skin, Zip, SaveZip };
+std::optional<std::filesystem::path> chooseFile(void* window, Ask what, const std::string& name = {});  // 탐색기의 창. 그만두면 빈 값. name: 저장할 때 적어 둘 이름
 
 }  // namespace mc

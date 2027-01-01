@@ -161,7 +161,7 @@ void sync(EntityView& v, const Entity& e, const EntityScene* scene) {
 
 struct GuiPictures::Actors {
     EntityView player, mount, stand, avatar;
-    EntityModel skins[2]{};
+    EntityModel skins[2]{}, cloth{};
     EntityCallbacks cb;
     ScreenHost* host = nullptr;
     struct Hand { ItemStack stack; ItemRender render; };
@@ -364,7 +364,7 @@ void GuiPictures::dragSkin(float& x, float& y, double dx, double dy) {
 
 struct GuiPictures::Skin {
     GuiPictures* owner;
-    const gpu::Texture* texture;
+    const gpu::Texture *texture, *cape;
     float x, y;
     bool slim;
 
@@ -379,6 +379,14 @@ struct GuiPictures::Skin {
         RenderType type;
         type.pipeline = "entity_translucent", type.texture = texture, type.sort = true;
         model.submit(out.submit(Features::TranslucentModels, Features::Model, distanceSqOf(p.pose)), type, p, kFullBright, kNoOverlay, 0xffffffff);
+        if (cape) {  // 바닐라의 이 그림에는 없다. 가만히 서 있을 때의 망토 (CapeLayer)
+            auto& cloth = owner->cast().cloth;
+            if (!cloth.layer) cloth = owner->models.bake("player#cape");
+            cloth["cape"].xRot = -6 * kDegToRad;
+            RenderType plain;
+            plain.pipeline = "entity_solid", plain.texture = cape;
+            cloth.submit(out.submit(Features::Solid, Features::Model), plain, p, kFullBright, kNoOverlay, 0xffffffff);
+        }
         const float pivot = base.m[5] * 1.0625f;
         // rotationX는 각도가 음수여도 나머지 두 성분을 +0으로 둔다.
         const float half = x * kDegToRad * .5f, sine = joml::sin(half);
@@ -407,7 +415,7 @@ Mat4 GuiPictures::submit(const GuiGraphics::Submit& draw, Features& out, const M
 void GuiPictures::skin(GuiGraphics& g, GuiRect box, const PlayerSkin& player, float x, float y) {
     auto* texture = player.body;
     if (!texture && callbacks.texture) texture = callbacks.texture(player.bodyId);
-    g.picture(box, .97f * float(box.h) / 2.125f, Skin{this, texture, x, y, player.slim});
+    g.picture(box, .97f * float(box.h) / 2.125f, Skin{this, texture, player.cape, x, y, player.slim});
 }
 
 }  // namespace mc

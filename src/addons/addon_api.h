@@ -121,7 +121,8 @@ struct Controls {
     static inline bool (*screenshot)(const Image&) = nullptr;
     static inline void (*screenshotSaved)(const std::string&) = nullptr;
     static inline void (*leaving)(const Departure&, Reconnect&) = nullptr;
-    static inline bool (*transfer)(const std::string& address, const std::string& target) = nullptr;  // 서버가 다른 서버로 보내려 한다. 참이면 플레이어에게 먼저 묻는다
+    enum Transferral { Follow = 0, AskFirst = 1, AskOrStay = 3, Back = 4 };  // 바로 따라간다 · 플레이어에게 먼저 묻는다 · 그리고 Esc 는 떠나지 않고 남는 것이다 | 들어가다 취소하면 이 서버로 돌아온다
+    static inline int (*transfer)(const std::string& address, const std::string& target) = nullptr;  // 서버가 다른 서버로 보내려 한다
     static inline bool (*press)(const std::string&, bool) = nullptr;
     static inline bool (*slot)(int, int, int) = nullptr;
     static inline bool (*screen)(ScreenHost&, Screen&, const Panel&, std::shared_ptr<Screen>&) = nullptr;
@@ -190,7 +191,7 @@ struct FilmOrder {  // 다시 보기를 영상으로 (s:export). 위는 애드�
     static constexpr const char *kExporting = "exporting", *kSaving = "saving";
     std::filesystem::path file;
     int frames = 0, fps = 60, width = 1920, height = 1080, bitrate = 20;
-    bool hud = false;
+    bool hud = false, sound = false;
     std::function<bool(int number, std::optional<double>& at)> frame;  // 장마다 그리기 앞에 부른다. at: 이 장이 녹화의 몇 초인가. 비워 두면 빠르기대로 흐른다. 거짓이면 그만둔다
     bool cancel = false;                      // 애드온도 켠다
     int done = 0;
@@ -212,7 +213,8 @@ struct TabPicture {  // 뒤에 있는 세션의 그림
 struct TabHost {
     virtual ~TabHost() = default;
     virtual std::vector<Tab> list() = 0;
-    virtual int open(const std::string& address) = 0;  // 빈 글이면 서버 목록에서 고르게 한다. 새 탭의 번호, 열 수 없으면 0
+    using Own = std::vector<std::pair<std::string, std::string>>;  // Options::Own
+    virtual int open(const std::string& address, Own own) = 0;  // 빈 글이면 서버 목록에서 고르게 한다. own: 이 탭이 앞에 있는 동안만의 설정과 팩. 새 탭의 번호, 열 수 없으면 0
     virtual bool show(int id) = 0;
     virtual bool close(int id) = 0;
     virtual bool say(int id, const std::string& text) = 0;      // 뒤에 있는 것에서 채팅이나 명령어를 보낸다. 월드에 있지 않으면 거짓
@@ -309,6 +311,7 @@ struct Package {
     std::function<void()> enable;
     Addon addon{"", {"", ""}, {"", ""}, {}, {}, nullptr};
     std::string version, author, file;  // file: addons 폴더 안에서의 이름
+    bool known = false;                 // addon.json 에 적힌 id 를 읽었다. 아니면 id 는 파일 이름이다
     std::string problem;                // 쓸 수 없는 까닭. 런처에 빨갛게 보이고 켤 수 없다. 비었으면 멀쩡하다
 };
 // 그런 것을 읽는 쪽 (lua/). .cpp 에 static const Loader 하나를 둔다. 그 폴더가 없으면 읽는 쪽도 없고 패키지도 없다

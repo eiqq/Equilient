@@ -22,11 +22,20 @@ local Recording = {}
 ---@class VideoJob
 local VideoJob = {}
 
+---@class RecordingReader
+local RecordingReader = {}
+
+---@class RecordingWriter
+local RecordingWriter = {}
+
 ---@class ScreenPage
 local ScreenPage = {}
 
 ---@class Widget
 local Widget = {}
+
+---@class Worker
+local Worker = {}
 
 ---@class Sound
 local Sound = {}
@@ -72,6 +81,9 @@ client = {}
 
 ---@class share
 share = {}
+
+---@class worker
+worker = {}
 
 ---@class item
 item = {}
@@ -165,8 +177,9 @@ function transfer.stay() end
 
 ---Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, also one on a game screen or in a session menu. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now.
 ---@param address string
+---@param options? any
 ---@return Session|nil
-function sessions.open(address) end
+function sessions.open(address, options) end
 
 ---The open sessions from left to right.
 ---@return table[]
@@ -263,7 +276,7 @@ function replay.arm(on) end
 ---Starts the recording now. It begins with the world, the player and the inventory as they are at this moment. Called while the player is still coming in, for example in `"join"`, it begins as soon as the player stands in the world. Until then `rec:time()` is 0, but chat that arrives from the call on is kept. What came before is kept only to build the world: earlier chat, titles, sounds and particles are not in the file. The name follows the rules of Files, without a folder and without an ending.
 ---@param name string
 ---@return Recording|nil
----@return any
+---@return string|nil
 function replay.record(name) end
 
 ---Seconds since the start, or the length of what is in the file once it has ended.
@@ -295,7 +308,7 @@ function replay.list() end
 ---@param from any
 ---@param to? any
 ---@return boolean
----@return any
+---@return string|nil
 function replay.rename(from, to) end
 
 ---What a recording is, without reading all of it. `nil` when there is no such recording or it cannot be read.
@@ -306,7 +319,7 @@ function replay.info(name) end
 ---Opens a recording at its start. The functions below work on the session at once, so `s:speed(0)` or `s:time(30)` right after it decide how and where it opens. Time does not run before the world is on the screen. Works only while handling a key or a click. A recording whose beginning is damaged closes again with a message. The reasons are `"no such recording"` (also when it cannot be read), `"made with Minecraft 26.3"`, `"a recording is open already"`, `"no free session"` and `"not available now"`.
 ---@param name string
 ---@return Session|nil
----@return any
+---@return string|nil
 function replay.open(name) end
 
 ---The recording in front, if there is one. Unlike the functions of `sessions`, this does not bring up the bar with the sessions.
@@ -343,7 +356,7 @@ function sessions.length(session) end
 ---Starts. Works only while handling a key or a click and for the recording in front. The reasons are `"not playing a recording"`, `"already exporting"` (also while the last video is still being saved), `"name taken"`, `"no space"` (less than 64 MB free) and `"the folder could not be made"`.
 ---@param options any
 ---@return VideoJob|nil
----@return any
+---@return string|nil
 function Session:export(options) end
 
 ---The same as `session:export`.
@@ -355,13 +368,54 @@ function sessions.export(session, options) end
 ---@return integer
 function VideoJob:progress() end
 
----`"exporting"`, `"saving"` after the last picture, `"saved"`, `"cancelled"`, `"the add-on failed"`, `"not enough graphics memory"` or `"the video could not be written"`. Windows N has no encoder unless the Media Feature Pack is installed, and not every size works on every computer.
+---`"exporting"`, `"saving"` after the last picture, `"saved"`, `"cancelled"`, `"the add-on failed"`, `"not enough graphics memory"`, `"the sound could not be made"` or `"the video could not be written"`. Windows N has no encoder unless the Media Feature Pack is installed, and not every size works on every computer.
 ---@return string
 function VideoJob:state() end
 
 ---Ends it, also while it is saving. Nothing is left on the disk unless the state was `"saved"`. A reload (F3+T) does the same. Closing the recording or changing to another session does it while pictures are still being taken.
 ---@return boolean
 function VideoJob:cancel() end
+
+---Opens a recording. The reasons are `"no such recording"`, `"being recorded"` and that it was made with another version of the game.
+---@param name string
+---@return RecordingReader|nil
+---@return string|nil
+function replay.read(name) end
+
+---The next piece, or `nil` at the end. `seconds` counts from the start of the recording and is negative for what came before it.
+---@return number|nil
+---@return string|nil
+---@return any
+---@return any
+function RecordingReader:next() end
+
+---Closes it. The end of the worker does that too.
+function RecordingReader:close() end
+
+---Begins a new recording with the version, server and date of the one in `reader`. The reasons are `"name taken"` and `"no space"`. The file appears when it is closed.
+---@param name string
+---@param reader RecordingReader
+---@return RecordingWriter|nil
+---@return string|nil
+function replay.write(name, reader) end
+
+---Adds a piece in the form in which `reader:next` gives it. The first one is where the new file begins, and time never goes back.
+---@param seconds number
+---@param kind string
+---@param id integer|nil
+---@param data string|boolean|nil
+function RecordingWriter:add(seconds, kind, id, data) end
+
+---Finishes the file and waits until it is on the disk. Without this nothing is left of it.
+---@return boolean
+---@return string|nil
+function RecordingWriter:close() end
+
+---The number of a packet in this version of the game, such as `"system_chat"`, for comparing it with `id`. `phase` is `"play"`, the default, or `"configuration"`.
+---@param name string
+---@param phase? "play"|"configuration"|nil
+---@return integer|nil
+function replay.packet(name, phase) end
 
 ---The first of the game's widgets with this id.
 ---@param id string
@@ -405,6 +459,32 @@ function share.offer(name, fn) end
 ---@param ... any
 ---@return any
 function share.call(id, name, ...) end
+
+---Runs a file of the add-on in a new worker, which gets a copy of `value` as `...`. `fn(message)` is called on a later tick for every message of the worker, in order. At the end `fn(nil, reason)` comes once: `"done"`, `"stopped"`, or the error with its line, which is also in the log. Gives `nil, "too many workers"` when four are running.
+---@param file string
+---@param value any
+---@param fn fun(message: any, reason: string|nil)
+---@return Worker|nil
+---@return string|nil
+function worker.start(file, value, fn) end
+
+---Puts a copy of a value into the queue of the worker. `false` when it has ended or when 64 MB are waiting there.
+---@param value any
+---@return boolean
+function Worker:send(value) end
+
+---Stops it, also in the middle of a loop. `false` when it has ended or was stopped before.
+---@return boolean
+function Worker:stop() end
+
+---Takes the next value out of the queue and waits for one if there is none. With `seconds` it waits no longer than that and then gives `nil`.
+---@param seconds number|nil
+---@return any|nil
+function worker.receive(seconds) end
+
+---Sends a message to the add-on. When 64 MB are waiting, it waits until there is room.
+---@param value any
+function worker.send(value) end
 
 ---@overload fun(event: "join", fn: fun(returning: boolean))
 ---@overload fun(event: "leave", fn: fun(info: table))

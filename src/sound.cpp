@@ -384,6 +384,7 @@ constexpr int AL_DISTANCE_MODEL = 0xD000, AL_LINEAR_DISTANCE = 0xD003;
 constexpr int ALC_ATTRIBUTES_SIZE = 0x1002, ALC_ALL_ATTRIBUTES = 0x1003, ALC_MONO_SOURCES = 0x1010;
 constexpr int ALC_HRTF_SOFT = 0x1992, ALC_NUM_HRTF_SPECIFIERS_SOFT = 0x1994;
 constexpr int ALC_HRTF_ID_SOFT = 0x1996, ALC_OUTPUT_LIMITER_SOFT = 0x199A;
+constexpr int ALC_FREQUENCY = 0x1007, ALC_FORMAT_CHANNELS_SOFT = 0x1990, ALC_FORMAT_TYPE_SOFT = 0x1991, ALC_STEREO_SOFT = 0x1501, ALC_SHORT_SOFT = 0x1402;
 constexpr int ALC_DEFAULT_ALL_DEVICES_SPECIFIER = 0x1012, ALC_ALL_DEVICES_SPECIFIER = 0x1013, ALC_CONNECTED = 0x313;
 
 struct Devices {  // DeviceList
@@ -411,6 +412,8 @@ struct OpenAL {
     char (*alIsExtensionPresent)(const char*) = nullptr;
     char (*alcIsExtensionPresent)(void*, const char*) = nullptr;
     const char* (*alcGetString)(void*, int) = nullptr;
+    void* (*alcLoopbackOpenDeviceSOFT)(const char*) = nullptr;
+    void (*alcRenderSamplesSOFT)(void*, void*, int) = nullptr;
     std::string current;            // 지금 연 장치의 이름
     bool notices = false;           // 장치가 뽑힌 것을 알려 준다
     void (*alEnable)(int) = nullptr;
@@ -468,16 +471,20 @@ struct OpenAL {
         BIND_AL(alSourcefv); BIND_AL(alGetSourcei); BIND_AL(alSourcePlay); BIND_AL(alSourcePause); BIND_AL(alSourceStop);
         BIND_AL(alGenBuffers); BIND_AL(alDeleteBuffers); BIND_AL(alBufferData);
         BIND_AL(alSourceQueueBuffers); BIND_AL(alSourceUnqueueBuffers);
+        if (options.tape) {
+            BIND_AL(alcLoopbackOpenDeviceSOFT); BIND_AL(alcRenderSamplesSOFT);
+            device = alcLoopbackOpenDeviceSOFT(nullptr);
+        } else if (!options.name.empty()) device = alcOpenDevice(options.name.c_str());
 #undef BIND_AL
-        if (!options.name.empty()) device = alcOpenDevice(options.name.c_str());
-        if (!device) device = alcOpenDevice(nullptr);
+        if (!device && !options.tape) device = alcOpenDevice(nullptr);
         if (!device) throw std::runtime_error("OpenAL 장치 없음");
         if (const char* name = alcGetString(device, ALC_ALL_DEVICES_SPECIFIER)) current = name;
         logFile("OpenAL initialized on device %s", current.c_str());
         notices = alcIsExtensionPresent(device, "ALC_EXT_disconnect");
         int hrtfs = 0;
         alcGetIntegerv(device, ALC_NUM_HRTF_SPECIFIERS_SOFT, 1, &hrtfs);
-        const int attributes[] = {ALC_HRTF_SOFT, options.hrtf ? 1 : 0, ALC_HRTF_ID_SOFT, 0, ALC_OUTPUT_LIMITER_SOFT, 1, 0};
+        const int attributes[] = {ALC_HRTF_SOFT, options.hrtf ? 1 : 0, ALC_HRTF_ID_SOFT, 0, ALC_OUTPUT_LIMITER_SOFT, 1,
+                                  options.tape ? ALC_FORMAT_CHANNELS_SOFT : 0, ALC_STEREO_SOFT, ALC_FORMAT_TYPE_SOFT, ALC_SHORT_SOFT, ALC_FREQUENCY, SoundEngine::kTape, 0};
         context = alcCreateContext(device, attributes + (hrtfs > 0 ? 0 : 4));
         if (!context || !alcSetThreadContext(context)) throw std::runtime_error("OpenAL 컨텍스트 오류");
         if (!alIsExtensionPresent("AL_EXT_source_distance_model") || !alIsExtensionPresent("AL_EXT_LINEAR_DISTANCE"))
@@ -548,6 +555,7 @@ struct Channel {
     bool attached = false;
 
     explicit Channel(std::shared_ptr<Control> c) : control(std::move(c)) {}
+    bool hungry() const { return pending.valid() && (!control->started || queued.size() < 3); }  // 읽는 중인 것이 와야 제때 난다
     void release(OpenAL& al) {
         if (source) {
             al.alSourceStop(source);
@@ -630,6 +638,9 @@ class Mixer {
     std::vector<std::shared_ptr<Control>> incoming;
     std::optional<SoundListener> listener = SoundListener{};
     std::string problem;
+    int wanted = 0;  // render 가 기다리는 표본
+    std::vector<std::int16_t> taped;
+    std::condition_variable done;
     Devices seen;
     std::thread worker;
 
@@ -670,25 +681,40 @@ class Mixer {
             for (const auto& file : preloads) queue.request(file, false, false, {}, true);
             for (;;) {
                 std::optional<SoundListener> transform;
+                int frames = 0;
                 {
                     std::unique_lock<std::mutex> lock(mutex);
-                    wake.wait_for(lock, 5ms, [&] { return quit || !incoming.empty() || listener; });
+                    wake.wait_for(lock, 5ms, [&] { return quit || !incoming.empty() || listener || wanted; });
                     if (quit) break;
                     transform.swap(listener);
                     for (auto& c : incoming) channels.emplace_back(std::move(c));
-                    incoming.clear();
+                    incoming.clear(), frames = wanted;  // 함께 받는다. 그사이 난 소리가 다음 장으로 밀리지 않게
                 }
                 if (transform) al.listen(*transform);
-                if (const auto now = std::chrono::steady_clock::now(); !stale && now - checked >= (probing.valid() ? 10ms : 1000ms)) checked = now, stale = shouldReopen(al, device, probing);
-                for (auto it = channels.begin(); it != channels.end();) {
-                    try {
-                        if (it->update(al, queue, buffers)) { ++it; continue; }
-                    } catch (const std::exception& e) {
-                        fail(it->p.sound.file + " " + e.what());
+                if (const auto now = std::chrono::steady_clock::now(); !device.tape && !stale && now - checked >= (probing.valid() ? 10ms : 1000ms)) checked = now, stale = shouldReopen(al, device, probing);
+                const auto update = [&] {
+                    for (auto it = channels.begin(); it != channels.end();) {
+                        try {
+                            if (it->update(al, queue, buffers)) { ++it; continue; }
+                        } catch (const std::exception& e) {
+                            fail(it->p.sound.file + " " + e.what());
+                        }
+                        it->release(al);
+                        it = channels.erase(it);
                     }
-                    it->release(al);
-                    it = channels.erase(it);
+                };
+                update();
+                if (!device.tape || !frames) continue;
+                std::vector<std::int16_t> out(std::size_t(frames) * 2);
+                const auto patience = std::chrono::steady_clock::now() + 2s;
+                for (int at = 0; at < frames;) {  // 소리가 끝나거나 다음 조각을 물려야 하는 것을 놓치지 않게 잘게
+                    while (std::any_of(channels.begin(), channels.end(), [](const Channel& c) { return c.hungry(); }) && std::chrono::steady_clock::now() < patience) std::this_thread::sleep_for(1ms), update();
+                    const int n = std::min(frames - at, 1024);
+                    al.alcRenderSamplesSOFT(al.device, &out[std::size_t(at) * 2], n);
+                    at += n, update();
                 }
+                std::lock_guard<std::mutex> lock(mutex);
+                taped = std::move(out), wanted = 0, done.notify_all();
             }
         } catch (const std::exception& e) {
             fail(e.what());
@@ -719,6 +745,12 @@ public:
     std::string error() {
         std::lock_guard<std::mutex> lock(mutex);
         return problem;
+    }
+    std::vector<std::int16_t> render(int frames) {
+        std::unique_lock<std::mutex> lock(mutex);
+        wanted = frames, taped.clear(), wake.notify_one();
+        for (int i = 0; i < 100 && wanted && mono >= 0; i++) done.wait_for(lock, 50ms);
+        return std::move(taped);
     }
     void submit(const std::shared_ptr<Control>& c) {
         std::lock_guard<std::mutex> lock(mutex);
@@ -761,6 +793,7 @@ struct SoundEngine::Impl {
     SoundListener listener;
     std::unique_ptr<Mixer> mixer;
     int silentChannels;
+    bool tape = false;
     std::array<float, int(SoundSource::UI) + 1> sliders, gains, ducks, levels;  // levels: gains 와 ducks 를 곱해 둔 것
     std::map<SoundHandle, Instance> instances;
     std::vector<SoundPlayback> starts;
@@ -768,7 +801,7 @@ struct SoundEngine::Impl {
     SoundHandle first = next;            // 이 번호까지는 앞 엔진이나, 다시 열기 전의 장치에서 난 것이다
     std::int64_t time = 0;
 
-    Impl(SoundBank b, const SoundDevice& device) : bank(std::move(b)), silentChannels(device.silentChannels) {
+    Impl(SoundBank b, const SoundDevice& device) : bank(std::move(b)), silentChannels(device.silentChannels), tape(device.tape) {
         sliders.fill(1);
         gains.fill(1);
         ducks.fill(1);
@@ -881,12 +914,17 @@ void SoundEngine::restart(const SoundDevice& device) {
     impl->instances.clear();
     impl->first = impl->next;
     impl->mixer.reset();
-    impl->silentChannels = device.silentChannels;
+    impl->silentChannels = device.silentChannels, impl->tape = device.tape;
     if (!device.dll.empty()) {
         const auto& data = *impl->bank.data;
         impl->mixer = std::make_unique<Mixer>(device, data.resources, data.preloads);
         impl->mixer->listen(impl->listener);
+        for (int i = 0; device.tape && i < 400 && !impl->mixer->mono; i++) std::this_thread::sleep_for(5ms);  // 첫 장의 소리부터 들어가게
     }
+}
+bool SoundEngine::taping() const { return impl->tape; }
+std::vector<std::int16_t> SoundEngine::render(int frames) {
+    return impl->tape && impl->mixer && frames > 0 ? impl->mixer->render(frames) : std::vector<std::int16_t>();
 }
 SoundListener SoundEngine::listener() const { return impl->listener; }
 void SoundEngine::setListener(SoundListener listener) {

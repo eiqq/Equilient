@@ -116,6 +116,7 @@ public:
     Sight::Timing& timing() { return reel ? reel->steady : game.sight.timing; }
     Sight::Timing::Result frameTime();
     // 영상 한 장 (film.h). 화면과 알림은 빼고, hud 가 거짓이면 F1 을 누른 것처럼 세계만
+    void tape(bool on);  // 소리를 장치 대신 영상으로 (SoundEngine::render)
     void film(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds, bool hud);
     // 그동안 창에는 방금 적은 장을 깔고 그 위에 화면을 그린다
     void monitor(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const gpu::TexturePtr& picture);

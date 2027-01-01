@@ -410,10 +410,28 @@ void Options::set(const std::string& name, const std::string& value) {
             if (value != before) applyPreset(value);
         } else {
             assign(name, value);
-            if (get(name) != before) assign("graphicsPreset", "\"custom\"");
+            const bool borrowed = std::any_of(lent.begin(), lent.end(), [&](const auto& l) { return l.first == name; });  // 모두의 설정은 그대로다
+            if (!borrowed && get(name) != before) assign("graphicsPreset", "\"custom\"");
         }
     } else assign(name, value);
 }
+
+void Options::trade(Own& with) {  // set 이 아니다: 그래픽 묶음의 이름까지 따라 바뀌면 되돌릴 수 없다
+    for (auto& [name, value] : with) {
+        std::string was = get(name);
+        const auto f = table().lookup(name);  // 이미 다듬은 값이다. 수를 또 다듬으면 마우스 휠 감도는 돌려줄 때마다 한 칸씩 내려간다
+        if (f && f->number) this->*f->number = std::stod(value), values[f->index] = value;
+        else if (f && f->real) this->*f->real = asFloat(*f, value), values[f->index] = value;
+        else assign(name, value);
+        value = std::move(was);
+    }
+}
+void Options::lend(Own own) { trade(own), lent = std::move(own); }
+Options::Own Options::giveBack() {
+    Own own = std::exchange(lent, {});
+    return trade(own), own;
+}
+std::string Options::packList(const std::vector<std::string>& ids) { return list(ids); }
 
 void Options::applyPreset(const std::string& name, bool anisotropyIssues, const std::function<void(const std::string&)>& changed) {
     const auto& names = table().lookup("graphicsPreset")->presets;
@@ -469,7 +487,8 @@ bool Options::save(const std::string& path) const {
     if (!out) return false;
     for (const auto& f : table().fields) {
         if (f.secret) continue;
-        if (const std::string value = get(f.name); !f.ours || value != f.initial) out << f.name << ':' << value << "\r\n";
+        const auto borrowed = std::find_if(lent.begin(), lent.end(), [&](const auto& l) { return l.first == f.name; });
+        if (const std::string value = borrowed == lent.end() ? get(f.name) : borrowed->second; !f.ours || value != f.initial) out << f.name << ':' << value << "\r\n";
     }
     if (!fullscreenResolution.empty()) out << "fullscreenResolution:" << fullscreenResolution << "\r\n";
     for (const auto& line : unknown) out << line << "\r\n";

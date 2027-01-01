@@ -487,6 +487,7 @@ void pushLine(lua_State* l, std::uint64_t serial) {
     *static_cast<std::uint64_t*>(lua_newuserdatauv(l, sizeof serial, 0)) = serial;
     luaL_setmetatable(l, kLine);
 }
+void openJson(lua_State* l) { library(l, "json", {{"encode", safe<jsonEncode>}, {"decode", safe<jsonDecode>}}); }
 void openClient(lua_State* l) {
     library(l, "client", {{"on", safe<listen>}, {"time", safe<time>}, {"now", safe<now>}, {"date", safe<date>}, {"fps", safe<fps>}, {"version", safe<version>}, {"copy", safe<copy>}});
     luaL_newmetatable(l, kLine);
@@ -517,7 +518,7 @@ void openClient(lua_State* l) {
     library(l, "net", {{"send", safe<send>}, {"on", safe<hear>}, {"can_send", safe<canSend>}, {"channels", safe<channels>}});
     library(l, "key", {{"down", safe<down>}, {"reset", safe<resetKey>}});
     library(l, "save", {{"get", safe<saveGet>}, {"set", safe<saveSet>}});
-    library(l, "json", {{"encode", safe<jsonEncode>}, {"decode", safe<jsonDecode>}});
+    openJson(l);
     library(l, nullptr, {{"setting", safe<setting>}});
 }
 

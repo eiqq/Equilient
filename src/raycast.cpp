@@ -306,7 +306,7 @@ Box bounds(const Entity& e, const Registries* reg) {
 double entityRange(const Entity& e) { return std::clamp(e.attribute("minecraft:entity_interaction_range", 3), 0.0, 64.0); }
 
 int gameMode(const Game& game, const Entity& e) {
-    if (e.id == game.playerId) return game.listedMode();
+    if (e.id == game.playerId) return std::max(0, game.listedMode());  // 목록에 없어도 플레이어다 (AttackRange.effectiveMaxRange)
     if (entityType(e.type).name != "minecraft:player") return -1;
     const auto* info = game.infoOf(e);
     return info ? info->gameMode : 0;
@@ -494,7 +494,7 @@ bool withinAttackReach(const Game& game, const ItemStack& weapon, Double3 hit) {
     const Entity* me = game.entities.find(game.playerId);
     if (!me) return false;
     if (!n || weapon.empty()) return true;
-    const AttackRange range(*n, game.listedMode());
+    const AttackRange range(*n, std::max(0, game.listedMode()));
     const double d = std::sqrt(distanceSq(currentEye(*me), hit));
     return d >= range.min - range.margin && d <= range.max + range.margin;
 }

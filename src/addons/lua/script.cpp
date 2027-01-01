@@ -18,7 +18,7 @@ namespace mc::addons::lua {
 Running* runningHead = nullptr;
 namespace {
 
-Script* current = nullptr;  // 지금 도는 것. Lua 는 게임 스레드에서만 돈다
+thread_local Script* current = nullptr;  // 이 스레드에서 지금 도는 것. 일꾼(script_worker.cpp) 말고는 모두 게임 스레드에서 돈다
 Running& running(Loaded& p) {
     if (!p.running) p.running = std::make_shared<Running>(p);
     return *p.running;
@@ -139,7 +139,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         const auto heard = s->listeners.find(channel);
         if (heard == s->listeners.end()) return;
         sync(), on.setup = !inside;
-        const auto since = Clock::now();
+        const auto since = Script::now();
         for (std::size_t i = 0; i < heard->second.size() && !s->off; i++) s->call([&](lua_State* l) {
             lua_rawgeti(l, LUA_REGISTRYINDEX, heard->second[i]), lua_pushlstring(l, reinterpret_cast<const char*>(data), size), lua_pushstring(l, on.setup ? "configuration" : "play"), lua_call(l, 2, 0);
         }, Script::left(since));
@@ -205,12 +205,14 @@ int whole(lua_State* l, int index, int least, int most) {
 }
 
 // ---- 도는 패키지 ----
-Running::Running(Loaded& p) : package(p) {
+Running::Running(Loaded& p, bool alone) : package(p), worker(alone) {
+    if (worker) return;
     Running** at = &runningHead;
     while (*at && std::string_view((*at)->package.addon.id) < p.addon.id) at = &(*at)->next;
     next = *at, *at = this;
 }
 Running::~Running() {
+    if (worker) return;
     Running** link = &runningHead;
     while (*link != this) link = &(*link)->next;
     *link = next;
@@ -310,16 +312,23 @@ void Script::hook(lua_State* l, lua_Debug*) {
     if (!s.late()) return;
     lua_sethook(l, hook, LUA_MASKCOUNT, 1);  // 이제부터 명령마다 온다. pcall 로 삼켜도 다음 명령에서 또 난다
     s.spent = true;
+    if (s.hire) hooked(l), luaL_error(l, "stopped");
     hooked(l);  // 훅에서 난 오류 뒤에도 훅이 온다. 아니면 xpcall 의 처리기와 죽은 코루틴의 __close 가 한도 없이 돈다
     luaL_error(l,"took too long (more than %d ms)", s.limit);
 }
 
-Script::Script(Running& o, std::shared_ptr<Pack> f) : owner(o), files(std::move(f)) {
+std::filesystem::path Script::home() const { return hire ? hire->home : owner.view() ? owner.view()->at.home : std::filesystem::path(); }
+
+void Script::birth() {
     L = lua_newstate(allot, this);
     if (!L) throw std::runtime_error("Lua");
     *static_cast<Script**>(lua_getextraspace(L)) = this;  // 코루틴은 만들어질 때 이것과 훅을 물려받는다
     lua_atpanic(L, [](lua_State* l) -> int { throw std::runtime_error(lua_type(l, -1) == LUA_TSTRING ? lua_tostring(l, -1) : "Lua"); });  // 보호 밖의 오류가 프로그램을 끝내지 않게. 그런 길은 없어야 한다
     lua_sethook(L, hook, LUA_MASKCOUNT, kEvery);
+}
+Script::Script(Running& o, std::shared_ptr<Pack> f, Hire& h) : owner(o), files(std::move(f)), hire(&h) { birth(), call([this](lua_State* l) { open(l); }); }
+Script::Script(Running& o, std::shared_ptr<Pack> f) : owner(o), files(std::move(f)) {
+    birth();
     call([this](lua_State* l) {
         open(l);
         const std::string main = file("main.lua", kScriptBytes);
@@ -330,7 +339,7 @@ Script::Script(Running& o, std::shared_ptr<Pack> f) : owner(o), files(std::move(
 
 Script::~Script() {
     flush(*this, true);  // 미뤄 둔 save 를 적는다
-    cutFilms(true);
+    cutFilms(true), hires.clear();
     lua_close(L);        // __gc 가 없으니(lua_library.cpp) 닫는 동안 도는 Lua 코드는 없다
 }
 
@@ -349,6 +358,8 @@ void Script::stop(bool end) {
         owner.film.reset(), owner.silence();
         web.reset();
         for (const auto& one : std::exchange(encoding, {})) forget(one.fn);
+        for (const auto& one : hires) one.second->quit();  // 모두에게 먼저 말하고 기다린다
+        for (const auto& one : std::exchange(hires, {})) forget(one.second->fn);
         cutFilms(true);
         alive.reset();
         const bool restore = language || !owner.changes.language.empty();
@@ -372,6 +383,8 @@ void Script::open(lua_State* l) {
     lua_getglobal(l, "load"), lua_pushcclosure(l, safe<loadText>, 1), lua_setglobal(l, "load");
     lua_newtable(l), lua_pushstring(l, owner.package.addon.id), lua_pushcclosure(l, safe<module>, 2), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
+    openWorker(l);
+    if (hire) return openJson(l), openFiles(l), openCrypto(l), openBytes(l), openReplay(l);
     openWeb(l);
     openClient(l), openWorld(l), openEntity(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openOverlay(l), openScreens(l), openHooks(l), openItems(l), openSessions(l), openVideo(l), openSound(l), openCamera(l), openBlocks(l), openWindow(l), openOptions(l), openCrypto(l), openBytes(l), openReplay(l);
 }
@@ -379,21 +392,40 @@ void Script::open(lua_State* l) {
 std::string Script::file(const std::string& path, std::uint64_t most) const {
     if (path.empty() || path.front() == '/' || path.find("..") != path.npos || path.find_first_of("\\:") != path.npos || !files->has(path)) throw std::runtime_error("this add-on has no file '" + path + "'");
     if (files->size(path) > most) throw std::runtime_error("the file '" + path + "' is too large");
-    return *files->read(path);
+    auto out = files->read(path);
+    if (!out) throw std::runtime_error("the file '" + path + "' could not be read");  // 그사이 지웠다
+    return std::move(*out);
 }
 
 bool Script::guarded(lua_CFunction body, void* arg, int ms) {
     if (off || busy) return false;
+    if (hire) {  // 일꾼: 시간은 재지 않고, 오류는 일을 시킨 쪽이 알린다
+        Script* const outer = std::exchange(current, this);
+        lua_settop(L, 0), thread = L;
+        lua_pushcfunction(L, traced), lua_pushcfunction(L, body), lua_pushlightuserdata(L, arg);
+        const int status = lua_pcall(L, 1, 0, 1);
+        if (status != LUA_OK) {
+            std::size_t size = 0;
+            const char* text = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &size) : nullptr;
+            const std::lock_guard guard(hire->lock);
+            hire->why = status == LUA_ERRMEM ? "not enough memory" : text ? std::string(text, std::min<std::size_t>(size, 4000)) : "failed";
+        }
+        return off = status != LUA_OK, current = outer, lua_settop(L, 0), status == LUA_OK;
+    }
     busy = true;
     Script* const before = std::exchange(current, this);
-    limit = ms, deadline = Clock::now() + std::chrono::milliseconds(ms), spent = false, thread = L;
-    if (borrowed && before) deadline = before->until();
+    const auto began = Clock::now();
+    limit = ms, deadline = began + std::chrono::milliseconds(ms), spent = false, thread = L, slack = kSlack;
+    if (borrowed && before) deadline = before->until(), slack = before->slack;
+    const auto spare = slack;
     const std::size_t jobs = later.size();
     lua_settop(L, 0);
     lua_pushcfunction(L, traced), lua_pushcfunction(L, body), lua_pushlightuserdata(L, arg);  // 여기까지는 메모리를 쓰지 않는다. 나머지는 모두 보호된 안에서 한다
     const int status = lua_pcall(L, 1, 0, 1);
     if (late()) spent = true;
+    if (spent) ran = Clock::now() - began - (spare - slack);
     current = before, busy = false;
+    if (borrowed && before) before->deadline = deadline, before->slack = slack;  // 불린 쪽이 디스크를 기다린 만큼 부른 쪽도
     if (borrowed) {
         if (spent) lua_sethook(L, hook, LUA_MASKCOUNT, kEvery);
         if (status != LUA_OK || spent) {
@@ -431,18 +463,22 @@ void Script::finish() {
 void Script::failed(int status) {
     std::size_t size = 0;
     const char* text = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &size) : nullptr;
-    const std::string whole = text ? std::string(text, std::min<std::size_t>(size, 4000)) : "took too long";  // 오류의 글은 애드온이 짓는다. 로그와 대화창을 채우지 못하게 자른다
-    std::size_t cut = std::min<std::size_t>(whole.find('\n'), 300);
-    while (cut && cut < whole.size() && (whole[cut] & 0xc0) == 0x80) cut--;  // 글자의 가운데에서 자르지 않는다
-    const std::string first = whole.substr(0, cut);
-    logError("Error in add-on %s: %s", owner.package.addon.id, whole.c_str());
-    if (runningCommand || (told.size() < 64 && told.insert(first).second)) owner.say(first);  // 같은 말은 한 번만 알린다
+    const std::string whole = text ? std::string(text, std::min<std::size_t>(size, 4000)) : "took too long (" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(ran).count()) + " ms, the limit is " + std::to_string(limit) + "). It ended before the line could be found";  // 오류의 글은 애드온이 짓는다. 로그와 대화창을 채우지 못하게 자른다
+    report(whole);
     const char* why = status == LUA_ERRMEM ? phrase("it ran out of memory (64 MB)", "메모리를 다 썼습니다 (64 MB)")
                       : spent ? phrase("it took too long", "너무 오래 걸렸습니다") : ++errors >= kErrors ? phrase("too many errors", "오류가 너무 많습니다") : nullptr;
     if (!why) return;
     off = true, owner.release(), owner.says.clear();
     logError("Add-on %s is off until the next reload: %s", owner.package.addon.id, why);
     owner.say(phrase("Switched off until the next reload (F3+T): ", "다시 읽을 때(F3+T)까지 껐습니다: ") + std::string(why));
+}
+
+void Script::report(const std::string& whole) {
+    std::size_t cut = std::min<std::size_t>(whole.find('\n'), 300);
+    while (cut && cut < whole.size() && (whole[cut] & 0xc0) == 0x80) cut--;  // 글자의 가운데에서 자르지 않는다
+    const std::string first = whole.substr(0, cut);
+    logError("Error in add-on %s: %s", owner.package.addon.id, whole.c_str());
+    if (runningCommand || (told.size() < 64 && told.insert(first).second)) owner.say(first);  // 같은 말은 한 번만 알린다
 }
 
 }  // namespace mc::addons::lua

@@ -63,6 +63,7 @@ struct Lobby {
     double scroll = 0;
     std::function<Component()> status;
     std::function<void()> cancel;
+    bool back = false;
     std::string adding;  // 서버 추가를 열 때 적어 둘 주소
 
     Lobby(ScreenHost& h, LobbyHooks init) : host(h), hooks(std::move(init)), supplied(bool(hooks.servers)) {}
@@ -627,7 +628,7 @@ public:
             case Page::Direct: case Page::New: case Page::Edit: form(); break;
             case Page::Delete: confirmDelete(); break;
             case Page::Connecting:
-                add<Button>({w/2-100,h/4+132,200,20},tr("gui.cancel"),[this] {
+                add<Button>({w/2-100,h/4+132,200,20},lobby->back ? Component::literal(phrase("Back to the last server","이전 서버로 돌아가기")) : tr("gui.cancel"),[this] {
                     if (lobby->cancel) lobby->cancel();
                     else open(Page::Servers);
                 });
@@ -717,8 +718,9 @@ std::unique_ptr<Screen> directJoinScreen(ScreenHost& h, LobbyHooks hooks) {
     return std::make_unique<LobbyScreen>(std::make_shared<Lobby>(h,std::move(hooks)),Page::Direct);
 }
 std::unique_ptr<Screen> connectingScreen(ScreenHost& h, std::function<Component()> status,
-                                        std::function<void()> cancel, LobbyHooks hooks) {
+                                        std::function<void()> cancel, LobbyHooks hooks, bool back) {
     auto lobby = std::make_shared<Lobby>(h,std::move(hooks));
+    lobby->back = back;
     lobby->status = std::move(status);
     lobby->cancel = std::move(cancel);
     return std::make_unique<LobbyScreen>(std::move(lobby),Page::Connecting);

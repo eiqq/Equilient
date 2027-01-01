@@ -184,6 +184,7 @@ struct Recording::Disk {
     std::deque<Job> jobs;
     std::size_t waiting = 0;
     bool closing = false, broken = false;  // broken: 더 적지 못한다
+    static void launch(const std::shared_ptr<Disk>& disk);  // 게임은 끝나기를 기다리지 않는다
 
     Disk(std::shared_ptr<Progress> p, fs::path f) : progress(std::move(p)), folder(std::move(f)) {}
     ~Disk() { close(); }
@@ -319,10 +320,18 @@ std::string Recording::shownName(const ServerData& s, const std::string& host, b
 Recording::Recording(const Game& g, const fs::path& at, const std::string& server) : game(g), folder(fs::absolute(at)), disk(std::make_shared<Disk>(progress, folder)) {
     head.game = packets::kVersionName, head.protocol = packets::kProtocolVersion, head.server = server;
     head.date = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    Disk::launch(disk);
+}
+
+void Recording::Disk::launch(const std::shared_ptr<Disk>& disk) {
     const auto all = crew();
     { const std::lock_guard guard(all->lock); all->count++; }
-    std::thread([disk = disk, all] {  // 게임은 끝나기를 기다리지 않는다
-        try { disk->run(); } catch (const std::exception& e) { logWarn("A recording could not be written: %s", e.what()), disk->progress->turn(Progress::Broken); }
+    std::thread([disk, all] {
+        try { disk->run(); } catch (const std::exception& e) {
+            logWarn("A recording could not be written: %s", e.what()), disk->progress->turn(Progress::Broken);
+            const std::lock_guard guard(disk->lock);
+            disk->broken = true, disk->jobs.clear(), disk->waiting = 0;  // 자리가 나기를 기다리는 쪽이 있다
+        }
         const std::lock_guard guard(all->lock);
         all->count--, all->gone.notify_all();
     }).detach();
@@ -485,6 +494,59 @@ void Recording::flush(const fs::path& name, std::shared_ptr<void> claim) {
         }
     }
     end(Progress::Slow);
+}
+
+// ---- 새로 짓기 ----
+RecordingWriter::RecordingWriter(const fs::path& folder, const RecordingHead& like) : disk(std::make_shared<Recording::Disk>(progress, fs::absolute(folder))) {
+    head.game = like.game, head.protocol = like.protocol, head.server = like.server, head.date = like.date;
+    Recording::Disk::launch(disk);
+}
+RecordingWriter::~RecordingWriter() {
+    { const std::lock_guard guard(disk->lock); disk->closing = true; }
+    disk->wake.notify_one();
+}
+bool RecordingWriter::room() const {
+    const std::lock_guard guard(disk->lock);
+    return disk->broken || disk->waiting < Recording::waiting / 4;
+}
+void RecordingWriter::add(double seconds, State state, int id, const Bytes& body) {
+    if (ms < 0) zero = seconds, ms = 0;
+    ms = std::max(ms, int(std::lround(std::clamp((seconds - zero) * 1000, 0., 2e9))));
+    if ((state != State::Own && (pending.data.size() >= kChunk || ms - from.ms >= kEvery)) || pending.data.size() >= 32 * kChunk) flush();  // 읽는 쪽은 64 MB 까지만 받는다
+    if (pending.data.empty()) from.tick = ticks, from.ms = ms;
+    const Bytes* out = &body;
+    Bytes tick;
+    if (state == State::Tick) id = ++ticks, tick = Writer().i32(ms).u8(!body.empty() && body[0]).data, out = &tick;
+    if (state == State::Own && id == Own::Start) begun = true, head.startTick = ticks, head.startMs = ms;
+    if (const bool setup = state == State::Configuration; (setup || state == State::Play) && id == (setup ? int(config::RESOURCE_PACK_PUSH) : int(in_::RESOURCE_PACK_PUSH))) try {
+        Reader r(body);
+        const Uuid pack = r.uuid();
+        r.utf();
+        const std::string hash = RecordingHead::hash(r.utf(40));
+        if (head.packs.size() < kPacks && std::none_of(head.packs.begin(), head.packs.end(), [&](const auto& one) { return one.id == pack && one.hash == hash; })) head.packs.push_back({pack, hash});
+    } catch (const ProtocolError&) {}
+    if (state == State::Own && id == Own::Pack) try {
+        Reader r(body);
+        const Uuid pack = r.uuid();
+        const std::string hash = RecordingHead::hash(r.utf(40));
+        for (auto& one : head.packs) if (one.id == pack && one.hash.empty()) one.hash = hash;
+    } catch (const ProtocolError&) {}
+    pending.u8(int(state)).i32(id).i32(std::int32_t(out->size())).raw(out->data(), out->size());
+}
+void RecordingWriter::flush(const fs::path& name, std::shared_ptr<void> claim) {
+    if (pending.data.empty() && name.empty()) return;
+    head.ticks = ticks, head.ms = std::max(0, ms);
+    Recording::Disk::Job job{head.bytes(), std::exchange(pending.data, {}), {0, from.tick, from.ms, head.ticks, head.ms}, head.ms - head.startMs, name, std::move(claim)};
+    {
+        const std::lock_guard guard(disk->lock);
+        if (!disk->broken) disk->waiting += job.raw.size(), disk->jobs.push_back(std::move(job));
+    }
+    disk->wake.notify_one();
+}
+void RecordingWriter::finish(const fs::path& file, std::shared_ptr<void> claim) {
+    flush(file, std::move(claim)), progress->turn(RecordingProgress::Saving);
+    { const std::lock_guard guard(disk->lock); disk->closing = true; }
+    disk->wake.notify_one();
 }
 
 void Recording::end(Progress::Stage why) {
