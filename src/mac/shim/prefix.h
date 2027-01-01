@@ -11,6 +11,10 @@
 #include <string>
 #include <strings.h>
 #include <system_error>
+#include <algorithm>
+#include <dispatch/dispatch.h>
+#include <execution>
+#include <iterator>
 #include <unistd.h>
 #include <wchar.h>
 #include <wctype.h>
@@ -23,12 +27,38 @@
 #define _fileno fileno
 #define _dup2 dup2
 #define swprintf_s(to, ...) swprintf((to), sizeof(to) / sizeof *(to), __VA_ARGS__)
+#define sscanf_s sscanf
+#define _mkgmtime timegm
+#define _locale_t locale_t
+#define _towlower_l towlower_l
+#define _towupper_l towupper_l
+#define _create_locale(kind, name) newlocale(LC_CTYPE_MASK, "en_US.UTF-8", nullptr)
+inline int fopen_s(std::FILE** out, const char* at, const char* how) { return (*out = std::fopen(at, how)) ? 0 : errno; }
+template <std::size_t N> int getenv_s(std::size_t* n, char (&out)[N], const char* name) {
+    const char* v = std::getenv(name);
+    *n = v ? std::char_traits<char>::length(v) + 1 : 0;
+    if (out[0] = 0; *n > N) return ERANGE;
+    for (std::size_t i = 0; i < *n; i++) out[i] = v[i];
+    return 0;
+}
 inline int localtime_s(std::tm* out, const std::time_t* t) { return localtime_r(t, out) ? 0 : EINVAL; }
 inline int gmtime_s(std::tm* out, const std::time_t* t) { return gmtime_r(t, out) ? 0 : EINVAL; }
 inline std::wstring macWide(const char* s) { return std::filesystem::path(s).wstring(); }
 inline int _wcsicmp(const wchar_t* a, const wchar_t* b) { return wcscasecmp(a, b); }
 inline int _wcsicmp(const char* a, const wchar_t* b) { return wcscasecmp(macWide(a).c_str(), b); }
 inline int _wcsicmp(const char* a, const char* b) { return wcscasecmp(macWide(a).c_str(), macWide(b).c_str()); }
+namespace std {  // 여러 스레드로 나누는 셈. 맥의 표준 라이브러리에는 아직 없어 맥의 것(GCD)으로 한다
+namespace execution { struct MacPar {}; inline constexpr MacPar par{}; }
+template <class It, class F> void for_each(const execution::MacPar&, It a, It b, F f) {
+    struct Work { It at; F& f; } work{a, f};
+    dispatch_apply_f(size_t(b - a), DISPATCH_APPLY_AUTO, &work, [](void* p, size_t i) { auto& w = *static_cast<Work*>(p); w.f(w.at[ptrdiff_t(i)]); });
+}
+template <class It, class Out, class F> Out transform(const execution::MacPar&, It a, It b, Out out, F f) {
+    struct Work { It at; Out to; F& f; } work{a, out, f};
+    dispatch_apply_f(size_t(b - a), DISPATCH_APPLY_AUTO, &work, [](void* p, size_t i) { auto& w = *static_cast<Work*>(p); w.to[ptrdiff_t(i)] = w.f(w.at[ptrdiff_t(i)]); });
+    return out + (b - a);
+}
+}
 namespace std {  // libc++ 에는 소수를 읽는 from_chars 가 없다. strtod 는 나라마다 소수점이 달라 늘 "C" 로 읽는다
 template <class T, enable_if_t<is_floating_point_v<T>, int> = 0> from_chars_result from_chars(const char* a, const char* b, T& out) {
     const char* p = a;

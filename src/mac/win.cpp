@@ -1,6 +1,7 @@
 // 맥의 빌드에서만: shim/windows.h 의 몸통
 #include <windows.h>
 #include <psapi.h>
+#include <windns.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -17,9 +18,11 @@
 #include <map>
 #include <mutex>
 #include <pthread.h>
+#include <resolv.h>
 #include <spawn.h>
 #include <string>
 #include <sys/file.h>
+#include <copyfile.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/stdio.h>
@@ -401,3 +404,60 @@ BOOL GetProcessMemoryInfo(HANDLE, PROCESS_MEMORY_COUNTERS* out, DWORD size) {
     if (size >= sizeof(PROCESS_MEMORY_COUNTERS_EX)) static_cast<PROCESS_MEMORY_COUNTERS_EX*>(out)->PrivateUsage = info.phys_footprint;
     return TRUE;
 }
+
+// ---- 그 밖의 작은 것 ----
+int CompareStringOrdinal(const wchar_t* a, int n, const wchar_t* b, int m, BOOL ignoreCase) {
+    for (int i = 0; i < n && i < m; i++) {
+        const wint_t x = ignoreCase ? towupper(wint_t(a[i])) : wint_t(a[i]), y = ignoreCase ? towupper(wint_t(b[i])) : wint_t(b[i]);
+        if (x != y) return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+    }
+    return n == m ? CSTR_EQUAL : n < m ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+}
+DWORD CharLowerBuffW(wchar_t* text, DWORD n) {
+    for (DWORD i = 0; i < n; i++) text[i] = wchar_t(towlower(wint_t(text[i])));
+    return n;
+}
+int LCMapStringEx(const wchar_t*, DWORD how, const wchar_t* in, int n, wchar_t* out, int room, void*, void*, LPARAM) {
+    const int size = n < 0 ? int(wcslen(in)) + 1 : n;
+    if (!out || !room) return size;
+    if (size > room) return last = ERROR_INSUFFICIENT_BUFFER, 0;
+    for (int i = 0; i < size; i++) out[i] = wchar_t(how & LCMAP_UPPERCASE ? towupper(wint_t(in[i])) : towlower(wint_t(in[i])));
+    return size;
+}
+BOOL SystemTimeToFileTime(const SYSTEMTIME* in, FILETIME* out) {
+    std::tm t{};
+    t.tm_year = in->wYear - 1900, t.tm_mon = in->wMonth - 1, t.tm_mday = in->wDay, t.tm_hour = in->wHour, t.tm_min = in->wMinute, t.tm_sec = in->wSecond;
+    const std::tm asked = t;
+    const time_t at = timegm(&t);
+    if (t.tm_mday != asked.tm_mday || t.tm_mon != asked.tm_mon || t.tm_hour != asked.tm_hour || t.tm_min != asked.tm_min || t.tm_sec != asked.tm_sec || in->wMilliseconds > 999) return FALSE;  // 없는 날짜
+    const ULONGLONG v = ULONGLONG(LONGLONG(at) + 11644473600ll) * 10000000ull + in->wMilliseconds * 10000ull;
+    return *out = {DWORD(v & 0xffffffff), DWORD(v >> 32)}, TRUE;
+}
+BOOL CreateDirectoryW(const WinPath& at, void*) { return mkdir(at.c_str(), 0755) == 0 || fail(); }
+BOOL CreateHardLinkW(const WinPath& to, const WinPath& from, void*) { return link(from.c_str(), to.c_str()) == 0 || fail(); }
+BOOL CopyFileW(const WinPath& from, const WinPath& to, BOOL keep) { return copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_DATA | (keep ? COPYFILE_EXCL : 0)) == 0 || fail(); }
+void* LocalFree(void* p) { return std::free(p), nullptr; }
+void GetSystemInfo(SYSTEM_INFO* out) { out->dwNumberOfProcessors = DWORD(sysconf(_SC_NPROCESSORS_ONLN)); }
+
+int DnsQuery_A(const char* name, WORD type, DWORD, void*, PDNS_RECORDA* out, void*) {
+    unsigned char answer[4096];
+    *out = nullptr;
+    struct __res_state state{};
+    if (type != DNS_TYPE_SRV || res_ninit(&state)) return 1;
+    const int n = res_nquery(&state, name, ns_c_in, ns_t_srv, answer, sizeof answer);
+    res_nclose(&state);
+    ns_msg message;
+    if (n <= 0 || ns_initparse(answer, n, &message)) return 9003;
+    PDNS_RECORDA* to = out;
+    for (int i = 0; i < ns_msg_count(message, ns_s_an); i++) {
+        ns_rr r;
+        if (ns_parserr(&message, ns_s_an, i, &r) || ns_rr_type(r) != ns_t_srv || ns_rr_rdlen(r) < 7) continue;
+        const unsigned char* d = ns_rr_rdata(r);
+        auto* one = new DNS_RECORDA{};
+        if (dn_expand(ns_msg_base(message), ns_msg_end(message), d + 6, one->name, sizeof one->name) < 0) { delete one; continue; }
+        one->wType = DNS_TYPE_SRV, one->Data.SRV = {one->name, WORD(d[0] << 8 | d[1]), WORD(d[2] << 8 | d[3]), WORD(d[4] << 8 | d[5])};
+        *to = one, to = &one->pNext;
+    }
+    return *out ? 0 : 9003;
+}
+void DnsFree(void* list, DNS_FREE_TYPE) { for (auto* r = static_cast<PDNS_RECORDA>(list); r;) delete std::exchange(r, r->pNext); }

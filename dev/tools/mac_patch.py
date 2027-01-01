@@ -1,0 +1,30 @@
+# 맥의 빌드가 베낀 소스에서만 바꾸는 자리 (mac_build.py). 윈도우의 소스는 그대로 둔다
+#   EVERY: 모든 파일에서 (정규식, 새 글) · PATCH: 파일마다 (옛 글, 새 글). 꼭 한 번 나와야 한다 · CUT: 파일마다 (여기부터, 여기까지, 새 글). 둘 다 지운다
+EVERY = [(r'\.native\(\)', '.wstring()')]  # 맥의 fs::path 는 안에 char 를 든다
+PATCH = {
+    'gpu.h': [('class RenderPass {\npublic:\n    struct Color { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\n    struct Depth { const Texture* texture = nullptr; std::optional<float> clear; };\n',
+               'struct PassColor { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\nstruct PassDepth { const Texture* texture = nullptr; std::optional<float> clear; };\nclass RenderPass {\npublic:\n    using Color = PassColor;\n    using Depth = PassDepth;\n')],
+    'app/client.cpp': [('#include "crash.h"\n', '#include "../mac/app_crash.h"\n#include "../mac/mac.h"\n'), ('#include "sampler.h"\n', '#include "../mac/app_sampler.h"\n'),
+                       ('L"\\" " + PathGetArgsW(GetCommandLineW())', 'L"\\" " + mc::mac::args(argc, argv)'),
+                       ('    if (!plain) SetCurrentProcessExplicitAppUserModelID(L"" APP_NAME ".Game");', '')],
+    'window.cpp': [('SDL_PROP_WINDOW_WIN32_HWND_POINTER', 'SDL_PROP_WINDOW_COCOA_WINDOW_POINTER')],
+    'addons/shaders/cache.cpp': [('previous=std::min(stored,fs::file_size(path))', 'previous=std::min<std::uint64_t>(stored,fs::file_size(path))'), ('stored-=std::min(n,stored)', 'stored-=std::min<std::uint64_t>(n,stored)')],
+    'addons/addons.cpp': [(' || type == fs::file_type::junction', '')],
+    'server_list.cpp': [('std::ofstream f(temp, std::ios::binary);', 'std::ofstream f(std::filesystem::path(temp), std::ios::binary);')],
+    'chat_signing_keys.cpp': [('std::ofstream file(temp, std::ios::binary);', 'std::ofstream file(std::filesystem::path(temp), std::ios::binary);')],
+    'world_view_debug.cpp': [('"C++17 (MSVC " + std::to_string(_MSC_VER) + ")"', '"C++17 (Clang " + std::to_string(__clang_major__) + ")"')],
+    'update.cpp': [('bool newer(const Release& r, const fs::path& exe) { return r.published > builtAt(exe) && sha256Hex(contents(exe)) != r.sha256; }', 'bool newer(const Release&, const fs::path&) { return false; }  // 맥의 앱은 아직 스스로 바꾸지 않는다')],
+    'install.cpp': [('#include <commctrl.h>\n#include <shlobj.h>\n#include <shobjidl.h>\n', '#include "mac/mac.h"\n'), ('        bundle = Pack::open(exe);\n', '        bundle = Pack::open(mac::bundle(exe));\n'),
+                    ('exe.parent_path() / "bin"', 'mac::root() / "bin"'), ('f.root = exe.parent_path()', 'f.root = mac::root()')],
+}
+CUT = {
+    'app/client.cpp': [('extern "C" __declspec(dllimport) HRESULT WINAPI SetCurrent', 'far 를 쓴다\n', ''), ('extern "C" __declspec(dllimport) wchar_t* __stdcall PathGetArgsW', '부딪친다\n', ''),
+                       ('unsigned long run(const fs::path& program', 'return CloseHandle(child.hThread), CloseHandle(child.hProcess), code;\n}\n', 'unsigned long run(const fs::path& program, const std::wstring& args, bool wait = false) { return mc::mac::run(program, args, wait); }\n'),
+                       ('    watched = GetFileType(', '        watched = true;\n    }\n', '    watched = mc::mac::watched();\n'), ('    if (away) SetWindowPos(', 'SWP_SHOWWINDOW);\n', '')],
+    'window.cpp': [('    const HWND h = static_cast<HWND>(handle());\n', 'ICON_SMALL, 0));\n', '')],
+    'addons/shaders/cache.cpp': [('int cores() {\n', '    return n?n:1;\n}\n', 'int cores() { return std::max(1, int(std::thread::hardware_concurrency())); }\n')],
+    'update.cpp': [('std::int64_t builtAt(const fs::path& exe) {\n', ': 0;\n}\n', 'std::int64_t builtAt(const fs::path&) { return 0; }\n')],
+    'install.cpp': [('HRESULT CALLBACK dialog(HWND window', '    return S_OK;\n}\n', ''), ('        TASKDIALOGCONFIG c{sizeof c};\n', 'TaskDialogIndirect(&c, nullptr, nullptr, nullptr);\n', '        mac::progress(phrase("Preparing game files", "게임 파일을 준비하는 중"), phrase("This happens only once.", "처음 한 번만 합니다."), p.done, p.total, p.finished, p.stop);\n'),
+                    ('    if (wchar_t* roaming = nullptr;', '        CoTaskMemFree(roaming);\n    }\n', '    if (const char* user = std::getenv("HOME")) official = fs::path(user) / "Library/Application Support/minecraft";\n'),
+                    ('    if (version == MC_NAME) return exe;\n', '    return at;\n', '    return version == MC_NAME ? exe : mac::body(exe, version);\n')],
+}

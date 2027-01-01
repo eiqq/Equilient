@@ -10,6 +10,7 @@ using WCHAR = wchar_t; using LONGLONG = long long; using ULONGLONG = unsigned lo
 using LPARAM = std::intptr_t; using WPARAM = std::uintptr_t; using LRESULT = std::intptr_t; using BOOLEAN = unsigned char; using UINT32 = unsigned; using HRESULT = long; using NTSTATUS = long;
 using HANDLE = void*; using HWND = void*; using HMODULE = void*; using HINSTANCE = void*; using LPVOID = void*; using LPCWSTR = const wchar_t*; using LPWSTR = wchar_t*; using PUCHAR = unsigned char*; using PWSTR = wchar_t*;
 using FARPROC = void (*)();
+using DWORD_PTR = std::uintptr_t; using LONG_PTR = std::intptr_t; using PCWSTR = const wchar_t*; using LPCSTR = const char*; using HRSRC = void*; using LPOLESTR = wchar_t*;
 union LARGE_INTEGER { struct { unsigned LowPart; int HighPart; }; LONGLONG QuadPart; };
 struct FILETIME { DWORD dwLowDateTime, dwHighDateTime; };
 struct SYSTEMTIME { WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds; };
@@ -124,3 +125,33 @@ constexpr int SW_SHOWNORMAL = 1, SW_HIDE = 0;
 HINSTANCE ShellExecuteW(HWND, const wchar_t* verb, const WinPath& what, const wchar_t*, const wchar_t*, int);  // 폴더, 파일, 주소를 여는 것만
 struct MEMORYSTATUSEX { DWORD dwLength, dwMemoryLoad; ULONGLONG ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual; };
 BOOL GlobalMemoryStatusEx(MEMORYSTATUSEX* out);
+
+// ---- 그 밖의 작은 것 ----
+constexpr int CSTR_LESS_THAN = 1, CSTR_EQUAL = 2, CSTR_GREATER_THAN = 3;
+int CompareStringOrdinal(const wchar_t* a, int n, const wchar_t* b, int m, BOOL ignoreCase);
+DWORD CharLowerBuffW(wchar_t* text, DWORD n);
+constexpr const wchar_t* LOCALE_NAME_INVARIANT = L"";
+constexpr DWORD LCMAP_LOWERCASE = 0x100, LCMAP_UPPERCASE = 0x200;
+int LCMapStringEx(const wchar_t*, DWORD how, const wchar_t* in, int n, wchar_t* out, int room, void*, void*, LPARAM);
+BOOL SystemTimeToFileTime(const SYSTEMTIME* in, FILETIME* out);
+BOOL CreateDirectoryW(const WinPath& at, void*);
+BOOL CreateHardLinkW(const WinPath& to, const WinPath& from, void*);
+BOOL CopyFileW(const WinPath& from, const WinPath& to, BOOL keep);
+inline void SecureZeroMemory(void* p, std::size_t n) { for (volatile unsigned char* b = static_cast<unsigned char*>(p); n; n--) *b++ = 0; }
+void* LocalFree(void* p);
+struct SYSTEM_INFO { DWORD dwNumberOfProcessors; };
+void GetSystemInfo(SYSTEM_INFO* out);
+struct RECT { LONG left, top, right, bottom; };
+inline BOOL GetClientRect(HWND, RECT* out) { return *out = {}, TRUE; }  // 창 위에 띄우는 유튜브에만 쓴다. 맥에는 아직 없다
+inline BOOL IsIconic(HWND) { return FALSE; }
+HWND GetForegroundWindow();
+struct SHFILEOPSTRUCTW { HWND hwnd; UINT wFunc; const wchar_t *pFrom, *pTo; UINT fFlags; BOOL fAnyOperationsAborted; };
+enum : UINT { FO_DELETE = 3, FOF_SILENT = 4, FOF_NOCONFIRMATION = 0x10, FOF_ALLOWUNDO = 0x40, FOF_NOERRORUI = 0x400, FOF_WANTNUKEWARNING = 0x4000 };
+int SHFileOperationW(SHFILEOPSTRUCTW* job);  // 휴지통으로 보내는 것만
+constexpr UINT MB_ICONERROR = 0x10, MB_ICONWARNING = 0x30, MB_YESNO = 4;
+int MessageBoxW(HWND, const WinPath& text, const WinPath& title, UINT);
+constexpr DWORD STD_INPUT_HANDLE = DWORD(-10), STD_OUTPUT_HANDLE = DWORD(-11), ATTACH_PARENT_PROCESS = DWORD(-1), ASFW_ANY = DWORD(-1);
+inline BOOL AllowSetForegroundWindow(DWORD) { return TRUE; }
+inline BOOL SetConsoleOutputCP(UINT) { return TRUE; }
+inline BOOL EmptyWorkingSet(HANDLE) { return TRUE; }
+constexpr int THREAD_PRIORITY_HIGHEST = 2;

@@ -34,3 +34,16 @@ inline int WSAGetLastError() { return errno == EWOULDBLOCK ? EINPROGRESS : errno
 inline int WSAPoll(WSAPOLLFD* fds, unsigned n, int ms) { return poll(fds, nfds_t(n), ms); }
 inline int closesocket(SOCKET s) { return close(s); }
 inline int ioctlsocket(SOCKET s, unsigned long what, u_long* on) { int v = int(*on); return ioctl(s, what, &v); }
+// 길이를 int 로, 기다리는 시간을 밀리초로 주는 윈도우의 모양도 받는다
+#define SO_EXCLUSIVEADDRUSE SO_KEEPALIVE  // 맥은 SO_REUSEADDR 를 켜지 않으면 본래 혼자 쓴다. 해가 없는 것을 대신 켠다
+inline int getsockname(int s, sockaddr* out, int* n) { socklen_t k = socklen_t(*n); const int r = getsockname(s, out, &k); return *n = int(k), r; }
+inline int getsockopt(int s, int level, int name, char* out, int* n) { socklen_t k = socklen_t(*n); const int r = getsockopt(s, level, name, static_cast<void*>(out), &k); return *n = int(k), r; }
+inline int select(int, fd_set* r, fd_set* w, fd_set* e, const timeval* t) { timeval copy = t ? *t : timeval{}; return select(FD_SETSIZE, r, w, e, t ? &copy : nullptr); }
+inline int setsockopt(int s, int level, int name, const char* v, std::size_t n) {
+    if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO) && n == sizeof(DWORD)) {
+        const DWORD ms = *reinterpret_cast<const DWORD*>(v);
+        const timeval t{time_t(ms / 1000), suseconds_t(ms % 1000 * 1000)};
+        return setsockopt(s, level, name, static_cast<const void*>(&t), socklen_t(sizeof t));
+    }
+    return setsockopt(s, level, name, static_cast<const void*>(v), socklen_t(n));
+}

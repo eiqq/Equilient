@@ -11,6 +11,7 @@ using __m128i = int32x4_t;
 #define _MM_SHUFFLE(d, c, b, a) (((d) << 6) | ((c) << 4) | ((b) << 2) | (a))
 #define _mm_shuffle_ps(a, b, i) __builtin_shufflevector((a), (b), (i) & 3, ((i) >> 2) & 3, (((i) >> 4) & 3) + 4, (((i) >> 6) & 3) + 4)
 #define _mm_alignr_epi8(a, b, n) vreinterpretq_s32_u8(vextq_u8(vreinterpretq_u8_s32(b), vreinterpretq_u8_s32(a), (n)))
+#define _MM_TRANSPOSE4_PS(a, b, c, d) macSse::transpose((a), (b), (c), (d))
 #define _mm_insert_ps(a, b, i) macSse::insert<(i)>((a), (b))
 inline __m128 _mm_add_ps(__m128 a, __m128 b) { return vaddq_f32(a, b); }
 inline __m128 _mm_mul_ps(__m128 a, __m128 b) { return vmulq_f32(a, b); }
@@ -35,6 +36,11 @@ inline int _mm_movemask_ps(__m128 a) {
 }
 inline void _mm_sfence() { __sync_synchronize(); }
 namespace macSse {
+inline void transpose(__m128& a, __m128& b, __m128& c, __m128& d) {
+    const float32x4x2_t x = vtrnq_f32(a, b), y = vtrnq_f32(c, d);
+    a = vcombine_f32(vget_low_f32(x.val[0]), vget_low_f32(y.val[0])), b = vcombine_f32(vget_low_f32(x.val[1]), vget_low_f32(y.val[1]));
+    c = vcombine_f32(vget_high_f32(x.val[0]), vget_high_f32(y.val[0])), d = vcombine_f32(vget_high_f32(x.val[1]), vget_high_f32(y.val[1]));
+}
 template <int I> __m128 insert(__m128 a, __m128 b) {  // _mm_insert_ps: b 의 한 칸을 a 의 한 칸에, 그리고 지울 칸들
     float to[4], from[4];
     vst1q_f32(to, a), vst1q_f32(from, b), to[(I >> 4) & 3] = from[(I >> 6) & 3];

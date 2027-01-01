@@ -1,14 +1,10 @@
 # 맥에서 본체를 컴파일한다: python3 dev/tools/mac_build.py [프로그램]
 #   소스를 고르는 규칙은 build.py 와 같다 (X.h 옆의 X.cpp 와 X_*.cpp)
-#   윈도우판이 먼저다. 윈도우의 소스는 고치지 않고, build/mac-src 에 베껴 아래의 PATCH 만 바꾼 것을 컴파일한다. src/mac/shim 이 윈도우의 헤더를 대신하고, src/mac/<이름>.cpp 나 .mm 이 있으면 src/<이름>.cpp 대신 그것이 들어간다
+#   윈도우판이 먼저다. 윈도우의 소스는 고치지 않고, build/mac-src 에 베껴 mac_patch.py 에 적은 곳만 바꾼 것을 컴파일한다. src/mac/shim 이 윈도우의 헤더를 대신하고, src/mac/<이름>.cpp 나 .mm 이 있으면 src/<이름>.cpp 대신 그것이 들어간다
 import concurrent.futures, functools, os, pathlib, re, subprocess, sys
 import shutil
 root = pathlib.Path(__file__).resolve().parents[2]; os.chdir(root)
-EVERY = [(r'\.native\(\)', '.wstring()')]  # 맥의 fs::path 는 안에 char 를 든다
-PATCH = {  # 파일: [(윈도우의 글, 맥의 글)]. 윈도우의 소스가 바뀌어 맞지 않으면 여기서 멈춘다
-    'gpu.h': [('class RenderPass {\npublic:\n    struct Color { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\n    struct Depth { const Texture* texture = nullptr; std::optional<float> clear; };\n',
-               'struct PassColor { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\nstruct PassDepth { const Texture* texture = nullptr; std::optional<float> clear; };\nclass RenderPass {\npublic:\n    using Color = PassColor;\n    using Depth = PassDepth;\n')],
-}
+sys.path.insert(0, str(root / 'dev/tools')); from mac_patch import CUT, EVERY, PATCH
 copy = root / 'build/mac-src'; shutil.rmtree(copy, ignore_errors=True); shutil.copytree(root / 'src', copy / 'src'); os.symlink(root / 'third_party', copy / 'third_party')
 for f in (copy / 'src').rglob('*'):
     if f.suffix not in ('.cpp', '.h') or 'mac' in f.relative_to(copy / 'src').parts: continue
@@ -17,10 +13,16 @@ for f in (copy / 'src').rglob('*'):
     for a, b in PATCH.get(f.relative_to(copy / 'src').as_posix(), []):
         if text.count(a) != 1: sys.exit(f'{f.name}: 바꿀 글이 {text.count(a)}번 나옴: {a[:70]!r}')
         text = text.replace(a, b)
+    for a, b, new in CUT.get(f.relative_to(copy / 'src').as_posix(), []):
+        if text.count(a) != 1 or b not in text[text.index(a):]: sys.exit(f'{f.name}: 도려낼 자리가 없음: {a[:70]!r}')
+        at = text.index(a); text = text[:at] + new + text[text.index(b, at) + len(b):]
     f.write_bytes(text.encode('utf-8'))
+for v in ('data',):  # 게임에서 뽑은 표는 저장소에 없다. 소스에 통째로 들어가는 것만 빈 것으로 두고, 나눠 줄 것을 만들 때 진짜를 넣는다
+    spawn = copy / v / 'detail_spawn_ids.tsv'; spawn.parent.mkdir(exist_ok=True); real = root / 'data/detail_spawn_ids.tsv'
+    spawn.write_bytes(real.read_bytes() if real.exists() else b'G("", 0)\nL("", 0)\n')
 os.chdir(copy)
 S = pathlib.Path('src'); out = root / 'build/mac-obj'; out.mkdir(parents=True, exist_ok=True)
-FLAGS = '-std=c++17 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -I src/mac/shim -include src/mac/shim/prefix.h -Wall -Wno-unknown-pragmas -Wno-format -ferror-limit=0'.split()
+FLAGS = '-std=c++17 -fobjc-arc -mmacosx-version-min=12.0 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -I src/mac/shim -include src/mac/shim/prefix.h -Wall -Wno-unknown-pragmas -Wno-format -ferror-limit=0'.split()
 norm = lambda p: pathlib.Path(os.path.normpath(p))
 
 @functools.lru_cache(None)
@@ -43,7 +45,7 @@ def units(main):
         c = todo.pop()
         if c not in seen: seen[c] = True; todo += sorted(needs(c))
     mine = {p.stem: p for p in (S / 'mac').glob('*') if p.suffix in ('.cpp', '.mm')}
-    return [mine.pop(c.stem, c) if c.parent.name != 'app' else c for c in seen] + [p for p in mine.values() if p.stem == 'win']
+    return [mine.pop(c.stem, c) if c.parent.name != 'app' else c for c in list(seen)] + [p for p in mine.values() if not (S / f'{p.stem}.cpp').exists() and not list(S.glob(f'addons/**/{p.stem}.cpp'))]
 def compile(c):
     r = subprocess.run(['clang++', *FLAGS, '-c', str(c), '-o', str(out / ('_'.join(c.parts[1:]) + '.o'))], capture_output=True, encoding='utf-8', errors='replace')
     return c, [l for l in r.stderr.splitlines() if ' error: ' in l]
