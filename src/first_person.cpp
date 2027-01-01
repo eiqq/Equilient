@@ -34,6 +34,9 @@ void FirstPerson::protect(std::int64_t seed) {
 void FirstPerson::tick() {
     const Entity* me = a.game.entities.find(a.game.playerId);
     if (!me) return;
+    effects.tick();
+    if (life != a.game.lives) life = a.game.lives, hands = {}, lastSwing = 0;  // 바닐라는 부활하거나 월드를 옮길 때마다 LocalPlayer 를 새로 만들고, 불사의 토템 연출만 넘겨준다
+    if (!a.game.ready) return;  // LocalPlayer.tick
     if (lastSwing != me->swing.serial) {
         using Swing = FirstPersonHands::Swing;
         const auto& s = me->swing;
@@ -50,7 +53,6 @@ void FirstPerson::tick() {
     in.swapScale = std::clamp((float(a.play.swapTicks()) + 1) / float(1.0 / me->attribute("minecraft:attack_speed", 4) * 20), 0.0f, 1.0f);
     in.pitch = me->xRot, in.yaw = me->yRot;
     hands.tick(in);
-    effects.tick();
 }
 
 FirstPersonView FirstPerson::view(const EntityView* seen, float partial, float depthFar, bool fluid) const {
