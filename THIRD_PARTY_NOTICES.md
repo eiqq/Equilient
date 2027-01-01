@@ -8,6 +8,7 @@ Equilient uses the software below. Each project keeps its own license.
 | [shaderc](https://github.com/google/shaderc), with [glslang](https://github.com/KhronosGroup/glslang) and [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) | Apache 2.0, BSD and others | `shaderc.dll` in builds |
 | [FreeType](https://freetype.org) | FreeType License | `freetype.dll` in builds |
 | [OpenAL Soft](https://github.com/kcat/openal-soft) | LGPL 2.0 or later | `OpenAL.dll` in builds |
+| [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | Apache 2.0 | `libMoltenVK.dylib` in builds for macOS |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | Apache 2.0 or MIT | `third_party/vulkan` |
 | [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | MIT | `third_party/vma` |
 | [volk](https://github.com/zeux/volk) | MIT | `third_party/volk` |
