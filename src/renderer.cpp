@@ -158,12 +158,24 @@ void Renderer::blank(const gpu::TexturePtr& color, const gpu::TexturePtr& depth)
     assets->drawer.skins.poll();
 }
 
+void Renderer::absent(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time) {
+    blank(color, depth);
+    FirstPersonView view;
+    const Fluid in = fluidAt(game.camera(time.camera));
+    view.fluid = in == Fluid::Water || in == Fluid::Lava;
+    game.cameraDeath(view.dead, view.deathTime, time.camera);
+    seen.fov = view.modifiedFov(options.fov * game.fovModifier(time.camera), options);
+    if (game.zoom != 1) seen.fov = float(2 * std::atan(std::tan(double(seen.fov * kDegToRad) / 2) / game.zoom) / double(kDegToRad));
+    seen.camera = game.camera(time.camera), seen.camera.projection = Mat4::perspective(seen.fov, float(color->width) / float(color->height), 0.05f, 1024);
+    hit = interaction ? interaction->target(time.player) : HitResult{};
+}
+
 FirstPerson* Renderer::play(const Interaction& i, ThirdPerson* third, Maps* mapItems) {
     interaction = &i, eyes = third, maps = mapItems;
     self = std::make_unique<FirstPerson>(FirstPerson::Assets{game, options, i, assets->drawer, assets->itemModels, assets->blockModels, assets->atlases});
     Assets& a = *assets;
     a.entities.eyes = third, a.entities.play = &i;
-    a.blockEntities.play = &i;
+    a.blockEntities.play = &i, a.blockEntities.clear();  // 재웠다 깨운 장면이면 열리던 상자가 그사이에 닫혔을 수 있다
     if (maps) {
         maps->reload({gfx.device, a.textures, a.atlases.at("minecraft:map_decorations").atlas, a.fonts, a.font, a.language, &a.atlases, &a.drawer.skins});
         self->bind(*maps), a.entities.bind(*maps);

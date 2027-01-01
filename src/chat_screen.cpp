@@ -130,6 +130,17 @@ void ChatScreen::insertText(const std::string& text, bool replace) {
     if (replace) input->setValue(text);
     else input->insertText(text);
 }
+bool ChatScreen::tellsKey(const KeyPress& e) const {  // 치는 글을 드러내지 않는 것만: Tab, PageUp, PageDown, F1~F12. 로그인 명령어를 치는 동안에는 그것도 안 된다
+    if (!textArea()) return true;
+    const bool quiet = e.key == 43 || e.key == 75 || e.key == 78 || (e.key >= 58 && e.key <= 69);
+    if (!quiet || e.mods.control() || !input) return false;
+    const auto typed = ChatSession::normalize(input->value());
+    return typed.empty() || typed[0] != '/' || !ChatSession::signIn(typed);
+}
+bool ChatScreen::completes() const {  // 빈칸에서도 이름의 목록은 뜨지만 치던 것을 완성하는 것은 아니다
+    const auto& r = session.commands.result;
+    return !choices.empty() || (input && !input->value().empty() && input->value()[0] == '/') || (!r.pending && !r.suggestions.empty() && r.end > r.start);
+}
 int ChatScreen::page() const { return int(std::floor(chat.focusedHeight*160+20))/lineHeight(chat); }
 void ChatScreen::tick() {
     if (input && revision != session.commands.revision) sync();
@@ -196,10 +207,13 @@ void ChatScreen::addSuggestions() {
     int from = choices.empty() ? cursor : start, to = choices.empty() ? cursor : std::max(end, cursor);
     for (const auto& m : more) from = std::min(from, at(m.from));
     for (auto& c : choices) c.text = part(from, start) + c.text + part(end, to);
+    std::size_t ahead = 0;  // 앞에 놓기로 한 것의 수
     for (auto& m : more) {
         auto text = part(from, at(m.from)) + m.text + part(cursor, to);
-        if (std::any_of(choices.begin(), choices.end(), [&](const auto& c) { return c.text == text; })) continue;
-        choices.push_back({std::move(text), m.tooltip ? std::optional<Component>(*m.tooltip) : std::nullopt});
+        auto it = std::find_if(choices.begin(), choices.end(), [&](const auto& c) { return c.text == text; });
+        if (it == choices.end()) it = choices.insert(choices.end(), {std::move(text), m.tooltip ? std::optional<Component>(*m.tooltip) : std::nullopt});
+        if (!m.first || std::size_t(it - choices.begin()) < ahead) continue;
+        std::rotate(choices.begin() + std::ptrdiff_t(ahead), it, it + 1), ahead++;
     }
     start = from, end = to;
 }
@@ -279,32 +293,53 @@ bool ChatScreen::scrolled(double x, double y, double, double dy) {
     else hud.scrollChat(int(dy*(shift ? 1 : 7)));
     return true;
 }
+std::vector<ChatScreen::Row> ChatScreen::rows() const {  // hit 과 같은 자리
+    std::vector<Row> out;
+    if (!host.font || chat.scale <= 0) return out;
+    const float scale = float(chat.scale);
+    const int bottom = int(std::floor(float(height-40)/scale)), step = lineHeight(chat);
+    const float slide = hud.chatShift(step,scale);
+    int i = 0;
+    for (const auto& row : hud.chatRows(page()+(slide > 0))) {
+        Row r{row.serial, row.part, row.text, 4*scale, (float(bottom-++i*step)+slide)*scale, 0, 0, scale};
+        if (!row.serial || !row.text || r.y >= float(bottom)*scale) continue;  // 다 내려가 잘린 줄은 보이지 않는다
+        if (!hud.chatSpot(r.x,r.y,r.scale)) break;
+        r.w = float(host.font->width(*row.text))*r.scale, r.h = float(step)*r.scale;
+        out.push_back(r);
+    }
+    std::reverse(out.begin(),out.end());
+    return out;
+}
 ChatScreen::Hit ChatScreen::hit(int x, int y) const {
     if (!host.font || !host.language || chat.scale <= 0) return {};
     float mx = float(x), my = float(y);
     if (hud.custom && !hud.chatPoint(mx, my)) return {};
     float scale = float(chat.scale);
-    const Font::Cursor at{mx,my,scale,4};
-    mx = mx/scale-4, my /= scale;
     int bottom = int(std::floor(float(height-40)/scale)), step = lineHeight(chat);
+    const float slide = hud.chatShift(step,scale);  // 애드온이 소수로 올려 둔 만큼 글줄이 내려가 있다
+    const Font::Cursor at{mx,my-slide*scale,scale,4};
+    mx = mx/scale-4, my /= scale;
     int baseline = int(std::round(8*(1+chat.spacing)-4*chat.spacing));
     Hit out;
-    auto over = [&](int top) { return mx >= 0 && my >= float(top) && my < float(top+9); };
+    auto over = [&](int top, float down = 0) { return mx >= 0 && my-down >= float(top) && my-down < float(top+9); };
     if (chat.queued > 0 && over(bottom+1)) {
         auto text = Component::translatable("chat.queue",{Component::literal(std::to_string(chat.queued))});
         out.queue = mx < float(widgets::width(host,text));
         return out;
     }
     int count = 0;
-    if (visibleLine) for (; count < page(); ++count) {
+    const bool inside = !(slide > 0) || (my >= float(bottom-page()*step) && my < float(bottom));  // 잘린 곳은 누를 수 없다
+    if (visibleLine) for (; count < page()+(slide > 0); ++count) {
         auto row = visibleLine(count);
         if (!row) break;
+        if (!inside) continue;
         const int top = bottom-count*step-baseline;
-        if (over(top) && mx < float(host.font->width(*row))) out.row = count;
+        if (over(top,slide) && mx < float(host.font->width(*row))) out.row = count;
         // 바닐라는 위에서부터 보고 마지막 것을 고른다. 여기는 아래부터라 먼저 나온 것
         if (!out.click) out.click = host.font->under(*row,0,top,at,shift ? insertable : clickable);
         if (!out.hover) out.hover = host.font->under(*row,0,top,at,hoverable);
     }
+    count = std::min(count,page());
     if (chat.restricted && over(bottom-count*step-baseline-1)) {
         int w = widgets::width(host,Component::translatable("chat_screen.restricted"));
         int maxWidth = int(std::ceil(float(int(std::floor(chat.width*280+40)))/scale));

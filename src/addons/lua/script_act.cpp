@@ -173,6 +173,18 @@ int serverColumns(lua_State* l) {
     r.changes.serverColumns = integer(l, 1, 1, 8);
     return r.refresh(false), 0;
 }
+int serverSort(lua_State* l) {  // 여럿이 부르면 마지막 것. "saved" 는 제 부탁을 거둔다
+    static const char* const names[] = {"saved", "recent", "name", "players", "ping", nullptr};
+    static std::uint64_t order = 0;
+    auto& r = script(l).owner;
+    r.changes.serverSort = luaL_checkoption(l, 1, nullptr, names), r.changes.sortOrder = ++order;
+    return r.refresh(false), 0;
+}
+int serverRecent(lua_State* l) {
+    auto& r = script(l).owner;
+    r.changes.serverRecent = integer(l, 1, 0, 20);
+    return r.refresh(false), 0;
+}
 template <bool Adjustments::*What> int flag(lua_State* l) {
     luaL_checktype(l, 1, LUA_TBOOLEAN);
     auto& r = script(l).owner;
@@ -188,7 +200,7 @@ void openAct(lua_State* l) {
     library(l, "player", {{"look", safe<look>}, {"select", safe<selectSlot>}, {"swap", safe<swapSlots>}});
     library(l, "chat", {{"send", safe<chat>}});
     library(l, "screen", {{"close", safe<closeMenu>}, {"title", safe<title>}, {"slots", safe<slots>}, {"click", safe<click>}, {"cursor", safe<cursor>}, {"hovered", safe<hovered>}, {"position", safe<position>},
-                          {"server_columns", safe<serverColumns>}, {"server_address", safe<flag<&Adjustments::serverAddress>>}, {"server_preview", safe<flag<&Adjustments::serverPreview>>}, {"confirm_leave", safe<flag<&Adjustments::confirmLeave>>}});
+                          {"server_columns", safe<serverColumns>}, {"server_sort", safe<serverSort>}, {"server_recent", safe<serverRecent>}, {"server_address", safe<flag<&Adjustments::serverAddress>>}, {"server_preview", safe<flag<&Adjustments::serverPreview>>}, {"confirm_leave", safe<flag<&Adjustments::confirmLeave>>}});
     openContainer(l);
 }
 

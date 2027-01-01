@@ -134,6 +134,30 @@ int shotPicture(lua_State* l) {
     }
     return 1;
 }
+int shotBytes(lua_State* l) {  // 그림을 베껴 뒤에서 만들고, 다 되면 다음 틱에 알린다
+    if (lua_gettop(l) != 3) return luaL_error(l, "shot:bytes expects options and a function");
+    const auto* shot = currentShot(l);
+    luaL_checktype(l, 2, LUA_TTABLE), luaL_checktype(l, 3, LUA_TFUNCTION);
+    static const char* const kinds[] = {"png", "jpg", nullptr};
+    int kind = 1, quality = 85, width = 16384;
+    if (option(l, 2, "kind")) kind = luaL_checkoption(l, -1, nullptr, kinds), lua_pop(l, 1);
+    if (option(l, 2, "quality")) quality = integer(l, -1, 1, 100), lua_pop(l, 1);
+    if (option(l, 2, "width")) width = integer(l, -1, 1, 16384), lua_pop(l, 1);
+    Script& s = script(l);
+    if (!shot || s.encoding.size() >= 2) return lua_pushboolean(l, 0), 1;
+    std::packaged_task<std::optional<std::string>()> job([image = *shot, kind, quality, width]() mutable -> std::optional<std::string> {
+        try {
+            image.flipVertically();
+            for (std::size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = 255;
+            return encodePicture(image, kind == 1, quality, width);
+        } catch (const std::exception&) { return {}; }
+    });
+    lua_settop(l, 3);
+    Script::Encoding one{job.get_future().share(), luaL_ref(l, LUA_REGISTRYINDEX)};
+    try { std::thread(std::move(job)).detach(); } catch (const std::exception&) { return s.forget(one.fn), lua_pushboolean(l, 0), 1; }
+    s.encoding.push_back(std::move(one));
+    return lua_pushboolean(l, 1), 1;
+}
 Picture& need(lua_State* l) {
     auto& p = *static_cast<Picture*>(luaL_checkudata(l, 1, kImage));
     return p;
@@ -368,6 +392,20 @@ Picture* newPicture(lua_State* l, int w, int h) {
 }
 Picture* picture(lua_State* l, int index) { return static_cast<Picture*>(luaL_testudata(l, index, kImage)); }
 
+void Script::pollShots() {
+    for (std::size_t i = 0; i < encoding.size() && !off && !stopping && !owner.stale;) {
+        if (encoding[i].data.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { i++; continue; }
+        const Encoding one = encoding[i];
+        encoding.erase(encoding.begin() + std::ptrdiff_t(i));
+        if (!owner.joined) stopped = false;
+        const auto& data = one.data.get();
+        call([&](lua_State* l) {
+            lua_rawgeti(l, LUA_REGISTRYINDEX, one.fn), forget(one.fn);
+            if (data && data->size() <= kRead) return lua_pushlstring(l, data->data(), data->size()), lua_call(l, 1, 0);
+            lua_pushnil(l), lua_pushstring(l, data ? "picture too large" : "could not make the picture"), lua_call(l, 2, 0);
+        });
+    }
+}
 bool screenshot(const Image& picture) {
     bool save = true;
     for (auto* r = runningHead; r; r = r->next) if (attached(*r) && r->script->wants(Script::Screenshot)) {
@@ -395,7 +433,7 @@ void screenshotSaved(const std::string& path) {
         r->script->fire(Script::ScreenshotSaved, [&](lua_State* l) { return lua_pushlstring(l, path.data(), path.size()), 1; });
 }
 void openShapes(lua_State* l) {
-    methods(l, kShot, {{"copy", safe<copyShot>}, {"picture", safe<shotPicture>}});
+    methods(l, kShot, {{"copy", safe<copyShot>}, {"picture", safe<shotPicture>}, {"bytes", safe<shotBytes>}});
     lua_pop(l, 1);
     methods(l, kImage, {{"set", safe<set>}, {"get", safe<get>}, {"fill", safe<fill>}});
     lua_pop(l, 1);

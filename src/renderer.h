@@ -95,6 +95,7 @@ public:
     // 직접 조작할 때: 손과 흔들림, 조준한 블록의 테두리까지 그린다. 돌려준 것에 틱마다의 일을 알린다. eyes 를 주면 3인칭과 내 몸도
     FirstPerson* play(const Interaction& interaction, ThirdPerson* eyes = nullptr, Maps* maps = nullptr);
     TransientBlocks transient;  // 서버가 잠깐 보여 주는 블록. 패킷은 부르는 쪽이 넣는다
+    void absent(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time);  // render 대신: 세계를 그리지 않고 보는 쪽과 겨눈 것만 맞춰 둔다
     struct Seen { Camera camera; float fov = 70; } seen;  // 지난 render 의 카메라. 투영은 걸을 때의 흔들림을 넣기 전
     bool hitboxes = false, chunkBorders = false;  // F3+B, F3+G
     const DebugScreen* debug = nullptr;

@@ -37,17 +37,19 @@ void ScreenStack::arrange(bool first) {
     auto* now = screen.get();
     now->layout(width, height);
     if (now != screen.get()) return;
-    fresh = first, decorated = now->rebuilt - 1;
+    fresh = first || (std::exchange(early, false) && fresh), decorated = now->rebuilt - 1;
     decorate();
 }
 
 void ScreenStack::decorate() {  // 애드온이 시킨 일을 하는 동안에는 붙이지 못한다. 그때는 settle 이 다시 부른다
     if (!addons::Controls::screen) return void(fresh = false);  // 열 때 듣는 애드온이 없었으면 나중에 와서 막지 못한다
     if (!screen || decorated == screen->rebuilt || addons::Controls::acting) return;
+    if (width <= 0) return void(early = true);  // 켜자마자 연 타이틀은 아직 창의 크기를 모른다
     auto* now = screen.get();
+    const auto info = now->panel();
+    if (!addons::Controls::screens && !(info.name && std::string_view(info.name) == "title")) return void(fresh = false);  // 세션으로 막 돌아왔으면 애드온은 아직 월드 밖이다. 들을 수 있을 때 다시
     decorated = now->rebuilt;
     const bool first = std::exchange(fresh, false);
-    const auto info = now->panel();
     if (info.name && !addons::Controls::screen(host, *now, info, extra) && first && !info.protectedMenu && now == screen.get()) {
         extra.reset();
         now->refused();
@@ -240,8 +242,8 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
     if (screen) {
         const KeyPress press{e.key, e.code, mods, e.repeat};
         Screen* before = screen.get();
-        if (!e.repeat && (down ? e.key && e.key != 41 && !before->textArea() : was.has_value())) {
-            const auto refused = tell({addons::ScreenInput::Key, e.key, down});
+        if (!e.repeat && (down ? e.key && e.key != 41 && before->tellsKey(press) : was.has_value())) {
+            const auto refused = tell({addons::ScreenInput::Key, e.key, down, 0, 0, 0, 0, mods.bits});
             if (screen.get() != before) return;  // 듣는 애드온이 화면을 바꿨다
             if (down && refused) heard[e.key] = *refused;
             if (down ? refused.value_or(false) : *was) return;

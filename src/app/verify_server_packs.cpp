@@ -54,6 +54,26 @@ void zips() {
     auto few = make(false, "", "", -1);
     few[few.size() - 12] = 1;  // 둘인데 하나라고 적혔다
     check(reads(few), "적힌 수보다 많이 든 zip");
+    few[few.size() - 12] = 3;
+    bool many = false;
+    try { Pack::fromZip(few), many = true; } catch (const std::exception&) {}
+    check(!many, "목록에 들어갈 수 없는 수가 적힌 zip 은 자바처럼 거절한다");
+    const auto sign = [&](std::size_t extra, bool record) {  // 목록의 끝에 서명(APPNOTE 4.3.13)이나 모자란 토막을 붙인다
+        auto z = make(false, "", "", -1);
+        const std::size_t end = z.size() - 22;
+        std::vector<std::uint8_t> tail(extra, 0);
+        if (record) tail[0] = 0x50, tail[1] = 0x4b, tail[2] = 0x05, tail[3] = 0x05, tail[4] = std::uint8_t(extra - 6);
+        const std::uint32_t length = std::uint32_t(z[end + 12] | z[end + 13] << 8) + std::uint32_t(extra);
+        z[end + 12] = std::uint8_t(length), z[end + 13] = std::uint8_t(length >> 8);
+        z.insert(z.begin() + std::ptrdiff_t(end), tail.begin(), tail.end());
+        return z;
+    };
+    check(reads(sign(70, true)), "목록의 끝에 서명이 붙은 zip");
+    auto cut = sign(24, false);
+    cut[cut.size() - 12] = 3;  // 셋이라고 적혔는데 셋째가 잘렸다
+    bool half = false;
+    try { Pack::fromZip(cut), half = true; } catch (const std::exception&) {}
+    check(!half, "목록이 도중에 끝난 zip 은 반만 읽지 않는다");
     bool refused = false;
     try { refused = !Pack::fromZip(make(false, "", "", 3), true)->read("assets/a/b.txt"); } catch (const std::exception&) { refused = true; }
     check(refused, "애드온의 꾸러미는 거짓 크기를 받지 않는다");

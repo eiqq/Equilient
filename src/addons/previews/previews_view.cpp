@@ -227,7 +227,8 @@ void Previews::row(GuiGraphics& g, const HudInput& in, Note& note, const GuiRect
             pictures->visible(m.link, clock, false, false, !visible);  // 메뉴를 열어 둔 동안 온 그림도 올려 두어야 그릴 수 있다
             g.blit(p.texture, frame.x, y, frame.x + dw, y + dh, 0, 1, 0, 1, shade(opacity * here, 255, 0xffffff));
         }
-        m.visible = {int(4 * in.chat.scale), int(from * in.chat.scale), int(w * in.chat.scale), int((to - from) * in.chat.scale)};
+        const auto pose = g.pose();  // 애드온이 채팅을 옮기거나 소수로 올려 두었어도 그린 그 자리
+        m.visible = {int(pose.m[12]), int(pose.m[13] + float(from) * pose.m[5]), int(float(w) * pose.m[0]), int(float(to - from) * pose.m[5])};
         if (p.picture->frames.size() > 1) in.moving();
     }
     g.disableScissor();

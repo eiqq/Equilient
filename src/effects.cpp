@@ -814,6 +814,12 @@ void Effects::emit(std::string id, SS source, Double3 pos, float volume, float p
     start(std::move(s),delay?delayOf(pos,particles.camera):0);
 }
 
+void Effects::restart() {
+    resetEntitySounds(), resetPlayer(), particles.clear(), ambience().clear();
+    binding->epoch = -1;
+    sync();
+}
+
 void Effects::sync() {
     auto& b=*binding;
     particles.cb.localPlayer=game.playerId;

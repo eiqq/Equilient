@@ -32,6 +32,7 @@ public:
     bool handle(int packet, Reader r);  // play, Game::handle 다음. SoundFeed 는 별도로 유지한다
     void interaction(const InteractionEvent&);
     void inventorySound(Inventory::Feedback);
+    void restart();         // 세계에 방금 들어온 것처럼: 입자와 이어지던 소리, 세던 것을 비운다
     bool inPortal() const;  // 지난 이동 때 네더 차원문에 닿았다
     void triggerPortal(float pitch);
     void popBubble(int empty);

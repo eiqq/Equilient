@@ -49,6 +49,7 @@ struct ScreenHost {
     std::function<void(int key, bool down)> spare;                                  // 칸이 있는 화면에서 글을 받지 않는 동안의 키. 0 은 모두 뗌
     std::function<void(double dx, double dy)> turn;                                 // 마우스를 이만큼 움직인 것처럼 시선을 돌린다 (PlayerControl::turn). 접속한 동안에만 있다
     std::function<bool(std::string_view text)> say;                                 // 채팅창에 적어 보낸 것과 같다 (ChatSession::submit). 기록에는 남기지 않는다. 접속한 동안에만 있다
+    std::function<void(const std::string& text)> chat;                              // 이 글을 미리 적은 채팅창을 연다. 접속한 동안에만 있다
     std::function<void(const std::string& id, float volume, float pitch)> sound;    // 화면에서 나는 소리 (SimpleSoundInstance.forUI)
     std::function<std::string()> clipboard;
     std::function<void(const std::string&)> copy;
@@ -111,6 +112,7 @@ public:
     virtual std::optional<GuiRect> slotBox(int) const { return {}; }
     virtual int playerSlot(int) const { return -1; }
     virtual bool pauseMenu() const { return false; }
+    bool opensGuests() const { const char* name = panel().name; return pauseMenu() || (name && std::string_view(name) == "title"); }  // 애드온이 여기 붙인 단추로 제 화면을 열 수 있다
     virtual bool allowGlobalShortcut() const { return true; }
     virtual bool inputCaptured() const { return false; }                                         // 글자 칸이 키를 받는 중이다 (isInputCaptured)
     virtual void initialFocus() {}                                                               // 키보드로 열었으면 layout 다음에 부른다 (setInitialFocus)
@@ -119,6 +121,7 @@ public:
     virtual const Component* screenTitle() const { return nullptr; }                             // 화면의 제목만. 입력 중인 글은 내주지 않는다
     virtual bool hearsKeys() const { return slotItem(0) != nullptr; }  // 떠 있는 동안에도 애드온의 키가 눌린다. 글자를 치는 동안은 아니다
     bool ownKeys() const { return hearsKeys() && !slotItem(0); }  // 애드온이 그렇게 연 제 화면. 걷는 키도 읽는다
+    virtual bool tellsKey(const KeyPress&) const { return !textArea(); }  // 이 키를 애드온에 알려도 되나. 글자 칸에 치는 것은 안 된다
     virtual const ItemStack* slotItem(int) const { return nullptr; }                            // 칸이 없으면 nullptr
     // 애드온이 보고 고치는 위젯 (Screens.getWidgets). 화면이 스스로 그리는 것은 들지 않는다
     virtual std::vector<Widget*> widgets() { return {}; }

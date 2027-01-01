@@ -16,6 +16,7 @@ struct LobbyHooks {
     std::function<void(const std::string&, const Image*)> icon;  // nullptr이면 해제
     std::filesystem::path serversFile = "servers.dat";
     std::shared_ptr<ServerList> servers;  // 지정하면 이미 읽은 목록
+    std::shared_ptr<RecentServers> recent;  // 없으면 최근 차례로 놓지 못한다
     bool network = true, fade = false;
     Uuid user{};
     std::string username, version = "Minecraft " MC_NAME;  // 타이틀 왼쪽 아래의 글자

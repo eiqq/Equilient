@@ -40,6 +40,19 @@ private:
     friend class ServerList;
 };
 
+// 들어간 서버의 주소. 새것부터. 바닐라의 servers.dat 에는 적지 않는다 (screen.server_recent)
+struct RecentServers {
+    static constexpr std::size_t kMost = 50;
+    std::filesystem::path file;
+    std::vector<std::string> ips;
+    void load();  // 쓰기 앞에 늘 부른다. 작은 파일이고, 창을 둘 켜 두기도 한다
+    void joined(const std::string& ip);  // 맨 앞에 놓고 적는다
+    void forget(const std::string& ip);
+    int place(std::string_view ip) const;  // 몇 번째인가. 없으면 kMost
+private:
+    void save();
+};
+
 class ServerList : public std::enable_shared_from_this<ServerList> {
 public:
     std::vector<ServerData> visible, hidden;

@@ -73,8 +73,16 @@ public:
         GuiPictures::Background backdrop;
         FirstPerson* self = nullptr;
         explicit Scene(WorldView& v);  // shell.baked 로
+        void hook(ScreenHost& ui);     // 화면 속 그림을 이 장면이 그린다
+        void wake(WorldView& v);       // 재웠던 것을 깨운다: 내 손과 입자와 이어지던 효과는 새로 지은 장면처럼 처음부터
     };
     std::unique_ptr<Scene> scene;
+    // 뒤로 간 장면. 그래픽 메모리가 넉넉하면 잠깐 재워 두었다가, 곧 돌아오고 그사이에 달라진 것이 없으면 새로 짓지 않고 깨운다 (이슈 40)
+    // 재우는 동안에는 틱도 소리도 패킷도 받지 않는다: 창을 내려 그리지 않는 동안과 같다. 바뀐 구역은 World 가 적어 두므로 깨면 그것만 다시 만든다
+    std::unique_ptr<Scene> asleep;
+    static constexpr int kSleep = 30000;
+    void doze(WorldView*& last);  // 프레임마다: 오래됐거나 메모리가 모자라면 버린다. last: 지금까지 본 것 가운데 가장 늦게 잠든 것. 나머지는 버린다
+    void forget();
     // 뒤에 있는 동안의 소리와 그림. 둘 다 시킬 때만 있고, 앞으로 나오면 Scene 이 대신한다
     struct Quiet {  // 서버가 보낸 소리만 낸다
         std::string device;  // 지금 소리를 내는 장치 (chosenDevice)
@@ -128,6 +136,9 @@ public:
     bool texturesMoved = false;  // 이번 프레임에 움직이는 그림을 이미 한 틱 보냈다
 
 private:
+    struct { int registries = 0, epoch = 0; std::int64_t since = 0, looked = 0; std::string options; } slept;  // looked: 메모리를 마지막으로 본 때
+    std::string sleepOptions() const;
+    bool roomy(double share) const;  // 쓰는 그래픽 메모리가 허락된 몫의 이만큼 아래다
     std::shared_ptr<Baked> kept;
     std::unique_ptr<Font> keptFont;
     std::optional<LoadingOverlay> overlay;

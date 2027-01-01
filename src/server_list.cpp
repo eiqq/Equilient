@@ -63,7 +63,7 @@ void writeServer(Writer& out, const ServerData& data, bool hidden) {
     out.u8(Nbt::End);
 }
 
-bool replaceFile(const std::filesystem::path& file, const Bytes& data) {
+bool replaceFile(const std::filesystem::path& file, const Bytes& data, bool keep = true) {  // keep: 앞의 것을 _old 로 남긴다
     const auto dir = file.has_parent_path() ? file.parent_path() : std::filesystem::path(L".");
     const auto backup = file.wstring() + L"_old";
     wchar_t temp[MAX_PATH]{};
@@ -71,7 +71,8 @@ bool replaceFile(const std::filesystem::path& file, const Bytes& data) {
     std::ofstream f(temp, std::ios::binary);
     f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
     f.close();
-    if (f) {
+    if (f && !keep && MoveFileExW(temp, file.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    if (f && keep) {
         // ReplaceFileW는 ACL 복사 권한까지 요구한다. 같은 폴더에서 이름만 바꾼다.
         const bool original = MoveFileExW(file.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
         if (original || GetLastError() == ERROR_FILE_NOT_FOUND) {
@@ -179,6 +180,38 @@ bool ServerList::save() const {
     } catch (const std::exception&) {
         return false;
     }
+}
+
+void RecentServers::load() {
+    ips.clear();
+    std::ifstream in(file, std::ios::binary);
+    for (std::string line; ips.size() < kMost && std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && line.size() <= 1024 && std::find(ips.begin(), ips.end(), line) == ips.end()) ips.push_back(std::move(line));
+    }
+}
+void RecentServers::joined(const std::string& ip) {
+    if (ip.empty() || ip.size() > 1024 || ip.find_first_of("\r\n") != ip.npos) return;
+    load();  // 이 인스턴스를 둘 켜 두었으면 다른 쪽이 적은 것도 남긴다
+    if (!ips.empty() && ips.front() == ip) return;
+    ips.erase(std::remove(ips.begin(), ips.end(), ip), ips.end());
+    ips.insert(ips.begin(), ip);
+    if (ips.size() > kMost) ips.resize(kMost);
+    save();
+}
+void RecentServers::forget(const std::string& ip) {
+    load();
+    const auto at = std::find(ips.begin(), ips.end(), ip);
+    if (at != ips.end()) ips.erase(at), save();
+}
+void RecentServers::save() {
+    Bytes out;
+    for (const auto& one : ips) out.insert(out.end(), one.begin(), one.end()), out.push_back('\n');
+    replaceFile(file, out, false);
+}
+int RecentServers::place(std::string_view ip) const {
+    const auto at = std::find(ips.begin(), ips.end(), ip);
+    return at == ips.end() ? int(kMost) : int(at - ips.begin());
 }
 
 ServerData* ServerList::find(std::string_view ip) {

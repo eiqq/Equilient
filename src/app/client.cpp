@@ -375,6 +375,8 @@ int wmain(int argc, wchar_t** argv) try {
     }
     auto servers = std::make_shared<ServerList>();
     if (!plain) servers->load(home / "servers.dat");
+    const auto recent = std::make_shared<RecentServers>();
+    if (!plain) recent->file = home / "recent-servers.txt";
     bool quit = false, shot = false;
     const auto spawn = [&](std::wstring line, const std::string& version = kVersions[0]) {  // 하나 더 켠다: 런처가 게임을, 게임이 런처를
         if (wchar_t next[4096]; scripted) line += L" --lobby --do \"" + std::wstring(GetEnvironmentVariableW(L"EQUILIENT_NEXT", next, 4096) ? next : L"3 quit") + L"\"";  // 시험이면 새것도 창 없이 떴다가 꺼진다
@@ -547,7 +549,7 @@ int wmain(int argc, wchar_t** argv) try {
         h.icon = [&](const std::string& id, const Image* image) {
             if (image && lobby && lobby->scene) lobby->scene->renderer.parts().textures.add(id, *image);
         };
-        h.serversFile = home / "servers.dat", h.servers = servers;
+        h.serversFile = home / "servers.dat", h.servers = servers, h.recent = recent;
         h.username = shell.account.name, h.user = shell.account.id.value_or(Uuid{}), h.blocked = blocked, h.version = APP_NAME " " APP_VERSION " (Minecraft " MC_NAME ")", h.update = update;
         return h;
     };
@@ -557,7 +559,12 @@ int wmain(int argc, wchar_t** argv) try {
         const auto& old = session.target;
         Play::Target to{old.server, old.host, old.port, false, false, false, {}, old.properties};
         const int attempt = session.attempt + 1;
-        plan.connect = [&, attempt, to = std::move(to), id = shell.account.id, name = shell.account.name] {
+        const auto first = parseServerAddress(old.server.ip);
+        plan.moved = first && (first->host != old.host || first->port != old.port || first->properties != old.properties);
+        if (!options.hideServerAddress) plan.first = old.server.ip;
+        else if (old.server.name != old.server.ip) plan.first = old.server.name;
+        plan.connect = [&, attempt, to = std::move(to), first, homes = plan, id = shell.account.id, name = shell.account.name]() mutable {
+            if (homes.home()) to.host = first->host, to.port = first->port, to.properties = first->properties;
             if (!lobby || play || next || *blocked || renewing || shell.account.id != id || shell.account.name != name) return;
             if (accounts && (!accounts->active() || accounts->active()->id != id || !accounts->active()->fresh())) return;
             enter(to);
@@ -590,6 +597,9 @@ int wmain(int argc, wchar_t** argv) try {
         auto global = lobby ? lobby->ui.global : play->view.ui.global;
         lobby.reset();
         play = std::move(next);
+        using C = addons::Controls;
+        const auto chosen = [&to = play->target] { const auto a = parseServerAddress(to.server.ip); return a && a->host == to.host && a->port == to.port && a->properties == to.properties; };  // 넘겨진 서버로 다시 이은 것은 고른 것이 아니다
+        if ((C::serverRecent || C::serverSort == C::Recent) && play->target.replay.empty() && !play->target.transferred && !play->target.server.lan && chosen()) recent->joined(play->target.server.ip);
         play->stage = &play->view.ui;
         play->view.ui.global = std::move(global);
         play->openOptions = [&] { play->view.ui.open(optionScreen(play->view.ui.host, OptionPage::Main, optionHooks([&] { play->pause(); }, true))); };
@@ -827,7 +837,7 @@ int wmain(int argc, wchar_t** argv) try {
             if (elsewhere) {
             } else if (hold && !end.asked && !end.transfer && !end.denied) {  // 넘어갈지 묻는 동안 끊겼다. 물음은 남는다
                 lobby->ui.open(menus::transfer(lobby->ui.host, hold->name(), [&, there = target.moved(*hold)](int what) mutable {
-                    if (what == 2) return void(lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())));
+                    if (what >= 2) return void(lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())));
                     if (what == 1) there.quiet = true, there.cookies.clear();
                     enter(std::move(there)), connecting();
                 }));

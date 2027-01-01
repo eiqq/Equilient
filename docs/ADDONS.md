@@ -176,6 +176,7 @@ General rules of the functions below:
 | `"entities"`, `"block_entities"`, `"chunks"` | lists | Batched changes before `"tick"`. See "Changes in the world". |
 | `"wheel"` | `amount` | The wheel turned while playing with no screen open. The amount can be fractional. Return `true` to use it and keep the hotbar still. |
 | `"stop"` | | Save any remaining data here. Called on leaving a world, switching off, reloading or quitting. The usual time, memory and file limits apply. Joining again starts another session with the same script variables. |
+| `"setting"` | `id` | The player changed this setting of the add-on. `setting(id)` gives the new value. Comes at most once per tick for each setting, also on the title screen. Values from before your first `client.on("setting", ...)` are not reported. |
 | `"focus"` | `focused` | The player switched to another window (`false`) or came back (`true`). Only while in a world. |
 | `"key"` | `id`, `pressed` | One of the add-on's keys was pressed (`true`) or released (`false`). Works in play, over the HUD and in containers. Chat, other screens and text fields keep their keys private. |
 
@@ -198,7 +199,9 @@ end)
 
 Return `{reconnect = seconds}` to offer another try after a kick, loss or failed attempt. Use 3 to 600 seconds. The longest wait requested by an enabled add-on wins. Return nothing to sit this one out. Each handler gets its own table. The client ignores requests after a voluntary exit, a transfer, a failed login, and the game's own messages for a ban, the whitelist, a name in use or a login elsewhere. Many servers write their own messages. Check `info.reason` for those, as the `reconnect` example does.
 
-The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only the same server and account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
+After a transfer the client connects to the server that was lost, which may be closed by then. With `{reconnect = seconds, origin = true}` it goes back to the server the player chose in the beginning, however many transfers came after it. The disconnect screen names that server. One add-on asking for it is enough. Without a transfer `origin` changes nothing.
+
+The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only these two servers and the same account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
 
 ### Asking before a transfer
 
@@ -229,6 +232,7 @@ These functions work while that screen is open. Otherwise they give `nil` or `fa
 | `transfer.go()` | boolean | Goes there. Only the first answer counts: `false` when the player or another add-on has chosen already. |
 | `transfer.go{quiet = true}` | boolean | The same, but the server sees an ordinary connection and gets no cookies from the old server. |
 | `transfer.cancel()` | boolean | Leaves this server for the server list. |
+| `transfer.stay()` | boolean | Drops the request, closes the question and goes on playing here. If the server asks again, `"transfer"` comes again. The screen has no button for this, so add your own in its left margin. Some servers close the connection themselves after they have sent a player on. |
 
 ### Sessions
 
@@ -271,7 +275,7 @@ A session is a table that says how things were when you got it. It has `id`, `na
 | `session:picture(options)` | string or nil | What the session looks like, for `g:image` and `w:image`. Call it each time you draw. Without options it is the last screen before the session went behind, up to 512 pixels wide. With `{live = true}` it is the world there as it is now. `nil` for the session in front and while there is nothing to show. |
 | `session:rename(name)` | boolean | Another name for the bar and for `name`, up to 64 bytes. Leave it out to go back to the server's. |
 | `session:move(place)` | boolean | Moves it to this place in the list, counted from 1. |
-| `session:reconnect()` | boolean | Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. |
+| `session:reconnect(options)` | boolean | Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on. |
 
 `sessions.show(id)` is the same as `session:show()`, and so on for the others.
 
@@ -305,7 +309,7 @@ The first picture of a session makes the game stop for a moment, as changing ses
 | Event | Arguments | When it runs |
 | --- | --- | --- |
 | `"session"` | `session` | A session changed. `session.kind` is `"opened"`, `"playing"`, `"shown"`, `"lost"` or `"closed"`. A session that loses its connection behind the screen stays in the list. One in front closes and makes way for the disconnect screen. `"closed"` is always the last event of a session. |
-| `"session_chat"` | `session, text, info` | A line of chat arrived behind the screen. `text` and `info` are the same as in `"chat"`. |
+| `"session_chat"` | `session, text, info` | A line of chat arrived behind the screen. `text` and `info` are the same as in `"chat"`. `info.line` can be read and changed once that session is in front. |
 | `"session_menu"` | `session` | The player clicked a session in the bar with the right mouse button. Return a list of items for its menu. See below. |
 | `"session_title"` | `session, kind, text` | A `"title"`, `"subtitle"` or `"actionbar"` arrived behind the screen, for example the place in a queue. |
 
@@ -396,7 +400,7 @@ A reload (F3+T) does not end a recording. `replay.recording()` gives it to the a
 
 ### Playing a recording
 
-`replay.open(name)` opens a recording in a session of its own, next to the server the player is on. It appears in `sessions.list()` like the others, with `replay = true`, and all functions of [Sessions](#sessions) work on it.
+`replay.open(name)` opens a recording in a session of its own, next to the server the player is on or from your button on the title screen. It appears in `sessions.list()` like the others, with `replay = true`, and all functions of [Sessions](#sessions) work on it.
 
 ```lua
 local s
@@ -462,11 +466,13 @@ In `"attack"` and `"use"`, `target` is like `player.target()` or `nil` for air. 
 
 ### Adding to game screens
 
-`info.name` is one of `inventory`, `creative`, `container`, `chat`, `sign`, `book`, `block` (block editors), `dialog`, `advancements`, `statistics`, `social`, `options`, `pause`, `death`, `disconnect`, `loading`, `confirm`, `message`, `credits`, `conduct`, `demo`, `transfer` or `restrictions`. `info.type` gives the menu id of a container, for example `"minecraft:generic_9x3"`, and the page of the options: `main`, `video`, `sound`, `controls`, `mouse`, `keys`, `chat`, `skin`, `language`, `accessibility`, `online`, `packs`, `font`, `equilient`, `world` or `rules`. `info.title` gives its public heading. Both are empty strings when unavailable. A panel can also give its rectangle in `info.x, info.y, info.w, info.h`.
+`info.name` is one of `title`, `inventory`, `creative`, `container`, `chat`, `sign`, `book`, `block` (block editors), `dialog`, `advancements`, `statistics`, `social`, `options`, `pause`, `death`, `disconnect`, `loading`, `confirm`, `message`, `credits`, `conduct`, `demo`, `transfer` or `restrictions`. `info.type` gives the menu id of a container, for example `"minecraft:generic_9x3"`, and the page of the options: `main`, `video`, `sound`, `controls`, `mouse`, `keys`, `chat`, `skin`, `language`, `accessibility`, `online`, `packs`, `font`, `equilient`, `world` or `rules`. `info.title` gives its public heading. Both are empty strings when unavailable. A panel can also give its rectangle in `info.x, info.y, info.w, info.h`.
 
 Use the eight widget methods, `widget:set` and `widget:get` from “Screens” below. Use `s:draw(function(g, mouseX, mouseY) ... end)` for a drawing each frame above the game screen and below your widgets. Click a field to type in it. Escape goes to the game except while the player is choosing a binding. The next layout replaces your widgets and drawing functions. You cannot call `s:close()` or `s:layout()` on a game screen. Use `screen.close()` from a button to close a menu that the player could dismiss.
 
 The pause menu, death, loading, disconnecting, confirmations, required dialogs and other screens needed to leave or keep the connection ignore vetoes. On these screens the left margin is available for drawing and controls, and the game's widgets can only be read. Screens dealing with addresses, accounts or passwords are private.
+
+`title` is the title screen and the only one that comes outside a world. Its left margin is yours except for the lowest 24 pixels, and a button there may open a screen of your add-on, see “Screens” below. Outside a world there is no `"tick"`, `player` and `world` give `nil` or `false`, and web requests wait for the next server. Files, `setting` and `save` work. The server list, Direct Connection and the accounts stay private.
 
 A complete `main.lua` for a button on the inventory follows.
 
@@ -531,7 +537,9 @@ These run before the game's screen gets the input, and after the widgets of add-
 
 Refusing a press also takes its repeats and its release away from the game. You hear of a release only when you heard of the press, and refusing the release alone has no effect.
 
-Keys typed into a text field are private, and so are Escape and the game's own shortcuts such as F2 and F11. Screens that ignore vetoes ignore them here too. A press counts as a click or a key of the player for `client.copy` and `window.mode`.
+For `"screen_key"` the `info` also has `shift`, `control` and `alt`, which are `true` while that key is held.
+
+Keys typed into a text field are private, and so are Escape and the game's own shortcuts such as F2 and F11. The chat screen is an exception for keys that type nothing: Tab, Page Up, Page Down and F1 to F12 arrive while the player writes, but a press does not arrive together with Ctrl or while a sign-in command is being written. There `info.completing` is `true` when Tab belongs to the game: the list of completions is open, the text starts with `/`, or the word before the cursor can be completed. Screens that ignore vetoes ignore them here too. A press counts as a click or a key of the player for `client.copy` and `window.mode`.
 
 ```lua
 client.on("screen_key", function(name, pressed, info)
@@ -541,6 +549,16 @@ client.on("screen_key", function(name, pressed, info)
     end
     return false
   end
+end)
+```
+
+This leaves Tab to the completions and uses it for something else the rest of the time:
+
+```lua
+client.on("screen_key", function(name, pressed, info)
+  if info.name ~= "chat" or name ~= "tab" or not pressed or info.completing then return end
+  next_tab(info.shift and -1 or 1)
+  return false
 end)
 ```
 
@@ -584,7 +602,7 @@ client.on("suggest", function(text)
 end)
 ```
 
-`text` runs from the `/` to the cursor. An entry replaces everything from byte `from` to the cursor. Each item is a string or `{text = ..., tooltip = ...}`, with the same limits as `complete`. Only entries that start with what is already typed there appear, ignoring case. They follow the client's and the server's own, without duplicates. If the server is asked for completions, the event comes after its answer. It never comes for ordinary chat or for a sign-in command.
+`text` runs from the `/` to the cursor. An entry replaces everything from byte `from` to the cursor. Each item is a string or `{text = ..., tooltip = ...}`, with the same limits as `complete`. Only entries that start with what is already typed there appear, ignoring case. They follow the client's and the server's own, without duplicates. With `first = true` in the table they come before them, in the order of your list, and one that is there already moves up. If the server is asked for completions, the event comes after its answer. It never comes for ordinary chat or for a sign-in command.
 
 ### Libraries and shared functions
 
@@ -1103,7 +1121,18 @@ The second argument of a `"chat"` handler is a table. Only the fields the client
 | `overlay` | `true` for a message shown above the hotbar. |
 | `parts` | The line split into styled parts with displayed text, colors and supported actions. The client omits sign-in commands, file links, insertions, page changes, entity hovers, dialogs and custom server actions. |
 
-Return `false` to hide a message or `{before = "[", after = "]"}` to add text around it. Return `{text = {{text = "Changed", bold = true}}}` to replace it. All three fields take styled text. Each end can use 1024 bytes and a replacement 4096 bytes, with 8192 bytes of edits per message. The next handler sees the replaced body and its parts. The ends are added after the handlers finish. An untouched body keeps the game's hover and click actions. Hiding wins. Edited secure player chat gets the game's modified mark with the original in its tooltip. Logging and messages to the server are unchanged.
+Return `false` to hide a message or `{before = "[", after = "]"}` to add text around it. Return `{text = {{text = "Changed", bold = true}}}` to replace it. All three fields take styled text. Each end can use 1024 bytes and a replacement 4096 bytes, with 8192 bytes of edits per message. The next handler sees the replaced body and its parts. The ends are added after the handlers finish. An untouched body keeps the game's hover and click actions. Hiding wins. Edited secure player chat gets the game's modified mark with the original in its tooltip. The log gets the edited line, and a hidden one is not logged. Messages to the server are unchanged.
+
+Return `{insert = {at = 7, text = "*"}}` to put styled text of up to 1024 bytes into the line, before byte 7 of the `text` your handler got. `string.find` gives such a position, and `#text + 1` is the end. Colour codes (`§c`) in the text count like other characters. The rest of the line keeps everything, also the actions that `parts` leaves out. The line stays in the language it arrived in. Every handler counts in the text it was given, without what others insert. `insert` and `text` cannot be used together, and a later handler that replaces the body drops what was inserted before.
+
+```lua
+client.on("chat", function(text, info)
+  local at = info.sender and text:find(info.sender, 1, true)
+  if at then return {insert = {at = at, text = {{player = info.uuid or info.sender}}}} end
+end)
+```
+
+Return `{opacity = 0.5}` to show a line fainter, from 0 to 1. This covers the text, what add-ons put around it and the coloured bar on the left, but not the background. Pictures that the link previews show under a line keep their own. It is multiplied with the fading of old lines, the player's own setting and the opacity other add-ons chose. It can be combined with the other fields.
 
 | Function | Result | What it does |
 | --- | --- | --- |
@@ -1112,6 +1141,12 @@ Return `false` to hide a message or `{before = "[", after = "]"}` to add text ar
 | `line:get()` | table or nil | Gives `text`, `parts`, `kind` and, when known, `sender` and `uuid`. The kind is `"local"` for add-on lines. Other kinds match the chat event. |
 | `line:set(text)` | boolean | Changes the displayed line in place. Takes the same text as `chat.show`. |
 | `line:remove()` | boolean | Removes the line from this client's display. |
+| `line:opacity(x)` | boolean | Sets how faint this add-on makes the line, from 0 to 1. `nil` takes it back. |
+| `chat.scroll()` | rows, highest | How far the open chat is scrolled up, in rows from the newest, and how far it can go. `nil` while the chat is closed. |
+| `chat.scroll(rows)` | rows, highest | Scrolls there. Half rows and other fractions are fine, so that you can move a little in every frame. The wheel goes on from the nearest row below. |
+| `chat.scroll(line)` | rows, highest | Scrolls just far enough to show this whole line. `nil` when it is gone, hidden by the chat settings or too old to be shown. |
+| `chat.rows()` | list or nil | The rows of text on the open chat screen, from top to bottom. See below. |
+| `chat.write(text)` | boolean | Puts `text` into the input of the chat screen in place of what is there, and opens the chat if no screen or one of your own screens is open. The player decides whether to send it. Only while handling a key or a click of the player. One line of up to 256 UTF-16 units. `false` over the game's other screens. |
 | `chat.send(text)` | boolean | Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending. |
 | `chat.limit(n)` | | Keeps 100 to 16384 chat lines. |
 | `chat.sent_limit(n)` | | Remembers 100 to 1000 sent messages for the up and down keys. |
@@ -1119,7 +1154,31 @@ Return `false` to hide a message or `{before = "[", after = "]"}` to add text ar
 
 The largest request wins, including the player's setting. Pass `nil` to withdraw a request. Raising the limit cannot bring back discarded lines.
 
-You can use the line immediately, even while it waits for a screen. `chat.show` gives `nil` when 256 lines are already waiting. A line belongs to the session it appeared in and can be changed while that session is in front. A removed, cleared or discarded line gives `nil` from `get` and `false` from `set` and `remove`. Scrolling past a line keeps it until it falls out of the history. The game's replacement of a signed message keeps the same line. Display changes leave signatures, reports and the original log entry alone.
+A long line takes several rows. Each entry of `chat.rows()` is a table with `line`, `part` (which row of that line it is, from 1), the displayed `text`, and its place in GUI pixels as `x`, `y`, `w` and `h`, which already include the player's chat scale and moves by add-ons. `scale` is the size of the text. Rows after the first of a line begin with a space. A row of a line that changes afterwards is out of date, so ask again in each frame.
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `row:at(x)` | integer or nil | Which byte of `row.text` begins the character at this horizontal position. 1 to the left of the text and `#row.text + 1` to the right of it. |
+| `row:x_of(i)` | number or nil | Where the character at byte `i` begins. `#row.text + 1` gives the end. |
+
+This marks a word in the open chat:
+
+```lua
+client.on("screen", function(info, s)
+  if info.name ~= "chat" then return end
+  s:draw(function(g)
+    for _, row in ipairs(chat.rows() or {}) do
+      local from, to = row.text:find("diamond", 1, true)
+      if from then
+        local x = math.floor(row:x_of(from))
+        g:fill(x, math.floor(row.y), math.ceil(row:x_of(to + 1)) - x, math.ceil(row.h), 0x60ffff00)
+      end
+    end
+  end)
+end)
+```
+
+You can use the line immediately, even while it waits for a screen. `chat.show` gives `nil` when 256 lines are already waiting. A line belongs to the session it appeared in and can be changed while that session is in front. A removed, cleared or discarded line gives `nil` from `get` and `false` from `set`, `remove` and `opacity`. Scrolling past a line keeps it until it falls out of the history. The game's replacement of a signed message keeps the same line. Display changes leave signatures, reports and the original log entry alone.
 
 Inside a chat handler, `info.line:set(text)` changes what will be displayed after the handlers finish. Other handlers still receive the normal chat event. Use `==` to check whether two handles refer to the same message.
 
@@ -1132,6 +1191,8 @@ Inside a chat handler, `info.line:set(text)` changes what will be displayed afte
 | `screen.open{...}` | screen or nil | Opens a screen of this add-on. See “Screens”. |
 | `screen.is_open()` | boolean | `true` while chat, an inventory or a menu is open. |
 | `screen.server_columns(n)` | | The most servers to put side by side in the server list, 1 to 8. The game uses fewer when the window has no room for cards 240 GUI pixels wide. The largest request of all add-ons wins and 1 withdraws it. Call it while your add-on loads: an open list changes when it is next opened or resized. The list itself stays private. |
+| `screen.server_sort(order)` | | The order of the server list: `"saved"`, `"recent"`, `"name"`, `"players"` or `"ping"`. Only what is shown changes, not `servers.dat`, and the arrows that move a server are hidden meanwhile. The list is sorted when it is opened or refreshed. For `"players"` and `"ping"` it is sorted once more when the servers have answered, at the latest after five seconds, unless the player has already selected something or scrolled. The add-on that asked last wins and `"saved"` withdraws your request. |
+| `screen.server_recent(n)` | | Puts up to `n` servers the player joined last at the top of the list, 0 to 20. Servers that were only joined through Direct Connection are among them. The client remembers joins only while an add-on asks for this or for the order `"recent"`, so the list starts empty. **Add Server** saves a selected one. The largest request wins and 0 withdraws it. Like the list, all of this stays private: your add-on gets no names and no addresses. |
 | `screen.server_address(on)` | | `true` shows the address next to the name in the server list, unless the player hides server addresses. One add-on is enough. Your add-on does not get the addresses. |
 | `screen.server_preview(on)` | | Shows a server list row below the buttons on Direct Connection, Add Server and Edit Server when there is room. After half a second without an edit, the client asks once for a valid address containing a dot or colon, or a saved address. It cancels the previous lookup when the address changes. One add-on is enough. The field and reply stay private. |
 | `screen.confirm_leave(on)` | | `true` makes the client ask once before **Disconnect** in the pause menu leaves the server. The question and its buttons are the client's own, so an add-on cannot keep the player. Closing the window does not ask. One add-on is enough. |
@@ -1165,7 +1226,7 @@ end)
 
 ### Screens
 
-Use `screen.open{...}` in a world. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. A local command typed in normal chat can replace the chat screen too. So can a button you added to the pause menu, while its `on` runs. After Escape closes an add-on screen or inventory, automatic opening and `input.press("inventory")` wait for another key press in play. The game keeps running behind the screen. Changes of screen and requests to lay out again take effect after the callback returns.
+Use `screen.open{...}` in a world, or from your button on the title screen. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. A local command typed in normal chat can replace the chat screen too. So can a button you added to the pause menu or the title screen, while its `on` runs. Closing that screen leads back to the game or the title screen. After Escape closes an add-on screen or inventory, automatic opening and `input.press("inventory")` wait for another key press in play. The game keeps running behind the screen. Changes of screen and requests to lay out again take effect after the callback returns.
 
 Here is a complete `main.lua` for an add-on with a key called `"notes"` in `addon.json`.
 
@@ -1187,7 +1248,7 @@ end)
 
 | Field of `screen.open` | What it does |
 | --- | --- |
-| `title`, `background` | Optional heading and the game's menu background. Use `background = false` to leave the world visible without the menu background. |
+| `title`, `background` | Optional heading and the game's menu background. Use `background = false` to leave the world, or the panorama outside a world, visible without the menu background. |
 | `keys` | With `true`, your keys from `addon.json` work while this screen is open: `"key"` comes and `key.down` is right. Not while a text field has the focus or a key is being chosen. |
 | `layout = function(s, w, h)` | Make widgets here. Called when opening and when window size or GUI scale changes. `w` and `h` are in GUI pixels. Old widgets are gone. Keep the values you need in variables. |
 | `draw = function(g, mouseX, mouseY)` | Draws each frame over the background and under the widgets. See "Drawing". |
@@ -1209,7 +1270,7 @@ Each call below gives you a widget. Use `x`, `y`, `w`, `h` for its rectangle (de
 
 | Widget | Other fields |
 | --- | --- |
-| `s:button{...}` | `on = function()` |
+| `s:button{...}` | `icon`, `on = function()`. `icon` is an item id or an item table as in `g:item`. Without `text` it is in the middle, otherwise on the right. `icon = false` in `widget:set` removes it. |
 | `s:field{...}` | `hint`, `max` (1 to 4096, default 256), `on = function(text)` |
 | `s:textarea{...}` | Multi-line editor with scrolling, selection, Korean input and the usual clipboard keys. Takes `text`, `hint`, `max` (1 to 16384 UTF-16 units, default 4096), optional `lines` (1 to 1024 wrapped lines) and `on = function(text)`. Default size 100 by 60, minimum 16 by 17. |
 | `s:keybind{...}` | `key = "toggle"` names a key from your own `addon.json`. Shows its button and conflicts as in Controls. Click and press a key or mouse button, or use Escape to unbind. The choice is saved in Controls. `on = function(name)` receives a name such as `"k"`, `"mouse.left"` or `"unknown"` for unbound. |
@@ -1245,9 +1306,9 @@ Requests start once the player is on a server and go on while the window is mini
 | --- | --- | --- |
 | `web.get(url, fn)` | | Requests the address and calls `fn(reply)` later on the game thread. |
 | `web.get(url, options, fn)` | | The same with optional `headers`, a table of header names and string values. |
-| `web.post(url, options, fn)` | | Sends `{json = value}` as JSON or `{body = "hello", type = "text/plain"}` as bytes. Either form accepts `headers`. |
+| `web.post(url, options, fn)` | | Sends `{json = value}` as JSON, `{body = "hello", type = "text/plain"}` as bytes or `{file = {...}}` from the disk, see below. Every form accepts `headers` and `method`, which is `"POST"`, `"PUT"`, `"PATCH"` or `"DELETE"`. `"DELETE"` needs no body. |
 
-`reply.status` is the HTTP status number, `reply.body` a string of bytes and `reply.type` the Content-Type or `""`. HTTP errors such as 404 still give a reply. Refusal, an unlisted host, a connection failure or exceeding a limit calls `fn(nil, reason)`. Switching off or reloading the add-on discards pending callbacks.
+`reply.status` is the HTTP status number, `reply.body` a string of bytes, `reply.type` the Content-Type or `""` and `reply.headers` a table of all headers with names in lower case. HTTP 308 without a new address is an ordinary reply. HTTP errors such as 404 still give a reply. Refusal, an unlisted host, a connection failure or exceeding a limit calls `fn(nil, reason)`. Switching off or reloading the add-on discards pending callbacks.
 
 ```lua
 local line = chat.show("Loading news...")
@@ -1259,6 +1320,29 @@ end)
 ```
 
 Each add-on may have four outstanding requests and make 60 requests in a minute. Waiting for consent takes no network time. A request has 15 seconds, up to 1 MB of body to send and 4 MB to receive. Up to ten redirects count against the same time and rate limits. Each destination must already be listed and allowed. The client drops custom headers when changing hosts and refuses to forward a POST body to another host.
+
+A large file goes out in parts without passing through Lua. `file = {path = "/videos/clip.mp4", from = 0, size = 8388608}` sends this part of the file. `path` is a path as in `file.read`, `from` counts from 0 and is 0 by default, and without `size` it is the rest of the file. One part has at most 64 MB and ten minutes. `type` sets the Content-Type. `file.size(path)` tells how long the whole file is.
+
+```lua
+local path, part = "/videos/clip.mp4", 8 * 1024 * 1024
+local total = file.size(path)
+
+local function send(url, from)
+  local size = math.min(part, total - from)
+  web.post(url, {method = "PUT", file = {path = path, from = from, size = size},
+                 headers = {["Content-Range"] = ("bytes %d-%d/%d"):format(from, from + size - 1, total)}},
+    function(reply, reason)
+      if not reply then return chat.show(reason) end
+      if reply.status == 200 or reply.status == 201 then return chat.show("Done") end
+      local last = reply.status == 308 and tonumber((reply.headers.range or ""):match("%-(%d+)$"))  -- what the server has so far
+      if last and last + 1 > from then send(url, last + 1) else chat.show("HTTP " .. reply.status) end
+    end)
+end
+
+send("https://upload.example.com/session/1", 0)
+```
+
+The file is opened when the request starts, not while it waits for consent. A part that reaches past the end gives `"file is shorter"`. HTTP 301 and 302 repeat the same method at the new address, and only a plain `"POST"` becomes a GET there, as in a browser.
 
 WinHTTP checks the certificate. The client supplies its name and version as User-Agent and sends no cookies, Windows sign-in or game account information. Use printable ASCII header values, up to 16 KB of headers in total. The client reserves `Host`, `Cookie`, `User-Agent`, `Content-Length`, `Connection`, `Transfer-Encoding` and proxy authentication and connection headers.
 
@@ -1363,7 +1447,7 @@ An RSA public key is what Java's `PublicKey.getEncoded()` returns. For an X25519
 | `camera.follow(number)` | boolean | Looks through the eyes of an entity from `world.entities()`. `false` when it is not there. `camera.follow(nil)` puts the camera back. |
 | `camera.placed()` | boolean | `true` while this add-on has the camera off the player. Death, a change of dimension and the loss of a followed entity end that. |
 | `camera.pos()` | x, y, z, yaw, pitch | Where the camera is now, in every view. |
-| `camera.show(part, on)` | | Hides or shows `"hand"`, `"outline"` (the lines around the block you point at), `"clouds"`, `"weather"` (falling rain and snow), `"sky"` or `"fire"` (the flames in front of your eyes while you burn). |
+| `camera.show(part, on)` | | Hides or shows `"hand"`, `"outline"` (the lines around the block you point at), `"clouds"`, `"weather"` (falling rain and snow), `"sky"`, `"fire"` (the flames in front of your eyes while you burn) or `"world"`. Without `"world"` nothing of the world is drawn and no terrain is built, which leaves very little for the graphics card. Its memory stays in use. The background is black, and the HUD, the chat, all screens and the connection go on as usual. Together with `hud.show` and `options.set` this makes a window for the chat alone. |
 | `camera.outline(color, width)` | | The colour of those lines, `0xRRGGBB` or `0xAARRGGBB`, and a factor for their width from 0.1 to 16. `camera.outline(nil)` gives them back. |
 
 `camera.zoom`, `camera.fov`, `camera.light` and `camera.fog` take `time` in seconds from 0 to 60 and `ease`, `"smooth"` or `"linear"`, in `options`. The client handles each frame. With `sensitivity = true`, zooming in divides mouse movement by the zoom. Use `false` for no change or a number from 0.001 to 10 as a multiplier.
@@ -1484,6 +1568,7 @@ The client also keeps secret settings files in `addons-data` private from `file.
 | `file.write(path, text)` | true | Replaces a file. Creates missing folders. |
 | `file.append(path, text)` | true | Adds to the end, creating the file if needed. |
 | `file.list()`, `file.list(path)` | list or nil | Lists the names immediately inside a folder in sorted order. Folder names end in `/`. Use `file.list("")` for the top folder and `file.list("/")` for the folders of the instance. A missing subfolder gives `nil`. A folder of the instance can have up to 65536 entries. |
+| `file.size(path)` | integer or nil | How many bytes the file has, also when it is too large to read. `nil` if it is missing. |
 | `file.remove(path)` | boolean | Removes one file or empty folder. Returns `false` if it was missing. With `/` in front only the kinds of files that can be written, and no folder directly in `.minecraft`. |
 | `file.show_folder()`, `file.show_folder(path)` | boolean | Shows this add-on's storage folder or a folder in it in Explorer, or one of the instance as in `file.show_folder("/schematics")`. Only from a `"key"` handler or a mouse click in this add-on's own screen. `false` when the folder is missing and for a second request within a second. |
 
@@ -1630,6 +1715,7 @@ Only the player's screenshot key triggers the two screenshot events. A script ca
 | Function | Result | What it does |
 | --- | --- | --- |
 | `shot:copy()` | boolean | Copies the full screenshot to the clipboard. Gives `false` on failure or after the handler returns. |
+| `shot:bytes(options, fn)` | boolean | Makes a picture file in the background, without writing it anywhere, and calls `fn(data)` on a later tick, for example for `web.post`. `options` may hold `kind` (`"jpg"`, the default, or `"png"`), `quality` (1 to 100 for `"jpg"`, default 85) and `width` to make a larger screenshot smaller. `fn(nil, reason)` when it fails or has more than 16 MB. `false` after the handler returns or while two are being made. |
 | `shot:picture(width)` | picture or nil | Makes a picture for `g:image` up to the given width from 1 to 512, preserving proportions and limiting height to 512. Gives `nil` after the handler returns or when the picture allowance is used up. |
 
 ```lua
@@ -1808,6 +1894,8 @@ Install only add-ons you trust. An add-on can read incoming chat, server address
 ## Changes
 
 **1 January 2027.** Add-ons can record a connection and play it back, hear their keys on their own screens, open a screen from the pause menu, complete any command, keep the game visible while packs load, edit chat lines, handle player screenshots, save and load whole items, set creative slots, request a server preview, declare text settings and ask to use HTTPS.
+
+**1 January 2027, second update.** Nothing has to be changed in an add-on. New are the `"setting"` event, `origin` for reconnecting after a transfer, `insert` and `opacity` for lines of chat, `chat.write`, `first` for completions, `shot:bytes`, `icon` for buttons, Tab and a few other keys in the chat for `"screen_key"`, `info.line` in `"session_chat"`, the title screen for `"screen"` and `screen.open`, `chat.scroll` and `chat.rows`, `screen.server_sort` and `screen.server_recent`, `"world"` for `camera.show`, `method`, `file` and `reply.headers` for web requests with `file.size`, and `transfer.stay`. `"screen"` now also comes with `info.name == "title"`, so check the name if you do not already.
 
 **31 December 2026, second update.** Nothing has to be changed in an add-on. `file` takes names as the player wrote them, the endings of schematics and paths into the instance that begin with `/`. `player.swap` is new. An add-on that returns `false` from `"control"` now still gets the `"key"` event of its own key on that button.
 

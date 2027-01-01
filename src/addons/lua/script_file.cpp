@@ -201,7 +201,7 @@ int folder(lua_State* l) {
     return lua_pushboolean(l, at.folder && at.folder(dir)), 1;
 }
 
-enum Mode { Read, Write, Append, List, Remove };
+enum Mode { Read, Write, Append, List, Remove, Size, Send };
 template <Mode mode> int access(lua_State* l) {
     constexpr bool writing = mode == Write || mode == Append;
     Script& s = script(l);
@@ -255,6 +255,14 @@ template <Mode mode> int access(lua_State* l) {
     }
     const auto file = dir / wide(parts.back());
     Handle handle;
+    if constexpr (mode == Size || mode == Send) {
+        if (!handle.open(file, mode == Size ? FILE_READ_ATTRIBUTES : GENERIC_READ, false, OPEN_EXISTING, FILE_SHARE_READ | (shared || mode == Size ? FILE_SHARE_WRITE | FILE_SHARE_DELETE : 0))) return absent();
+        if constexpr (mode == Send) {
+            auto& out = *static_cast<WebFile*>(lua_touserdata(l, 2));
+            out.size = handle.bytes, out.handle = std::shared_ptr<void>(std::exchange(handle.h, INVALID_HANDLE_VALUE), [](void* h) { CloseHandle(h); });
+        }
+        return lua_pushinteger(l, lua_Integer(handle.bytes)), 1;
+    }
     if constexpr (mode == Read) {
         if (!handle.open(file, GENERIC_READ, false, OPEN_EXISTING, shared ? FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE : 0)) return absent();  // 클라이언트가 쓰고 있는 것(로그)도 읽는다
         if (handle.bytes > kRead) return luaL_error(l, "file: too large to read");
@@ -321,12 +329,13 @@ bool privateSettings(const fs::path& file, std::string& data, bool write) {
     return write ? writeData(file, data) : readData(file, data);
 }
 bool dataName(const std::string& name) { return valid(name); }
+int sendFile(lua_State* l) { return safe<access<Send>>(l); }
 
 bool focused(const void* window) { return !window || GetForegroundWindow() == window; }
 
 void openFiles(lua_State* l) {
     library(l, "file", {{"read", safe<access<Read>>}, {"write", safe<access<Write>>}, {"append", safe<access<Append>>},
-                        {"list", safe<access<List>>}, {"remove", safe<access<Remove>>}, {"show_folder", safe<folder>}});
+                        {"list", safe<access<List>>}, {"remove", safe<access<Remove>>}, {"size", safe<access<Size>>}, {"show_folder", safe<folder>}});
 }
 
 }  // namespace mc::addons::lua

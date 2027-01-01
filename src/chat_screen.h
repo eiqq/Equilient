@@ -32,6 +32,11 @@ public:
     void setRestrictions(bool messages, bool commands);
     void readOptions();
     std::uint64_t lineAt(int x, int y) const { return hud.serialAt(hit(x,y).row); }
+    struct Row { std::uint64_t serial; int part; const StyledText* text; float x, y, w, h, scale; };
+    std::vector<Row> rows() const;  // 보이는 글줄과 그 자리 (GUI 좌표). 위에서부터
+    int page() const;               // 한 쪽에 드는 줄의 수
+    bool tellsKey(const KeyPress&) const override;
+    bool completes() const;  // Tab 이 자동 완성의 것이다
     bool autoSuggestions = true, saveDrafts = false, advancedTooltips = false;
     HudInput::ChatOptions chat;
     float backgroundOpacity = .5f;
@@ -66,7 +71,6 @@ private:
     std::string applied() const;
     void drawSuggestions(GuiGraphics&, int, int);
     bool overPopup(int, int) const;
-    int page() const;
     struct Hit { const Style *click = nullptr, *hover = nullptr; bool queue = false, restriction = false, clipped = false; int row = -1; };
     Hit hit(int x, int y) const;
 };

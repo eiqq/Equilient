@@ -1,6 +1,7 @@
 #include "script.h"
 
 #include "../../chat_link.h"
+#include "../../chat_screen.h"
 #include "../../screen.h"
 #include "../../sound.h"
 #include "../../widgets.h"
@@ -83,6 +84,7 @@ bool input(ScreenHost& host, const Screen& screen, const Panel& info, const Scre
     return ask(kinds[in.kind], [&](lua_State* l) {
         const Screen* now = host.now ? host.now() : &screen;
         if (&script(l).owner.view()->at.ui != &host || !now || now->serial != serial) return;  // 앞의 애드온이 화면을 바꿨다
+        if (titled(info)) script(l).stopped = false;  // 여기서 바꾼 것도 "stop" 에서 저장할 수 있게
         int n = 1;
         const auto number = [&](double v) { lua_pushnumber(l, v), ++n; };
         if (in.kind == ScreenInput::Key) lua_pushstring(l, keyName(in.code).c_str()), ++n;
@@ -92,8 +94,16 @@ bool input(ScreenHost& host, const Screen& screen, const Panel& info, const Scre
         if (in.kind == ScreenInput::Drag) number(in.dy);
         else if (in.kind == ScreenInput::Wheel) number(in.dy ? in.dy : -in.dx);  // 옆으로 굴린 것도 게임처럼
         else lua_pushboolean(l, in.down), ++n;
-        pushPanel(l, info, title), lua_call(l, n, 1);
-    }, in.down && in.kind <= ScreenInput::Button);
+        pushPanel(l, info, title);
+        if (in.kind == ScreenInput::Key) {
+            const InputMods mods{in.mods};
+            lua_pushboolean(l, mods.shift()), lua_setfield(l, -2, "shift");
+            lua_pushboolean(l, mods.control()), lua_setfield(l, -2, "control");
+            lua_pushboolean(l, mods.alt()), lua_setfield(l, -2, "alt");
+            if (const auto* chat = dynamic_cast<const ChatScreen*>(&screen)) lua_pushboolean(l, chat->completes()), lua_setfield(l, -2, "completing");
+        }
+        lua_call(l, n, 1);
+    }, in.down && in.kind <= ScreenInput::Button, titled(info) ? attached : active);
 }
 bool slot(int i, int button, int action) {
     ScreenLock lock;
@@ -183,10 +193,12 @@ void leaving(const Departure& info, Reconnect& plan) {
         const auto start = Clock::now();
         const auto& address = info.address.empty() ? r->view()->at.ui.address : info.address;
         double wait = 0;
+        bool home = false;
         s->retry.reset();
         s->stopped = false;
         for (std::size_t i = 0, n = list.size(); i < n && !s->off; ++i) {
             double seconds = 0;
+            bool origin = false;
             if (s->call([&](lua_State* l) {
                 lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
                 lua_createtable(l, 0, 5);
@@ -197,13 +209,16 @@ void leaving(const Departure& info, Reconnect& plan) {
                 field("address", address), field("target", info.target), field("reason", info.reason);
                 lua_pushinteger(l, info.attempt), lua_setfield(l, -2, "attempt");
                 lua_call(l, 1, 1);
-                if (lua_istable(l, -1) && option(l, -1, "reconnect")) seconds = range(l, -1, 3, 600);
-            }, Script::left(start))) wait = std::max(wait, seconds);
+                if (!lua_istable(l, -1) || !option(l, -1, "reconnect")) return;
+                seconds = range(l, -1, 3, 600), lua_pop(l, 1);
+                origin = option(l, -1, "origin") && lua_toboolean(l, -1);
+            }, Script::left(start))) wait = std::max(wait, seconds), home |= origin;
         }
         if (!r->joined && !s->off) s->stop(false);
         if (wait && !s->off) {
             s->retry = std::make_shared<const double>(wait);
             plan.waits.push_back(s->retry);
+            if (home) plan.homes.push_back(s->retry);
         }
     }
 }
@@ -341,6 +356,7 @@ static std::vector<Suggestion> suggest(const std::string& typed) {
         if (!option(l, answer, "from")) luaL_error(l, "suggest: missing from");
         const auto from = std::size_t(integer(l, -1, 1, int(typed.size()) + 1)) - 1;
         if (from < typed.size() && (typed[from] & 0xC0) == 0x80) luaL_error(l, "suggest: from is inside a character");
+        const bool first = option(l, answer, "first") && lua_toboolean(l, -1);
         if (!option(l, answer, "items")) return;
         luaL_checktype(l, -1, LUA_TTABLE);
         const int items = lua_gettop(l);
@@ -348,6 +364,7 @@ static std::vector<Suggestion> suggest(const std::string& typed) {
         std::vector<Suggestion> mine;  // 도중에 틀리면 하나도 넣지 않는다
         for (std::size_t i = 1; i <= count; ++i, lua_settop(l, items)) {
             Suggestion one{from};
+            one.first = first;
             lua_rawgeti(l, items, lua_Integer(i));
             if (lua_istable(l, -1)) {
                 const int entry = lua_gettop(l);
@@ -369,7 +386,7 @@ void Running::hooks() {
     Controls::attack = nullptr, Controls::use = nullptr, Controls::broken = nullptr;
     Controls::leaving = nullptr, Controls::transfer = nullptr;
     Controls::press = nullptr, Controls::slot = nullptr, Controls::sound = nullptr, Controls::input = nullptr;
-    Controls::screen = nullptr, Controls::send = nullptr, Controls::suggest = nullptr, Controls::particle = nullptr, Controls::turn = nullptr, Controls::debug = nullptr;
+    Controls::screen = nullptr, Controls::screens = false, Controls::send = nullptr, Controls::suggest = nullptr, Controls::particle = nullptr, Controls::turn = nullptr, Controls::debug = nullptr;
     TabHost::event = nullptr, TabHost::chat = nullptr, TabHost::title = nullptr, TabHost::menu = nullptr, Controls::toast = nullptr;
     for (auto* r = runningHead; r; r = r->next) {
         if (attached(*r) && r->script->wants(Script::Screenshot)) Controls::screenshot = screenshot;
@@ -380,8 +397,12 @@ void Running::hooks() {
         if (r->script && r->script->wants(Script::SessionChat)) TabHost::chat = sessionChat;
         if (r->script && r->script->wants(Script::SessionTitle)) TabHost::title = sessionTitle;
         if (r->script && r->script->wants(Script::SessionMenu)) TabHost::menu = sessionMenu;
-        if (!active(*r)) continue;
+        if (!attached(*r)) continue;
         auto& s = *r->script;
+        if (s.wants(Script::ScreenEvent) || s.wants(Script::Closed)) Controls::screen = decorate;  // 타이틀 화면에서도
+        if (s.wants(Script::ScreenKey) || s.wants(Script::ScreenClick) || s.wants(Script::ScreenDrag) || s.wants(Script::ScreenWheel)) Controls::input = input;
+        if (!r->joined) continue;
+        Controls::screens |= s.wants(Script::ScreenEvent) || s.wants(Script::Closed);
         watchWorld(&s);
         if (s.wants(Script::Title)) Controls::title = titleEvent;
         if (s.wants(Script::Item)) Controls::item = decorateItem;
@@ -392,8 +413,6 @@ void Running::hooks() {
         if (s.wants(Script::Press)) Controls::press = press;
         if (s.wants(Script::Transfer)) Controls::transfer = transfer;
         if (s.wants(Script::Slot)) Controls::slot = slot;
-        if (s.wants(Script::ScreenEvent) || s.wants(Script::Closed)) Controls::screen = decorate;
-        if (s.wants(Script::ScreenKey) || s.wants(Script::ScreenClick) || s.wants(Script::ScreenDrag) || s.wants(Script::ScreenWheel)) Controls::input = input;
         if (s.wants(Script::Sound)) Controls::sound = sound;
         if (s.wants(Script::Send)) Controls::send = send;
         if (s.wants(Script::Suggest)) Controls::suggest = suggest;

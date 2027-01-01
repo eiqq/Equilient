@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <limits>
 #include <sstream>
 
 namespace mc {
@@ -62,6 +63,7 @@ struct Lobby {
     double scroll = 0;
     std::function<Component()> status;
     std::function<void()> cancel;
+    std::string adding;  // 서버 추가를 열 때 적어 둘 주소
 
     Lobby(ScreenHost& h, LobbyHooks init) : host(h), hooks(std::move(init)), supplied(bool(hooks.servers)) {}
     ServerList& servers() {
@@ -103,6 +105,14 @@ class LobbyScreen final : public WidgetScreen {
     int previewY = 0;
     LanDiscovery lan;
     std::vector<RowCache> rows;
+    // 애드온이 차례를 정했을 때만 (screen.server_sort, server_recent): 줄마다 어느 서버인가. 음수면 목록에 없는, 직접 연결로 들어갔던 서버(direct)의 -1-번호. 비었으면 저장된 차례
+    std::vector<int> order;
+    ServerList direct;
+    ServerPing directPinger;
+    std::vector<RowCache> directRows;
+    int picked = -1;              // 창의 크기가 바뀔 때 고르고 있던 줄. 저장된 차례로 셀 수 없는 것 때문에
+    bool settled = true;          // 사람 수나 핑의 차례를 답이 온 뒤에 다시 맞췄다
+    std::int64_t openedAt = 0;
     int rowWidth = 305;
     std::vector<StyledText> lines;
     StyledText splashText, scanningLabel, formTitle, nameLabel, ipLabel;
@@ -251,6 +261,7 @@ class LobbyScreen final : public WidgetScreen {
         warningLabel.alignment = .5f;
         add<Button>({left(304),y+41+h,150,20},tr("selectServer.deleteButton"),[this] {
             auto& servers = lobby->servers();
+            if (lobby->hooks.recent) lobby->hooks.recent->forget(draft.ip);  // 지운 서버가 최근 서버로 다시 나오지 않게
             servers.visible.erase(servers.visible.begin()+lobby->selected);
             servers.save();
             lobby->selected = -1;
@@ -278,6 +289,7 @@ class LobbyScreen final : public WidgetScreen {
         if (page == Page::Edit) {
             auto& server = servers.visible[lobby->selected];
             server.name = draft.name;
+            if (server.ip != draft.ip) server.ping = 0, server.online = -1;  // 다른 서버의 값으로 줄을 세우지 않는다
             server.ip = draft.ip;
             server.pack = draft.pack;
             server.state = ServerData::State::Initial;
@@ -365,10 +377,67 @@ class LobbyScreen final : public WidgetScreen {
         }
         if (focused()) focused()->drawPreedit(g);
     }
-    int count() const { return int(lobby->servers().visible.size()); }
+    int saved() const { return int(lobby->servers().visible.size()); }
+    int count() const { return order.empty() ? saved() : int(order.size()); }
+    int which(int row) const { return order.empty() || row < 0 ? row : order[row]; }
+    ServerData& entry(int row) { const int i = which(row); return i < 0 ? direct.visible[-1-i] : lobby->servers().visible[i]; }
+    bool listed(int row) const { return row >= 0 && row < count() && which(row) >= 0; }
+    void arrange() {  // 보여 주는 차례만 정한다. servers.dat 는 그대로다
+        using C = addons::Controls;
+        const auto& all = lobby->servers().visible;
+        auto* recent = lobby->hooks.recent.get();
+        order.clear();
+        if (C::serverSort == C::Saved && !C::serverRecent) return;
+        if (recent) recent->load();
+        for (int i = 0; i < int(all.size()); ++i) order.push_back(i);
+        const auto place = [&](int i) { return recent ? recent->place(all[i].ip) : 0; };
+        const auto lower = [](std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; };
+        const auto silent = [&](int i) { return all[i].state == ServerData::State::Unreachable || (!all[i].ping && all[i].online < 0); };  // 아직 답한 적이 없거나 닿지 않는다
+        const auto delay = [&](int i) { return silent(i) ? std::numeric_limits<std::int64_t>::max() : all[i].ping; };
+        std::stable_sort(order.begin(),order.end(),[&](int a,int b) {
+            switch (C::serverSort) {
+                case C::Recent: return place(a) < place(b);
+                case C::Name: return lower(all[a].name) < lower(all[b].name);
+                case C::Players: return (silent(a) ? -1 : all[a].online) > (silent(b) ? -1 : all[b].online);
+                case C::Ping: return delay(a) < delay(b);
+                default: return false;
+            }
+        });
+        if (!recent || !C::serverRecent) return;
+        std::vector<int> first;
+        for (const auto& ip : recent->ips) {
+            if (int(first.size()) >= C::serverRecent) break;
+            const auto at = std::find_if(order.begin(),order.end(),[&](int i) { return all[i].ip == ip; });
+            if (at != order.end()) { first.push_back(*at); order.erase(at); continue; }
+            auto had = std::find_if(direct.visible.begin(),direct.visible.end(),[&](const ServerData& s) { return s.ip == ip; });
+            if (had == direct.visible.end()) {
+                const auto* hidden = lobby->servers().find(ip);
+                direct.visible.push_back(hidden ? *hidden : ServerData({},ip));
+                if (!host.options.hideServerAddress) direct.visible.back().name = ip;  // 직접 연결한 것의 이름은 모두 같다
+                had = direct.visible.end()-1;
+            }
+            first.push_back(-1-int(had-direct.visible.begin()));
+        }
+        order.insert(order.begin(),first.begin(),first.end());
+        directRows.resize(direct.visible.size());
+    }
+    void settle() {  // 답이 올 때마다 움직이면 잘못 누르기 쉽다. 다 왔거나 5초가 지나면 한 번만. 그사이에 골랐거나 굴렸으면 그대로 둔다
+        if (settled || list->selected >= 0 || list->scroll > 0) return void(settled = true);
+        const auto& all = lobby->servers().visible;
+        const bool waiting = std::any_of(all.begin(),all.end(),[](const ServerData& s) { return s.state == ServerData::State::Initial || s.state == ServerData::State::Pinging; });
+        if (waiting && now(host)-openedAt < 5000) return;
+        settled = true;
+        arrange();
+        list->setCount(count()+1+int(lan.servers.size()));  // 그사이 다른 세션이 서버에 들어가 최근의 수가 달라졌을 수 있다
+    }
     void join(int index) {
         if (index < 0 || index == count() || !lobby->hooks.join) return;
-        lobby->hooks.join(index < count() ? lobby->servers().visible[index] : lan.servers[index-count()-1]);
+        if (index < count() && !listed(index)) {  // 직접 연결과 같은 길로: 팩과 강령에 답한 것이 거기 적힌다
+            auto* server = lobby->servers().find(entry(index).ip);
+            if (!server) server = &lobby->servers().add(ServerData(mc::plainText(tr("selectServer.defaultName"),*host.language),entry(index).ip),true), lobby->servers().save();
+            return lobby->hooks.join(*server);
+        }
+        lobby->hooks.join(index < count() ? entry(index) : lan.servers[index-count()-1]);
     }
     void swapRows(int i, int to) {
         lobby->servers().swap(i,to);
@@ -385,15 +454,21 @@ class LobbyScreen final : public WidgetScreen {
         open(Page::Servers);
     }
     void releaseIcons() {
-        if (lobby->hooks.icon) for (auto& row : rows) if (row.uploaded) lobby->hooks.icon(row.icon,nullptr);
-        rows.clear();
+        if (lobby->hooks.icon) for (auto* all : {&rows,&directRows}) for (auto& row : *all) if (row.uploaded) lobby->hooks.icon(row.icon,nullptr);
+        rows.clear(), directRows.clear();
     }
     void serverMenu() {
         int x = width/2, y = height-52;
-        rows.resize(count());
+        if (rows.empty() && !openedAt) {
+            using C = addons::Controls;
+            arrange(), openedAt = std::max<std::int64_t>(1,now(host));
+            settled = !lobby->hooks.network || (C::serverSort != C::Players && C::serverSort != C::Ping);
+            if (!settled) for (auto& data : lobby->servers().visible) if (data.state == ServerData::State::Initial) pinger.start(data);
+        }
+        rows.resize(saved());
         const int columns = std::clamp((width-32+SelectionList::kGap)/(240+SelectionList::kGap),1,addons::Controls::serverColumns);
         const int across = columns == 1 ? 305 : std::min(305,(width-32-(columns-1)*SelectionList::kGap)/columns);
-        if (across != rowWidth) for (auto& row : rows) row.valid = false;  // 설명을 새 너비로 다시 나눈다
+        if (across != rowWidth) for (auto* all : {&rows,&directRows}) for (auto& row : *all) row.valid = false;  // 설명을 새 너비로 다시 나눈다
         rowWidth = across;
         scanningLabel = visualOrder(flatten(tr("lanServer.scanning"),*host.language));
         heading(12,tr("multiplayer.title"));
@@ -412,6 +487,7 @@ class LobbyScreen final : public WidgetScreen {
                 int dx = int(e.x)-r.x-2, dy = int(e.y)-r.y-2;
                 if (dx >= 0 && dx < 32 && dy >= 0 && dy < 32) {
                     if (dx >= 16) { join(i); return false; }
+                    if (!order.empty()) return true;  // 정렬한 목록에는 옮기는 화살표가 없다
                     int to = i + (dy < 16 ? -1 : 1);
                     if (to >= 0 && to < count()) { swapRows(i,to); return false; }
                 }
@@ -421,18 +497,21 @@ class LobbyScreen final : public WidgetScreen {
         };
         submit = &add<Button>({x-154,y,100,20},tr("selectServer.select"),[this] { join(list->selected); });
         add<Button>({x-50,y,100,20},tr("selectServer.direct"),[this] { open(Page::Direct); });
-        add<Button>({x+54,y,100,20},tr("selectServer.add"),[this] { open(Page::New); });
+        add<Button>({x+54,y,100,20},tr("selectServer.add"),[this] {
+            lobby->adding = list->selected >= 0 && list->selected < count() && !listed(list->selected) ? entry(list->selected).ip : "";  // 고른 것이 목록에 없는 최근 서버면 그것을 더한다
+            open(Page::New);
+        });
         edit = &add<Button>({x-154,y+24,74,20},tr("selectServer.edit"),[this] { open(Page::Edit); });
         remove = &add<Button>({x-76,y+24,74,20},tr("selectServer.delete"),[this] { open(Page::Delete); });
         add<Button>({x+2,y+24,74,20},tr("selectServer.refresh"),[this] { refresh(); });
         add<Button>({x+80,y+24,74,20},tr("gui.back"),[this] { close(); });
         list->onSelect = [this](int index) {
-            lobby->selected = index;
+            lobby->selected = listed(index) ? which(index) : order.empty() ? index : -1;  // 고치고 지우는 쪽은 저장된 차례로 센다
             submit->active = index >= 0 && index != count();
-            edit->active = remove->active = index >= 0 && index < count();
+            edit->active = remove->active = listed(index);
         };
         list->setScroll(lobby->scroll);
-        list->select(lobby->selected);
+        list->select(order.empty() ? lobby->selected : lobby->selected < 0 ? std::exchange(picked,-1) : int(std::find(order.begin(),order.end(),lobby->selected)-order.begin()));
         list->onSelect(list->selected);
     }
     void drawRow(GuiGraphics& g,int i,GuiRect box,int mx,int my) {
@@ -451,14 +530,14 @@ class LobbyScreen final : public WidgetScreen {
             else g.text(local.ip,x+35,y+23,gray);
             return;
         }
-        auto& data = lobby->servers().visible[i];
-        if (data.state == ServerData::State::Initial && lobby->hooks.network) pinger.start(data);
+        auto& data = entry(i);
+        if (data.state == ServerData::State::Initial && lobby->hooks.network) (listed(i) ? pinger : directPinger).start(data);
         serverRow(g,i,data,box,mx,my);
     }
     void serverRow(GuiGraphics& g,int i,ServerData& data,GuiRect box,int mx,int my) {
         int x = box.x + 2, y = box.y + 2;
-        auto& cache = rows[i];
-        if (!cache.valid) cache.name = !list && data.name.empty() ?
+        auto& cache = which(i) < 0 ? directRows[-1-which(i)] : rows[which(i)];
+        if (!cache.valid) cache.name = (!list || which(i) < 0) && data.name.empty() ?
             (host.options.hideServerAddress ? visualOrder(flatten(tr("selectServer.hiddenAddress"),g.language)) : plainText(data.ip)) : plainText(data.name);
         if (list) g.text(cache.name,x+35,y+1,white);
         if (!cache.valid) cache.lines = g.font.split(flatten(data.motd,g.language),box.w-38);
@@ -480,7 +559,7 @@ class LobbyScreen final : public WidgetScreen {
                         cache.uploaded = true;
                     } else {
                         data.icon.clear();
-                        if (list) lobby->servers().save();
+                        if (list && which(i) >= 0) lobby->servers().save();
                     }
                 }
             }
@@ -498,7 +577,7 @@ class LobbyScreen final : public WidgetScreen {
             g.text(cache.name,x+35,y+1,white);
             g.disableScissor();
         }
-        if (addons::Controls::serverAddress && !host.options.hideServerAddress && (list || !data.name.empty())) {
+        if (addons::Controls::serverAddress && !host.options.hideServerAddress && (list ? which(i) >= 0 : !data.name.empty())) {
             const int from = x+35+g.font.width(cache.name)+6;
             if (statusX-6-from > 12) {
                 g.enableScissor(from,y,statusX-6,y+10);
@@ -518,25 +597,28 @@ class LobbyScreen final : public WidgetScreen {
             g.fill(x,y,x+32,y+32,Color(-1601138544));
             bool left = mx >= x && mx < x+16 && my >= y && my < y+32;
             bool right = mx >= x+16 && mx < x+32 && my >= y && my < y+32;
-            if (right || (left && (my < y+16 ? i > 0 : i+1 < count()))) g.cursor = 11;
+            if (right || (left && order.empty() && (my < y+16 ? i > 0 : i+1 < count()))) g.cursor = 11;
             g.sprite(right ? "server_list/join_highlighted" : "server_list/join",x,y,32,32);
+            if (!order.empty()) return;
             if (i > 0) g.sprite(left && my < y+16 ? "server_list/move_up_highlighted" : "server_list/move_up",x,y,32,32);
             if (i+1 < count()) g.sprite(left && my >= y+16 ? "server_list/move_down_highlighted" : "server_list/move_down",x,y,32,32);
         }
     }
 
 public:
+    addons::Panel panel() const override { return page == Page::Title ? addons::Panel{"title", true} : addons::Panel{}; }  // 주소와 계정이 있는 나머지는 애드온에 보이지 않는다
     LobbyScreen(std::shared_ptr<Lobby> state, Page p) : WidgetScreen(state->host), lobby(std::move(state)), page(p) {
         escapeCloses = p != Page::Title && p != Page::Connecting;
         if (p == Page::Edit || p == Page::Delete) draft = lobby->servers().visible.at(lobby->selected);
         if (p == Page::Direct) draft.ip = host.options.lastServer;
+        if (p == Page::New) draft.ip = std::exchange(lobby->adding,{});
         if (p == Page::Servers && lobby->hooks.network) lan.start();
     }
     void layout(int w,int h) override {
         Screen::layout(w,h);
         if (address) draft.ip = address->value();
         if (name) draft.name = name->value();
-        if (list) lobby->scroll = list->scroll;
+        if (list) lobby->scroll = list->scroll, picked = list->selected;
         clearWidgets();
         switch (page) {
             case Page::Title: title(); break;
@@ -576,7 +658,7 @@ public:
         if (list && list == focused() && list->selected >= 0) {
             int i = list->selected;
             if (i != count() && (e.key == 40 || e.key == 44 || e.key == 88)) { join(i); return true; }
-            if (i < count() && e.mods.shift() && ((e.key == 81 && i+1 < count()) || (e.key == 82 && i))) {
+            if (i < count() && order.empty() && e.mods.shift() && ((e.key == 81 && i+1 < count()) || (e.key == 82 && i))) {
                 swapRows(i,i+(e.key == 81 ? 1 : -1));
                 return true;
             }
@@ -591,10 +673,15 @@ public:
             pinger.poll(preview,[this](int, bool icon) { rows[0].valid = false; rows[0].iconDirty |= icon; },false);
         }
         if (!list || !lobby->hooks.network) return;
+        directPinger.poll(direct,[this](int i,bool icon) {
+            directRows[i].valid = false;
+            directRows[i].iconDirty |= icon;
+        },false);
         pinger.poll(lobby->servers(),[this](int i,bool icon) {
             rows[i].valid = false;
             rows[i].iconDirty |= icon;
         });
+        settle();
         if (lan.poll()) list->setCount(count()+1+int(lan.servers.size()));
     }
     void close() override {
@@ -606,7 +693,7 @@ public:
         if (address) pinger.cancel(), releaseIcons();
         if (list) {
             lobby->scroll = list->scroll;
-            pinger.cancel();
+            pinger.cancel(), directPinger.cancel();
             lan.stop();
             for (auto& server : lobby->servers().visible)
                 if (server.state == ServerData::State::Pinging) server.state = ServerData::State::Initial;

@@ -230,23 +230,24 @@ std::string webRedirect(const std::string& url, const std::string& location) {
     return "https://" + from->host + to->path + (to->asked ? "?" + to->query : "");
 }
 
-WebReply httpWeb(const WebRequest& request) {
+WebReply httpWeb(const WebRequest& request) { return httpWebAt(request, 0); }
+WebReply httpWebAt(const WebRequest& request, int port) {
     const auto host = webHost(request.url);
     const auto to = parse(request.url);
     if (!to || host.empty() || request.body.size() > (1u << 20)) fail("address");
     const auto left = [&] {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(request.until - std::chrono::steady_clock::now()).count();
         if (ms <= 0) throw std::runtime_error("timeout");
-        return int(std::min<std::int64_t>(ms, 15000));
+        return int(std::min<std::int64_t>(ms, request.file.handle ? 60000 : 15000));  // 파일은 오래 걸린다. 이만큼 멈춰 있으면 끊긴 것이다
     };
     // 계정이나 다른 다운로드가 쓴 연결과 인증 정보를 함께 쓰지 않는다.
     Handle session(WinHttpOpen(L"" APP_NAME "/" APP_VERSION, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0));
     const int ms = left();
     if (!session || !WinHttpSetTimeouts(session.get(), ms, ms, ms, ms)) fail("session");
-    Handle connection(WinHttpConnect(session.get(), wide(host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0));
+    Handle connection(WinHttpConnect(session.get(), port ? L"127.0.0.1" : wide(host).c_str(), port ? INTERNET_PORT(port) : INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!connection) fail("connect");
     const auto path = wide((to->path.empty() ? "/" : to->path) + (to->asked ? "?" + to->query : ""));
-    Handle call(WinHttpOpenRequest(connection.get(), request.post ? L"POST" : L"GET", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE));
+    Handle call(WinHttpOpenRequest(connection.get(), request.method.empty() ? request.post ? L"POST" : L"GET" : wide(request.method).c_str(), path.c_str(), nullptr, nullptr, nullptr, port ? 0 : WINHTTP_FLAG_SECURE));
     DWORD off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
     DWORD auth = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
     if (!call || !WinHttpSetOption(call.get(), WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off) ||
@@ -254,11 +255,25 @@ WebReply httpWeb(const WebRequest& request) {
     for (const auto& [key, value] : request.headers)
         if (!WinHttpAddRequestHeaders(call.get(), wide(key + ": " + value).c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD)) fail("header");
     const DWORD size = DWORD(request.body.size());
-    if (!WinHttpSendRequest(call.get(), nullptr, 0, size ? const_cast<char*>(request.body.data()) : nullptr, size, size, 0)) fail("send");
+    const bool sends = request.file.handle != nullptr;
+    if (sends && request.file.size > (64u << 20)) fail("file");
+    if (!WinHttpSendRequest(call.get(), nullptr, 0, size ? const_cast<char*>(request.body.data()) : nullptr, size, sends ? DWORD(request.file.size) : size, 0)) fail("send");
     const auto timeout = [&] {
         const int remaining = left();
         if (!WinHttpSetTimeouts(call.get(), remaining, remaining, remaining, remaining)) fail("timeout");
     };
+    if (sends) {
+        std::vector<char> block(1 << 16);
+        for (std::uint64_t done = 0; done < request.file.size;) {
+            timeout();
+            OVERLAPPED at{};
+            at.Offset = DWORD(request.file.from + done), at.OffsetHigh = DWORD((request.file.from + done) >> 32);
+            DWORD got = 0, sent = 0;
+            if (!ReadFile(request.file.handle.get(), block.data(), DWORD(std::min<std::uint64_t>(block.size(), request.file.size - done)), &got, &at) || !got) fail("file");
+            if (!WinHttpWriteData(call.get(), block.data(), got, &sent) || sent != got) fail("send");
+            done += got;
+        }
+    }
     timeout();
     if (!WinHttpReceiveResponse(call.get(), nullptr)) fail("response");
     WebReply reply;
@@ -275,6 +290,25 @@ WebReply httpWeb(const WebRequest& request) {
         return std::filesystem::path(value.substr(0, n / sizeof(wchar_t))).u8string();
     };
     reply.type = header(WINHTTP_QUERY_CONTENT_TYPE);
+    {
+        DWORD length = 0;
+        WinHttpQueryHeaders(call.get(), WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &length, WINHTTP_NO_HEADER_INDEX);
+        std::wstring raw(length <= (1u << 18) ? length / sizeof(wchar_t) + 1 : 0, L'\0');
+        if (!raw.empty() && length && WinHttpQueryHeaders(call.get(), WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, raw.data(), &length, WINHTTP_NO_HEADER_INDEX)) {
+            raw.resize(length / sizeof(wchar_t));
+            for (std::size_t from = std::min(raw.find(L"\r\n"), raw.size()); from < raw.size();) {  // 첫 줄은 HTTP/1.1 200 OK 다
+                const auto end = std::min(raw.find(L"\r\n", from), raw.size());
+                const std::wstring line = raw.substr(from, end - from);
+                from = end + 2;
+                const auto colon = line.find(L':');
+                if (colon == line.npos || !colon) continue;
+                std::string name = std::filesystem::path(line.substr(0, colon)).u8string();
+                for (char& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+                const auto value = line.find_first_not_of(L" \t", colon + 1);
+                reply.headers.emplace_back(std::move(name), value == line.npos ? std::string() : std::filesystem::path(line.substr(value)).u8string());
+            }
+        }
+    }
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) reply.location = header(WINHTTP_QUERY_LOCATION);
     if (!reply.location.empty()) return reply;
     for (;;) {

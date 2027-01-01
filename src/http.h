@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <memory>
 
 namespace mc {
 
@@ -15,18 +16,27 @@ using HttpProgress = std::function<void(std::int64_t got, std::int64_t total)>; 
 using HttpAllow = bool (*)(std::string_view);  // 처음 주소와 옮겨 간 주소마다 확인한다
 Bytes httpGet(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, std::size_t limit = 250u << 20, const HttpProgress& progress = {}, HttpAllow allow = nullptr);
 struct HttpReply { int status = 0; std::string body; };
+struct WebFile {  // 본문 대신 보낼 파일의 한 토막
+    std::shared_ptr<void> handle;  // 윈도우의 HANDLE
+    std::uint64_t from = 0, size = 0;
+    std::string path;
+};
 struct WebRequest {
     std::string url, body;
     std::vector<std::pair<std::string, std::string>> headers;
     bool post = false;
+    std::string method;  // 비었으면 post 에 따라 POST 나 GET
+    WebFile file;
     std::chrono::steady_clock::time_point until{};
 };
 struct WebReply {
     int status = 0;
     std::string body, type, location;
+    std::vector<std::pair<std::string, std::string>> headers;  // 이름은 소문자
 };
 std::string webHost(std::string_view url);
 std::string webRedirect(const std::string& url, const std::string& location);
+WebReply httpWebAt(const WebRequest& request, int port);  // 검사: 0 이 아니면 암호 없이 127.0.0.1 의 이 포트로
 WebReply httpWeb(const WebRequest& request);  // 한 번만 묻는다. 옮길 주소도 먼저 허락을 받아야 한다.
 HttpReply httpAsk(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers);  // 본문 없이. 상태가 무엇이든 돌려준다
 HttpReply httpPost(const std::string& url, const std::string& json);  // 닿지 못하면 예외. 다른 스레드에서 부른다

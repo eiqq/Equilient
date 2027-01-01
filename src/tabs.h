@@ -27,7 +27,7 @@ public:
     ~Tabs() override;
 
     bool any() const { return !seats.empty(); }
-    bool busy() const { return any() || !wanted.empty() || !news.empty() || !lent.empty(); }
+    bool busy() const { return any() || opening || !wanted.empty() || !news.empty() || !lent.empty(); }
     void run();                                          // 프레임마다 한 번, 앞의 것을 바꿔도 되는 자리에서: 시킨 일을 하고 뒤의 것들을 돌린다
     void input(std::vector<WindowEvent>& events);        // 탭 줄을 누른 것은 빼낸다
     void entering(const Play::Target& to);               // 앞에서 이 서버로 들어가기 시작했다
@@ -43,7 +43,7 @@ public:
     bool volume(int id, double value) override;
     bool rename(int id, const std::string& name) override;
     bool move(int id, int place) override;
-    bool reconnect(int id) override;
+    bool reconnect(int id, bool origin) override;
     std::string picture(int id, const addons::TabPicture& how) override;
     void bar(bool on) override { hidden = !on; }
     int watch(const std::string& name) override;

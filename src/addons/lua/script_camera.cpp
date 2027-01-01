@@ -184,7 +184,7 @@ int position(lua_State* l) {
 
 // ---- 보이는 것 ----
 int show(lua_State* l) {
-    static const char* const kParts[] = {"hand", "outline", "clouds", "weather", "sky", "fire", nullptr};
+    static const char* const kParts[] = {"hand", "outline", "clouds", "weather", "sky", "fire", "world", nullptr};
     static_assert(std::size(kParts) == ViewTweaks::Parts + 1);
     luaL_checktype(l, 1, LUA_TSTRING), luaL_checktype(l, 2, LUA_TBOOLEAN);
     auto& r = script(l).owner;

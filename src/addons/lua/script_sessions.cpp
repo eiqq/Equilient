@@ -60,7 +60,12 @@ int get(lua_State* l) { return found(l, [id = which(l)](const Tab& t) { return t
 int current(lua_State* l) { return found(l, [](const Tab& t) { return t.front; }); }
 int show(lua_State* l) { const int id = which(l); return answer(l, TabHost::now && TabHost::now->show(id)); }
 int close(lua_State* l) { const int id = which(l); return answer(l, TabHost::now && TabHost::now->close(id)); }
-int reconnect(lua_State* l) { const int id = which(l); return answer(l, TabHost::now && TabHost::now->reconnect(id)); }
+int reconnect(lua_State* l) {
+    const int id = which(l);
+    if (!lua_isnoneornil(l, 2)) luaL_checktype(l, 2, LUA_TTABLE);
+    const bool origin = lua_istable(l, 2) && option(l, 2, "origin") && lua_toboolean(l, -1);
+    return answer(l, TabHost::now && TabHost::now->reconnect(id, origin));
+}
 
 int chat(lua_State* l) {  // 앞에 있는 것이면 chat.send 와 같다. 세는 것도 함께 센다
     Running& on = script(l).owner;
@@ -206,6 +211,10 @@ int go(lua_State* l) {
     auto* q = question(l);
     return lua_pushboolean(l, q && q->choose(quiet)), 1;
 }
+int stay(lua_State* l) {
+    auto* q = question(l);
+    return lua_pushboolean(l, q && q->choose(3)), 1;
+}
 int cancel(lua_State* l) {
     auto* q = question(l);
     return lua_pushboolean(l, q && q->choose(2)), 1;
@@ -223,7 +232,7 @@ int status(lua_State* l) {
 }
 
 void openSessions(lua_State* l) {
-    library(l, "transfer", {{"target", safe<target>}, {"go", safe<go>}, {"cancel", safe<cancel>}, {"status", safe<status>}});
+    library(l, "transfer", {{"target", safe<target>}, {"go", safe<go>}, {"cancel", safe<cancel>}, {"stay", safe<stay>}, {"status", safe<status>}});
     library(l, "sessions", {{"open", safe<open>}, {"list", safe<list>}, {"get", safe<get>}, {"current", safe<current>}, {"show", safe<show>}, {"close", safe<close>}, {"chat", safe<chat>},
                             {"volume", safe<volume>}, {"picture", safe<picture>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}, {"time", safe<time>}, {"speed", safe<speed>}, {"length", safe<length>}});
     luaL_newmetatable(l, kSession);

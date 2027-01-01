@@ -151,6 +151,7 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         sync(), on.due = true, on.ticks++, on.actions = on.placements = 0, on.arriving = false, on.carryCamera(), on.tuneSounds();
         on.dropLooks();
         if (Script* s = on.script.get()) {
+            on.watchSettings(), s->pollShots();
             if (std::exchange(on.greet, false)) on.announce(), s->fire(Script::Join, [](lua_State* l) { return lua_pushboolean(l, 0), 1; });
             if (std::exchange(s->redrawNext, false)) ++s->redraw;
             if (std::exchange(s->refreshTooltip, false)) if (auto* v = on.view()) v->invalidated = true;
@@ -253,6 +254,23 @@ void Running::start() {
     refresh(false);
     if (script && script->pending) script->settle();
 }
+std::vector<std::string> Running::settings() const {
+    std::vector<std::string> out;
+    if (!view()) return out;
+    const Options& options = view()->at.ui.options;
+    for (const auto& o : package.options) {
+        const auto text = o.kind == addons::Setting::TextRow ? options.extraText.find(o.saved) : options.extraText.end();
+        out.push_back(text != options.extraText.end() ? text->second : std::to_string(options.extra(o.saved)));
+    }
+    return out;
+}
+void Running::watchSettings() {
+    if (!view() || !script || stale || !script->wants(Script::Setting)) return;
+    const auto was = std::exchange(chosen, settings());
+    if (!joined && was != chosen) script->stopped = false;  // 월드 밖에서 바꾼 것도 "stop" 에서 저장할 수 있게
+    for (std::size_t i = 0; i < chosen.size() && i < was.size(); i++) if (was[i] != chosen[i])
+        script->fire(Script::Setting, [&, id = package.options[i].id](lua_State* l) { return lua_pushlstring(l, id.data(), id.size()), 1; });
+}
 std::uint64_t Running::tell(Component line) {
     if (shows.size() >= 256) return 0;  // 볼 화면이 없는 동안 끝없이 쌓이지 않게
     const auto serial = Hud::chatSerial();
@@ -328,6 +346,7 @@ void Script::stop(bool end) {
     if (end || off) {
         owner.film.reset(), owner.silence();
         web.reset();
+        for (const auto& one : std::exchange(encoding, {})) forget(one.fn);
         alive.reset();
         const bool restore = language || !owner.changes.language.empty();
         owner.changes = {};

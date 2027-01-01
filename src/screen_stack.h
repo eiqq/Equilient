@@ -57,6 +57,7 @@ private:
 #endif
 
     std::shared_ptr<Screen> extra;
+    bool early = false;       // 창의 크기를 알기 전에 열려 아직 보이지 못했다
     bool fresh = false;       // 애드온이 아직 보지 않은 화면이다. 이때만 여는 것을 막을 수 있다
     unsigned decorated = 0;   // 애드온이 위젯을 붙인 때의 Screen::rebuilt
     std::map<int, bool> heard;  // 애드온이 누른 것을 들은 키와 단추(음수), 뗄 때까지. 참이면 화면에 넘기지 않았다. 여기 없는 것은 뗀 것도 알리지 않는다

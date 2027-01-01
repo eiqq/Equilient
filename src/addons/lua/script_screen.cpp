@@ -1,5 +1,6 @@
 #include "script.h"
 
+#include "../../menu_screens.h"
 #include "../../widgets.h"
 
 #include <cmath>
@@ -87,6 +88,22 @@ struct Steps final : Slider {
         if (!adjusting || (e.key != 79 && e.key != 80)) return Slider::key(e);
         onChange(std::clamp(value + (e.key == 79 ? step : -step) / (high - low), 0., 1.));
         return true;
+    }
+};
+struct IconButton final : Button {  // 아이템의 그림이 있는 단추. 자리는 바닐라의 SpriteIconButton 처럼: 글이 있으면 오른쪽, 없으면 가운데
+    using Button::Button;
+    std::optional<ItemStack> icon;
+    void render(GuiGraphics& g, int x, int y, float partial) override {
+        if (!icon) return Button::render(g, x, y, partial);
+        Component label = std::exchange(message, {});
+        Button::render(g, x, y, partial);
+        message = std::move(label);
+        const bool alone = message.text.empty() && message.extra.empty();
+        if (!alone && box.w > 24) widgets::scrollingText(g, message, {box.x, box.y, box.w - 18, box.h}, active ? 0xffffffff : 0xffa0a0a0, now());
+        const bool small = box.w < 18 || box.h < 16;
+        if (small) g.enableScissor(box.x, box.y, box.right(), box.bottom());
+        g.item(*icon, alone ? box.x + box.w / 2 - 8 : box.right() - 18, box.y + box.h / 2 - 8);
+        if (small) g.disableScissor();
     }
 };
 struct Binding final : Button {
@@ -203,7 +220,7 @@ public:
         Script& s = *owner;
         s.inClick = !attached && clicking;
         s.gesture = clicking || keying;
-        s.fromPause = attached && clicking && under && under->pauseMenu();
+        s.fromPause = attached && clicking && under && under->opensGuests();
         if (!s.call([&](lua_State* l) {
             lua_rawgeti(l, LUA_REGISTRYINDEX, ref);
             lua_call(l, push ? push(l) : 0, 0);
@@ -232,7 +249,10 @@ public:
     }
     void draw(GuiGraphics& g, int x, int y, float partial) override {
         dispatch([&] {
-            if (background) {
+            if (!host.game.environment) {  // 타이틀에서 연 것이다. 뒤에 세계가 없다
+                if (background) menus::background(host, g, false);
+                else if (host.panorama) host.panorama(g);
+            } else if (background) {
                 g.nextStratum();
                 if (host.options.menuBackgroundBlurriness >= 1) g.blurBeforeThisStratum();
                 g.blit("minecraft:textures/gui/inworld_menu_background.png", 0, 0, width, height, 0, float(width) / 32, 0, float(height) / 32);
@@ -368,6 +388,12 @@ void change(lua_State* l, Page& p, Child& child) {
             if (child.kind == Choice || child.kind == Toggle) static_cast<CycleButton&>(w).valueOnly = !size;
             w.message = std::move(text);
         }
+    }
+    if (child.kind == Press && option(l, 2, "icon")) {
+        auto& icon = static_cast<IconButton&>(w).icon;
+        if (lua_isboolean(l, -1) && !lua_toboolean(l, -1)) icon.reset();
+        else icon = stackAt(l, -1);
+        lua_pop(l, 1);
     }
     if (child.kind == List) {
         auto& rows = static_cast<Rows&>(w);
@@ -580,7 +606,7 @@ template<Kind kind> int widget(lua_State* l) {
     if (p.area + size > (32u << 20)) return luaL_error(l, "too much widget area");
     auto& host = p.owner->owner.view()->at.ui;
     auto make = [&]() -> std::unique_ptr<Widget> {
-        if constexpr (kind == Press) return std::make_unique<Button>(host, box, Component{});
+        if constexpr (kind == Press) return std::make_unique<IconButton>(host, box, Component{});
         if constexpr (kind == Bind) {
             const int i = p.owner->owner.view()->binding(words(l, "key", 32));
             if (i < 0) luaL_error(l, "expected one of this add-on's keys");
@@ -695,15 +721,15 @@ bool room(Script& s, ScreenHost& ui) {
         const auto info = current->panel();
         return info.name && std::string_view(info.name) == "chat" && !info.protectedMenu;
     }
-    // 거기 붙인 제 단추를 눌렀다. 닫으면 게임이다
-    if (current && !s.page && current->pauseMenu()) return s.pending ? static_cast<Page*>(s.pending.get())->asked : s.fromPause;
+    // 거기 붙인 제 단추를 눌렀다. 닫으면 게임이나 타이틀이다
+    if (current && !s.page && current->opensGuests()) return s.pending ? static_cast<Page*>(s.pending.get())->asked : s.fromPause;
     return current == s.page;
 }
 int open(lua_State* l) {
     Script& s = script(l);
     luaL_checktype(l, 1, LUA_TTABLE);
     auto* v = s.owner.view();
-    if (!s.owner.joined || !v || s.stopping || s.closing || s.owner.stale || s.pending || (s.page && s.page->building)) return lua_pushnil(l), 1;
+    if ((!s.owner.joined && !s.fromPause && !s.page) || !v || s.stopping || s.closing || s.owner.stale || s.pending || (s.page && s.page->building)) return lua_pushnil(l), 1;
     auto& ui = v->at.ui;
     if (!room(s, ui)) return lua_pushnil(l), 1;
     auto next = std::make_unique<Page>(ui, s);
@@ -765,8 +791,9 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
         ScreenLock lock;
         bool allow = true;
         for (auto* r = runningHead; r; r = r->next) {
-            if (!active(*r) || &r->view()->at.ui != &host || !r->script->wants(Script::ScreenEvent)) continue;
+            if (!hears(*r) || !r->script->wants(Script::ScreenEvent)) continue;
             auto& s = *r->script;
+            if (titled(info)) s.stopped = false;  // 타이틀에서도 무언가를 바꿀 수 있으니 여기서 나갈 때 "stop" 을 한 번 더 알린다
             s.detachLayer();
             auto& p = *pages.emplace_back(std::make_unique<Page>(host, s));
             p.Screen::layout(width, height);
@@ -800,8 +827,9 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
         focus = pressedOn = nullptr;
         for (auto& p : pages) if (p->owner) p->detach(false);
         for (auto* r = runningHead; r; r = r->next) {
-            if (!active(*r) || &r->view()->at.ui != &host || !r->script->wants(Script::Closed)) continue;
+            if (!hears(*r) || !r->script->wants(Script::Closed)) continue;
             auto& s = *r->script;
+            if (titled(info)) s.stopped = false;
             auto notify = [layer = shared_from_this(), &s] {
                 ScreenLock lock;
                 s.fire(Script::Closed, [&](lua_State* l) { return pushPanel(l, layer->info, layer->title), 1; });
@@ -810,11 +838,13 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
             else notify();
         }
     }
-    // 필수 화면의 가운데에는 손대지 않는다.
+    bool hears(const Running& r) const { return (titled(info) ? lua::attached(r) : active(r)) && &r.view()->at.ui == &host; }
+    // 필수 화면의 가운데에는 손대지 않는다. 타이틀에서는 아래의 새 판 알림과 판 번호도 가리지 않는다
     int edge() const { return info.protectedMenu ? std::max(0, width / 2 - 110) : width; }
+    int floor() const { return titled(info) ? std::max(0, height - 24) : height; }
     void draw(GuiGraphics& g, int x, int y, float partial) override {
         if (pages.empty() || !edge()) return;
-        if (info.protectedMenu) g.enableScissor(0, 0, edge(), height);
+        if (info.protectedMenu) g.enableScissor(0, 0, edge(), floor());
         for (const auto& p : pages) if (p->owner) {
             p->budget = {};
             if (!p->draws.empty()) p->dispatch([&] {
@@ -838,7 +868,7 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
         if (info.protectedMenu) g.disableScissor();
     }
     Page* hit(double x, double y, bool wheel = false) const {
-        if (x >= edge()) return nullptr;
+        if (x >= edge() || y >= floor()) return nullptr;
         for (auto it = pages.rbegin(); it != pages.rend(); ++it) if ((*it)->owner) {
             bool found = false;
             for (auto& child : (*it)->controls) {
@@ -851,7 +881,7 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
         return nullptr;
     }
     bool pressed(const MousePress& e) override {
-        auto* p = choosingKey() && e.x < edge() ? focus : hit(e.x, e.y);
+        auto* p = choosingKey() && e.x < edge() && e.y < floor() ? focus : hit(e.x, e.y);
         if (focus != p) host.lastPreedit.reset();
         if (focus && focus != p) {
             if (focus->waiting) std::exchange(focus->waiting, nullptr)->refresh(false);
@@ -935,7 +965,7 @@ void Script::settle() {
     const bool key = std::exchange(inKey, false), click = std::exchange(inClick, false);
     if (pending) {
         auto* v = owner.view();
-        if (v && owner.joined && room(*this, v->at.ui)) {
+        if (v && (owner.joined || page || static_cast<Page*>(pending.get())->asked) && room(*this, v->at.ui)) {
             auto& ui = v->at.ui;
             auto* next = static_cast<Page*>(pending.get());
             if (page) page->closed();

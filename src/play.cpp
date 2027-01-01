@@ -176,6 +176,7 @@ void Play::wire() {
     h.disconnect = [this] { leave(); };
     h.turn = [this](double dx, double dy) { control.turn(dx, dy); };
     h.say = [this](std::string_view text) { return chat.submitTyped(text); };
+    h.chat = [this](const std::string& text) { openChat(text); };
     h.link = [this](const std::string& url) {
         const Options& o = view.shell.options;
         if (!o.chatLinks) return;
@@ -268,6 +269,7 @@ void Play::askTransfer() {  // 묻는 동안 이 서버와는 이어져 있다. 
     view.ui.open(menus::transfer(view.ui.host, hold->name(), [this](int what) {
         if (ending) return;  // 그사이 끊겼다. 물음은 로비에서 잇는다
         auto to = std::exchange(hold, std::nullopt);
+        if (what == 3) return;  // 버리고 남는다
         if (to && what < 2) moveTo(std::move(*to), what == 1);
         else leave();
     }));
@@ -659,7 +661,7 @@ void Play::waitForWorld(menus::LoadReason reason) {
 }
 
 bool Play::settled() const {
-    if (behind && session && session->chunksArriving()) return true;  // 그리지 않으니 지형을 기다릴 것이 없다
+    if ((behind || view.game.tweaks.hidden[ViewTweaks::Level]) && session && session->chunksArriving()) return true;  // 그리지 않으니 지형을 기다릴 것이 없다
     if (!view.scene || !session || !session->chunksArriving()) return false;
     const Camera eye = view.game.camera(1);
     const int x = mth::floor(eye.position[0]), y = mth::floor(eye.position[1]), z = mth::floor(eye.position[2]);

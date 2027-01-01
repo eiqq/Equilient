@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <future>
 #include <map>
 #include <optional>
 #include <set>
@@ -92,7 +93,8 @@ struct Adjustments {
     int history = 100, sent = 100;
     WindowHost::Habits window;
     bool bar = true;  // 창 위의 세션 줄
-    int serverColumns = 1, backgroundFps = 0;
+    int serverColumns = 1, backgroundFps = 0, serverSort = 0, serverRecent = 0;
+    std::uint64_t sortOrder = 0;
     bool serverAddress = false, serverPreview = false, confirmLeave = false, barePacks = false;
     std::string language, brand;
     std::uint64_t languageOrder = 0, brandOrder = 0;
@@ -200,6 +202,9 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     void leave();
     void tuneSounds();                                     // 틱마다: 기다리던 소리를 내고 끝난 것을 버린다
     void silence(bool placed = false);                     // 낸 소리를 멈추고 줄여 둔 것을 돌려준다. placed 면 자리가 있는 소리만 멈춘다
+    std::vector<std::string> chosen;                       // 지난번에 본 제 설정의 값 (package.options 의 차례). "setting" 을 듣는 동안에만
+    std::vector<std::string> settings() const;
+    void watchSettings();                                  // 틱마다: 바뀐 것을 알린다
     void carryCamera();                                    // 틱의 처음에: 놓아 둔 카메라의 지난 자리. 죽었으면 놓는다
 
     View* view() const { return views.empty() ? nullptr : views.back(); }
@@ -212,7 +217,7 @@ struct Running {  // 게임에서 도는 패키지 하나. 한 번 생기면 프
     void announce(const std::string& channel = {});        // minecraft:register. 비우면 듣는 것 모두
 };
 
-inline constexpr const char* kEvents[] = {"join", "leave", "dimension", "tick", "draw_hud", "chat", "key", "draw_world", "stop", "wheel", "control", "slot", "screen", "screen_closed", "sound", "chat_send", "tooltip", "draw_item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "toast", "session", "session_chat", "session_title", "session_menu", "focus", "turn", "screen_key", "screen_click", "screen_drag", "screen_wheel", "transfer", "screenshot", "screenshot_saved", "suggest", nullptr};  // Script::Event 의 차례대로
+inline constexpr const char* kEvents[] = {"join", "leave", "dimension", "tick", "draw_hud", "chat", "key", "draw_world", "stop", "wheel", "control", "slot", "screen", "screen_closed", "sound", "chat_send", "tooltip", "draw_item", "attack", "use", "break", "entities", "block_entities", "chunks", "title", "toast", "session", "session_chat", "session_title", "session_menu", "focus", "turn", "screen_key", "screen_click", "screen_drag", "screen_wheel", "transfer", "screenshot", "screenshot_saved", "suggest", "setting", nullptr};  // Script::Event 의 차례대로
 struct ScreenLock {
     static inline int depth = 0;
     ScreenLock() { ++depth; }
@@ -220,7 +225,7 @@ struct ScreenLock {
 };
 class Script {
 public:
-    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, SessionMenu, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Transfer, Screenshot, ScreenshotSaved, Suggest, Events };
+    enum Event { Join, Leave, Dimension, Tick, Draw, Chat, Key, World, Stop, Wheel, Press, Slot, ScreenEvent, Closed, Sound, Send, Tooltip, Item, Attack, Use, Break, Entities, BlockEntities, Chunks, Title, Toast, Session, SessionChat, SessionTitle, SessionMenu, Focus, Turn, ScreenKey, ScreenClick, ScreenDrag, ScreenWheel, Transfer, Screenshot, ScreenshotSaved, Suggest, Setting, Events };
     Script(Running& owner, std::shared_ptr<Pack> files);
     ~Script();
     Script(const Script&) = delete;
@@ -255,6 +260,9 @@ public:
     std::uint64_t shotNumber = 0;
     std::shared_ptr<struct PictureData> received;
     std::vector<std::shared_ptr<PictureData>> decoding;
+    struct Encoding { std::shared_future<std::optional<std::string>> data; int fn; };
+    std::vector<Encoding> encoding;  // shot:bytes
+    void pollShots();
     std::shared_ptr<struct Web> web;
     std::string* borrowed = nullptr;
     Clock::time_point until() const { return deadline; }
@@ -347,6 +355,7 @@ public:
     View(Running& on, const ChatPlace& at);
     ~View() override;
     bool settings(const Values&) override { return false; }
+    void idle() override;
     bool keys(Options& options, Hud& hud) override;
     bool frame(int scale, bool seen) override;
     Tail said(const Said& m, bool fresh, int width, std::int64_t now) override;
@@ -503,6 +512,7 @@ void pushPanel(lua_State* l, const Panel& info, const std::string& title);  // s
 std::string keyName(int code);                                              // "a", "left.shift", "mouse.left"
 bool validId(const std::string& id);
 bool active(const Running& r);
+inline bool titled(const Panel& info) { return info.name && std::string_view(info.name) == "title"; }  // 월드 밖에서 애드온에 보이는 화면은 이것뿐이다
 bool attached(const Running& r);  // 월드에 있지 않아도 부를 수 있다
 Script* peer(const std::string& id);
 void clearCommands(ScreenHost&);
@@ -538,6 +548,7 @@ inline double numberField(lua_State* l, int table, const char* name, double lo, 
     if (!(v >= lo && v <= hi)) luaL_error(l, "%s: a number from %f to %f is expected", name, lo, hi);
     return lua_pop(l, 1), v;
 }
+int sendFile(lua_State* l);  // script_file.cpp. (경로, WebFile*): 그 파일을 읽을 수 있게 열어 둔다. 읽어도 되는 곳은 file.read 와 같다
 bool readSaved(Script& s, std::string& out);
 bool writeSaved(Script& s);
 

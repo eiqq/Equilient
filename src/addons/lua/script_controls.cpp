@@ -196,10 +196,10 @@ void Running::updateHud(Hud& hud) {
 void Running::refresh(bool send) {
     hooks();
     Controls::wheel = nullptr, Controls::lens = nullptr;
-    Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100, Controls::serverColumns = 1;
+    Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100, Controls::serverColumns = 1, Controls::serverSort = Controls::Saved, Controls::serverRecent = 0;
     Controls::serverAddress = Controls::serverPreview = Controls::confirmLeave = false, Controls::packScreen = true, Controls::backgroundFps = 0;
     Controls::brand = Controls::language = nullptr, Controls::unsignedChat = Controls::record = false;
-    std::uint64_t brand = 0, lang = 0;
+    std::uint64_t brand = 0, lang = 0, sort = 0;
     WindowHost::Habits window;
     bool bar = true;
     for (auto* r = runningHead; r; r = r->next) {
@@ -208,7 +208,8 @@ void Running::refresh(bool send) {
         if (!c.language.empty() && c.languageOrder > lang) Controls::language = &c.language, lang = c.languageOrder;
         Controls::chatLimit = std::max(Controls::chatLimit, c.history);
         Controls::sentLimit = std::max(Controls::sentLimit, c.sent);
-        Controls::serverColumns = std::max(Controls::serverColumns, c.serverColumns);
+        Controls::serverColumns = std::max(Controls::serverColumns, c.serverColumns), Controls::serverRecent = std::max(Controls::serverRecent, c.serverRecent);
+        if (c.serverSort && c.sortOrder > sort) Controls::serverSort = c.serverSort, sort = c.sortOrder;
         Controls::serverAddress |= c.serverAddress, Controls::serverPreview |= c.serverPreview, Controls::confirmLeave |= c.confirmLeave, Controls::packScreen &= !c.barePacks;
         if (c.backgroundFps) Controls::backgroundFps = Controls::backgroundFps ? std::min(Controls::backgroundFps, c.backgroundFps) : c.backgroundFps;
         Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat, Controls::record |= c.record;

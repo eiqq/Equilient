@@ -10,7 +10,7 @@ namespace mc::addons::lua {
 WebReply (*webTransport)(const WebRequest&) = httpWeb;
 
 namespace {
-constexpr std::size_t kUpload = 1u << 20, kDownload = 4u << 20;
+constexpr std::size_t kUpload = 1u << 20, kDownload = 4u << 20, kFile = 64u << 20;
 struct Result {
     WebReply reply;
     std::shared_ptr<PictureData> picture;
@@ -53,6 +53,40 @@ const char* options(lua_State* l, WebRequest& request) {
     }
     if (!request.post) return nullptr;
     std::string type;
+    if (option(l, 2, "method")) {
+        static constexpr std::string_view kinds[] = {"POST", "PUT", "PATCH", "DELETE"};
+        if (lua_type(l, -1) != LUA_TSTRING || std::find(std::begin(kinds), std::end(kinds), lua_tostring(l, -1)) == std::end(kinds)) return "invalid method";
+        if (str(l, -1) != "POST") request.method = str(l, -1);
+        lua_pop(l, 1);
+    }
+    if (option(l, 2, "file")) {  // 디스크의 파일에서 한 토막을 그대로. 메모리에 올리지 않는다
+        if (option(l, 2, "json") || option(l, 2, "body")) return "choose json, body or file";
+        if (!lua_istable(l, -1)) return "invalid file";
+        const int at = lua_gettop(l);
+        const auto number = [&](const char* key, std::uint64_t& out) {
+            if (!option(l, at, key)) return true;
+            int fine = 0;
+            const auto n = lua_tointegerx(l, -1, &fine);
+            lua_pop(l, 1);
+            return fine && n >= 0 && (out = std::uint64_t(n), true);
+        };
+        std::uint64_t from = 0, size = ~0ull;
+        if (!number("from", from) || !number("size", size) || !option(l, at, "path") || lua_type(l, -1) != LUA_TSTRING) return "invalid file";
+        request.file.path = str(l, -1, 1024);
+        lua_pushcfunction(l, sendFile), lua_insert(l, -2), lua_pushlightuserdata(l, &request.file);
+        if (lua_pcall(l, 2, 0, 0) != LUA_OK || !request.file.handle) return "file not available";
+        if (from > request.file.size || (size != ~0ull && size > request.file.size - from)) return "file is shorter";
+        request.file.from = from, request.file.size = size;  // 적지 않았으면 보낼 때의 끝까지 (start)
+        if (size != ~0ull && size > kFile) return "file part too large";
+        request.file.handle.reset();  // 허락을 기다리는 동안 잡고 있지 않는다. 보낼 때 다시 연다 (start)
+        if (option(l, 2, "type")) {
+            if (lua_type(l, -1) != LUA_TSTRING || lua_rawlen(l, -1) > 256) return "invalid content type";
+            type = str(l, -1);
+        }
+        return !type.empty() && !header(request, "content-type", type, total) ? "invalid content type" : nullptr;
+    }
+    if (request.method == "DELETE" && !option(l, 2, "json") && !option(l, 2, "body")) return nullptr;
+    lua_settop(l, 3);
     if (option(l, 2, "json")) {
         if (option(l, 2, "body") || option(l, 2, "type")) return "choose json or body";
         // JSON 자체의 크기나 깊이 한도에 걸려도 답을 기다리는 함수에 알린다.
@@ -108,7 +142,7 @@ void question(const std::shared_ptr<Web>& web, Running& r, ScreenHost& ui, const
     if (ui.now()) return;
     const std::string name = r.package.addon.name.now();
     const auto text = name + " (" + r.package.addon.id + ")" + phrase(" wants to connect to ", " 애드온이 다음 주소에 연결하려고 합니다.\n") + host +
-        phrase("\nIt can send chat, logs, screenshots and server addresses.", "\n채팅, 로그, 스크린샷, 서버 주소를 보낼 수 있습니다.");
+        phrase("\nIt can send chat, logs, screenshots, other files of this instance and server addresses.", "\n채팅, 로그, 스크린샷, 이 인스턴스의 다른 파일, 서버 주소를 보낼 수 있습니다.");
     Controls::Action internal;
     ui.open(menus::confirm(ui, Component::literal(phrase("Allow web access?", "웹 연결을 허용할까요?")), Component::literal(text),
         [weak = std::weak_ptr<Web>(web), &r, host, &ui](bool yes) {
@@ -123,8 +157,18 @@ void question(const std::shared_ptr<Web>& web, Running& r, ScreenHost& ui, const
 }
 
 using Allowed = std::function<bool(std::string_view)>;
-const char* start(Running& r, Pending& p, const Allowed& allow) {
+const char* start(Script& s, Pending& p, const Allowed& allow) {
+    Running& r = s.owner;
     if (!allow(p.request.url)) return "host not allowed";
+    if (auto& file = p.request.file; !file.path.empty() && !file.handle) {
+        WebFile now;
+        s.call([&](lua_State* l) { lua_pushcfunction(l, sendFile), lua_pushlstring(l, file.path.data(), file.path.size()), lua_pushlightuserdata(l, &now), lua_pcall(l, 2, 0, 0); });
+        if (!now.handle) return "file not available";
+        if (now.size < file.from || (file.size != ~0ull && file.size > now.size - file.from)) return "file is shorter";
+        if (file.size == ~0ull) file.size = now.size - file.from;  // 허락을 기다리는 동안 길어졌을 수 있다
+        if (file.size > kFile) return "file part too large";
+        file.handle = std::move(now.handle);
+    }
     const auto now = Clock::now();
     if (p.hops && now >= p.request.until) return "timeout";
     while (!r.requests.empty() && now - r.requests.front() >= std::chrono::minutes(1)) r.requests.pop_front();
@@ -132,13 +176,13 @@ const char* start(Running& r, Pending& p, const Allowed& allow) {
     auto& workers = r.workers;
     workers.erase(std::remove_if(workers.begin(), workers.end(), [](const auto& job) { return job.expired(); }), workers.end());
     if (workers.size() >= 4) return "too many requests";
-    if (!p.hops) p.request.until = now + std::chrono::seconds(15);
+    if (!p.hops) p.request.until = now + std::chrono::seconds(p.request.file.handle ? 600 : 15);
     r.requests.push_back(now);
     p.result = std::make_shared<Result>();
     workers.emplace_back(p.result);
     try {
         // 작업 쪽에는 Lua 상태나 화면을 가리키는 것이 없다. 늦게 끝나면 결과만 사라진다.
-        std::thread([transport = webTransport, request = p.request, out = p.result] {
+        std::thread([transport = webTransport, request = p.request, out = p.result]() mutable {
             try {
                 out->reply = transport(request);
                 if (out->reply.body.size() > kDownload) out->error = "reply too large";
@@ -146,9 +190,11 @@ const char* start(Running& r, Pending& p, const Allowed& allow) {
                 else if (out->reply.location.empty()) out->picture = decodeReceived(out->reply.body);
             } catch (const std::exception&) { out->error = "request failed"; }
             if (Clock::now() >= request.until) out->error = "timeout";
+            request.file = {};  // 답을 알리기 전에 놓아준다
             out->done = true;
         }).detach();
     } catch (const std::exception&) { return "could not start request"; }
+    p.request.file.handle.reset();  // 보내는 쪽만 쥔다. 옮겨 가라고 하면 다시 연다
     return nullptr;
 }
 
@@ -159,9 +205,9 @@ bool redirect(Pending& p, const WebReply& reply) {
     const bool changed = webHost(next) != webHost(p.request.url);
     // 다른 호스트에 첫 호스트의 인증 헤더나 본문을 넘기지 않는다.
     if (changed) p.request.headers.clear();
-    if (status == 301 || status == 302 || status == 303) {
+    if (status == 303 || ((status == 301 || status == 302) && p.request.method.empty())) {  // PUT 같은 것은 그대로 옮겨 보낸다. 브라우저처럼 POST 만 GET 이 된다
         p.request.post = false;
-        p.request.body.clear();
+        p.request.body.clear(), p.request.method.clear(), p.request.file = {};
         auto& h = p.request.headers;
         h.erase(std::remove_if(h.begin(), h.end(), [](const auto& e) { return e.first == "content-type"; }), h.end());
     }
@@ -180,7 +226,14 @@ void deliver(Script& s, int fn, const char* error, const std::shared_ptr<Result>
             return;
         }
         auto& reply = result->reply;
-        lua_createtable(l, 0, 3);
+        lua_createtable(l, 0, 4);
+        lua_createtable(l, 0, int(reply.headers.size()));
+        for (const auto& [name, value] : reply.headers) {  // 같은 이름이 여럿이면 쉼표로 잇는다
+            lua_pushlstring(l, name.data(), name.size()), lua_pushvalue(l, -1), lua_rawget(l, -3);
+            const std::string all = lua_type(l, -1) == LUA_TSTRING ? lua_tostring(l, -1) + (", " + value) : value;
+            lua_pop(l, 1), lua_pushlstring(l, all.data(), all.size()), lua_rawset(l, -3);
+        }
+        lua_setfield(l, -2, "headers");
         lua_pushinteger(l, reply.status), lua_setfield(l, -2, "status");
         lua_pushlstring(l, reply.body.data(), reply.body.size()), lua_setfield(l, -2, "body");
         lua_pushlstring(l, reply.type.data(), reply.type.size()), lua_setfield(l, -2, "type");
@@ -219,7 +272,7 @@ void pollWeb(Script& s, ScreenHost& ui) {
                 ++it;
                 continue;
             }
-            error = start(r, p, allow);
+            error = start(s, p, allow);
             if (!error) { ++it; continue; }
         }
         const int fn = p.fn;

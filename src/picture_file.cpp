@@ -45,6 +45,43 @@ std::optional<Image> decodePicture(const Bytes& data, int width, int height) {
     return out;
 }
 
+std::optional<std::string> encodePicture(const Image& image, bool jpeg, int quality, int width) {
+    const Com com;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmap> bitmap;
+    ComPtr<IWICBitmapScaler> scaler;
+    ComPtr<IWICBitmapSource> source;
+    ComPtr<IStream> stream;
+    ComPtr<IWICBitmapEncoder> encoder;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> options;
+    const UINT from = UINT(image.width), tall = UINT(image.height);
+    if (!from || !tall) return {};
+    const UINT w = std::min(from, UINT(std::max(1, width))), h = std::max(1u, UINT(std::uint64_t(tall) * w / from));
+    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->CreateBitmapFromMemory(from, tall, GUID_WICPixelFormat32bppRGBA, from * 4, UINT(image.rgba.size()), const_cast<BYTE*>(image.rgba.data()), &bitmap)) ||
+        FAILED(factory->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(bitmap.Get(), w, h, WICBitmapInterpolationModeFant)) ||
+        FAILED(WICConvertBitmapSource(format, scaler.Get(), &source)) || FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) ||
+        FAILED(factory->CreateEncoder(jpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng, nullptr, &encoder)) || FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
+        FAILED(encoder->CreateNewFrame(&frame, &options))) return {};
+    if (jpeg) {
+        PROPBAG2 name{};
+        name.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
+        VARIANT value{};
+        value.vt = VT_R4, value.fltVal = float(quality) / 100;
+        if (FAILED(options->Write(1, &name, &value))) return {};
+    }
+    if (FAILED(frame->Initialize(options.Get())) || FAILED(frame->SetSize(w, h)) || FAILED(frame->SetPixelFormat(&format)) || format != GUID_WICPixelFormat24bppBGR ||
+        FAILED(frame->WriteSource(source.Get(), nullptr)) || FAILED(frame->Commit()) || FAILED(encoder->Commit())) return {};
+    STATSTG size{};
+    if (FAILED(stream->Stat(&size, STATFLAG_NONAME)) || FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr))) return {};
+    std::string out(std::size_t(size.cbSize.QuadPart), '\0');
+    ULONG got = 0;
+    if (FAILED(stream->Read(out.data(), ULONG(out.size()), &got)) || got != out.size()) return {};
+    return out;
+}
+
 bool copyPicture(const Image& image) {  // CF_DIB: 아래 줄부터, BGRA. 비치는 곳은 흰 바탕으로 (받는 쪽이 대개 투명을 모른다)
     const std::size_t row = std::size_t(image.width) * 4, size = sizeof(BITMAPINFOHEADER) + row * std::size_t(image.height);
     const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);

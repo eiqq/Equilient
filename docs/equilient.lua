@@ -31,6 +31,9 @@ local Sound = {}
 ---@class ChatLine
 local ChatLine = {}
 
+---@class ChatRow
+local ChatRow = {}
+
 ---@class Bar
 local Bar = {}
 
@@ -153,6 +156,10 @@ function transfer.go(fields) end
 ---@return boolean
 function transfer.cancel() end
 
+---Drops the request, closes the question and goes on playing here. If the server asks again, `"transfer"` comes again. The screen has no button for this, so add your own in its left margin. Some servers close the connection themselves after they have sent a player on.
+---@return boolean
+function transfer.stay() end
+
 ---Connects to a server in a new session. Without an address the player picks one from the server list. Works only while handling a key or a click, also one on a game screen or in a session menu. The client shows an address to the player and asks before it is used for the first time. Players with more than one account choose there which one to use. The other functions work on the session from its `"opened"` event on. If the player says no, `"closed"` comes instead. `nil` when a session cannot be opened now.
 ---@param address string
 ---@return Session|nil
@@ -237,13 +244,14 @@ function Session:move(place) end
 ---@param session integer|Session
 function sessions.move(session, place) end
 
----Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`.
+---Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on.
+---@param options table|nil
 ---@return boolean
-function Session:reconnect() end
+function Session:reconnect(options) end
 
 ---The same as `session:reconnect`.
 ---@param session integer|Session
-function sessions.reconnect(session) end
+function sessions.reconnect(session, options) end
 
 ---With `true` every connection from the next one on is written to a temporary file from its beginning. Without `replay.record` that file is gone when the player leaves, also after a crash. One add-on is enough to switch it on. It is off again when the add-on is switched off or reloaded without calling it.
 ---@param on boolean
@@ -391,6 +399,7 @@ function share.call(id, name, ...) end
 ---@overload fun(event: "chunks", fn: fun(loaded: table[], unloaded: table[], changed: table[]))
 ---@overload fun(event: "wheel", fn: fun(amount: number))
 ---@overload fun(event: "stop", fn: fun())
+---@overload fun(event: "setting", fn: fun(id: string))
 ---@overload fun(event: "focus", fn: fun(focused: boolean))
 ---@overload fun(event: "key", fn: fun(id: string, pressed: boolean))
 ---@overload fun(event: "session", fn: fun(session: Session))
@@ -972,6 +981,26 @@ function ChatLine:set(text) end
 ---@return boolean
 function ChatLine:remove() end
 
+---Sets how faint this add-on makes the line, from 0 to 1. `nil` takes it back.
+---@param x number|nil
+---@return boolean
+function ChatLine:opacity(x) end
+
+---Scrolls there. Half rows and other fractions are fine, so that you can move a little in every frame. The wheel goes on from the nearest row below.
+---@param rows? any
+---@return any
+---@return any
+function chat.scroll(rows) end
+
+---The rows of text on the open chat screen, from top to bottom. See below.
+---@return table[]|nil
+function chat.rows() end
+
+---Puts `text` into the input of the chat screen in place of what is there, and opens the chat if no screen or one of your own screens is open. The player decides whether to send it. Only while handling a key or a click of the player. One line of up to 256 UTF-16 units. `false` over the game's other screens.
+---@param text string
+---@return boolean
+function chat.write(text) end
+
 ---Queues a message or, with a leading `/`, a command. The chat screen's character filter, 256 UTF-16 unit limit, permissions and signing apply. Leaves the draft and history alone. Up to 20 calls per second, 4096 input bytes each. `true` means queued. Chat settings can still prevent sending.
 ---@param text string
 ---@return boolean
@@ -988,6 +1017,16 @@ function chat.sent_limit(n) end
 ---With `false`, the client does not announce a chat key and sends messages and commands unsigned, from the next connection on. A connection that has announced its key keeps signing. `true` or `nil` gives signing back. One add-on asking for unsigned chat is enough. Servers with `enforce-secure-profile=true` refuse unsigned messages, and signed chat is what lets players report messages, so tell the people who use your add-on.
 ---@param on boolean
 function chat.sign(on) end
+
+---Which byte of `row.text` begins the character at this horizontal position. 1 to the left of the text and `#row.text + 1` to the right of it.
+---@param x number
+---@return integer|nil
+function ChatRow:at(x) end
+
+---Where the character at byte `i` begins. `#row.text + 1` gives the end.
+---@param i any
+---@return number|nil
+function ChatRow:x_of(i) end
 
 ---Holds or releases `"forward"`, `"back"`, `"left"`, `"right"`, `"jump"`, `"sneak"`, `"sprint"`, `"attack"` or `"use"`. Holds end when a screen opens, on reload, on leaving the server and when the add-on stops. Releasing a key leaves the player's own press and other add-ons' holds alone.
 ---@param key string
@@ -1012,6 +1051,14 @@ function screen.is_open() end
 ---The most servers to put side by side in the server list, 1 to 8. The game uses fewer when the window has no room for cards 240 GUI pixels wide. The largest request of all add-ons wins and 1 withdraws it. Call it while your add-on loads: an open list changes when it is next opened or resized. The list itself stays private.
 ---@param n integer
 function screen.server_columns(n) end
+
+---The order of the server list: `"saved"`, `"recent"`, `"name"`, `"players"` or `"ping"`. Only what is shown changes, not `servers.dat`, and the arrows that move a server are hidden meanwhile. The list is sorted when it is opened or refreshed. For `"players"` and `"ping"` it is sorted once more when the servers have answered, at the latest after five seconds, unless the player has already selected something or scrolled. The add-on that asked last wins and `"saved"` withdraws your request.
+---@param order any
+function screen.server_sort(order) end
+
+---Puts up to `n` servers the player joined last at the top of the list, 0 to 20. Servers that were only joined through Direct Connection are among them. The client remembers joins only while an add-on asks for this or for the order `"recent"`, so the list starts empty. **Add Server** saves a selected one. The largest request wins and 0 withdraws it. Like the list, all of this stays private: your add-on gets no names and no addresses.
+---@param n integer
+function screen.server_recent(n) end
 
 ---`true` shows the address next to the name in the server list, unless the player hides server addresses. One add-on is enough. Your add-on does not get the addresses.
 ---@param on boolean
@@ -1086,7 +1133,7 @@ function ScreenPage:layout() end
 ---@param fn function
 function ScreenPage:draw(fn) end
 
----`on = function()`
+---`icon`, `on = function()`. `icon` is an item id or an item table as in `g:item`. Without `text` it is in the middle, otherwise on the right. `icon = false` in `widget:set` removes it.
 ---@param fields table
 function ScreenPage:button(fields) end
 
@@ -1145,7 +1192,7 @@ function net.channels() end
 ---@param fn fun(reply: table|nil, reason: string|nil)
 function web.get(url, options, fn) end
 
----Sends `{json = value}` as JSON or `{body = "hello", type = "text/plain"}` as bytes. Either form accepts `headers`.
+---Sends `{json = value}` as JSON, `{body = "hello", type = "text/plain"}` as bytes or `{file = {...}}` from the disk, see below. Every form accepts `headers` and `method`, which is `"POST"`, `"PUT"`, `"PATCH"` or `"DELETE"`. `"DELETE"` needs no body.
 ---@param url string
 ---@param options table
 ---@param fn fun(reply: table|nil, reason: string|nil)
@@ -1394,7 +1441,7 @@ function camera.placed() end
 ---@return number
 function camera.pos() end
 
----Hides or shows `"hand"`, `"outline"` (the lines around the block you point at), `"clouds"`, `"weather"` (falling rain and snow), `"sky"` or `"fire"` (the flames in front of your eyes while you burn).
+---Hides or shows `"hand"`, `"outline"` (the lines around the block you point at), `"clouds"`, `"weather"` (falling rain and snow), `"sky"`, `"fire"` (the flames in front of your eyes while you burn) or `"world"`. Without `"world"` nothing of the world is drawn and no terrain is built, which leaves very little for the graphics card. Its memory stays in use. The background is black, and the HUD, the chat, all screens and the connection go on as usual. Together with `hud.show` and `options.set` this makes a window for the chat alone.
 ---@param part string
 ---@param on? boolean
 function camera.show(part, on) end
@@ -1495,6 +1542,11 @@ function file.append(path, text) end
 ---@param path? string
 ---@return table[]|nil
 function file.list(path) end
+
+---How many bytes the file has, also when it is too large to read. `nil` if it is missing.
+---@param path string
+---@return integer|nil
+function file.size(path) end
 
 ---Removes one file or empty folder. Returns `false` if it was missing. With `/` in front only the kinds of files that can be written, and no folder directly in `.minecraft`.
 ---@param path string
@@ -1727,6 +1779,12 @@ function Picture:get(x, y) end
 ---Copies the full screenshot to the clipboard. Gives `false` on failure or after the handler returns.
 ---@return boolean
 function Screenshot:copy() end
+
+---Makes a picture file in the background, without writing it anywhere, and calls `fn(data)` on a later tick, for example for `web.post`. `options` may hold `kind` (`"jpg"`, the default, or `"png"`), `quality` (1 to 100 for `"jpg"`, default 85) and `width` to make a larger screenshot smaller. `fn(nil, reason)` when it fails or has more than 16 MB. `false` after the handler returns or while two are being made.
+---@param options table
+---@param fn? fun(data: string|nil, reason: string|nil)
+---@return boolean
+function Screenshot:bytes(options, fn) end
 
 ---Makes a picture for `g:image` up to the given width from 1 to 512, preserving proportions and limiting height to 512. Gives `nil` after the handler returns or when the picture allowance is used up.
 ---@param width integer

@@ -6,6 +6,7 @@
 #include "../view_tweaks.h"
 #include "../words.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -60,6 +61,7 @@ struct ScreenInput {  // 게임 화면에 온 입력. 화면이 받기 앞서 �
     int code = 0;      // 키의 자리 (SDL_Scancode), 마우스 단추 (SDL)
     bool down = true;  // Key, Button: 눌렀다, 뗐다
     double x = 0, y = 0, dx = 0, dy = 0;
+    int mods = 0;      // Key: 함께 눌린 것 (InputMods)
 };
 struct Command {
     std::shared_ptr<const Component> help, usage;
@@ -72,9 +74,12 @@ struct Departure {
     int attempt = 0;
 };
 struct Reconnect {
-    std::vector<std::weak_ptr<const double>> waits;
+    std::vector<std::weak_ptr<const double>> waits, homes;  // homes: 플레이어가 처음 고른 서버로 돌아가 달라고 한 것들
     std::function<void()> connect;
+    bool moved = false;  // 다른 서버로 넘겨진 뒤에 끊겼다. 아니면 돌아갈 곳이 끊긴 곳이다
+    std::string first;   // 처음 서버를 끊긴 화면에 적을 이름. 적지 않을 것이면 비어 있다
     double delay() const;
+    bool home() const { return moved && std::any_of(homes.begin(), homes.end(), [](const auto& h) { return !h.expired(); }); }
 };
 struct PackHost {  // 본체가 해 주는 일: 팩을 다시 읽기와 언어
     using Language = std::array<std::string, 3>;  // "ko_kr", "한국어", "대한민국"
@@ -87,12 +92,13 @@ struct Suggestion {  // 명령어의 자동 완성에 더할 것
     std::size_t from = 0;  // 이 자리(바이트)부터 커서까지를 바꾼다
     std::string text;
     std::shared_ptr<const Component> tooltip;
+    bool first = false;    // 게임의 것보다 앞에
 };
 struct TransferAsk {  // 넘어갈지 묻는 화면(menus::transfer)
     struct Status { bool known = false, online = false; int players = -1, most = -1, ping = -1; std::string version, text; };
     std::string target;
     virtual ~TransferAsk() = default;
-    virtual bool choose(int what) = 0;  // 0 넘어간다, 1 넘어온 것을 알리지 않고, 2 그만둔다. 처음 고른 것만 듣는다
+    virtual bool choose(int what) = 0;  // 0 넘어간다, 1 넘어온 것을 알리지 않고, 2 그만둔다, 3 요청을 버리고 이 서버에 남는다. 처음 고른 것만 듣는다
     virtual Status status() = 0;        // 마지막으로 들은 것. 1초가 지났으면 다시 묻는다
 };
 enum class ChunkEvent { Load, Unload, Replace };
@@ -119,6 +125,7 @@ struct Controls {
     static inline bool (*press)(const std::string&, bool) = nullptr;
     static inline bool (*slot)(int, int, int) = nullptr;
     static inline bool (*screen)(ScreenHost&, Screen&, const Panel&, std::shared_ptr<Screen>&) = nullptr;
+    static inline bool screens = false;  // 월드에 있는 애드온이 screen 을 듣는다. 아니면 타이틀만 알린다
     static inline bool (*input)(ScreenHost&, const Screen&, const Panel&, const ScreenInput&) = nullptr;  // 거짓이면 화면이 받지 않는다
     static inline bool (*sound)(SoundRequest&) = nullptr;
     static inline float (*particle)(const std::string&) = nullptr;
@@ -141,6 +148,8 @@ struct Controls {
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
     static inline int serverColumns = 1;  // 서버 목록의 한 줄에 많아야 몇
+    enum ServerSort { Saved, Recent, Name, Players, Ping };
+    static inline int serverSort = Saved, serverRecent = 0;  // 보여 주는 차례 · 맨 위에 둘 최근 서버의 수
     static inline bool serverAddress = false;  // 서버 목록의 이름 옆에 주소도 적는다
     static inline bool serverPreview = false;
     static inline bool packScreen = true;      // 월드 안에서 팩을 다시 읽을 때 로딩 화면으로 덮는다
@@ -195,7 +204,7 @@ struct TabHost {
     virtual bool volume(int id, double value) = 0;              // 뒤에 있을 때 서버의 소리를 이 크기로 낸다
     virtual bool rename(int id, const std::string& name) = 0;   // 빈 글이면 처음 이름으로
     virtual bool move(int id, int place) = 0;                   // 왼쪽에서 몇 번째 (0부터)
-    virtual bool reconnect(int id) = 0;                         // 뒤에서 끊긴 것을 같은 서버와 계정으로 다시 잇는다
+    virtual bool reconnect(int id, bool origin) = 0;            // 뒤에서 끊긴 것을 같은 서버와 계정으로 다시 잇는다. origin: 다른 서버로 넘겨졌으면 처음 고른 서버로
     virtual std::string picture(int id, const TabPicture& how) = 0;  // 그릴 그림의 이름. 앞에 있거나 아직 없으면 빈 글. live 는 계속 부르는 동안만 움직인다
     virtual void bar(bool on) = 0;                              // 창 위의 줄을 보이거나 감춘다
     virtual int watch(const std::string&) { return 0; }         // replays 폴더의 이 녹화를 새 탭에서 연다. 그 번호, 열 수 없으면 0

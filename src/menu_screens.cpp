@@ -434,6 +434,7 @@ public:
     addons::Reconnect retry;
     std::int64_t since = 0;
     int seconds = 0, timerY = 0;
+    bool homeward = false;
     Button *again = nullptr, *cancel = nullptr;
     Component counter;
 
@@ -454,9 +455,15 @@ public:
         if (!wait || !host.millis || (host.now && host.now() != this)) return stop();
         const int left = int(std::ceil(wait - double(host.millis() - since) / 1000));
         if (left <= 0) return reconnect();
-        if (seconds == left) return;
-        seconds = left;
-        counter = Component::literal(korean ? std::to_string(left) + "초 후 다시 연결" : "Reconnecting in " + std::to_string(left) + "s");
+        if (seconds == left && homeward == retry.home()) return;
+        seconds = left, homeward = retry.home();
+        std::string where = !retry.home() ? std::string() : retry.first.empty() ? phrase("the first server", "처음 서버") : retry.first;
+        if (where.size() > 40) {  // 남은 시간이 화면 밖으로 밀리지 않게
+            std::size_t cut = 37;
+            while (cut && (where[cut] & 0xc0) == 0x80) cut--;
+            where = where.substr(0, cut) + "...";
+        }
+        counter = Component::literal(korean ? std::to_string(left) + "초 후 " + (where.empty() ? "" : where + "에 ") + "다시 연결" : "Reconnecting " + (where.empty() ? "" : "to " + where + " ") + "in " + std::to_string(left) + "s");
     }
     bool key(const KeyPress& e) override {
         if (e.key == 41 && retry.connect) {
@@ -530,8 +537,10 @@ public:
     const Component* screenTitle() const override { return &title; }
     bool choose(int what) override {  // 그 자리에서 전한다. 미루면 그사이에 온 패킷이 답을 지운다
         const auto answer = std::exchange(done, nullptr);
+        if (answer) over = what == 3;
         return answer ? answer(what), true : false;
     }
+    bool over = false;  // 여기 남기로 했다. 이 화면을 그리는 도중에도 고르므로 다음 틱에 닫는다. 그사이 다른 물음이 위에 떴으면 그것이 닫힌 다음에
     void close() override { choose(2); }
     void closed() override { pinger.cancel(); if (asked->visible[0].state == ServerData::State::Pinging) asked->visible[0].state = ServerData::State::Initial; }
     Status status() override {
@@ -541,6 +550,7 @@ public:
         return last;
     }
     void tick() override {
+        if (over) return host.open(nullptr);
         pinger.poll(*asked, [this](int, bool) {
             const ServerData& s = asked->visible[0];
             if (s.state == ServerData::State::Initial || s.state == ServerData::State::Pinging) return;

@@ -42,9 +42,7 @@ WorldView::Scene::Scene(WorldView& v)
       sound(SoundBank(resources), soundDevice(v.shell)), sounds(v.game, sound), particles(randomSeed()),
       pictures(gfx, renderer.parts().drawer, renderer.parts().textures, &renderer.parts().entities, &v.maps, &renderer.parts().itemModels) {
     renderer.underlay = [this](const gpu::TexturePtr& color, const gpu::TexturePtr& depth) { pictures.drawBackground(backdrop, color, depth); };
-    auto& hooks = containers::hooks(v.ui.host);
-    hooks.picture = [this](ScreenHost& host, GuiGraphics& g, const std::string& kind, GuiRect box, float scale, float x, float y, float partial) { pictures.picture(host, g, kind, box, scale, x, y, partial); };
-    hooks.bannerSprite = [this](const std::string& id) { return pictures.bannerSprite(id); };
+    hook(v.ui.host);
     for (const std::string& p : renderer.problems) logWarn("%s", p.c_str());
     sound.onSubtitle = [&v](const SoundPlayback& p, const SoundPosition& pos) {
         if (!v.shell.options.showSubtitles || !p.sound.subtitle) return;
@@ -75,6 +73,19 @@ WorldView::Scene::Scene(WorldView& v)
         e->submit(out, camera, partial);
         if (v.debug.hasMarkers()) v.debug.drawMarkers(out, camera, drawer, font, v.shell.millis());
     };
+}
+
+void WorldView::Scene::wake(WorldView& v) {
+    hook(v.ui.host);
+    self = renderer.play(v.play, &v.eyes, &v.maps);
+    renderer.transient.clear();
+    effects->restart();
+}
+
+void WorldView::Scene::hook(ScreenHost& ui) {
+    auto& hooks = containers::hooks(ui);
+    hooks.picture = [this](ScreenHost& host, GuiGraphics& g, const std::string& kind, GuiRect box, float scale, float x, float y, float partial) { pictures.picture(host, g, kind, box, scale, x, y, partial); };
+    hooks.bannerSprite = [this](const std::string& id) { return pictures.bannerSprite(id); };
 }
 
 WorldView::Peek::Peek(WorldView& v) : options(v.shell.options), renderer(v.pack(), v.game, options, "data", true), registries(v.game.registryEpoch) {
@@ -144,9 +155,11 @@ std::string WorldView::skinOf(const Uuid& id) {
 }
 
 WorldView::~WorldView() {
+    ui.fallback = nullptr;  // 물러나는 애드온이 제 화면을 닫아도, 사라지는 로비에 타이틀을 새로 열지 않는다
     hud.hud.guests.clear();
     forgetItemTooltips(game.registries);
-    if (scene || peeking) shell.device.waitIdle();
+    if (scene || asleep || peeking) shell.device.waitIdle();
+    asleep.reset();  // kept 보다 먼저
 }
 
 void WorldView::load(const std::vector<std::shared_ptr<Pack>>& extra, bool mine) {
@@ -175,6 +188,7 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     quiet.reset(), peeking.reset();
     if (kept) shell.baked = std::exchange(kept, nullptr);  // 뒤로 가기 전에 읽은 것
     const bool same = shell.baked && shell.baked->fits(all, shell.options);
+    if (!same || slept.registries != game.registryEpoch || slept.epoch != game.epoch || slept.options != sleepOptions()) asleep.reset();
     if (!same) {
         std::string names = "vanilla";
         for (const std::string& id : shell.options.resourcePacks) if (id != "vanilla") names += ", " + id;
@@ -182,7 +196,8 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
         logFile("Reloading ResourceManager: %s", names.c_str());
     }
     if (!same) ui.host.language = nullptr, shell.baked.reset(), shell.baked = std::make_shared<Baked>(shell.device, shell.compiler, std::move(all), shell.options, "data", "dev/natives");
-    scene = std::make_unique<Scene>(*this);
+    if (asleep) scene = std::move(asleep), scene->wake(*this);
+    else scene = std::make_unique<Scene>(*this);
     if (!same) logInfo("Resource packs loaded in %lld ms", static_cast<long long>(shell.millis() - start));
     const Renderer::Parts a = scene->renderer.parts();
     shell.options.keys.install(a.language);
@@ -222,7 +237,29 @@ void WorldView::build(const std::vector<std::shared_ptr<Pack>>& extra) {
     stale = true;
 }
 
+std::string WorldView::sleepOptions() const {  // 장면을 지을 때나 바꿀 때에만 보는 설정 (client.cpp 의 display.follow). 하나라도 달라졌으면 새로 짓는다
+    std::string all = chosenDevice(shell);
+    for (const char* name : {"ao", "biomeBlendRadius", "cutoutLeaves"}) all += "\n" + shell.options.get(name);
+    return all;
+}
+bool WorldView::roomy(double share) const {
+    const auto m = shell.device.memory();
+    return m.budget > 0 && double(m.used) < double(m.budget) * share;
+}
+void WorldView::forget() {
+    if (asleep) shell.device.waitIdle(), asleep.reset();
+}
+void WorldView::doze(WorldView*& last) {
+    if (!asleep) return;
+    const std::int64_t now = shell.millis();
+    if (now - slept.since > kSleep || (now - slept.looked > 500 && (slept.looked = now, !roomy(.75)))) return forget();
+    if (last && last->slept.since > slept.since) return forget();
+    if (last) last->forget();
+    last = this;
+}
+
 void WorldView::rest(std::shared_ptr<Baked> words) {
+    forget();  // 이미 뒤에 있는데 다른 서버로 넘어갔다
     kept = std::move(words), keptFont = std::make_unique<Font>(kept->fonts);
     waiting = {}, overlay.reset(), ui.overlay = false;
     hud.hud.guests.clear(), ui.host.spare = nullptr;
@@ -230,6 +267,11 @@ void WorldView::rest(std::shared_ptr<Baked> words) {
     ui.host.resources = &kept->resources, ui.host.font = keptFont.get(), ui.host.language = &kept->language;
     auto& hooks = containers::hooks(ui.host);
     hooks.picture = nullptr, hooks.bannerSprite = nullptr;
+    if (scene && scene->self && !reel && roomy(.5)) {
+        scene->sound.stop();
+        slept = {game.registryEpoch, game.epoch, shell.millis(), 0, sleepOptions()};
+        asleep = std::move(scene);
+    }
     if (scene) shell.device.waitIdle(), scene.reset();
     hum(loudness);
 }
@@ -243,6 +285,7 @@ void WorldView::hum(double volume) {
 
 void WorldView::peek(int width, int height, int distance, double seconds) {
     if (peeking && peeking->registries != game.registryEpoch) unpeek();  // 그사이 다른 서버로 넘어갔다
+    forget();  // 세계의 바뀐 구역을 이쪽이 가져간다
     if (!peeking) peeking = std::make_unique<Peek>(*this);
     Peek& p = *peeking;
     if (!p.color || p.color->width != width || p.color->height != height) {
@@ -289,6 +332,7 @@ void WorldView::volumes() {
 }
 
 void WorldView::tick(int halves) {
+    if (!game.environment && halves & OfScreens) for (const auto& guest : hud.hud.guests) guest->idle();
     if (scene && game.environment && halves & OfScene) {
         PROFILE("그림 틱");
         scene->renderer.tick(!std::exchange(texturesMoved, true));  // 한 프레임에 여러 틱이 밀려도 움직이는 그림은 한 번만 (Minecraft.runTick)
@@ -400,7 +444,8 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     }
     if (reel) reel->seen = true;
     scene->self->hidden = hud.hidden;
-    const bool axes = debug.enabled(DebugScreen::Id::Crosshair) && !(hud.hud.custom && hud.hud.custom->taken(HudParts::Crosshair));  // 애드온이 조준점을 맡았으면 F3 의 축도 그 뜻을 따른다
+    const bool empty = game.tweaks.hidden[ViewTweaks::Level];  // 애드온이 세계를 감췄다 (camera.show)
+    const bool axes = !empty && debug.enabled(DebugScreen::Id::Crosshair) && !(hud.hud.custom && hud.hud.custom->taken(HudParts::Crosshair));  // 애드온이 조준점을 맡았으면 F3 의 축도 그 뜻을 따른다
     scene->self->crosshair(axes && !hud.hidden && eyes.firstPerson(game) ? scale : 0);
     scene->renderer.debug = debug.visible() ? &debug : nullptr;
     scene->renderer.hitboxes = debug.enabled(DebugScreen::Id::EntityHitboxes), scene->renderer.chunkBorders = debug.enabled(DebugScreen::Id::ChunkBorders);
@@ -408,7 +453,8 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     std::string notice;
     scene->renderer.updateLook(color->width, color->height, notice);
     if (!notice.empty()) hud.hud.addChat(Component::literal(notice));
-    scene->renderer.render(game.world, color, depth, time, seconds);
+    if (empty) scene->renderer.absent(color, depth, time);  // 창을 내려 둔 동안처럼 지형도 만들지 않는다
+    else scene->renderer.render(game.world, color, depth, time, seconds);
     if (debug.enabled(DebugScreen::Id::PostEffects)) looked.postEffects = scene->renderer.appliedEffects();
     const HitResult& aim = scene->renderer.hit;
     hud.hit = &aim, hud.outliner = &scene->renderer.blockOutline();

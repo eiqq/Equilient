@@ -1,6 +1,7 @@
 #include "hud.h"
 #include "chat_log.h"
 #include "log.h"
+#include "widgets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,12 +54,51 @@ static void markModified(std::optional<HudInput::Tag>& tag, Component original) 
     original.style.color = 0xaaaaaa;
     mark.tooltip.emplace().extra = {Component::translatable("chat.tag.modified"), Component::literal("\n"), std::move(original)};
 }
+// 글(plainText. § 도 센다)의 at 번째 바이트 앞에 끼운다. 나머지의 꾸밈과 동작은 그대로다
+static Component inserted(const Component& text, const Language& language, std::size_t at, Component what) {
+    Component out;
+    const auto put = [&](const Style& style, std::u16string_view s) {
+        if (s.empty()) return;
+        out.extra.push_back(Component::literal(widgets::utf8(s)));
+        out.extra.back().style = style;
+    };
+    std::size_t bytes = 0;
+    bool done = false;
+    for (const TextPart& part : flatten(text, language)) {
+        std::u16string codes;  // 지금까지 걸린 § 코드. 나뉜 뒤쪽에 글로 다시 적는다: 채팅의 색을 끄면 그것도 지워지게
+        bool code = false;
+        std::size_t from = 0;
+        const std::u16string_view s = part.text;
+        for (std::size_t i = 0; i < s.size() && !done; i++) {
+            if (!code && bytes >= at) {  // § 와 그 글자의 사이는 아니다
+                put(part.style, s.substr(0, i)), out.extra.push_back(std::move(what)), from = i, done = true;
+                continue;
+            }
+            const bool pair = s[i] >= 0xd800 && s[i] < 0xdc00 && i + 1 < s.size() && s[i + 1] >= 0xdc00 && s[i + 1] < 0xe000;
+            bytes += widgets::utf8(s.substr(i, pair ? 2 : 1)).size();
+            if (std::exchange(code, s[i] == 0xa7 && !code)) {
+                if (std::u16string_view(u"rR0123456789abcdefABCDEF").find(s[i]) != std::u16string_view::npos) codes.clear();  // 색은 꾸밈을 지운다
+                if (s[i] != u'r' && s[i] != u'R') codes += u'\u00a7', codes += s[i];
+            }
+            i += pair;
+        }
+        put(part.style, from ? codes + std::u16string(s.substr(from)) : std::u16string(s));
+    }
+    if (!done) out.extra.push_back(std::move(what));
+    return out;
+}
+void shade(ChatShade& all, const void* who, std::optional<float> opacity) {
+    all.erase(std::remove_if(all.begin(), all.end(), [who](const auto& s) { return s.first == who; }), all.end());
+    if (opacity && *opacity != 1) all.emplace_back(who, *opacity);
+}
 bool Hud::filter(Component& text, const ChatInfo& info, ChatEdit& edit, std::optional<HudInput::Tag>* tag) {
     for (const auto& guest : guests) guest->filter(text, info, edit);
     if (edit.hide) return false;
-    if (edit.before.empty() && edit.after.empty() && !edit.replacement) return true;
+    if (edit.before.empty() && edit.after.empty() && edit.inserts.empty() && !edit.replacement) return true;
     if (tag && info.trust && std::string_view(info.trust) == "secure") markModified(*tag, text);
     if (edit.replacement) text = std::move(*edit.replacement);
+    std::stable_sort(edit.inserts.begin(), edit.inserts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto it = edit.inserts.rbegin(); it != edit.inserts.rend(); ++it) text = inserted(text, *edit.words, it->first, std::move(it->second));  // 뒤에서부터라 앞의 자리가 밀리지 않는다
     if (!edit.before.empty() || !edit.after.empty()) {
         Component line;
         for (auto it = edit.before.rbegin(); it != edit.before.rend(); ++it) line.extra.push_back(std::move(*it));
@@ -95,6 +135,7 @@ void Hud::addChat(Component text, std::optional<HudInput::Tag> tag, std::uint64_
     }
     ChatLine line{std::move(text), data.serial, data.kind, data.sender ? plainText(*data.sender, language ? *language : none) : ""};
     if (data.uuid) line.uuid = *data.uuid;
+    line.shades = std::move(edit.shades);
     messages.push_back({std::move(line), std::move(tag), ticks, {}, id, source, secure});
     while (messages.size() > std::size_t(chatLimit)) {
         if (chatReady) --chatReady, chatLines -= int(messages.front().lines.size());
@@ -119,6 +160,10 @@ bool Hud::editChat(std::uint64_t serial, std::optional<Component> text) {
     at.text = std::move(*text);
     return at.stale = true;
 }
+bool Hud::shadeChat(std::uint64_t serial, const void* who, std::optional<float> opacity) {
+    auto* m = const_cast<ChatLine*>(chatLine(serial));
+    return m && (shade(m->shades, who, opacity), true);
+}
 void Hud::chatVisibility(int value) {
     if (visibility == value) return;
     visibility = value;
@@ -134,11 +179,45 @@ void Hud::replaceChat(std::uint64_t id, Component text, std::optional<HudInput::
 }
 void Hud::scrollChat(int lines) {
     chatScroll = std::clamp(chatScroll + std::clamp(lines, -chatLimit, chatLimit), 0, chatLimit);
+    chatSlide = 0;
     if (!chatScroll) chatChanged = false;
 }
 void Hud::resetChatScroll() {
     chatScroll = 0;
+    chatSlide = 0;
     chatChanged = false;
+}
+void Hud::placeChat(double rows, int page) {
+    rows = std::clamp(rows, 0., double(std::max(0, chatCount - page)));
+    chatScroll = int(rows), chatSlide = float(rows - chatScroll);
+    if (rows == 0) chatChanged = false;
+}
+bool Hud::revealChat(std::uint64_t serial, int page) {
+    int below = 0;
+    for (auto m = messages.rbegin(); m != messages.rend(); ++m) {
+        const int n = int(m->lines.size());
+        if (m->serial != serial || m->dead) { below += n; continue; }
+        if (!n || below + n > chatCount) return false;  // 보이는 줄의 수에도 한도가 있다 (chatLimit)
+        const double at = chatPlace(page).first;
+        if (n > page || below + n > at + page) placeChat(below + n - page, page);  // 한 쪽보다 길면 늘 첫 줄부터
+        else if (below < at) placeChat(below, page);
+        return true;
+    }
+    return false;
+}
+std::vector<Hud::ChatRow> Hud::chatRows(int most) const {
+    std::vector<ChatRow> out;
+    int left = chatScroll;
+    for (auto m = messages.rbegin(); m != messages.rend() && int(out.size()) < most; ++m) {
+        const int n = int(m->lines.size());
+        for (; left < n && int(out.size()) < most; ++left) out.push_back({m->dead ? 0 : m->serial, n - 1 - left, left < m->tail ? nullptr : &m->lines[std::size_t(n - 1 - left)]});
+        left -= n;
+    }
+    return out;
+}
+const StyledText* Hud::chatPart(std::uint64_t serial, int part) const {
+    const auto* m = static_cast<const Message*>(chatLine(serial));
+    return m && part >= 0 && part < int(m->lines.size()) - m->tail ? &m->lines[std::size_t(part)] : nullptr;
 }
 const StyledText* Hud::visibleChatLine(int row) const {
     int left = chatScroll + row;
@@ -164,7 +243,7 @@ bool Hud::pressChat(const MousePress& e, int row) {
     bool tail = false;
     const Message* m = guests.empty() ? nullptr : messageAt(row, &tail);
     for (std::size_t i = 0; i < guests.size(); i++)
-        if (guests[i]->pressed(e, tail && m->host == int(i) && i < m->notes.size() ? m->notes[i].get() : nullptr)) return true;
+        if (auto* note = tail && m->host == int(i) && i < m->notes.size() ? m->notes[i].get() : nullptr; guests[i]->pressed(e, note)) return true;
     return false;
 }
 void Hud::clearChat() {
@@ -212,16 +291,20 @@ void Hud::prepareChat(GuiGraphics& g, const HudInput& in) {
                     m.tail = t.rows, m.host = int(i), m.lines.insert(m.lines.end(), std::size_t(t.rows), StyledText{StyledRun{t.style, std::u32string(std::size_t(t.width) / 4, U' ')}});
                 }
             }
-            if (chatCount && opts.focused && chatScroll > 0) {
+            if (chatCount && opts.focused && (chatScroll > 0 || chatSlide > 0)) {
                 chatChanged = true;
+                const float slide = chatSlide;
                 scrollChat(int(m.lines.size()));
+                chatSlide = slide;
             }
         }
         chatLines += int(m.lines.size());
     }
     chatCount = std::min(chatLimit, chatLines);
-    chatScroll = std::clamp(chatScroll, 0, std::max(0, chatCount - pageSize(opts)));
-    if (!chatScroll) chatChanged = false;
+    const int most = std::max(0, chatCount - pageSize(opts));
+    chatScroll = std::clamp(chatScroll, 0, most), chatDots = float(g.guiScale());
+    if (chatScroll == most) chatSlide = 0;
+    if (!chatScroll && !chatSlide) chatChanged = false;
 }
 
 bool Hud::chatPoint(float& x, float& y) const {
@@ -230,6 +313,16 @@ bool Hud::chatPoint(float& x, float& y) const {
     if (custom->taken(HudParts::Chat) || !p.drawn) return false;
     x = (x - float(p.box.x)) / p.scale + float(p.box.x - p.dx);
     y = (y - float(p.box.y)) / p.scale + float(p.box.y - p.dy);
+    return true;
+}
+
+bool Hud::chatSpot(float& x, float& y, float& scale) const {
+    if (!custom) return true;
+    const auto& p = custom->entries[HudParts::Chat];
+    if (custom->taken(HudParts::Chat) || !p.drawn) return false;
+    x = (x - float(p.box.x - p.dx)) * p.scale + float(p.box.x);
+    y = (y - float(p.box.y - p.dy)) * p.scale + float(p.box.y);
+    scale *= p.scale;
     return true;
 }
 
@@ -251,7 +344,8 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
     const int maxWidth = int(std::ceil(float(width(opts)) / scale)), bottom = mth::floor(float(g.height() - 40) / scale);
     const int height = rowHeight(opts), offset = int(std::round(8 * (1 + opts.spacing) - 4 * opts.spacing));
     std::vector<Line> lines;
-    const int end = std::min(chatCount, chatScroll + pageSize(opts));
+    const float slide = opts.focused ? chatShift(height, scale) : 0;  // 애드온이 소수로 올려 두었으면 그만큼 내려 그린다
+    const int end = std::min(chatCount, chatScroll + pageSize(opts) + (slide > 0));
     int index = 0;
     for (auto m = messages.rbegin(); m != messages.rend() && index < end; ++m) {
         if (const int n = int(m->lines.size()); index + n <= chatScroll) { index += n; continue; }  // 아래로 지나간 말
@@ -263,9 +357,17 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
         }
     }
     std::reverse(lines.begin(), lines.end());
+    const int rows = std::min(int(lines.size()), pageSize(opts));
+    const auto roll = [&](auto&& body) {  // 글줄만 내려가고 나머지는 제자리다
+        if (!(slide > 0)) return body();
+        g.enableScissor(-10000, bottom - pageSize(opts) * height, 10000, bottom);
+        g.push(), g.translate(0, slide);
+        body();
+        g.pop(), g.disableScissor();
+    };
     if (custom && lines.empty() && !opts.restricted && !opts.queued) return;
     auto part = custom ? layer(g, in, HudParts::Chat, [&] {
-        const int top = bottom - (int(lines.size()) + int(opts.restricted)) * height;
+        const int top = bottom - (rows + int(opts.restricted)) * height;
         return GuiRect{0, mth::floor(float(top) * scale), int(std::ceil(float(maxWidth + 12) * scale)),
                        int(std::ceil(float(bottom - top + (opts.queued ? 9 : 0)) * scale))};
     }()) : Layer{};
@@ -276,24 +378,27 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
     const auto pose = g.pose();
     const float det = pose.m[0] * pose.m[5] - pose.m[4] * pose.m[1];
     const float x = float(opts.mouseX) - pose.m[12], y = float(opts.mouseY) - pose.m[13];
-    const float mx = (x * pose.m[5] - y * pose.m[4]) / det, my = (y * pose.m[0] - x * pose.m[1]) / det;
-    auto over = [&](int l, int t, int r, int b) { return opts.focused && mx >= float(l) && mx < float(r) && my >= float(t) && my < float(b); };
-    const int above = bottom - (int(lines.size()) + 1) * height;
+    const float mx = (x * pose.m[5] - y * pose.m[4]) / det, my = (y * pose.m[0] - x * pose.m[1]) / det - slide;
+    const bool inside = !(slide > 0) || (my + slide >= float(bottom - pageSize(opts) * height) && my + slide < float(bottom));
+    auto over = [&](int l, int t, int r, int b) { return opts.focused && inside && mx >= float(l) && mx < float(r) && my >= float(t) && my < float(b); };
+    const int above = bottom - (rows + 1) * height;
     // 배경을 먼저 모아야 텍스트 겹침 층이 바닐라와 같다.
-    for (const auto& l : lines) g.fill(-4, l.bottom - height, maxWidth + 8, l.bottom, alpha(l.opacity * in.backgroundOpacity));
+    roll([&] { for (const auto& l : lines) g.fill(-4, l.bottom - height, maxWidth + 8, l.bottom, alpha(l.opacity * in.backgroundOpacity)); });
     if (opts.queued > 0) g.fill(-2, bottom, maxWidth + 4, bottom + 9, alpha(in.backgroundOpacity));
     if (opts.restricted) g.fill(-2, above, maxWidth + 8, above + height, alpha(in.backgroundOpacity));
     bool hovered = false;
-    for (const auto& l : lines) {
+    roll([&] { for (const auto& l : lines) {
         const int top = l.bottom - offset;
-        const auto opacity = alpha(l.opacity * textAlpha);
+        float visible = l.opacity * textAlpha;
+        for (const auto& s : l.parent->shades) visible *= s.second;  // 배경은 그대로 둔다
+        const auto opacity = alpha(visible);
         if (l.slice >= 0) {  // 비워 둔 줄. 이 말의 보이는 줄들 가운데 맨 위에서 한 번에 그린다
             if (l.parent->tag) g.fill(-4, l.bottom - height, -2, l.bottom, opacity | (l.parent->tag->color & 0xffffff));
             if (&l != lines.data() && (&l)[-1].parent == l.parent && (&l)[-1].slice >= 0) continue;
             const int from = l.bottom - height, top0 = from - l.slice * height;
             const int tall = l.parent->tail * height;
             const std::size_t host = std::size_t(l.parent->host);
-            if (host < guests.size() && host < l.parent->notes.size() && l.parent->notes[host]) guests[host]->row(g, in, *l.parent->notes[host], {0, top0, std::min(chatWidth, 300), tall}, from, std::min(bottom, top0 + tall), l.opacity * textAlpha);
+            if (host < guests.size() && host < l.parent->notes.size() && l.parent->notes[host]) guests[host]->row(g, in, *l.parent->notes[host], {0, top0, std::min(chatWidth, 300), tall}, from, std::min(bottom, top0 + tall), visible);
             continue;
         }
         if (opacity) g.text(*l.text, 0, top, opacity | 0xffffff);
@@ -312,14 +417,14 @@ void Hud::chat(GuiGraphics& g, const HudInput& in) {
             tooltip |= onIcon;
         }
         if (tooltip && tag->tooltip) g.deferTooltip(g.font.split(flatten(*tag->tooltip, g.language), 210), opts.mouseX, opts.mouseY);
-    }
+    } });
     if (opts.queued > 0) {
         auto queue = Component::translatable("chat.queue", {Component::literal(std::to_string(opts.queued))});
         g.text(queue, 0, bottom + 1, alpha(textAlpha * 0.5f) | 0xffffff);
     }
     if (opts.restricted) g.text(restrictedPrompt(g, maxWidth), 0, above + height - offset - 1, alpha(textAlpha) | 0xffffff);
-    if (opts.focused && chatCount && int(lines.size()) != chatCount) {
-        const int h = int(lines.size()) * height, scroll = chatScroll * h / chatCount - bottom, bar = h * h / (chatCount * height);
+    if (opts.focused && chatCount && rows != chatCount) {
+        const int h = rows * height, scroll = (slide > 0 ? int((float(chatScroll) + chatSlide) * float(h) / float(chatCount)) : chatScroll * h / chatCount) - bottom, bar = h * h / (chatCount * height);
         const std::uint32_t a = scroll > 0 ? 0xaa000000 : 0x60000000;
         g.fill(maxWidth + 4, -scroll, maxWidth + 6, -scroll - bar, a | (chatChanged ? 13382451 : 3355562));
         g.fill(maxWidth + 6, -scroll, maxWidth + 5, -scroll - bar, a | 13421772);

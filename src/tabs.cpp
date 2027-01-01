@@ -32,7 +32,7 @@ struct Tabs::Seat {
     std::string name, address, reason, label;  // label: 애드온이 붙인 이름
     double volume = 0;                      // 뒤에 있을 때의 소리
     std::vector<std::string> says;          // 뒤에서 보낼 채팅
-    bool again = false;                     // 끊긴 것을 다시 잇는다
+    bool again = false, origin = false;     // 끊긴 것을 다시 잇는다 · 넘겨진 곳이 아니라 처음 고른 서버로
     bool replay = false;                    // 녹화를 다시 본다
     gpu::TexturePtr still;                  // 뒤로 갈 때의 화면
     addons::TabPicture preview, wish;       // 지금의 월드를 어떻게 그릴까 · 지난번에 그린 뒤로 애드온들이 바란 것 가운데 큰 것
@@ -73,8 +73,8 @@ public:
         std::string sender;
         if (info.uuid) if (const auto it = view.game.players.find(*info.uuid); it != view.game.players.end()) sender = it->second.profile.string("name");
         if (sender.empty() && info.sender) sender = addons::plain(*info.sender, view.ui.host.language);
-        tabs.news.push_back([tab = tabs.describe(seat), text, sender, kind = info.kind, trust = info.trust, uuid = info.uuid ? std::optional<Uuid>(*info.uuid) : std::nullopt, words = view.words()] {
-            if (addons::TabHost::chat) addons::TabHost::chat(tab, text, ChatInfo{kind, nullptr, uuid ? &*uuid : nullptr, trust, false}, sender, words.get());
+        tabs.news.push_back([tab = tabs.describe(seat), text, sender, kind = info.kind, trust = info.trust, serial = info.serial, uuid = info.uuid ? std::optional<Uuid>(*info.uuid) : std::nullopt, words = view.words()] {
+            if (addons::TabHost::chat) addons::TabHost::chat(tab, text, ChatInfo{kind, nullptr, uuid ? &*uuid : nullptr, trust, false, serial}, sender, words.get());
         });
     }
     bool settings(const addons::Values&) override { return false; }
@@ -273,9 +273,9 @@ bool Tabs::move(int id, int place) {
     return true;
 }
 
-bool Tabs::reconnect(int id) {
+bool Tabs::reconnect(int id, bool origin) {
     Seat* s = find(id);
-    return s && s != front && describe(*s).state == std::string_view("lost") && (s->again = true);
+    return s && s != front && describe(*s).state == std::string_view("lost") && (s->origin = origin || (s->again && s->origin), s->again = true);  // 하나라도 처음 서버를 바라면 그리로
 }
 
 std::string Tabs::picture(int id, const addons::TabPicture& how) {
@@ -377,6 +377,7 @@ void Tabs::entering(const Play::Target& to) {
         s = front = seats.back().get();
         s->id = opening ? opening : ++made, s->told = "connecting", s->seen = ++looks;
         opening = 0, reeling.reset();
+        if (!shell.over) shell.over = [this](GuiGraphics& g, const WorldView& v) { draw(g, v); };  // 타이틀에서 연 것이 첫 탭이다
     }
     s->replay = !to.replay.empty();
     s->address = to.port == 25565 ? to.host : to.host + ":" + std::to_string(to.port);
@@ -398,6 +399,8 @@ void Tabs::park() {  // 앞의 것을 뒤로. 앞은 비게 된다
     const auto words = shell.baked;
     Seat& s = *front;
     if (!std::exchange(pictured, false)) keep(s);
+    if (view().scene) for (const auto& one : lent) view().scene->renderer.parts().textures.lend(one.first, nullptr);  // 재워 두는 장면이 남의 그림을 쥐고 있지 않게
+    lent.clear();
     for (auto* p : {&set.play, &set.next}) if (*p) {
         (*p)->away(words);
         (*p)->view.hud.hud.guests.push_back(std::make_unique<Ear>(*this, s, (*p)->view));
@@ -456,6 +459,7 @@ void Tabs::turn(Seat& s) {  // 창을 내려 두었을 때의 주 순환과 같�
     else if (std::exchange(s.again, false) && over) {
         Play::Target to = over->target;
         to.transferred = false, to.cookies = {};
+        if (const auto first = s.origin ? parseServerAddress(to.server.ip) : std::nullopt) to.host = first->host, to.port = first->port, to.properties = first->properties;
         enter(s, std::move(to));
         s.reason.clear(), s.told = "connecting";
     }
@@ -504,9 +508,13 @@ void Tabs::watch() {  // 애드온이 보고 있는 뒤의 월드를 그린다. 
 
 void Tabs::run() {
     for (const auto& job : std::exchange(wanted, {})) job();
+    const Screen* seen = opening && seats.empty() && !set.play && !set.next && wanted.empty() ? view().ui.now() : nullptr;
+    if (const char* name = seen ? seen->panel().name : nullptr; name && name == std::string_view("title")) forgo();  // 고르지 않고 타이틀로 돌아왔다
     if (seats.size() > (front ? 1u : 0u)) {
         const Backstage quiet(shell);
         for (const auto& s : seats) if (s.get() != front) turn(*s);
+        WorldView* last = nullptr;  // 재워 두는 장면은 방금까지 보던 것 하나뿐이다
+        for (const auto& s : seats) if (s.get() != front && s->play) s->play->view.doze(last);
         watch();
     }
     for (const auto& s : seats) {

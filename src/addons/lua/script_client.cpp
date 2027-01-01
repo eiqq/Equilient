@@ -35,6 +35,7 @@ int listen(lua_State* l) {
     lua_settop(l, 2);
     if (event == Script::World && list.empty() && view(l).at.watch) view(l).at.watch(true);
     list.push_back(luaL_ref(l, LUA_REGISTRYINDEX));
+    if (event == Script::Setting && list.size() == 1) self(l).chosen = self(l).settings();  // 여기서부터 바뀐 것만 알린다
     if (event == Script::Item || event == Script::Tooltip) script(l).art.reset();
     if (event >= Script::Press || event == Script::Leave) self(l).hooks();
     if (event == Script::Wheel || event == Script::Chat) {
@@ -47,12 +48,120 @@ constexpr const char* kLine = "equilient.line";
 int message(lua_State* l) {
     return pushLine(l, self(l).tell(styled(l, 1, 4096))), 1;
 }
+int writeChat(lua_State* l) {  // 입력칸을 채우기만 한다. 보내는 것은 플레이어가 한다
+    luaL_checktype(l, 1, LUA_TSTRING);
+    const std::string text = str(l, 1, 1024);
+    const auto units = utf16(text);
+    if (units.size() > 256 || std::any_of(units.begin(), units.end(), [](char16_t c) { return c < 32 || c == 127 || c == 0xa7; })) return luaL_argerror(l, 1, "expected one line of up to 256 characters");
+    Script& s = script(l);
+    if (!s.inKey && !s.inClick && !s.gesture) return luaL_error(l, "chat.write requires a player click or key");
+    auto& ui = view(l).at.ui;
+    const auto open = [&s, &ui] {  // 게임의 다른 화면 위로는 끼어들지 않는다
+        const Screen* now = ui.now ? ui.now() : nullptr;
+        return !now || dynamic_cast<const ChatScreen*>(now) || mine(&s, now);
+    };
+    if (!s.owner.joined || !ui.chat || !ui.now || ui.game.dead() || s.stopping || s.closing || s.borrowed || !open()) return lua_pushboolean(l, 0), 1;
+    s.later.push_back([&s, text, open] {  // 부른 것이 끝난 다음에. 그사이에 화면이 바뀌었을 수 있다
+        const View* v = s.owner.view();
+        if (!v || !s.owner.joined || !open()) return;
+        if (!dynamic_cast<ChatScreen*>(v->at.ui.now()) && v->at.ui.chat) v->at.ui.chat(text);
+        if (auto* chat = dynamic_cast<ChatScreen*>(v->at.ui.now())) chat->insertText(text, true);  // 방금 열었어도. 쓰다 만 글이 대신 들어 있기도 하다
+    });
+    return lua_pushboolean(l, 1), 1;
+}
 int atPoint(lua_State* l) {
     if (lua_gettop(l) != 2) return luaL_error(l, "chat.at expects x, y");
     const int x = int(range(l, 1, -1000000, 1000000)), y = int(range(l, 2, -1000000, 1000000));
     const auto& ui = view(l).at.ui;
     const auto* chat = ui.now ? dynamic_cast<const ChatScreen*>(ui.now()) : nullptr;
     return pushLine(l, chat ? chat->lineAt(x, y) : 0), 1;
+}
+int lineOpacity(lua_State* l) {
+    const auto serial = *static_cast<std::uint64_t*>(luaL_checkudata(l, 1, kLine));
+    if (lua_gettop(l) != 2) return luaL_error(l, "line:opacity: wrong argument count");
+    std::optional<float> value;
+    if (!lua_isnil(l, 2)) value = float(range(l, 2, 0, 1));
+    auto& on = self(l);
+    const auto done = [&](bool ok) { return lua_pushboolean(l, ok), 1; };
+    if (auto* m = script(l).incoming; m && m->info.serial == serial && !m->edit.hide && !m->edit.removed) return shade(m->edit.shades, &on, value), done(true);
+    for (auto& one : on.shows) if (auto* m = std::get_if<Hud::ChatLine>(&one); m && m->serial == serial) return shade(m->shades, &on, value), done(true);
+    auto* v = on.view();
+    const bool changed = v && v->at.feed && v->at.feed->hud.shadeChat(serial, &on, value);
+    if (changed) v->invalidated = true;
+    return done(changed);
+}
+// ---- 채팅의 스크롤과 보이는 줄. 채팅이 열려 있는 동안에만 ----
+constexpr const char* kRow = "equilient.row";
+const ChatScreen* chatOpen(lua_State* l) {
+    const auto& ui = view(l).at.ui;
+    return ui.now ? dynamic_cast<const ChatScreen*>(ui.now()) : nullptr;
+}
+int scroll(lua_State* l) {
+    View& v = view(l);
+    const auto* chat = chatOpen(l);
+    if (!chat || !v.at.feed) return lua_pushnil(l), 1;
+    Hud& hud = v.at.feed->hud;
+    if (!lua_isnoneornil(l, 1)) {
+        if (const auto* serial = static_cast<const std::uint64_t*>(luaL_testudata(l, 1, kLine))) {
+            if (!hud.revealChat(*serial, chat->page())) return lua_pushnil(l), 1;
+        } else hud.placeChat(range(l, 1, 0, 1e6), chat->page());
+        v.invalidated = true;
+    }
+    const auto [at, most] = hud.chatPlace(chat->page());
+    return lua_pushnumber(l, at), lua_pushinteger(l, most), 2;
+}
+std::string utf8Of(char32_t c) {
+    std::u16string units;
+    if (c > 0xffff) units += char16_t(0xd800 + ((c - 0x10000) >> 10)), units += char16_t(0xdc00 + (c & 1023));
+    else units += char16_t(c);
+    return widgets::utf8(units);
+}
+int rows(lua_State* l) {
+    const auto* chat = chatOpen(l);
+    if (!chat) return lua_pushnil(l), 1;
+    lua_newtable(l);
+    int n = 0;
+    for (const auto& r : chat->rows()) {
+        std::string text;
+        for (const auto& run : *r.text) for (const char32_t c : run.text) text += utf8Of(c);
+        lua_createtable(l, 0, 8);
+        pushLine(l, r.serial), lua_setfield(l, -2, "line");
+        lua_pushinteger(l, r.part + 1), lua_setfield(l, -2, "part");
+        lua_pushlstring(l, text.data(), text.size()), lua_setfield(l, -2, "text");
+        for (const auto& [key, value] : {std::pair{"x", r.x}, {"y", r.y}, {"w", r.w}, {"h", r.h}, {"scale", r.scale}}) lua_pushnumber(l, value), lua_setfield(l, -2, key);
+        luaL_setmetatable(l, kRow);
+        lua_rawseti(l, -2, ++n);
+    }
+    return 1;
+}
+template <bool where> int rowPlace(lua_State* l) {  // row:x_of(i), row:at(x). 줄의 글은 지금 것을 다시 찾는다
+    luaL_checktype(l, 1, LUA_TTABLE);
+    const double given = range(l, 2, -1e6, 1e6);
+    const auto field = [&](const char* key) { lua_getfield(l, 1, key); const double v = lua_tonumber(l, -1); return lua_pop(l, 1), v; };
+    const double left = field("x"), scale = field("scale");
+    const int part = int(field("part")) - 1;
+    lua_getfield(l, 1, "line");
+    const auto* serial = static_cast<const std::uint64_t*>(luaL_testudata(l, -1, kLine));
+    const View& v = view(l);
+    const StyledText* text = serial && v.at.feed ? v.at.feed->hud.chatPart(*serial, part) : nullptr;
+    if (!text || !v.at.ui.font || !(scale > 0)) return lua_pushnil(l), 1;
+    StyledText before;
+    lua_Integer byte = 1;
+    double x = left;
+    for (const auto& run : *text) {
+        before.push_back({run.style, {}, run.back});
+        for (const char32_t c : run.text) {
+            const auto size = lua_Integer(utf8Of(c).size());
+            before.back().text += c;
+            const double next = left + v.at.ui.font->width(before) * scale;
+            if constexpr (where) { if (double(byte + size) > given) return lua_pushnumber(l, x), 1; }
+            else if (given < next) return lua_pushinteger(l, byte), 1;
+            byte += size, x = next;
+        }
+    }
+    if constexpr (where) lua_pushnumber(l, x);
+    else lua_pushinteger(l, byte);
+    return 1;
 }
 enum class LineOp { Get, Set, Remove };
 template<LineOp op> int lineMethod(lua_State* l) {
@@ -388,13 +497,20 @@ void openClient(lua_State* l) {
         return 1;
     });
     lua_setfield(l, -2, "__eq");
-    lua_createtable(l, 0, 3);
+    lua_createtable(l, 0, 4);
+    lua_pushcfunction(l, safe<lineOpacity>), lua_setfield(l, -2, "opacity");
     lua_pushcfunction(l, safe<lineMethod<LineOp::Get>>), lua_setfield(l, -2, "get");
     lua_pushcfunction(l, safe<lineMethod<LineOp::Set>>), lua_setfield(l, -2, "set");
     lua_pushcfunction(l, safe<lineMethod<LineOp::Remove>>), lua_setfield(l, -2, "remove");
     lua_setfield(l, -2, "__index");
     lua_pushboolean(l, 0), lua_setfield(l, -2, "__metatable"), lua_pop(l, 1);
-    library(l, "chat", {{"show", safe<message>}, {"at", safe<atPoint>}});
+    library(l, "chat", {{"show", safe<message>}, {"at", safe<atPoint>}, {"write", safe<writeChat>}, {"scroll", safe<scroll>}, {"rows", safe<rows>}});
+    luaL_newmetatable(l, kRow);
+    lua_createtable(l, 0, 2);
+    lua_pushcfunction(l, safe<rowPlace<false>>), lua_setfield(l, -2, "at");
+    lua_pushcfunction(l, safe<rowPlace<true>>), lua_setfield(l, -2, "x_of");
+    lua_setfield(l, -2, "__index");
+    lua_pushboolean(l, 0), lua_setfield(l, -2, "__metatable"), lua_pop(l, 1);
     library(l, "hud", {{"title", safe<title>}, {"actionbar", safe<actionbar>}});
     library(l, "screen", {{"is_open", safe<screen>}});
     library(l, "window", {{"focused", safe<front>}});

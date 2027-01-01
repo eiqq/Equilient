@@ -4,6 +4,7 @@
 #include "addons/chat_guest.h"
 
 #include <array>
+#include <cmath>
 #include <deque>
 #include <map>
 #include <set>
@@ -181,11 +182,13 @@ public:
         std::uint64_t serial;
         std::string kind, sender;
         std::optional<Uuid> uuid;
+        ChatShade shades = {};
     };
     static std::uint64_t chatSerial();
     const ChatLine* chatLine(std::uint64_t serial) const;
     std::uint64_t serialAt(int row);
     bool editChat(std::uint64_t serial, std::optional<Component> text);
+    bool shadeChat(std::uint64_t serial, const void* who, std::optional<float> opacity);
     void addChat(Component text, std::optional<HudInput::Tag> tag = {}, std::uint64_t id = 0, ChatSource source = ChatSource::Client, const ChatInfo* info = nullptr);
     void overlayChat(Component text);
     bool chatPoint(float& x, float& y) const;
@@ -203,6 +206,16 @@ public:
     void prepareChat(GuiGraphics& g, const HudInput& in);
     void scrollChat(int lines);
     void resetChatScroll();
+    // 애드온의 스크롤 (chat.scroll). 줄의 수이고 소수도 된다: 모자란 만큼 내려 그리고 넘친 줄은 자른다
+    // page: 열린 채팅의 한 쪽에 드는 줄의 수 (ChatScreen::page)
+    void placeChat(double rows, int page);
+    bool revealChat(std::uint64_t serial, int page);   // 이 말이 다 보이게. 이미 보이면 그대로. 보일 수 없으면 거짓
+    std::pair<double, int> chatPlace(int page) const { const int most = std::max(0, chatCount - page); return {std::min(chatScroll + double(chatSlide), double(most)), most}; }  // 지금과 가장 위
+    float chatShift(int height, float scale) const { return chatSlide > 0 ? std::round(chatSlide * float(height) * scale * chatDots) / (scale * chatDots) : 0; }  // 글줄이 내려간 만큼. 화면의 점에 맞춘다
+    struct ChatRow { std::uint64_t serial; int part; const StyledText* text; };  // 보이는 줄 하나: 어느 말의 몇째 줄인가
+    std::vector<ChatRow> chatRows(int most) const;     // 보이는 줄. 맨 아래부터. 글이 아닌 줄(링크 미리보기의 자리)이면 text 가 없다
+    const StyledText* chatPart(std::uint64_t serial, int part) const;
+    bool chatSpot(float& x, float& y, float& scale) const;  // chatPoint 의 반대: 채팅의 자리가 화면의 어디인가
     void clearChat();
     const StyledText* visibleChatLine(int row) const;  // 채팅창을 열었을 때 맨 아래에서 row 번째 줄
     void onSound(Component text, HudInput::Position position, float range, bool looping, std::int64_t millis);
@@ -267,6 +280,7 @@ private:
     std::size_t chatReady = 0;  // 앞에서부터 이만큼은 줄로 나누어 세었다. 새로 온 말만 나눈다
     int chatLines = 0;
     int chatScroll = 0, chatWidth = 0, chatCount = 0, visibility = 0;
+    float chatSlide = 0, chatDots = 1;  // 줄의 소수 · 지난번에 그린 GUI 배율
     bool chatChanged = false, chatColors = true;
     const Font* chatFont = nullptr;
     const Language* chatLanguage = nullptr;

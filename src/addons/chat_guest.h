@@ -54,8 +54,13 @@ struct ChatInfo {
     bool overlay = false;
     std::uint64_t serial = 0;
 };
+using ChatShade = std::vector<std::pair<const void*, float>>;  // 이 말을 흐리게 한 애드온마다의 투명도. 서로 곱한다
+void shade(ChatShade& all, const void* who, std::optional<float> opacity);
 struct ChatEdit {
     std::vector<Component> before, after;
+    std::vector<std::pair<std::size_t, Component>> inserts;  // 글의 이 바이트 앞에 끼울 것
+    const Language* words = nullptr;                         // 그 자리를 센 말
+    ChatShade shades;
     std::optional<Component> replacement;
     std::size_t bytes = 0;
     bool hide = false;
@@ -78,6 +83,7 @@ public:
     virtual bool settings(const addons::Values& at) = 0;                         // 프레임마다. 지난 말들을 다시 늘어놓아야 하면 참
     virtual bool keys(Options& options, Hud& hud) = 0;                           // 틱마다. 설정을 바꿨으면 참
     virtual void spare(int /*key*/, bool /*down*/) {}                            // 칸이 있는 화면의 키 (ScreenHost::spare)
+    virtual void idle() {}                                                       // 월드 밖(타이틀, 접속하는 중)의 틱마다
     virtual bool frame(int scale, bool seen) = 0;                                // 프레임마다. 화면이 달라졌으면 참. scale: GUI 배율, seen: 다른 화면에 가려지지 않았다
     virtual Tail said(const Said& m, bool fresh, int width, std::int64_t now) = 0;  // 말을 늘어놓을 때. fresh: 처음이다. width: 채팅의 너비
     virtual void row(GuiGraphics& g, const HudInput& in, Note& note, const GuiRect& area, int from, int to, float opacity) = 0;  // 비워 둔 줄들. from, to: 보이는 높이

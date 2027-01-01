@@ -283,6 +283,11 @@ void View::key(Script* s, const std::string& id, bool pressed) {
     s->fire(Script::Key, [&](lua_State* l) { return lua_pushlstring(l, id.data(), id.size()), lua_pushboolean(l, pressed), 2; });
     s->inKey = false;
 }
+void View::idle() {
+    on.ticks++, on.actions = 0;  // 고친 그림은 틱마다 한 번 올린다
+    on.watchSettings();
+    if (on.script) on.script->pollShots(), on.script->unsaved && flush(*on.script, false);
+}
 bool View::keys(Options& options, Hud&) {  // 틱마다, 화면이 떠 있지 않을 때. 누름과 뗌을 차례대로 알린다. 한 틱 안에 눌렀다 뗀 것도
     while (!on.taps.empty()) {  // Play::tick 이 움직임을 읽은 뒤다
         const int i = *on.taps.begin();
@@ -359,6 +364,7 @@ bool View::frame(int scale, bool seen) {
                 ChatInfo info{"local"};
                 info.serial = line->serial;
                 at.feed->hud.addChat(std::move(line->text), {}, 0, Hud::ChatSource::Client, &info);
+                for (const auto& [who, opacity] : line->shades) at.feed->hud.shadeChat(line->serial, who, opacity);
             } else std::get<1>(show)(at.feed->hud);
         }
         changed = true;
@@ -426,10 +432,13 @@ void View::filter(const Component& line, const ChatInfo& info, ChatEdit& edit) {
     }
     if (sender.empty() && info.sender) sender = plain(*info.sender, at.ui.language);
     for (std::size_t i = 0, n = list.size(); i < n && !s->off; ++i) {
-        std::optional<Component> prefix, suffix, replacement;
+        std::optional<Component> prefix, suffix, replacement, piece;
+        std::optional<float> opacity;
+        std::size_t place = 0;
         std::size_t bytes = edit.bytes;
         bool hide = false;
         const auto display = edit.display;
+        const auto shades = edit.shades;
         const bool removed = edit.removed;
         Script::Incoming incoming{line, info, sender, edit};
         s->incoming = &incoming;
@@ -448,14 +457,27 @@ void View::filter(const Component& line, const ChatInfo& info, ChatEdit& edit) {
                 return value;
             };
             prefix = field("before", 1024), suffix = field("after", 1024), replacement = field("text", 4096);
+            if (option(l, -1, "insert")) {
+                luaL_checktype(l, -1, LUA_TTABLE);
+                if (replacement) luaL_error(l, "insert: not together with text");
+                if (!option(l, -1, "at")) luaL_error(l, "insert: missing at");
+                const std::string heard = plain(edit.replacement ? *edit.replacement : line, at.ui.language);
+                place = std::size_t(integer(l, -1, 1, int(heard.size()) + 1)) - 1, lua_pop(l, 1);
+                if (place < heard.size() && (heard[place] & 0xc0) == 0x80) luaL_error(l, "insert: at is inside a character");
+                if (!(piece = field("text", 1024))) luaL_error(l, "insert: missing text");
+                lua_pop(l, 1);
+            }
+            if (option(l, -1, "opacity")) opacity = float(range(l, -1, 0, 1)), lua_pop(l, 1);
             if (bytes > 8192) luaL_error(l, "chat decoration too long");
         }, Script::left(since));
         s->incoming = nullptr;
-        if (!ok) { edit.display = display, edit.removed = removed; continue; }
+        if (!ok) { edit.display = display, edit.removed = removed, edit.shades = shades; continue; }
         edit.hide |= hide;
         if (prefix) edit.before.push_back(std::move(*prefix));
         if (suffix) edit.after.push_back(std::move(*suffix));
-        if (replacement) edit.replacement = std::move(*replacement);
+        if (replacement) edit.replacement = std::move(*replacement), edit.inserts.clear();
+        if (piece) edit.inserts.emplace_back(place, std::move(*piece)), edit.words = at.ui.language;
+        if (opacity) shade(edit.shades, &on, opacity);
         edit.bytes = bytes;
     }
 }

@@ -29,7 +29,7 @@ struct ViewTweaks {
             return c;
         }
     };
-    enum Part { Hand, Outline, Clouds, Weather, Sky, Fire, Parts };
+    enum Part { Hand, Outline, Clouds, Weather, Sky, Fire, Level, Parts };  // Level: 세계를 통째로. 화면과 HUD 만 남는다
     struct Grip {  // 1인칭의 손 하나를 어디에 어떻게 드는가
         Float3 move{}, turn{};      // 바깥쪽, 위, 나에게로 (블록) · 먼 쪽 끝을 들기, 바깥으로 돌리기, 바깥으로 눕히기 (도)
         float scale = 1;
