@@ -148,8 +148,8 @@ void Pack::indexZip() {
     if (length > end || offset > end - length) throw std::runtime_error("zip 목록이 깨졌음");
     std::size_t at = end - std::size_t(length);
     const std::size_t shift = at - std::size_t(offset);  // 앞에 다른 것이 붙은 zip 은 그만큼 밀려 있다
-    for (; count-- > 0;) {
-        if (at + 46 > zip.size() || little(&zip[at], 4) != 0x02014b50) throw std::runtime_error("zip 목록이 깨졌음");
+    while (at + 46 <= end) {  // 적힌 수가 아니라 목록의 길이만큼. ZIP64 를 모르는 도구가 65535개 넘게 담으면 수는 넘쳐서 작게 적힌다 (자바도 다시 센다)
+        if (little(&zip[at], 4) != 0x02014b50) throw std::runtime_error("zip 목록이 깨졌음");
         const std::uint32_t name = little(&zip[at + 28], 2), extra = little(&zip[at + 30], 2), comment = little(&zip[at + 32], 2);
         if (at + 46 + name > zip.size()) throw std::runtime_error("zip 목록이 깨졌음");
         Entry e;
@@ -162,7 +162,7 @@ void Pack::indexZip() {
                 break;
             }
         e.packed = std::uint32_t(std::min<std::uint64_t>(packed, 0xffffffff)), e.size = std::uint32_t(std::min<std::uint64_t>(size, 0xffffffff));
-        if (strict && (where > end - shift || name > 512 || name == 0)) throw std::runtime_error("Invalid archive entry");
+        if (strict && (where > end - shift || name > 512 || name == 0 || files.size() > 8192)) throw std::runtime_error("Invalid archive entry");
         e.offset = std::uint32_t(std::min<std::uint64_t>(where + shift, 0xffffffff));
         std::string path(reinterpret_cast<const char*>(&zip[at + 46]), name);
         if (!path.empty() && path.back() == '/' && e.packed && !strict) e.folder = true, path.pop_back();  // 풀지 못하게 이름 끝에 / 를 붙인 팩도 자바는 읽는다 (ZipFile.getEntry)
