@@ -72,7 +72,7 @@ public:
     static std::shared_ptr<Picture> fetch(const Link&, bool large, bool still, File cached, Progress&, const Network&);
     const Preview& get(const Link&, std::int64_t now, bool large = false, bool fresh = false);
     const Preview* lookup(const Link& link, bool large = false) const;
-    const Preview& visible(const Link&, std::int64_t now, bool large = false, bool poster = false);
+    const Preview& visible(const Link&, std::int64_t now, bool large = false, bool poster = false, bool covered = false);  // covered: 다른 화면에 가려졌다. 움직이는 그림을 넘기지 않고, 한 번도 안 올린 그림만 올린다
     bool poll(std::int64_t now);
     bool busy() const { return pending || !jobs.empty(); }
     void clear();

@@ -224,7 +224,7 @@ void Previews::row(GuiGraphics& g, const HudInput& in, Note& note, const GuiRect
         const auto [dw, dh] = fit(p.width, p.height, frame.w, frame.h);
         const int y = frame.y + (frame.h - dh) / 2;
         if (here > 0 && y < to && y + dh > from) {
-            if (visible) pictures->visible(m.link, clock);
+            pictures->visible(m.link, clock, false, false, !visible);  // 메뉴를 열어 둔 동안 온 그림도 올려 두어야 그릴 수 있다
             g.blit(p.texture, frame.x, y, frame.x + dw, y + dh, 0, 1, 0, 1, shade(opacity * here, 255, 0xffffff));
         }
         m.visible = {int(4 * in.chat.scale), int(from * in.chat.scale), int(w * in.chat.scale), int((to - from) * in.chat.scale)};
@@ -369,8 +369,8 @@ void Previews::paint(GuiGraphics& g, const HudInput& in, Popup& p) {
             for (const auto& line : rows) g.centeredText(line, p.x, sy, errorText.empty() ? 0xffaaaaaa : 0xffff5555), sy += 9;
         }
     } else {
-        if (visible && p.picture.right() > 0 && p.picture.x < g.width() && p.picture.bottom() > 0 && p.picture.y < g.height())
-            pictures->visible(p.link, clock);
+        const bool outside = p.picture.right() <= 0 || p.picture.x >= g.width() || p.picture.bottom() <= 0 || p.picture.y >= g.height();
+        pictures->visible(p.link, clock, false, false, !visible || outside);
         g.blit(pic.texture, x, p.picture.y, x + w, p.picture.bottom(), 0, 1, 0, 1, shade(alpha, 255, 0xffffff));
     }
     const int bar = p.picture.bottom() + 3;
