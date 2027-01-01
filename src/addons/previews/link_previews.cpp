@@ -194,12 +194,12 @@ const LinkPreviews::Preview& LinkPreviews::get(const Link& link, std::int64_t no
     it->second.used = now, it->second.rank = ++serial;
     return it->second.preview;
 }
-const LinkPreviews::Preview& LinkPreviews::visible(const Link& link, std::int64_t now, bool large, bool poster) {
+const LinkPreviews::Preview& LinkPreviews::visible(const Link& link, std::int64_t now, bool large, bool poster, bool covered) {
     const Preview& p = get(link, now, large);
     if (p.picture && upload) {
         auto& e = all.at(nameOf(link, large));
         const int index = poster ? 0 : p.picture->index(now);
-        if (index != e.uploaded) upload(p.texture, p.picture->frames[index]), e.uploaded = index;
+        if (index != e.uploaded && (!covered || e.uploaded < 0)) upload(p.texture, p.picture->frames[index]), e.uploaded = index;
     }
     return p;
 }

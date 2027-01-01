@@ -284,6 +284,10 @@ static void loader() {
     check(uploads == 2, "달라진 프레임만 올린다");
     p.reload(p.upload), p.visible(link, 100);
     check(uploads == 3, "자원을 다시 읽은 뒤 같은 프레임도 한 번 올린다");
+    p.visible(link, 0, false, false, true), p.visible(link, 100, false, false, true);
+    check(uploads == 3, "가려진 동안에는 움직이는 그림을 넘기지 않는다");
+    p.reload(p.upload), p.visible(link, 100, false, false, true), p.visible(link, 0, false, false, true);
+    check(uploads == 4, "가려져 있어도 한 번도 안 올린 그림은 올린다"), uploads = 3;
     p.poll(30101);
     check(!p.lookup(link), "30초 동안 보이지 않으면 푼 그림을 버린다");
     p.get(link, 30200), settle(p, 30200);
@@ -672,6 +676,15 @@ static void screens(const fs::path& home) {
     click(320,340);
     check(current && title() != "imgurpreview.screen.config", "완료하면 애드온 옵션으로 복귀");
     host.open(nullptr);
+    for (const auto mode : {C::CHAT_EMBED, C::POPUP}) {  // 메뉴를 열어 둔 동안 그림이 오면 자주·검정 바둑판이 보였다
+        fresh(), c.reset(), c.displayMode = mode, paint();
+        const int before = uploads;
+        h.addChat(Component::literal(mode == C::POPUP ? "imgur.com/menu2" : "imgur.com/menu1"));
+        paint(), settle(media, now), p.frame(2, false), paint(), now += 400, paint();
+        check(uploads == before + 1, "메뉴에 가려진 동안 온 그림도 그리기 전에 올린다");
+        now += 400, paint(), p.frame(2, true), paint();
+        check(uploads == before + 1, "메뉴를 닫은 뒤 다시 올리지 않는다");
+    }
     fresh(), c.reset(), say("imgur.com/final");
     const int sent = uploads;
     h.guests = addons::chat(place);
