@@ -1,0 +1,14 @@
+# The Mac version is being written on this branch. This only builds it, on GitHub's Mac.
+name: mac
+on:
+  push:
+    branches: [mac]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 dev/tools/mac_build.py
