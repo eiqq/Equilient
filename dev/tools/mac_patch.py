@@ -2,6 +2,11 @@
 #   EVERY: 모든 파일에서 (정규식, 새 글) · PATCH: 파일마다 (옛 글, 새 글). 꼭 한 번 나와야 한다 · CUT: 파일마다 (여기부터, 여기까지, 새 글). 둘 다 지운다
 EVERY = [(r'\.native\(\)', '.wstring()')]  # 맥의 fs::path 는 안에 char 를 든다
 PATCH = {
+    # 키체인이 거절하면 잠긴 글을 그대로 다시 적는다. 그러지 않으면 거절 한 번에 저장한 로그인이 모두 지워진다
+    'login.h': [('    std::int64_t expires = 0;      // token 이 끝나는 때 (1970 부터의 초)\n', '    std::int64_t expires = 0;      // token 이 끝나는 때 (1970 부터의 초)\n    std::string sealed;            // 풀지 못한 잠긴 글\n')],
+    'accounts.cpp': [('p.refresh = plain.substr(b + 1);\n', 'p.refresh = plain.substr(b + 1);\n            else p.sealed = saved.string("secret", {});\n'),
+                     ('        text += std::string(&p == list.data()', '        const std::string secret = p.refresh.empty() ? p.sealed : locked(std::to_string(p.expires) + " " + p.token + " " + p.refresh);\n        if (secret.empty() && !p.refresh.empty()) return;  // 잠그지 못했다. 전에 적은 것을 그대로 둔다\n        text += std::string(&p == list.data()'),
+                     ('(p.refresh.empty() ? "" : locked(std::to_string(p.expires) + " " + p.token + " " + p.refresh))', 'secret')],
     'transient_blocks_spawner.cpp': [('#include "transient_blocks.h"\n', '#include "transient_blocks.h"\n#include <cstdlib>\n#include <fstream>\n#include <string>\n#include <vector>\n')],
     'gpu.h': [('class RenderPass {\npublic:\n    struct Color { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\n    struct Depth { const Texture* texture = nullptr; std::optional<float> clear; };\n',
                'struct PassColor { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\nstruct PassDepth { const Texture* texture = nullptr; std::optional<float> clear; };\nclass RenderPass {\npublic:\n    using Color = PassColor;\n    using Depth = PassDepth;\n')],

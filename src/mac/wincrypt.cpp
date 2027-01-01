@@ -1,5 +1,6 @@
 // 맥의 빌드에서만: shim/bcrypt.h 와 shim/wincrypt.h 의 몸통
 #include "secure.h"
+#include "../log.h"
 #include "../app_name.h"
 #include "../crypto.h"
 
@@ -17,7 +18,10 @@ BOOL give(const Bytes& b, DATA_BLOB* out) {
     out->pbData = static_cast<BYTE*>(std::malloc(b.size() + 1)), out->cbData = DWORD(b.size());
     return out->pbData && (std::memcpy(out->pbData, b.data(), b.size()), true);
 }
-Bytes chainKey() {  // 이 사람의 키체인에 둔 열쇠. 없으면 만든다. 계정 파일은 이것으로 잠근다
+// 이 사람의 키체인에 둔 열쇠. 없으면 만든다. 계정 파일은 이것으로 잠근다. 물을 때마다 맥이 사람에게 창으로 물을 수 있어 한 번만 묻고, 거절도 끌 때까지 기억한다
+Bytes askChain();
+const Bytes& chainKey() { static const Bytes k = askChain(); return k; }
+Bytes askChain() {
     const mac::Ref<CFStringRef> service(CFStringCreateWithCString(nullptr, APP_NAME, kCFStringEncodingUTF8)), account(CFStringCreateWithCString(nullptr, "accounts", kCFStringEncodingUTF8));
     const auto table = [](std::initializer_list<std::pair<const void*, const void*>> all) {
         mac::Ref<CFMutableDictionaryRef> d(CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
@@ -26,7 +30,9 @@ Bytes chainKey() {  // 이 사람의 키체인에 둔 열쇠. 없으면 만든�
     };
     const auto find = table({{kSecClass, kSecClassGenericPassword}, {kSecAttrService, service.get()}, {kSecAttrAccount, account.get()}, {kSecReturnData, kCFBooleanTrue}});
     CFTypeRef found = nullptr;
-    if (SecItemCopyMatching(find.get(), &found) == errSecSuccess && found) {
+    const OSStatus answer = SecItemCopyMatching(find.get(), &found);
+    if (answer != errSecSuccess && answer != errSecItemNotFound) return logWarn("키체인이 열쇠를 주지 않음: %d. 이번에는 로그인을 적지 않는다", int(answer)), Bytes();
+    if (answer == errSecSuccess && found) {
         const mac::Ref<CFTypeRef> held(found);
         if (const Bytes k = mac::bytes(static_cast<CFDataRef>(found)); k.size() == 32) return k;
     }

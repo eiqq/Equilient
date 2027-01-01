@@ -40,13 +40,13 @@ def needs(c):
         elif h.name == 'vk_mem_alloc.h': more.add(S / 'vma_impl.cpp')
         if h.parts[0] == 'src': more |= {p for p in [h.with_suffix('.cpp'), *h.parent.glob(h.stem + '_*.cpp')] if p.exists() and not p.stem.endswith('_verify')}
     return more
-def units(main):
-    seen, todo = {}, [main]
-    while todo:
-        c = todo.pop()
-        if c not in seen: seen[c] = True; todo += sorted(needs(c))
+def units(main):  # src/mac 에 같은 이름이 있으면 그것으로, 짝이 없는 것은 늘
     mine = {p.stem: p for p in (S / 'mac').glob('*') if p.suffix in ('.cpp', '.mm')}
-    return [mine.pop(c.stem, c) if c.parent.name != 'app' else c for c in list(seen)] + [p for p in mine.values() if (p.stem != 'main' or re.search(r'^int wmain\(', main.read_text(encoding='utf-8'), re.M)) and not (S / f'{p.stem}.cpp').exists() and not list(S.glob(f'addons/**/{p.stem}.cpp'))]
+    seen, todo = {}, [main] + [p for p in mine.values() if (p.stem != 'main' or re.search(r'^int wmain\(', main.read_text(encoding='utf-8'), re.M)) and not (S / f'{p.stem}.cpp').exists() and not list(S.glob(f'addons/**/{p.stem}.cpp'))]
+    while todo:
+        c = todo.pop(); c = mine.get(c.stem, c) if c.parent.name != 'app' else c
+        if c not in seen: seen[c] = True; todo += sorted(needs(c))
+    return list(seen)
 def compile(c):
     r = subprocess.run(['clang', '-O2', '-DVK_NO_PROTOTYPES', '-Ithird_party/vulkan', '-mmacosx-version-min=13.3', '-c', str(c), '-o', str(out / (c.stem + '.c.o'))] if c.suffix == '.c' else ['clang++', *FLAGS, '-c', str(c), '-o', str(out / ('_'.join(c.parts[1:]) + '.o'))], capture_output=True, encoding='utf-8', errors='replace')
     return c, [l for l in r.stderr.splitlines() if ' error: ' in l]

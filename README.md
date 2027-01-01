@@ -11,7 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/eiqq/Equilient/releases/latest/download/Equilient.exe"><img src="assets/download.png" width="380" alt="Download for Windows"></a>
+  <a href="https://github.com/eiqq/Equilient/releases/latest/download/Equilient.exe"><img src="assets/download.png" width="380" alt="Download for Windows"></a><br>
+  <a href="https://github.com/eiqq/Equilient/releases/latest/download/Equilient-mac.zip"><img src="assets/download_mac.png" width="380" alt="Download for Mac (beta)"></a>
 </p>
 
 <p align="center">
