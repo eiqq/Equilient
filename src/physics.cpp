@@ -863,7 +863,7 @@ void PhysicsTick::keys(std::uint8_t input) {
     if (p.passenger) return;
     bool toggled = false;
     if (p.mayFly) {
-        if (p.spectator) {
+        if (p.alwaysFlies) {
             if (!p.flying) p.flying = toggled = true;
         } else if (!prevJump && jumping() && !automatic) {
             if (!p.flightTrigger) p.flightTrigger = 7;
@@ -1151,7 +1151,7 @@ void PhysicsTick::run(std::uint8_t input) {
         } else if (p.horizontalCollision) p.spinTicks = 0;
     }
     for (V other : world.pushers(p.bounds())) p.push(world,other.x,other.z);
-    if (p.onGround && p.flying && !p.spectator) {
+    if (p.onGround && p.flying && !p.alwaysFlies) {
         p.flying = false;
         emit(Event::Abilities);
     }

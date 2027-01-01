@@ -1113,7 +1113,7 @@ void MenuControls::tip(GuiGraphics& g, int x, int y) const {
             for (int i=1; i<=2; ++i) if (inv.slot(i).empty() && hovered(i)) key = smithHint(inv,i);
         }
         if (!key.empty()) g.deferTooltip(g.font.split(flatten(tr(key),g.language),115),x,y);
-    } else if (kind == Kind::Crafter && !host.game.spectator() && inv.carried().empty()) {
+    } else if (kind == Kind::Crafter && !host.game.ghost() && inv.carried().empty()) {
         for (int i=0; i<9; ++i) if (hovered(i) && inv.data(i) != 1 && inv.slot(i).empty())
             g.deferTooltip({styled(tr("gui.togglable_slot"),g)},x,y);
     }
@@ -1573,7 +1573,7 @@ std::optional<Component> Menu::hint(int i) const {
         if (!i) return tr("container.upgrade.missing_template_tooltip");
         if (tables().smith.count(inv.slot(0).item)) return tr(smithHint(inv,i));
     }
-    if (c.kind == Kind::Crafter && empty && i < 9 && !disabled(i) && !host.game.spectator() && inv.carried().empty()) return tr("gui.togglable_slot");
+    if (c.kind == Kind::Crafter && empty && i < 9 && !disabled(i) && !host.game.ghost() && inv.carried().empty()) return tr("gui.togglable_slot");
     if (inv.type() == "minecraft:jukebox" && !empty) {  // JukeboxBlockEntity.findNextPlaylistPosition
         const int start = std::clamp(inv.data(0),-1,27);
         for (int k=1; k<=27; ++k) if (const int at = (start+k)%27; inv.slot(at).component("minecraft:jukebox_playable")) {
@@ -1591,7 +1591,7 @@ bool Menu::slotOverlay(GuiGraphics& g, int i) {
 }
 
 bool Menu::beforeClick(int i, int button, int action) {
-    if (!controls || controlsOf(*this).kind != Kind::Crafter || i<0 || i>=9 || host.game.spectator() || !inv.slot(i).empty()) return false;
+    if (!controls || controlsOf(*this).kind != Kind::Crafter || i<0 || i>=9 || host.game.ghost() || !inv.slot(i).empty()) return false;
     bool disabled = inv.data(i)==1;
     if ((action == Inventory::Pickup && (disabled || inv.carried().empty())) ||
         (action == Inventory::Swap && disabled && button>=0 && button<=40 && !inv.item(button).empty())) {

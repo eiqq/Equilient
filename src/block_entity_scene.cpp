@@ -271,7 +271,7 @@ void BlockEntityScene::draw(BlockPos p, const Camera& camera, float partial, con
 
 void BlockEntityScene::submit(Features& features, const Camera& camera, float partial, const Terrain& terrain, const ItemContext& level) {
     ++frame;
-    canSeeBoxes = a.game.spectator() || (a.game.permission >= 2 && (play ? play->infiniteItems() : a.game.gameMode == 1));
+    canSeeBoxes = a.game.ghost() || (a.game.permission >= 2 && (play ? play->infiniteItems() : a.game.gameMode == 1));
     out = &features;
     a.drawer.aim(features);
     callbacks.spawn = [this, &camera, &level, partial](const Nbt&, const EntityPose& pose, int light) {

@@ -487,7 +487,7 @@ void Game::see(Sight::PlayerInput in) {
     if (!me || !environment) return;
     static const int kPose = entityField("Entity.DATA_POSE"), kFrozen = entityField("Entity.DATA_TICKS_FROZEN"), kFlags = entityField("Entity.DATA_SHARED_FLAGS_ID");
     in.removed = me->removed;
-    in.eyeInWater = me->eyeInWater, in.spectator = spectator();
+    in.eyeInWater = me->eyeInWater, in.spectator = ghost();
     if (const std::string* pose = me->get<std::string>(kPose)) in.sleeping = *pose == "sleeping";
     if (const int* v = me->get<int>(kFrozen)) in.frozenTicks = *v;
     if (const int* v = me->get<int>(kFlags)) in.invisible = *v & 0x20;

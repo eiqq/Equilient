@@ -584,7 +584,7 @@ void Renderer::render(World& world, const gpu::TexturePtr& color, const gpu::Tex
 
     const bool split = useLook && look->separate;
     const bool improved = options.improvedTransparency && !(useLook && look->sorted);
-    const bool insideBlock = (game.spectator() || tweaks.detached()) && game.blocks[world.block(bx, by, bz)].is(BlockFacts::SolidRender);
+    const bool insideBlock = (game.ghost() || tweaks.detached()) && game.blocks[world.block(bx, by, bz)].is(BlockFacts::SolidRender);
     { PROFILE("지형 고르기"); terrain->update(world, camera, seconds, !insideBlock, options.prioritizeChunkUpdates, !improved, useLook ? look->view : nullptr, useLook ? look->inner : nullptr); }
     if (debug && debug->enabled(DebugScreen::Id::ChunkRenderStats)) drawnSections = terrain->drawn(camera);
 

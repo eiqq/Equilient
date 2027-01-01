@@ -321,8 +321,8 @@ void ThirdPerson::frame(EntityView& v, const Game& game, const Interaction& play
     if (e->id != game.playerId) return;
     // 내 이름은 팀 규칙보다 카메라 제외가 우선이다. 이름 아래 점수는 별도로 판정한다.
     v.data.set("showName",0);
-    v.data.set("isSpectator",game.spectator());
-    v.seeInvisible = game.spectator() || (v.i("allied") && v.i("friendlyInvisibles"));
+    v.data.set("isSpectator",game.ghost());
+    v.seeInvisible = game.ghost() || (v.i("allied") && v.i("friendlyInvisibles"));
     if (modelParts >= 0) v.data.set("DATA_PLAYER_MODE_CUSTOMISATION",modelParts);
     v.pitch = e->xRot, v.prevPitch = e->oldXRot, v.yaw = e->yRot, v.prevYaw = e->oldYRot;
     if (v.tickCount == dressedTick) return;

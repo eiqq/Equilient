@@ -297,7 +297,7 @@ void GuiPictures::picture(ScreenHost& host, GuiGraphics& g, const std::string& k
         if (!e) return;
         sync(v, *e, scene);
         v.gameTime = int(game.clocks.gameTime);
-        v.seeInvisible = game.spectator();
+        v.seeInvisible = game.ghost();
         if (local) {
             if (a.players != game.playersRevision || (drawer && a.skinsRevision != drawer->skins.revision)) {
                 a.players = game.playersRevision;
@@ -309,7 +309,7 @@ void GuiPictures::picture(ScreenHost& host, GuiGraphics& g, const std::string& k
             }
             v.data.set("DATA_PLAYER_MODE_CUSTOMISATION", host.options.modelParts);
             v.data.set("DATA_PLAYER_MAIN_HAND", host.options.get("mainHand") != "\"left\"");
-            v.data.set("isSpectator", game.spectator());
+            v.data.set("isSpectator", game.ghost());
             v.data.set("isUsingItem", host.play.usingItem());
             v.data.set("useOffhand", host.play.usedHand() == 1);
             if (host.play.usingItem()) v.data.set("ticksUsingItem", host.play.useDuration() - host.play.useRemaining() + 1);

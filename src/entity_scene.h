@@ -77,6 +77,7 @@ private:
     ItemContext holder;
     Shown* dressed = nullptr;
     int skyDarken = 0;
+    bool ghost = false;  // 내 몸이 관전자다 (Game::ghost)
     std::uint32_t faintText = 0;
     const Maps* maps = nullptr;
 

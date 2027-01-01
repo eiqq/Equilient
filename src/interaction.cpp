@@ -202,7 +202,7 @@ bool Interaction::sameTarget(BlockPos p) const {
 
 const ItemStack& Interaction::activeItem() const {
     static const ItemStack empty;
-    return g.spectator()?empty:usingItem()?used:inventory.hand();
+    return g.ghost()?empty:usingItem()?used:inventory.hand();
 }
 
 HitResult Interaction::target(float partial) const { return pick(g,activeItem(),partial); }
@@ -615,7 +615,7 @@ void Interaction::Tick::startUse(int click) {
 }
 
 void Interaction::Tick::run() {
-    if (!g.spectator()) {
+    if (!g.ghost()) {
         if (keys.selected>=0 && keys.selected<9) inv.select(keys.selected);
         for (int i=0;i<keys.swap;i++) inv.swap(send);
         for (int i=0;i<keys.drop;i++) if (inv.drop(send,keys.control)) swing(0,false,true);
