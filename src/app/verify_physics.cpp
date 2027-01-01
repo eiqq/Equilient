@@ -72,7 +72,7 @@ static void init(Reader& r, TestWorld& world, PlayerPhysics& p) {
     p.onGround = (flags & 1) != 0;
     p.mayFly = (flags & 2) != 0;
     p.flying = (flags & 4) != 0;
-    p.spectator = (flags & 8) != 0;
+    p.spectator = p.alwaysFlies = (flags & 8) != 0;
     p.autoJump = (flags & 16) != 0;
     p.glider = (flags & 32) != 0;
     p.leatherBoots = (flags & 64) != 0;

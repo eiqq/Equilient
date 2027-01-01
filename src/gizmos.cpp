@@ -321,7 +321,7 @@ void Gizmos::entity(const Game& game, const Entity& e, float partial, const Enti
     if (!boxes || &e == hidden) return;
     static const int flags = entityField("Entity.DATA_SHARED_FLAGS_ID");
     const bool local = e.id == game.playerId;
-    if ((motion::value<int>(e, flags) & 32) || (local && (game.spectator() || (view && view->invisible)))) return;
+    if ((motion::value<int>(e, flags) & 32) || (local && (game.ghost() || (view && view->invisible)))) return;
     const Shape shape = shapeOf(e.type);
     const bool living = shape == Shape::Living || shape == Shape::Shulker || shape == Shape::Dragon;
     const auto size = local && view ? EntitySize{view->width, view->height, view->eyeHeight} : motion::size(e);

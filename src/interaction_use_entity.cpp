@@ -321,7 +321,7 @@ void Interaction::entityUsePacket(const Packet& packet) {
 }
 
 Interaction::Result Interaction::interactEntity(int hand, Entity& e, const HitResult&, bool sneak, bool creative, bool gameMaster, InteractionEvent& feedback) {
-    if (g.spectator()) return Pass;
+    if (g.ghost()) return Pass;
     const auto& reg=g.registries;
     if (entityTagRevision!=reg.tagRevision) {
         refreshTags(reg,entityUse,entityItems);

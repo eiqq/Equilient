@@ -27,7 +27,7 @@ public:
     void settleEyes() { eyeHeight = oldEyeHeight = eyeTarget(); }  // 다가가지 않고 바로 (다시 보기의 시작)
     std::function<Camera(float partial)> eyes;  // 있으면 camera 를 대신한다 (3인칭)
     const Entity* cameraEntity() const { return entities.find(cameraId); }
-    bool cameraSpectator() const { return cameraId == playerId ? spectator() : watchingSpectator; }
+    bool cameraSpectator() const { return cameraId == playerId ? ghost() : watchingSpectator; }
     void cameraDeath(bool& dead, float& duration, float partial) const;
 #if MC >= 260400
     bool belowWorld(float partial) const;  // 내 눈이 세계의 바닥보다 아래인가 (SkyRenderer.isBelowMinY)
@@ -69,7 +69,11 @@ public:
     const packet::PlayerInfo* myInfo() const { const Entity* me = entities.find(playerId); return me ? infoOf(*me) : nullptr; }
     int playersChanges = 0;                  // 접속자 목록의 무엇이든(핑, 보이는 이름) 바뀔 때마다 커진다
     int playersRevision = 0;                 // 접속자가 들고 나거나 프로필, 게임 모드가 바뀔 때마다 커진다
+    // 서버가 바꾸라고 한 모드 (MultiPlayerGameMode.getPlayerMode): 손, 단축바, 조준점, 블록을 캐고 쓰는 것
     bool spectator() const { return gameMode == 3; }
+    // 몸은 접속자 목록에 적힌 모드를 따른다 (Player.isSpectator): 벽을 지나는지, 물과 불, 밀리는 것, 바꿔 들기. 서버는 둘을 다르게 보내 화면만 관전자처럼 꾸미기도 한다
+    int listedMode() const { const packet::PlayerInfo* info = myInfo(); return info ? info->gameMode : -1; }
+    bool ghost() const { return listedMode() == 3; }
     bool flying = false, mayFly = false;
     float flySpeed = 0.05f, health = 20;
     bool replaying = false;     // 녹화를 다시 보는 중이다 (play_replay.cpp). 여기의 나는 내가 아니라 녹화한 사람이다

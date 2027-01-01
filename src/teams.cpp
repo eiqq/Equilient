@@ -76,7 +76,7 @@ const Team* teamOf(const Game& game, const Entity& entity) {
 }
 
 bool pushesPlayer(const Game& game, const Entity& source) {
-    if (game.spectator() || game.health <= 0 || source.removed || source.id == game.playerId) return false;
+    if (game.ghost() || game.health <= 0 || source.removed || source.id == game.playerId) return false;
     const Entity* me = game.entities.find(game.playerId);
     if (!me || me->removed || !me->passengers.empty()) return false;
     if (me->rides() && vehicle(game.entities, me) == vehicle(game.entities, &source)) return false;

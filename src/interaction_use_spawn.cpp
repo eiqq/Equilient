@@ -81,7 +81,7 @@ Box actualBox(const Game& g,const Entity& e,int flags) {
 }
 
 bool spectator(const Game& g,const Entity& e,int flags) {
-    if (e.id==g.playerId) return g.spectator();
+    if (e.id==g.playerId) return g.ghost();
     if (!(flags&Player)) return false;
     const auto* info=g.infoOf(e);
     return info && info->gameMode==3;

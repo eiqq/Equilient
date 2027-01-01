@@ -230,7 +230,7 @@ void PlayerControl::mirror(const RecordedBody& b) {
     physics.yaw = b.yRot, physics.pitch = b.xRot, physics.pose = b.pose, physics.attributes.scale = me->scale();
     physics.onGround = b.is(B::OnGround), physics.sprinting = b.is(B::Sprinting), physics.crouching = b.is(B::Crouching), physics.swimming = b.is(B::Swimming);
     physics.fallFlying = b.is(B::FallFlying), physics.autoSpinAttack = b.is(B::Spinning), physics.flying = b.is(B::Flying);
-    physics.spectator = game.spectator(), physics.mayFly = game.mayFly, physics.passenger = me->rides(), physics.driver = b.mount.has_value();
+    physics.spectator = game.ghost(), physics.alwaysFlies = game.spectator(), physics.mayFly = game.mayFly, physics.passenger = me->rides(), physics.driver = b.mount.has_value();
     lastKeys = std::uint8_t(b.keys), physics.hold(lastKeys);
     if (moved) moved(physics);
     me->pos = b.position, me->motion = b.motion, me->yRot = b.yRot, me->xRot = b.xRot, me->onGround = physics.onGround;
@@ -277,7 +277,7 @@ void PlayerControl::tick(Connection& net, std::uint8_t keys, const Interaction& 
     physics.position = {me->pos[0], me->pos[1], me->pos[2]};
     physics.velocity = {me->motion[0], me->motion[1], me->motion[2]};
     physics.yaw = me->yRot, physics.pitch = me->xRot;
-    physics.spectator = game.spectator(), physics.flying = game.flying, physics.mayFly = game.mayFly, physics.flySpeed = game.flySpeed, physics.food = game.food;
+    physics.spectator = game.ghost(), physics.alwaysFlies = game.spectator(), physics.flying = game.flying, physics.mayFly = game.mayFly, physics.flySpeed = game.flySpeed, physics.food = game.food;
     auto value = [&](const char* name, double otherwise) { return me->attribute(std::string("minecraft:") + name, otherwise); };
     auto& a = physics.attributes;
     a.movementSpeed = value("movement_speed", 0.1f), a.sneakingSpeed = value("sneaking_speed", 0.3), a.jumpStrength = value("jump_strength", 0.42f), a.stepHeight = value("step_height", 0.6);

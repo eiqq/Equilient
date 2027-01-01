@@ -667,7 +667,7 @@ bool Play::settled() const {
     const Camera eye = view.game.camera(1);
     const int x = mth::floor(eye.position[0]), y = mth::floor(eye.position[1]), z = mth::floor(eye.position[2]);
     const Dimension& d = view.game.world.dimension();
-    return y < d.minY || y >= d.minY + d.height || view.game.spectator() || view.game.health <= 0 || view.scene->renderer.ready(x, y, z);
+    return y < d.minY || y >= d.minY + d.height || view.game.ghost() || view.game.health <= 0 || view.scene->renderer.ready(x, y, z);
 }
 
 std::unique_ptr<Screen> Play::instead() {  // Gui.setScreen(null)
@@ -753,7 +753,7 @@ void Play::wheel(float x, float y) {  // MouseHandler.onScroll, ScrollWheelHandl
     if (keys.isDown(keysOf(keys).zoom)) { zoomTo = std::clamp(zoomTo * std::pow(1.25, turn), 1.25, 50.0); return; }
     if (view.game.replaying) return;
     Game& game = view.game;
-    if (game.spectator()) {
+    if (game.ghost()) {
         if (view.hud.hud.spectatorActive()) view.hud.hud.scrollSpectator(view.hud.input(1, view.shell.millis(), 0, false), -turn);
         else game.flySpeed = std::clamp(game.flySpeed + float(dy) * 0.005f, 0.0f, 0.2f);
     } else {
@@ -803,7 +803,7 @@ void Play::keybinds(InteractionInput& in) {
     for (int i = 0; i < 9; i++) {
         const bool save = keys.isDown(k.save), load = keys.isDown(k.load);
         if (!keys.consumeClick(k.hotbar[i])) continue;
-        if (game.spectator()) pick(i);
+        if (game.ghost()) pick(i);
         else if (game.gameMode != 1 || ui.now() || (!save && !load)) view.play.inventory.select(i);
         else creativeHotbar(ui.host, i, load);
     }
@@ -846,8 +846,8 @@ void Play::keybinds(InteractionInput& in) {
             view.hud.hud.setOverlayMessage(Component::translatable("options.generic_value", {Component::translatable("options.equilient." + std::string(s.id)), Component::translatable(on ? "options.on" : "options.off")}));
         }
     }
-    while (keys.consumeClick(k.swap)) if (!game.spectator()) in.swap++;
-    while (keys.consumeClick(k.drop)) if (!game.spectator()) in.drop++;
+    while (keys.consumeClick(k.swap)) if (!game.ghost()) in.swap++;
+    while (keys.consumeClick(k.drop)) if (!game.ghost()) in.drop++;
     if (addons::Controls::watchHands) {
         in.realAttack = keys[k.attack].clicks;
         in.realUse = keys[k.use].clicks;
@@ -856,9 +856,9 @@ void Play::keybinds(InteractionInput& in) {
     while (keys.consumeClick(k.use)) in.use++;
     while (keys.consumeClick(k.pick)) in.pick++;
 #if MC >= 260400
-    while (keys.consumeClick(k.spectator)) if (game.spectator()) pick(-1);
+    while (keys.consumeClick(k.spectator)) if (game.ghost()) pick(-1);
 #else
-    if (game.spectator()) while (keys.consumeClick(k.spectator)) pick(-1);
+    if (game.ghost()) while (keys.consumeClick(k.spectator)) pick(-1);
 #endif
 }
 

@@ -638,7 +638,7 @@ void Hud3d::render3dHud(RenderContext& gfx, const Assets& a, const Options& opti
         }
     };
     const auto& player = f.player;
-    if (!f.view.panoramic && !f.noHands && screen.hasPlayer && screen.firstPerson && !screen.sleeping && !screen.hideGui && !screen.spectator) {
+    if (!f.view.panoramic && !f.noHands && screen.hasPlayer && screen.firstPerson && !screen.sleeping && !screen.hideGui) {
         if (split && !handDraws) handDraws = std::make_unique<Features>(device);
         auto& models = split ? *handDraws : out;
         if (part != SceneLook::ClearHand) {

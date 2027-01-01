@@ -1201,7 +1201,7 @@ bool RecipePanel::pressed(const MousePress& e) {
     auto& p = *impl;
     p.control = e.mods.control();
     p.shift = e.mods.shift();
-    if (p.visible && !host.game.spectator() && p.click(e)) return true;
+    if (p.visible && !host.game.ghost() && p.click(e)) return true;
     if (covered()) return true;
     if (!p.toggle.pressed(e)) return false;
     p.focus(&p.toggle);
@@ -1212,7 +1212,7 @@ bool RecipePanel::key(const KeyPress& e) {  // AbstractRecipeBookScreen.keyPress
     p.ignore = false;
     p.control = e.mods.control();
     p.shift = e.mods.shift();
-    if (!p.visible || host.game.spectator()) return false;
+    if (!p.visible || host.game.ghost()) return false;
     if (e.key == 41) {
         if (!p.overlay.empty()) { p.dropOptions(true); return true; }
         if (p.holdsFocus()) p.focus(nullptr);
@@ -1263,7 +1263,7 @@ void RecipePanel::focused(Widget* now) {  // TabNavigationBar.setFocused
 }
 bool RecipePanel::keyOn(Widget* now, const KeyPress& e) {
     auto& p = *impl;
-    if (!p.visible || host.game.spectator()) return false;
+    if (!p.visible || host.game.ghost()) return false;
     for (auto& tab : p.tabs) if (&tab.button == now) {
         if (!e.mods.control()) return false;
         std::vector<int> shown;
@@ -1287,7 +1287,7 @@ bool RecipePanel::inOptions(const Widget* now) const {
 void RecipePanel::closeOptions() { impl->dropOptions(); }
 bool RecipePanel::repeat(bool useMax) {  // tryRepeatLastRecipe
     auto& p = *impl;
-    if (!p.visible || host.game.spectator() || p.last == -1) return false;
+    if (!p.visible || host.game.ghost() || p.last == -1) return false;
     const auto it = p.book->byId.find(p.last);
     if (it == p.book->byId.end()) return false;
     if (host.sound) host.sound("minecraft:ui.button.click",.25f,1);
@@ -1325,7 +1325,7 @@ bool RecipePanel::pressed(const MousePress& e) {
     p.control = e.mods.control();
     p.shift = e.mods.shift();
     p.toggle.setFocused(false);
-    if (p.visible && !host.game.spectator() && p.click(e)) return true;
+    if (p.visible && !host.game.ghost() && p.click(e)) return true;
     if (covered()) return true;
     if (!p.toggle.pressed(e)) return false;
     p.toggle.setFocused(true);
@@ -1336,7 +1336,7 @@ bool RecipePanel::key(const KeyPress& e) {
     p.ignore = false;
     p.control = e.mods.control();
     p.shift = e.mods.shift();
-    if (p.visible && !host.game.spectator()) {
+    if (p.visible && !host.game.ghost()) {
         if (e.code == 27 && p.narrow) { p.setOpen(false); return true; }
         if (p.search.key(e) || (p.search.focused && e.code != 27)) return true;
         if (containers::Bindings{host.options.keys, e.key}.chat() && !p.search.focused) {
@@ -1366,10 +1366,10 @@ bool RecipePanel::keyUp(const KeyPress& e) {
     return false;
 }
 bool RecipePanel::typed(std::uint32_t cp) {
-    return !impl->ignore && impl->visible && !host.game.spectator() && impl->search.typed(cp);
+    return !impl->ignore && impl->visible && !host.game.ghost() && impl->search.typed(cp);
 }
 void RecipePanel::preedit(const std::optional<Preedit>& value) {
-    if (!impl->ignore && impl->visible && !host.game.spectator()) impl->search.preedit(value);
+    if (!impl->ignore && impl->visible && !host.game.ghost()) impl->search.preedit(value);
 }
 std::optional<GuiRect> RecipePanel::textArea() const {
     return impl->visible ? impl->search.textArea() : std::nullopt;

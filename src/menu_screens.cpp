@@ -767,7 +767,7 @@ public:
         progress += (info->progress.value_or(0) - progress) * .2f;
         if (!info->packetsReceived) return;
         auto now = host.millis ? host.millis() : 0;
-        if (ready < 0 && (info->sectionReady || info->outsideHeight || host.game.spectator() || host.game.health <= 0 || now - start > 30000))
+        if (ready < 0 && (info->sectionReady || info->outsideHeight || host.game.ghost() || host.game.health <= 0 || now - start > 30000))
             ready = now;
         if (ready >= 0 && now - ready >= info->closeDelayMs) host.open(nullptr);
     }

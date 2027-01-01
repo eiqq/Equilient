@@ -84,7 +84,7 @@ public:
     PhysicsVec position, velocity;
     float yaw = 0, pitch = 0, flySpeed = 0.05F, useSpeed = 0.2F;
     int food = 20, sprintWindow = 7, pose = Standing, spinTicks = 0;
-    bool mayFly = false, flying = false, spectator = false, autoJump = false;
+    bool mayFly = false, flying = false, spectator = false, alwaysFlies = false, autoJump = false;
     bool controlledCamera = true;
     bool passenger = false, driver = false, vehicleSprint = false;
     bool usingItem = false, canSprintUsingItem = false, glider = false, leatherBoots = false;

@@ -597,7 +597,7 @@ void Effects::playerTick(const PlayerPhysics& p) {
     ps->prepare(game);
     playerParticles(*me);
     const bool mounted = me->rides();
-    const bool spectator = game.spectator() || (!mounted && p.spectator);
+    const bool spectator = game.ghost();
     const Double3 pos = mounted ? me->pos : Double3{p.position.x,p.position.y,p.position.z};
     ambience().underwater(p.underWater);
     if (play) {

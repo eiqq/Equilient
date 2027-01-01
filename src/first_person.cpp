@@ -80,13 +80,13 @@ void FirstPerson::draw(RenderContext& gfx, const Camera& camera, const FirstPers
     if (!me) return;
     Hud3d::Frame f;
     f.view = view;
-    f.keepDepth = keepDepth, f.noHands = noHands;
+    f.keepDepth = keepDepth, f.noHands = noHands || a.game.spectator();
     auto& s = f.screen;
     const Entity* watching = a.game.cameraEntity();
     static const int bed = entityField("LivingEntity.SLEEPING_POS_ID");
     s.sleeping = view.living && watching && watching->get<Int3>(bed);
     s.firstPerson = firstPerson;
-    s.spectator = a.game.spectator();
+    s.spectator = a.game.ghost();
     s.hideGui = hidden;
     s.partialTick = partial;
     s.yaw = me->yRot, s.pitch = me->xRot;
@@ -112,7 +112,7 @@ void FirstPerson::draw(RenderContext& gfx, const Camera& camera, const FirstPers
         head.depthFar = view.depthFar;
         s.extract(head, a.game.world, a.game.blocks, a.blockModels, blocks);
     }
-    if (!firstPerson || s.sleeping || s.spectator || hidden || noHands) {
+    if (!firstPerson || s.sleeping || hidden || f.noHands) {
         if (!s.block && !(firstPerson && !s.sleeping && !s.spectator && (s.onFire || s.eyeInWater)) && !activating() && !hud.crosshairScale) return;
         if (activating()) f.player.context[0] = level;
         return hud.render3dHud(gfx, {a.drawer.models, a.itemModels, overlay, lightmap, callbacks}, a.options, camera, color, depth, f, hands, effects);

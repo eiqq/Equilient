@@ -426,7 +426,7 @@ DebugKeyResult DebugKeys::key(ScreenHost& host, DebugScreen& debug, const KeyPre
     }
     if (match(b.spectate)) {
         if (!player || !input.gameMaster) feedback(result, "debug.creative_spectator.error");
-        else changeMode(host, !game.spectator() ? 3 : input.previousMode < 0 ? 1 : input.previousMode);
+        else changeMode(host, !game.ghost() ? 3 : input.previousMode < 0 ? 1 : input.previousMode);
         result.handled = true;
     }
     if (match(b.mode) && player && !input.screenOpen) {

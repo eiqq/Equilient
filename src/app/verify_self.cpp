@@ -1,6 +1,8 @@
-// 부활하거나 월드를 옮긴 뒤의 내 손: 바닐라는 그때마다 LocalPlayer 를 새로 만들어, 손의 기준각과 든 것과 휘두르기가 처음으로 돌아가고 불사의 토템 연출만 이어진다
+// 내 몸과 손. 부활하거나 월드를 옮긴 뒤의 내 손: 바닐라는 그때마다 LocalPlayer 를 새로 만들어, 손의 기준각과 든 것과 휘두르기가 처음으로 돌아가고 불사의 토템 연출만 이어진다
 // 사용: verify_self      dev/client.txt 와 dev/assets.txt 를 쓴다
+#include "../connection.h"
 #include "../gen/packet_ids.h"
+#include "../player.h"
 #include "../renderer.h"
 #include "crash.h"
 
@@ -94,6 +96,33 @@ int main() try {
     // 몸이 그대로면 아무것도 되돌리지 않는다
     look(170, 20), ticks(40), lend(), ticks(3);
     check(std::abs(h.yBob - 170) < 0.001f && h.slots[1].height == 1, "눈만 빌려주면 기준각과 손은 그대로");
-    std::printf("내 손 %d/%d\n", count - bad, count);
+    // 관전자인가는 둘이다. 화면과 캐고 쓰는 것은 서버가 바꾸라고 한 모드를, 몸은 접속자 목록에 적힌 모드를 따른다 (MultiPlayerGameMode.isSpectator, Player.isSpectator).
+    // 앞의 것만 관전자로 보내 손과 단축바를 감추고, 몸은 걷게 두는 서버가 있다. 몸까지 관전자로 치면 바닥으로 빠지고 서버가 되돌려 놓아 공중에 묶인다
+    PlayerControl control(game, "data");
+    Connection nowhere;
+    const auto list = [&](int mode) { send(game, packets::play_in::PLAYER_INFO_UPDATE, Writer().u8(packet::PlayerInfoUpdate::AddPlayer | packet::PlayerInfoUpdate::UpdateGameMode).varint(1).uuid(game.myUuid).utf("Tester").varint(0).varint(mode)); };
+    const auto shown = [&](int mode) { send(game, packets::play_in::GAME_EVENT, Writer().u8(3).f32(float(mode))); };
+    const auto abilities = [&](int flags) { send(game, packets::play_in::PLAYER_ABILITIES, Writer().u8(std::uint8_t(flags)).f32(.05f).f32(.1f)); };
+    const auto swaps = [&] {  // 바꿔 들기를 눌렀을 때 보내는가
+        int n = 0;
+        InteractionInput in;
+        in.swap = 1, in.hit = HitResult{};
+        play.tick([&](int id, const Writer&) { n += id == packets::play_out::PLAYER_ACTION; }, in);
+        return n == 1;
+    };
+    const auto stands = [&] { return control.tick(nowhere, 0, play), !control.body().spectator; };
+    camera(1);
+    check(!game.ghost() && stands(), "접속자 목록에 내가 없으면 관전자가 아니다");
+    list(0), shown(0), abilities(0);
+    check(!game.spectator() && !game.ghost() && stands() && swaps(), "서바이벌");
+    shown(3), abilities(0);
+    check(game.spectator() && !game.ghost() && stands() && !control.body().flying && swaps(), "화면만 관전자: 몸은 땅에 서고 바꿔 들기도 된다");
+    list(3), abilities(7);
+    check(game.spectator() && game.ghost() && !stands() && control.body().flying && !swaps(), "진짜 관전자: 벽을 지나고 날며, 바꿔 들지 못한다");
+    shown(0), abilities(0);
+    check(!game.spectator() && game.ghost() && !stands() && !control.body().flying, "목록에만 관전자: 화면은 그대로이고 몸은 벽을 지난다");
+    list(0);
+    check(!game.ghost() && stands() && swaps(), "돌아온다");
+    std::printf("내 몸과 손 %d/%d\n", count - bad, count);
     return bad ? 1 : 0;
 } catch (const std::exception& e) { return std::printf("실패: %s\n", e.what()), 1; }

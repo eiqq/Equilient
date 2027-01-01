@@ -306,7 +306,7 @@ Box bounds(const Entity& e, const Registries* reg) {
 double entityRange(const Entity& e) { return std::clamp(e.attribute("minecraft:entity_interaction_range", 3), 0.0, 64.0); }
 
 int gameMode(const Game& game, const Entity& e) {
-    if (e.id == game.playerId) return game.gameMode;
+    if (e.id == game.playerId) return game.listedMode();
     if (entityType(e.type).name != "minecraft:player") return -1;
     const auto* info = game.infoOf(e);
     return info ? info->gameMode : 0;
@@ -494,7 +494,7 @@ bool withinAttackReach(const Game& game, const ItemStack& weapon, Double3 hit) {
     const Entity* me = game.entities.find(game.playerId);
     if (!me) return false;
     if (!n || weapon.empty()) return true;
-    const AttackRange range(*n, game.gameMode);
+    const AttackRange range(*n, game.listedMode());
     const double d = std::sqrt(distanceSq(currentEye(*me), hit));
     return d >= range.min - range.margin && d <= range.max + range.margin;
 }
@@ -516,7 +516,7 @@ HitResult pick(const Game& game, const ItemStack& active, float partial) {
     const double blocks = std::clamp(me->attribute("minecraft:block_interaction_range", 4.5), 0.0, 64.0), entities = entityRange(*me);
     RayContext context{active.item, source.pos[1]};
     if (const auto item = source.equipment.find("mainhand"); item != source.equipment.end()) context.held = item->second.item;
-    if (const Nbt* range = active.component("minecraft:attack_range"); range && !active.empty() && !game.spectator()) {
+    if (const Nbt* range = active.component("minecraft:attack_range"); range && !active.empty() && !game.ghost()) {
         auto hit = rangedPick(game, source, from, AttackRange(*range, gameMode(game, source)), context);
         if (hit.type == HitResult::Block) hit = filtered(hit, from, blocks);
         if (hit.type != HitResult::Miss) return hit;

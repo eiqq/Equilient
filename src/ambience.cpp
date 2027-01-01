@@ -417,7 +417,7 @@ struct Ambience::Impl {
     }
 
     void transition(const Entity& player, bool now) {
-        if (submerged != now && !game.spectator()) {
+        if (submerged != now && !game.ghost()) {
             positional(now ? "minecraft:ambient.underwater.enter" : "minecraft:ambient.underwater.exit", SoundSource::AMBIENT, player.pos, 1, 1);
             if (now) startLoop("minecraft:ambient.underwater.loop", true);
         }

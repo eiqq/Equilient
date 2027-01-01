@@ -441,7 +441,7 @@ std::optional<PE::Entity> Effects::Binding::entity(int id) {
     if (t.item>=0) if (const auto* item=e->get<ItemStack>(t.item)) out.item=*item;
     if (t.player) {
         const auto* info=g.infoOf(*e);
-        out.spectator=id==g.playerId? g.spectator() : info && info->gameMode==3;
+        out.spectator=info && info->gameMode==3;
         if (id==g.playerId) {
             owner.localMotion(&out);
             if (!owner.consumingItem().empty()) out.item=owner.consumingItem();
@@ -531,7 +531,7 @@ void Effects::Binding::tickEntity(const Entity& e) {
     const auto& type=types[e.type];
     if (type.player) {
         const auto* info=g.infoOf(e);
-        const bool spectator=e.id==g.playerId?g.spectator():info && info->gameMode==3;
+        const bool spectator=info && info->gameMode==3;
         if (!spectator && value<float>(e,fields.health)>0) players.push_back(e.id);
     }
     owner.entitySounds(e);

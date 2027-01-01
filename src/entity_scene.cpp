@@ -309,7 +309,7 @@ void EntityScene::dress(Shown& s, const Entity& e, const EntityLook* style) {
     if (s.petAge >= 0 && s.petAge != e.age && s.board == a.game.scoreboard.revision) s.petAge = e.age, lent = teams::teamOf(a.game, e) != s.petTeam;
     const bool same = !lent && s.look == stamp && s.data == e.revision && s.board == a.game.scoreboard.revision && s.players == a.game.playersRevision && s.skins == a.drawer.skins.revision;
     if (same) {
-        v.seeInvisible = a.game.spectator() || s.friend_;
+        v.seeInvisible = ghost || s.friend_;
         holder.teamColor = s.teamColor;
         return;
     }
@@ -360,7 +360,7 @@ void EntityScene::dress(Shown& s, const Entity& e, const EntityLook* style) {
     v.data.set("outlineColor", int(style && style->outline > EntityLook::kTeam ? style->outline : 0xFF000000u | (team && team->color ? Scoreboard::rgb(*team->color) : 0xFFFFFFu)));
     v.data.set("isSpectator", info && info->gameMode == 3);
     s.friend_ = mine && mine == team && team->seeInvisible;
-    v.seeInvisible = a.game.spectator() || s.friend_;
+    v.seeInvisible = ghost || s.friend_;
     holder.teamColor = s.teamColor = team && team->color ? std::optional<int>(int(Scoreboard::rgb(*team->color))) : std::nullopt;
 }
 
@@ -372,7 +372,8 @@ void EntityScene::submit(Features& features, const Camera& camera, const Sight::
     a.drawer.textBackground = std::uint32_t(opacity * 255) << 24;
     faintText = std::uint32_t(std::max((opacity + 0.75f) * 0.5f, 0.5f) * 255) << 24 | 0xFFFFFF;
     static const int kOutlines = a.options.keys.find("key.spectatorOutlines");
-    const bool highlightPlayers = a.game.spectator() && a.options.keys.isDown(kOutlines);
+    ghost = a.game.ghost();
+    const bool highlightPlayers = ghost && a.options.keys.isDown(kOutlines);
     callbacks.ambientLight = a.game.world.dimension().ambientLight;
     if (!a.options.entityShadows) callbacks.shadowBlock = nullptr;
     else if (!callbacks.shadowBlock) callbacks.shadowBlock = [this](int x, int y, int z) { return shadowUnder(x, y, z); };
