@@ -47,7 +47,7 @@ def units(main):
         c = todo.pop()
         if c not in seen: seen[c] = True; todo += sorted(needs(c))
     mine = {p.stem: p for p in (S / 'mac').glob('*') if p.suffix in ('.cpp', '.mm')}
-    return [mine.pop(c.stem, c) if c.parent.name != 'app' else c for c in list(seen)] + [p for p in mine.values() if not (S / f'{p.stem}.cpp').exists() and not list(S.glob(f'addons/**/{p.stem}.cpp'))]
+    return [mine.pop(c.stem, c) if c.parent.name != 'app' else c for c in list(seen)] + [p for p in mine.values() if (p.stem != 'main' or re.search(r'^int wmain\(', main.read_text(encoding='utf-8'), re.M)) and not (S / f'{p.stem}.cpp').exists() and not list(S.glob(f'addons/**/{p.stem}.cpp'))]
 def compile(c):
     r = subprocess.run(['clang', '-O2', '-DVK_NO_PROTOTYPES', '-Ithird_party/vulkan', '-mmacosx-version-min=13.3', '-c', str(c), '-o', str(out / (c.stem + '.c.o'))] if c.suffix == '.c' else ['clang++', *FLAGS, '-c', str(c), '-o', str(out / ('_'.join(c.parts[1:]) + '.o'))], capture_output=True, encoding='utf-8', errors='replace')
     return c, [l for l in r.stderr.splitlines() if ' error: ' in l]

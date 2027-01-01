@@ -1,4 +1,4 @@
-// 맥의 빌드에서만: mac.h 의 몸통과 main
+// 맥의 빌드에서만: mac.h 의 몸통
 #include "mac.h"
 #include "../app_name.h"
 
@@ -13,7 +13,6 @@
 #include <vector>
 
 extern char** environ;
-int wmain(int argc, wchar_t** argv);
 std::string macNatives();  // win.cpp
 
 namespace fs = std::filesystem;
@@ -84,13 +83,3 @@ void progress(const char* title, const char* text, const std::atomic<std::int64_
     }
 }
 }  // namespace mc::mac
-
-int main(int argc, char** argv) {
-    setenv("SDL_VULKAN_LIBRARY", (macNatives() + "/libMoltenVK.dylib").c_str(), 0);  // SDL 도 같은 것을 쓰게
-    std::vector<std::wstring> wide;
-    for (int i = 0; i < argc; i++) if (std::strncmp(argv[i], "-psn_", 5) != 0) wide.push_back(fs::path(argv[i]).wstring());  // 옛 Finder 가 붙이던 것
-    std::vector<wchar_t*> raw;
-    for (std::wstring& w : wide) raw.push_back(w.data());
-    raw.push_back(nullptr);
-    return wmain(int(wide.size()), raw.data());
-}
