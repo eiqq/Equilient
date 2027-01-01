@@ -1,0 +1,99 @@
+// 부활하거나 월드를 옮긴 뒤의 내 손: 바닐라는 그때마다 LocalPlayer 를 새로 만들어, 손의 기준각과 든 것과 휘두르기가 처음으로 돌아가고 불사의 토템 연출만 이어진다
+// 사용: verify_self      dev/client.txt 와 dev/assets.txt 를 쓴다
+#include "../gen/packet_ids.h"
+#include "../renderer.h"
+#include "crash.h"
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+
+using namespace mc;
+namespace fs = std::filesystem;
+static int bad = 0, count = 0;
+static void check(bool ok, const std::string& what) { count++, bad += !ok, ok ? 0 : std::printf("틀림: %s\n", what.c_str()); }
+static std::string firstLine(const fs::path& p) {
+    std::ifstream in(p);
+    std::string line;
+    if (!std::getline(in, line)) throw std::runtime_error("읽을 수 없음: " + p.u8string());
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    return line;
+}
+
+static Writer spawn(Writer w, const char* dimension) {
+    w.varint(0).utf(dimension);
+    if constexpr (MC < 260400) w.i64(0);
+    w.varint(0).varint(0);
+    if constexpr (MC < 260400) w.boolean(false);
+    return w.boolean(false).boolean(false).varint(0).varint(63);
+}
+static void send(Game& game, int id, const Writer& body) { game.handle(State::Play, {id, body.data}); }
+static void join(Game& game) {
+    Writer dim, biome, login;
+    dim.utf("dimension_type").varint(1).utf("overworld").boolean(false), biome.utf("worldgen/biome").varint(1).utf("plains").boolean(false);  // 내용은 jar 에서
+    game.registries.readRegistryData(Reader(dim.data)), game.registries.readRegistryData(Reader(biome.data));
+    login.i32(1).boolean(false).varint(0).varint(1).varint(2).varint(2).boolean(false).boolean(true).boolean(false);
+    send(game, packets::play_in::LOGIN, spawn(login, "lobby").boolean(true).boolean(false));
+}
+
+int main() try {
+    SetConsoleOutputCP(CP_UTF8);
+    reportCrashes();
+    const auto jar = Pack::open(fs::u8path(firstLine("dev/client.txt")));
+    const std::string assets = firstLine("dev/assets.txt");
+    const std::size_t tab = assets.find('\t');
+    Game game("data", jar);
+    Options options;
+    const ShaderCompiler compiler("dev/natives/shaderc.dll");
+    gpu::Device device(false);
+    const auto baked = std::make_shared<Baked>(device, compiler, std::vector<std::shared_ptr<Pack>>{jar, Pack::fromAssetIndex(fs::u8path(assets.substr(0, tab)), assets.substr(tab + 1))}, options, "data", "dev/natives");
+    join(game);
+    std::string here = "lobby";
+    Renderer renderer(baked, game, options, "data");
+    Interaction play(game, "data");
+    play.inventory.item(0) = newItemStack("minecraft:diamond_sword"), play.inventory.item(40) = newItemStack("minecraft:shield");
+    FirstPerson& self = *renderer.play(play);
+    const FirstPersonHands& h = self.held();
+    auto me = [&]() -> Entity& { return *game.entities.find(1); };
+    auto look = [&](float yaw, float pitch) { me().yRot = me().oldYRot = yaw, me().xRot = me().oldXRot = pitch; };
+    auto ticks = [&](int n) { while (n-- > 0) self.tick(); };
+    auto bob = [&](float oldY, float y, float oldX, float x) { return h.oldYBob == oldY && h.yBob == y && h.oldXBob == oldX && h.xBob == x; };
+    auto camera = [&](int id) { send(game, packets::play_in::SET_CAMERA, Writer().varint(id)); };
+    auto lend = [&] { game.entities.add(2, game.registries.id("minecraft:entity_type", "minecraft:pig")), camera(2); };
+
+    for (const bool newWorld : {true, false})
+        for (const int keep : {0, 3}) {
+            const std::string name = std::string(newWorld ? "월드 이동" : "같은 월드의 부활") + (keep ? ", 이어받기: " : ": ");
+            look(170, 20), ticks(40);
+            check(std::abs(h.yBob - 170) < 0.001f && std::abs(h.xBob - 20) < 0.001f && h.slots[1].height == 1 && h.slots[0].visible.item == "minecraft:diamond_sword" && h.slots[1].visible.item == "minecraft:shield", name + "떠나기 전");
+            self.protect(1);
+            check(self.activating(), name + "토템이 나온다");
+            me().startSwing(false, "whack", 6), ticks(2);
+            check(h.attack.hand == FirstPersonHands::Main, name + "휘두르는 중");
+
+            if (newWorld) here = here == "lobby" ? "arena" : "lobby";
+            send(game, packets::play_in::RESPAWN, spawn({}, here.c_str()).u8(std::uint8_t(keep))), game.ready = false;
+            check(me().yRot == (keep ? 170.0f : -180.0f), name + "몸은 패킷대로 새로 생긴다");
+            look(90, 45), ticks(3);
+            check(bob(0, 0, 0, 0), name + "불러오는 동안 기준각은 0");
+            check(h.slots[0].height == 0 && h.slots[0].visible.empty() && h.slots[1].visible.empty() && h.attack.hand == FirstPersonHands::Neither, name + "불러오는 동안은 빈손");
+            check(self.activating(), name + "토템은 이어진다");
+
+            game.ready = true, look(0, 0), ticks(1);
+            lend(), ticks(1);
+            check(bob(0, 0, 0, 0), name + "눈을 빌려준 뒤에도 기준각이 떨리지 않는다");
+            camera(1), look(80, 40), ticks(1);
+            check(bob(0, 40, 0, 20), name + "내 눈으로 돌아오면 반씩 따라간다");
+            me().startSwing(true, "stab", 6), ticks(1);
+            check(h.attack.hand == FirstPersonHands::Off && h.attack.type == FirstPersonHands::Swing::Stab, name + "새 몸의 첫 휘두르기");
+            ticks(40);
+            check(!self.activating(), name + "토템이 끝난다");
+            send(game, packets::play_in::REMOVE_ENTITIES, Writer().varint(1).varint(2));
+        }
+
+    // 몸이 그대로면 아무것도 되돌리지 않는다
+    look(170, 20), ticks(40), lend(), ticks(3);
+    check(std::abs(h.yBob - 170) < 0.001f && h.slots[1].height == 1, "눈만 빌려주면 기준각과 손은 그대로");
+    std::printf("내 손 %d/%d\n", count - bad, count);
+    return bad ? 1 : 0;
+} catch (const std::exception& e) { return std::printf("실패: %s\n", e.what()), 1; }

@@ -25,6 +25,7 @@ public:
     void event(const InteractionEvent& e);
     void protect(std::int64_t seed);
     bool activating() const { return effects.ticks > 0 && !hidden; }
+    const FirstPersonHands& held() const { return hands; }
 
     // seen: 눈을 빌린 몸(대개 나)의 움직임. 걸은 거리와 흔들림, 맞은 것
     FirstPersonView view(const EntityView* seen, float partial, float depthFar, bool fluid) const;
@@ -40,7 +41,7 @@ private:
     Assets a;
     const Atlas& blocks;
     FirstPersonHands hands;
-    int lastSwing = 0;
+    int lastSwing = 0, life = -1;
     ScreenEffects effects;
     Hud3d hud;
     Hud3d::Callbacks callbacks;
