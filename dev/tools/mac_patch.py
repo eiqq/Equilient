@@ -2,6 +2,7 @@
 #   EVERY: 모든 파일에서 (정규식, 새 글) · PATCH: 파일마다 (옛 글, 새 글). 꼭 한 번 나와야 한다 · CUT: 파일마다 (여기부터, 여기까지, 새 글). 둘 다 지운다
 EVERY = [(r'\.native\(\)', '.wstring()')]  # 맥의 fs::path 는 안에 char 를 든다
 PATCH = {
+    'transient_blocks_spawner.cpp': [('#include "transient_blocks.h"\n', '#include "transient_blocks.h"\n#include <cstdlib>\n#include <fstream>\n#include <string>\n#include <vector>\n')],
     'gpu.h': [('class RenderPass {\npublic:\n    struct Color { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\n    struct Depth { const Texture* texture = nullptr; std::optional<float> clear; };\n',
                'struct PassColor { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\nstruct PassDepth { const Texture* texture = nullptr; std::optional<float> clear; };\nclass RenderPass {\npublic:\n    using Color = PassColor;\n    using Depth = PassDepth;\n')],
     'app/client.cpp': [('#include "crash.h"\n', '#include "../mac/app_crash.h"\n#include "../mac/mac.h"\n'), ('#include "sampler.h"\n', '#include "../mac/app_sampler.h"\n'),
@@ -21,6 +22,21 @@ PATCH = {
                     ('exe.parent_path() / "bin"', 'mac::root() / "bin"'), ('f.root = exe.parent_path()', 'f.root = mac::root()')],
 }
 CUT = {
+    'transient_blocks_spawner.cpp': [('struct Code { std::string_view name; int id; };\n', '#undef G\n#undef L\n};\nconstexpr Code parts[] = {\n#define G(key, value)\n#define L(key, value) {key, value},\n#include "../data/detail_spawn_ids.tsv"\n#undef G\n#undef L\n};\n', '''struct Code { std::string name; int id; };
+std::vector<Code> table(char kind) {  // 윈도우에서는 컴파일할 때 들어간다. 맥의 본체는 표가 없는 GitHub 에서 빌드하므로 켠 뒤에 읽는다
+    std::vector<Code> out;
+    std::ifstream in("data/detail_spawn_ids.tsv");
+    for (std::string line; std::getline(in, line);) {
+        const std::size_t a = line.find('"'), b = line.find('"', a + 1), c = line.find(',', b);
+        if (line[0] == kind && c != line.npos) out.push_back({line.substr(a + 1, b - a - 1), std::atoi(line.c_str() + c + 1)});
+    }
+    return out;
+}
+const std::vector<Code>& genesTable() { static const std::vector<Code> t = table('G'); return t; }
+const std::vector<Code>& partsTable() { static const std::vector<Code> t = table('L'); return t; }
+#define genes genesTable()
+#define parts partsTable()
+''')],
     'app/client.cpp': [('extern "C" __declspec(dllimport) HRESULT WINAPI SetCurrent', 'far 를 쓴다\n', ''), ('extern "C" __declspec(dllimport) wchar_t* __stdcall PathGetArgsW', '부딪친다\n', ''),
                        ('unsigned long run(const fs::path& program', 'return CloseHandle(child.hThread), CloseHandle(child.hProcess), code;\n}\n', 'unsigned long run(const fs::path& program, const std::wstring& args, bool wait = false) { return mc::mac::run(program, args, wait); }\n'),
                        ('    watched = GetFileType(', '        watched = true;\n    }\n', '    watched = mc::mac::watched();\n'), ('    if (away) SetWindowPos(', 'SWP_SHOWWINDOW);\n', '')],

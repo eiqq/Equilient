@@ -17,12 +17,11 @@ for f in (copy / 'src').rglob('*'):
         if text.count(a) != 1 or b not in text[text.index(a):]: sys.exit(f'{f.name}: 도려낼 자리가 없음: {a[:70]!r}')
         at = text.index(a); text = text[:at] + new + text[text.index(b, at) + len(b):]
     f.write_bytes(text.encode('utf-8'))
-for v in ('data',):  # 게임에서 뽑은 표는 저장소에 없다. 소스에 통째로 들어가는 것만 빈 것으로 두고, 나눠 줄 것을 만들 때 진짜를 넣는다
-    spawn = copy / v / 'detail_spawn_ids.tsv'; spawn.parent.mkdir(exist_ok=True); real = root / 'data/detail_spawn_ids.tsv'
-    spawn.write_bytes(real.read_bytes() if real.exists() else b'G("", 0)\nL("", 0)\n')
 os.chdir(copy)
 S = pathlib.Path('src'); out = root / 'build/mac-obj'; out.mkdir(parents=True, exist_ok=True)
+MCV = os.environ.get('MCV', '')  # 그 버전의 본체로. 정하지 않으면 26.3 (build.py 와 같다)
 FLAGS = '-std=c++17 -ffp-contract=off -fobjc-arc -mmacosx-version-min=13.3 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -I src/mac/shim -include src/mac/shim/prefix.h -Wall -Wno-unknown-pragmas -Wno-format -ferror-limit=0'.split()
+if MCV: FLAGS.append(f'-DMC={sum(int(x) * k for x, k in zip(MCV.split("."), (10000, 100, 1)))}')
 norm = lambda p: pathlib.Path(os.path.normpath(p))
 
 @functools.lru_cache(None)
@@ -64,7 +63,7 @@ if programs[0] not in able: sys.exit(1)
 # ---- 잇기. 라이브러리는 모장이 마인크래프트와 함께 나눠 주는 맥의 것이다. 검사값을 본다 ----
 import hashlib, io, json, platform, urllib.request, zipfile
 get = lambda u: urllib.request.urlopen(u, timeout=60).read(); natives = root / 'build/mac-natives'; natives.mkdir(parents=True, exist_ok=True); arm = platform.machine() == 'arm64'
-LIBS = {'sdl': ('libSDL3.dylib', 'libSDL3.dylib'), 'freetype': ('libfreetype.dylib', 'freetype.dylib'), 'openal': ('libopenal.dylib', 'OpenAL.dylib'), 'shaderc': ('libshaderc.dylib', 'shaderc.dylib'), 'vulkan': ('libMoltenVK.dylib', 'libMoltenVK.dylib')}
+LIBS = {'sdl': ('libSDL3.dylib', 'libSDL3.0.dylib'), 'freetype': ('libfreetype.dylib', 'freetype.dylib'), 'openal': ('libopenal.dylib', 'OpenAL.dylib'), 'shaderc': ('libshaderc.dylib', 'shaderc.dylib'), 'vulkan': ('libMoltenVK.dylib', 'libMoltenVK.dylib')}
 about = json.loads(get(next(v['url'] for v in json.loads(get('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'))['versions'] if v['id'] == '26.3')))
 for l in about['libraries']:
     m = re.fullmatch(r'org\.lwjgl:lwjgl-(\w+):[^:]+:natives-macos' + ('-arm64' if arm else ''), l['name'])
@@ -77,7 +76,7 @@ for l in about['libraries']:
     (natives / LIBS[m[1]][1]).write_bytes(z.read(one))
 def link(program):
     exe = root / 'build' / f'mac-{program}'
-    r = subprocess.run(['clang++', '-mmacosx-version-min=13.3', *map(str, sorted({out / (c.stem + '.c.o') if c.suffix == '.c' else out / ('_'.join(c.parts[1:]) + '.o') for c in plan[program]})), str(natives / 'libSDL3.dylib'), '-lcurl', '-lresolv', '-licucore',
+    r = subprocess.run(['clang++', '-mmacosx-version-min=13.3', *map(str, sorted({out / (c.stem + '.c.o') if c.suffix == '.c' else out / ('_'.join(c.parts[1:]) + '.o') for c in plan[program]})), str(natives / 'libSDL3.0.dylib'), '-lcurl', '-lresolv', '-licucore',
                     *[w for f in ('AppKit', 'Foundation', 'CoreFoundation', 'CoreGraphics', 'Security', 'ImageIO', 'UniformTypeIdentifiers') for w in ('-framework', f)], '-Wl,-rpath,@executable_path/../Frameworks', '-Wl,-dead_strip', '-o', str(exe)], capture_output=True, encoding='utf-8', errors='replace')
     print(r.stderr[-6000:]); print('이어짐' if r.returncode == 0 else '잇지 못함', exe.name, exe.stat().st_size if exe.exists() else ''); return r.returncode
 sys.exit([link(p) for p in able][0])

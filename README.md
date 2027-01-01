@@ -50,6 +50,8 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 
 Windows may warn you the first time, because the file is not signed. Equilient is still in development, so please report what looks or behaves differently from vanilla.
 
+**[Equilient-mac.zip](https://github.com/eiqq/Equilient/releases/latest/download/Equilient-mac.zip)** is a beta for Macs with an M1 or newer and macOS 13.3 or newer. Nobody has tested it on a real Mac yet, so it may not even start. Making videos, videos inside the game and automatic updates are missing. Please [report](https://github.com/eiqq/Equilient/issues) what happens, also when it works.
+
 ## Compatibility
 
 | Minecraft version | Supported |
@@ -61,7 +63,7 @@ Windows may warn you the first time, because the file is not signed. Equilient i
 
 New Minecraft releases are added as they come out.
 
-| Platform | 64-bit Windows with a Vulkan graphics card |
+| Platform | **Windows:** supported, 64-bit with a Vulkan graphics card<br>**macOS:** beta, not tested yet. M1 or newer, macOS 13.3 or newer |
 | :-- | :-- |
 | Multiplayer servers | Yes |
 | Resource packs | 100% compatible with vanilla, including core shaders, post effects, fonts and server packs |
