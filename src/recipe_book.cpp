@@ -1124,9 +1124,12 @@ RecipePanel::RecipePanel(ScreenHost& h, RecipeBook& state) : Screen(h), impl(std
 #endif
 }
 RecipePanel::~RecipePanel() = default;
+// 닫힌 화면은 조금 뒤에 지워진다 (ScreenStack::leaving). 그사이에 온 조합법을 여기서 "봤다"고 하면 안 된다 (바닐라는 지금 뜬 화면에만 알린다)
+void RecipePanel::closed() { if (impl->book->listener == impl.get()) impl->book->listener = nullptr; }
 void RecipePanel::layout(int w, int h) {
     Screen::layout(w,h);
     auto& p = *impl;
+    p.book->listener = &p;  // 가려져 closed() 를 거친 화면도 다시 뜨면 여기로 온다
     p.width = w;
     p.height = h;
     p.narrow = w < 379;

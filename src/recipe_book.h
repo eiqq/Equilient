@@ -35,6 +35,7 @@ public:
     ~RecipePanel() override;
     void layout(int width, int height) override;
     void tick() override;
+    void closed() override;
     int left() const;
     bool covered() const;
     bool outside(double x, double y) const;
