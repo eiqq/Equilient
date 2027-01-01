@@ -51,7 +51,7 @@ The goal is easy to state. If you can tell Equilient from vanilla by anything ot
 
 Windows may warn you the first time, because the file is not signed. Equilient is still in development, so please report what looks or behaves differently from vanilla.
 
-**[Equilient-mac.zip](https://github.com/eiqq/Equilient/releases/latest/download/Equilient-mac.zip)** is a beta for Macs with an M1 or newer and macOS 13.3 or newer. Nobody has tested it on a real Mac yet, so it may not even start. Making videos, videos inside the game and automatic updates are missing. Please [report](https://github.com/eiqq/Equilient/issues) what happens, also when it works.
+**[Equilient-mac.zip](https://github.com/eiqq/Equilient/releases/latest/download/Equilient-mac.zip)** is a beta for Macs with an M1 or newer and macOS 13.3 or newer. It opens a window on a test machine, but nobody has played with it on a real Mac yet, so expect problems. Making videos, videos inside the game and automatic updates are missing. Please [report](https://github.com/eiqq/Equilient/issues) what happens, also when it works.
 
 ## Compatibility
 
