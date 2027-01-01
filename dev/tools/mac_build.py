@@ -1,9 +1,26 @@
 # 맥에서 본체를 컴파일한다: python3 dev/tools/mac_build.py [프로그램]
-#   아직은 어느 파일이 윈도우에 묶여 있는지 보는 데까지다. 소스를 고르는 규칙은 build.py 와 같다 (X.h 옆의 X.cpp 와 X_*.cpp)
+#   소스를 고르는 규칙은 build.py 와 같다 (X.h 옆의 X.cpp 와 X_*.cpp)
+#   윈도우판이 먼저다. 윈도우의 소스는 고치지 않고, build/mac-src 에 베껴 아래의 PATCH 만 바꾼 것을 컴파일한다. src/mac/shim 이 윈도우의 헤더를 대신하고, src/mac/<이름>.cpp 나 .mm 이 있으면 src/<이름>.cpp 대신 그것이 들어간다
 import concurrent.futures, functools, os, pathlib, re, subprocess, sys
+import shutil
 root = pathlib.Path(__file__).resolve().parents[2]; os.chdir(root)
-S = pathlib.Path('src'); out = pathlib.Path('build/mac-obj'); out.mkdir(parents=True, exist_ok=True)
-FLAGS = '-std=c++17 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -Wall -Wno-unknown-pragmas -ferror-limit=0'.split()
+EVERY = [(r'\.native\(\)', '.wstring()')]  # 맥의 fs::path 는 안에 char 를 든다
+PATCH = {  # 파일: [(윈도우의 글, 맥의 글)]. 윈도우의 소스가 바뀌어 맞지 않으면 여기서 멈춘다
+    'gpu.h': [('class RenderPass {\npublic:\n    struct Color { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\n    struct Depth { const Texture* texture = nullptr; std::optional<float> clear; };\n',
+               'struct PassColor { const Texture* texture = nullptr; std::optional<std::array<float, 4>> clear; };\nstruct PassDepth { const Texture* texture = nullptr; std::optional<float> clear; };\nclass RenderPass {\npublic:\n    using Color = PassColor;\n    using Depth = PassDepth;\n')],
+}
+copy = root / 'build/mac-src'; shutil.rmtree(copy, ignore_errors=True); shutil.copytree(root / 'src', copy / 'src'); os.symlink(root / 'third_party', copy / 'third_party')
+for f in (copy / 'src').rglob('*'):
+    if f.suffix not in ('.cpp', '.h') or 'mac' in f.relative_to(copy / 'src').parts: continue
+    was = text = f.read_bytes().decode('utf-8').replace('\r\n', '\n')
+    for a, b in EVERY: text = re.sub(a, b, text)
+    for a, b in PATCH.get(f.relative_to(copy / 'src').as_posix(), []):
+        if text.count(a) != 1: sys.exit(f'{f.name}: 바꿀 글이 {text.count(a)}번 나옴: {a[:70]!r}')
+        text = text.replace(a, b)
+    f.write_bytes(text.encode('utf-8'))
+os.chdir(copy)
+S = pathlib.Path('src'); out = root / 'build/mac-obj'; out.mkdir(parents=True, exist_ok=True)
+FLAGS = '-std=c++17 -O2 -DNDEBUG -DVK_NO_PROTOTYPES -isystem third_party/vulkan -isystem third_party/SDL3/include -I src/mac/shim -include src/mac/shim/prefix.h -Wall -Wno-unknown-pragmas -Wno-format -ferror-limit=0'.split()
 norm = lambda p: pathlib.Path(os.path.normpath(p))
 
 @functools.lru_cache(None)
@@ -25,7 +42,8 @@ def units(main):
     while todo:
         c = todo.pop()
         if c not in seen: seen[c] = True; todo += sorted(needs(c))
-    return list(seen)
+    mine = {p.stem: p for p in (S / 'mac').glob('*') if p.suffix in ('.cpp', '.mm')}
+    return [mine.pop(c.stem, c) if c.parent.name != 'app' else c for c in seen] + [p for p in mine.values() if p.stem == 'win']
 def compile(c):
     r = subprocess.run(['clang++', *FLAGS, '-c', str(c), '-o', str(out / ('_'.join(c.parts[1:]) + '.o'))], capture_output=True, encoding='utf-8', errors='replace')
     return c, [l for l in r.stderr.splitlines() if ' error: ' in l]

@@ -1,0 +1,47 @@
+#pragma once
+// 맥의 빌드에서만 모든 파일의 맨 앞에 들어간다: MSVC 에만 있는 이름들
+#ifdef __cplusplus
+#include <cerrno>
+#include <charconv>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <ctime>
+#include <filesystem>
+#include <string>
+#include <strings.h>
+#include <system_error>
+#include <unistd.h>
+#include <wchar.h>
+#include <wctype.h>
+#include <xlocale.h>
+#define __declspec(x)
+#define __stdcall
+#define __cdecl
+#define _stricmp strcasecmp
+#define _strnicmp strncasecmp
+#define _fileno fileno
+#define _dup2 dup2
+#define swprintf_s(to, ...) swprintf((to), sizeof(to) / sizeof *(to), __VA_ARGS__)
+inline int localtime_s(std::tm* out, const std::time_t* t) { return localtime_r(t, out) ? 0 : EINVAL; }
+inline int gmtime_s(std::tm* out, const std::time_t* t) { return gmtime_r(t, out) ? 0 : EINVAL; }
+inline std::wstring macWide(const char* s) { return std::filesystem::path(s).wstring(); }
+inline int _wcsicmp(const wchar_t* a, const wchar_t* b) { return wcscasecmp(a, b); }
+inline int _wcsicmp(const char* a, const wchar_t* b) { return wcscasecmp(macWide(a).c_str(), b); }
+inline int _wcsicmp(const char* a, const char* b) { return wcscasecmp(macWide(a).c_str(), macWide(b).c_str()); }
+namespace std {  // libc++ 에는 소수를 읽는 from_chars 가 없다. strtod 는 나라마다 소수점이 달라 늘 "C" 로 읽는다
+template <class T, enable_if_t<is_floating_point_v<T>, int> = 0> from_chars_result from_chars(const char* a, const char* b, T& out) {
+    const char* p = a;
+    if (p == b || *p == '+' || *p == ' ' || (*p >= '\t' && *p <= '\r')) return {a, errc::invalid_argument};
+    const string text(a, size_t(b - a));
+    char* end = nullptr;
+    static const locale_t plain = newlocale(LC_ALL_MASK, "C", nullptr);
+    if (const size_t digits = text.find_first_not_of('-'); digits != string::npos && text.size() > digits + 1 && text[digits] == '0' && (text[digits + 1] | 32) == 'x') return out = 0, from_chars_result{a + digits + 1, errc()};  // 0x 는 읽지 않는다
+    errno = 0;
+    const T v = is_same_v<T, float> ? T(strtof_l(text.c_str(), &end, plain)) : T(strtod_l(text.c_str(), &end, plain));
+    if (end == text.c_str()) return {a, errc::invalid_argument};
+    if (errno == ERANGE) return {a + (end - text.c_str()), errc::result_out_of_range};
+    return out = v, from_chars_result{a + (end - text.c_str()), errc()};
+}
+}
+#endif
