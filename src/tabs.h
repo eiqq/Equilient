@@ -19,6 +19,7 @@ public:
         std::function<void()> arrived;                 // next 가 월드에 들어갔다: play 로 옮긴다
         std::function<void(Play::Target, std::shared_ptr<Baked>)> enter;  // 뒤에 있는 것이 이 서버에 들어간다: 하던 것을 버리고, 앞에서처럼 로비를 두고 next 로. 로비는 그림 없이 이 팩의 글꼴과 말로
         std::function<std::vector<std::string>(int& current)> accounts;  // 고를 수 있는 계정의 이름. 하나뿐이거나 고를 수 없으면 빈 것
+        std::function<void(const std::string&)> watch;  // 로비에서 이 녹화를 연다
         std::function<void(int)> choose;               // 이제부터 들어가는 곳에는 이 계정으로
         std::function<void()> became;                  // 앞의 것이 바뀌어 shell.account 도 바뀌었다
     };
@@ -45,6 +46,8 @@ public:
     bool reconnect(int id) override;
     std::string picture(int id, const addons::TabPicture& how) override;
     void bar(bool on) override { hidden = !on; }
+    int watch(const std::string& name) override;
+    addons::Reel* reel(int id) override;
 
     static constexpr int kMost = 8;
 
@@ -67,6 +70,7 @@ private:
     std::optional<Menu> menu;
     std::set<std::string> trusted;
     std::map<std::string, std::int64_t> lent;            // 앞의 장면에 빌려준 그림의 이름과 마지막으로 찾은 때
+    std::optional<addons::Reel> reeling;                 // 열려는 새 탭이 녹화다. 접속이 생기기 전에 애드온이 시킨 것을 받아 둔다
     int made = 0, opening = 0, swallowed = 0;            // 마지막 번호 · 묻거나 고르는 중인 새 탭의 번호 · 눌림을 먹은 단추
     std::uint64_t looks = 0;
     bool closing = false, hidden = false, pictured = false;  // pictured: 새 탭을 묻는 창이 뜨기 앞의 화면을 이미 남겼다

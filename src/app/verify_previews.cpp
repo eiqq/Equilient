@@ -434,7 +434,9 @@ static void screens(const fs::path& home) {
     auto rows = [&] { int n = 0; while (h.visibleChatLine(n)) ++n; return n; };
     auto history = media.book;
     check(c.firstRun && history->history.empty() && *requests == 0, "월드에 들어가기 전에는 안내 없음");
-    p.keys(options, h), settleView(), p.keys(options, h);
+    game.replaying = true, p.keys(options, h), settleView(), p.keys(options, h);
+    check(c.firstRun && history->history.empty() && *requests == 0, "다시 보기에서는 안내를 쓰지 않는다. 다음 서버에서 보인다");
+    game.replaying = false, p.keys(options, h), settleView(), p.keys(options, h);
     check(!c.firstRun && history->history.size() == 1 && history->history[0].link.text == "Imgur Preview Guide" &&
           history->history[0].link.thumbnail == "https://i.imgur.com/bC1CARn.png", "첫 실행 안내 한 번");
     C again;

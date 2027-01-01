@@ -121,12 +121,18 @@ struct SignatureCache {
     std::array<std::uint8_t, 128> order{};
     int used = 0;
 
-    Signature read(Reader& r) const {
+    Signature read(Reader& r, int* lost = nullptr) const {  // lost: 없는 것을 가리켜도 된다. 센 수를 적은 빈 서명을 준다 (서로 달라야 자리가 밀리지 않는다)
         const int id = r.varint();
         if (!id) return readSignature(r);
+        if (id > used && lost) {
+            Signature none{};
+            for (std::size_t i = 0, n = std::size_t(++*lost); i < 4; i++) none[none.size() - 1 - i] = std::uint8_t(n >> i * 8);
+            return none;
+        }
         if (id < 0 || id > used) throw ProtocolError("multiplayer.disconnect.invalid_packet");
         return data[order[id - 1]];
     }
+    static bool missing(const Signature& s) { return std::all_of(s.begin(), s.end() - 4, [](auto b) { return !b; }); }
 
     void push(const Signature* entries, int count) {
         if (!count) return;
@@ -349,6 +355,7 @@ struct Chat::Impl {
     Uuid profile{}, session{};
     std::optional<ProfileKeyPair> pair;
     std::uint32_t index = 0, global = 0;
+    int lost = 0;
     LastSeen seen;
     SignatureCache cache;
     std::map<Uuid, std::unique_ptr<Remote>> players;
@@ -402,7 +409,7 @@ struct Chat::Impl {
         m.id = ++serial;
         m.tick = time.tick;
         while (!history.empty() && history.front().id + 100 <= serial) history.pop_front();
-        if (m.signature) history.push_back({*m.signature, m.id, m.tick});
+        if (const auto& known = m.signature ? m.signature : m.named) history.push_back({*known, m.id, m.tick});
         if (chat.display) chat.display(std::move(m));
     }
 
@@ -458,7 +465,9 @@ struct Chat::Impl {
     }
 
     void playerChat(Reader& r, const Language& language, Time time) {
-        if (std::uint32_t(r.varint()) != global++) throw ProtocolError("multiplayer.disconnect.bad_chat_index");
+        const auto place = std::uint32_t(r.varint());
+        if (place != global && !chat.partial) throw ProtocolError("multiplayer.disconnect.bad_chat_index");
+        global = place + 1;
         Pending p;
         auto& m = p.message;
         p.sender = r.uuid();
@@ -471,9 +480,11 @@ struct Chat::Impl {
         const int count = r.varint();
         if (count < 0 || count > window) throw ProtocolError("multiplayer.disconnect.invalid_packet");
         std::array<Signature, window + 1> entries;
-        for (int i = 0; i < count; ++i) entries[i] = cache.read(r);
+        bool unknown = false;
+        for (int i = 0; i < count; ++i) entries[i] = cache.read(r, chat.partial ? &lost : nullptr), unknown |= chat.partial && SignatureCache::missing(entries[i]);
         if (m.signature) entries[count] = *m.signature;
         cache.push(entries.data(), count + int(m.signature.has_value()));
+        if (chat.partial) m.named = m.signature;
 
         std::optional<Component> decoration;
         if (r.boolean()) decoration = Component::fromNbt(Nbt::read(r));
@@ -482,11 +493,11 @@ struct Chat::Impl {
         Decoration bound(r, registries);
         auto it = players.find(p.sender);
         bool valid = it != players.end();
-        if (valid && it->second) {
+        if (valid && it->second && !unknown) {
             valid = it->second->validate(p.sender, link, m.signature, text, stamp, entries.data(),
                                         count, decoration, mask, time.utc);
         } else if (valid) {
-            valid = !enforce;
+            valid = !enforce || unknown;
             if (valid) m.signature.reset();  // 검증할 키가 없으면 읽음 알림에도 넣지 않는다.
         }
         if (!valid) {
@@ -617,7 +628,7 @@ bool Chat::receive(int packetId, Reader r, const Language& language, Time time) 
             s.seen.ack(*this);
             return false;
         case in::PLAYER_CHAT: s.playerChat(r, language, time); return true;
-        case in::DELETE_CHAT: s.erase(s.cache.read(r), time.tick); return true;
+        case in::DELETE_CHAT: s.erase(s.cache.read(r, partial ? &s.lost : nullptr), time.tick); return true;
         case in::DISGUISED_CHAT: {
             Impl::Pending p;
             auto content = Component::fromNbt(Nbt::read(r));

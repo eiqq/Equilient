@@ -255,7 +255,10 @@ void WorldView::peek(int width, int height, int distance, double seconds) {
         const std::int64_t now = shell.millis();  // 앞과 같은 팩이면 움직이는 그림은 앞에서 넘긴다
         p.renderer.tick(pack() != shell.baked && now - pack()->animated >= 45 && (pack()->animated = now));
     }
-    p.renderer.render(game.world, p.color, p.depth, game.sight.timing.frame(shell.millis()), seconds);
+    auto& skins = p.renderer.parts().drawer.skins;
+    const bool offline = std::exchange(skins.offline, reel != nullptr);
+    p.renderer.render(game.world, p.color, p.depth, frameTime(), seconds);
+    skins.offline = offline;  // 앞에 있는 세션과 함께 쓰는 것이다
     p.ready = p.ready || !p.renderer.busy();
     if (p.ready) shell.device.blit(*p.color, *p.picture, true);
 }
@@ -285,14 +288,17 @@ void WorldView::volumes() {
     if (scene && !shell.silent) toasts.musicOptionsChanged();
 }
 
-void WorldView::tick() {
-    if (scene && game.environment) {
+void WorldView::tick(int halves) {
+    if (scene && game.environment && halves & OfScene) {
         PROFILE("그림 틱");
         scene->renderer.tick(!std::exchange(texturesMoved, true));  // 한 프레임에 여러 틱이 밀려도 움직이는 그림은 한 번만 (Minecraft.runTick)
     }
-    hud.firstPerson = eyes.firstPerson(game);
-    { PROFILE("HUD 틱"); hud.tick(); }
-    if (scene) {
+    hud.look(eyes.firstPerson(game));  // 다시 보기가 멈춰 있어도 카메라는 바뀐다
+    if (halves & OfHud) {
+        PROFILE("HUD 틱");
+        hud.tick();
+    }
+    if (scene && halves & OfScene) {
         PROFILE("입자와 소리 틱");
         if (scene->sound.deviceChanged()) scene->sound.restart(soundDevice(shell)), volumes();
         if (scene->confirmAudio && scene->sound.ready()) {
@@ -313,21 +319,34 @@ void WorldView::tick() {
         }
     }
     if (!quiet && loudness > 0 && kept) hum(loudness);  // 뒤에 있는 동안 월드에 들어갔다
-    if (peeking) peeking->ticks++;
+    if (peeking && halves & OfScene) peeking->ticks++;
     if (quiet) {
         if (auto chosen = chosenDevice(shell); quiet->sound.deviceChanged() || quiet->device != chosen) quiet->device = std::move(chosen), quiet->sound.restart(soundDevice(shell));
         volumes();
         if (game.cameraEntity()) quiet->sounds.listen(game.camera(1));
         quiet->sound.tick();
     }
-    ui.tick();
-    debug.tick(ui.host), apply(debugKeys.tick(ui.host));
-    if (recording || dumping.valid()) debugTick();
-    if (const Entity* e = game.cameraEntity()) {  // Entity.computeSpeed: 틱을 시작할 때의 자리를 지난 틱의 것과 견준다
+    if (halves & OfScreens) {
+        ui.tick();
+        debug.tick(ui.host), apply(debugKeys.tick(ui.host));
+        if (recording || dumping.valid()) debugTick();
+    }
+    if (const Entity* e = halves & OfScene ? game.cameraEntity() : nullptr) {  // Entity.computeSpeed: 틱을 시작할 때의 자리를 지난 틱의 것과 견준다
         const Double3 from = known.id == e->id ? known.at : e->old, by{e->old[0] - from[0], e->old[1] - from[1], e->old[2] - from[2]};
         known = {e->id, e->old, std::sqrt(by[0] * by[0] + by[1] * by[1] + by[2] * by[2])};
     }
     stale = true;
+}
+
+Sight::Timing::Result WorldView::frameTime() {
+    Sight::Timing::Result t = timing().frame(shell.millis());
+    if (!reel) return t;
+    if (const auto lens = addons::Controls::lens; lens && !kept) {  // 놓아 둔 카메라는 세계가 멈추거나 느려도 제 틱 사이를 잇는다
+        game.tweaks.place = lens(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()).view.place;
+        if (auto& place = game.tweaks.place) place->from = place->to = place->pose(t.player);
+    }
+    const float still = game.running() ? reel->partial : 1;
+    return {reel->partial, still, still, std::exchange(reel->passed, 0.f), t.realtime, still};
 }
 
 void WorldView::above(GuiGraphics& g, float ticks) {  // Gui.extractRenderState
@@ -373,11 +392,13 @@ void WorldView::render(const gpu::TexturePtr& color, const gpu::TexturePtr& dept
     toastsShown = toasts.revision();
     if (debug.visible()) inspect(time.world);
     const float ticks = time.realtime;
-    if (!game.environment) {
+    scene->renderer.parts().drawer.skins.offline = reel != nullptr;
+    if (!game.environment || (reel && reel->veiled)) {
         scene->renderer.blank(color, depth);
         scene->renderer.renderGui(color, depth, [&](GuiGraphics& g) { above(g, ticks); });
         return;
     }
+    if (reel) reel->seen = true;
     scene->self->hidden = hud.hidden;
     const bool axes = debug.enabled(DebugScreen::Id::Crosshair) && !(hud.hud.custom && hud.hud.custom->taken(HudParts::Crosshair));  // 애드온이 조준점을 맡았으면 F3 의 축도 그 뜻을 따른다
     scene->self->crosshair(axes && !hud.hidden && eyes.firstPerson(game) ? scale : 0);

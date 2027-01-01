@@ -85,7 +85,7 @@ void Hud::addChat(Component text, std::optional<HudInput::Tag> tag, std::uint64_
     // ChatComponent.addClientSystemMessage 와 addServerSystemMessage. 링크 미리보기가 그림 자리로 넣는 빈 말만 막대가 없다
     if (source == ChatSource::Server || (source == ChatSource::Client && !(text.text.empty() && text.extra.empty()))) tag.emplace().tooltip = Component::translatable("chat.tag.system_single_player");
     static const Language none;
-    if (logOpened()) for (const std::string& line : chatLog(text, tag, language ? *language : none)) logFile("%s", line.c_str());
+    if (logged && logOpened()) for (const std::string& line : chatLog(text, tag, language ? *language : none)) logFile("%s", line.c_str());
     // line으로 바꾼 것은 기존 필터와 로그가 끝난 뒤 화면에만 반영한다.
     if (edit.removed) return;
     const bool secure = data.trust && std::string_view(data.trust) == "secure";

@@ -102,7 +102,7 @@ void Previews::cleared() {
     popups.clear(), waiting.clear(), reserved.clear(), grabbed = -1, lastUrl.clear(), player.reset(), errorText.clear();
 }
 void Previews::guide(Hud& hud) {
-    if (guideChecked || !config().firstRun) return;
+    if (guideChecked || !config().firstRun || at.ui.game.replaying) return;  // 다시 보기에는 보일 수 없다. 다음 서버에서
     guideChecked = true, config().firstRun = false, config().save();
     auto link = LinkPreviews::parse("https://i.imgur.com/bC1CARn.png");
     link.thumbnail = link.original, link.text = "Imgur Preview Guide";
@@ -148,7 +148,7 @@ void Previews::limit(int count) {
 }
 bool Previews::receive(const Link& link, bool guideImage) {
     const auto& c = config();
-    if (link.key.empty()) return false;
+    if (link.key.empty() || at.ui.game.replaying) return false;  // 다시 보기는 아무것도 받지 않는다
     if (lastUrl == link.thumbnail && clock - lastTime < 2000) return c.displayMode == C::HOVER;
     lastUrl = link.thumbnail, lastTime = clock;
     auto& entries = pictures->book->history;

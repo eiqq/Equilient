@@ -5,6 +5,7 @@
 
 namespace mc {
 
+struct RecordedBody;
 struct InteractionInput {
     int attack = 0, use = 0, pick = 0, drop = 0, swap = 0;  // 이번 틱에 새로 누른 횟수
     bool attackHeld = false, useHeld = false, pickHeld = false, dropHeld = false, swapHeld = false;
@@ -43,6 +44,7 @@ public:
     bool handle(const Packet& packet, bool creativeScreen = false);  // play, Game::handle 전에. true 면 이미 처리한 블록 패킷
     void tick(Connection& net, const InteractionInput& input, const Notify& notify = {});
     void tick(const Send& send, const InteractionInput& input, const Notify& notify = {});
+    void mirror(const RecordedBody& body);  // 다시 보기: tick 대신. 조작하지 않고 적힌 대로 쥐고 쓴다
     const ItemStack& activeItem() const;
     HitResult target(float partial = 1) const;
     bool menuProvider(const Entity& entity) const;

@@ -54,13 +54,15 @@ std::shared_ptr<Pack> openPack(const std::filesystem::path& file) {
 
 }  // namespace
 
-ServerPacks::Fetch ServerPacks::downloader(const Account& who, const std::filesystem::path& home) {
+std::filesystem::path ServerPacks::place(const std::filesystem::path& home, const Uuid& id, const std::string& hash) { return home / "downloads" / uuidText(id, true) / hash; }
+
+ServerPacks::Fetch ServerPacks::downloader(const Account& who, const std::filesystem::path& home, bool stored) {
     const std::string version(packets::kVersionName);
     const std::vector<std::pair<std::string, std::string>> headers{
         {"X-Minecraft-Username", who.name}, {"X-Minecraft-UUID", uuidText(who.id ? *who.id : offlineUuid(who.name), false)},
         {"X-Minecraft-Version", version}, {"X-Minecraft-Version-ID", version},
         {"X-Minecraft-Pack-Format", std::to_string(kPackFormatMajor) + "." + std::to_string(kPackFormatMinor)}};
-    return [headers, root = home / "downloads"](const Session::PackPush& p, const HttpProgress& report) {
+    return [headers, root = home / "downloads", stored](Session::PackPush& p, const HttpProgress& report) {
         namespace fs = std::filesystem;
         constexpr std::size_t limit = 250u << 20;
         const auto dir = root / uuidText(p.id, true);
@@ -71,6 +73,11 @@ ServerPacks::Fetch ServerPacks::downloader(const Account& who, const std::filesy
             in.seekg(0);
             return in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size())) && sha1Hex(bytes) == hash;
         };
+        if (stored) {
+            if (p.hash.empty() || !cached(p.hash)) throw std::runtime_error("받아 둔 팩이 없음");
+            if (auto pack = openPack(dir / p.hash)) return pack;
+            throw std::runtime_error("잘못된 리소스팩");
+        }
         const auto used = [&](const fs::path& file) {  // 다시 쓴 것은 새것으로 친다: 오래 안 쓴 것부터 지운다 (HttpUtil.updateModificationTime)
             std::error_code ignored;
             fs::last_write_time(file, fs::file_time_type::clock::now(), ignored);
@@ -81,6 +88,7 @@ ServerPacks::Fetch ServerPacks::downloader(const Account& who, const std::filesy
         const auto hash = sha1Hex(data);
         if (!p.hash.empty() && p.hash != hash) throw std::runtime_error("리소스팩의 SHA-1 이 다름");
         if (!cached(hash)) store(dir / hash, data.data(), data.size());  // 받는 사이에 같은 인스턴스의 다른 창이 먼저 놓았을 수 있다
+        p.hash = hash;
         return used(dir / hash);
     };
 }
@@ -159,7 +167,7 @@ void ServerPacks::poll() {
         if (finished) finished(failed, int(batch.size()));
         if (failed) {
             wanted.erase(std::remove_if(wanted.begin(), wanted.end(), [&](const auto& e) {
-                if (e->active) return false;
+                if (e->active || (apart && !e->failed)) return false;
                 send(e->request.id, e->failed ? Session::FailedDownload : Session::Discarded);
                 return true;
             }), wanted.end());
@@ -228,6 +236,11 @@ ServerPacks::List ServerPacks::list() const {
     List packs;
     for (const auto& e : active) packs.push_back(e->pack);
     return packs;
+}
+
+std::string ServerPacks::key(const Uuid& id) const {
+    for (const auto& e : wanted) if (e->request.id == id) return e->request.hash;
+    return {};
 }
 
 }  // namespace mc

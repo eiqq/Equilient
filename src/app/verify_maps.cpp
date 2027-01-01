@@ -13,9 +13,41 @@
 #include "../gen/packet_ids.h"
 #include <iomanip>
 #include "../gizmos.h"
+#include "../encode.h"
+#include "../http.h"
+#include "../skins.h"
+#include <thread>
 
 namespace {
 using namespace mc;
+// 다시 보기의 스킨: 받아 둔 것만 쓰고 묻지 않는다. 없던 것은 서버로 돌아온 다음에 다시 찾는다 (여기서는 그때 생긴 파일로 본다)
+int verifySkins(gpu::Device& device) {
+    namespace fs = std::filesystem;
+    const auto vanilla = Pack::open("dev/ref/vanilla");
+    Resources resources({vanilla});
+    Textures textures(device, resources);
+    Skins skins(textures);
+    const fs::path had = std::exchange(Skins::folder, fs::path("build/skins_check"));
+    fs::remove_all(Skins::folder);
+    const std::string hash(64, 'e'), text = R"({"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/)" + hash + "\"}}}";
+    const Nbt profile = parseSnbt("{name:\"A\",properties:[{name:\"textures\",value:\"" + base64(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()) + "\",signature:\"x\"}]}");
+    const int calls = httpRequests;
+    const auto shown = [&] {  // 뒤의 일이 끝난 다음에 무엇이 보이나
+        std::string id;
+        for (int i = 0; i < 40 && id.rfind("skin:", 0) != 0; i++) id = skins.get(profile, {}, true).bodyId, std::this_thread::sleep_for(std::chrono::milliseconds(5)), skins.poll();
+        return id;
+    };
+    int failed = 0;
+    skins.offline = true;
+    failed += shown().rfind("skin:", 0) == 0 || httpRequests != calls;
+    const auto png = vanilla->read("assets/minecraft/textures/entity/player/wide/steve.png");
+    fs::create_directories(Skins::folder / "ee"), std::ofstream(Skins::folder / "ee" / hash, std::ios::binary) << png.value();
+    skins.offline = false;
+    failed += shown().rfind("skin:", 0) != 0 || httpRequests != calls;
+    fs::remove_all(std::exchange(Skins::folder, had));
+    std::cout << "다시 보기의 스킨: 실패 " << failed << ", 물은 수 " << httpRequests - calls << '\n';
+    return failed;
+}
 int verifyMaps(const std::filesystem::path& dir, gpu::Device& device) {
     std::ifstream input(dir / "maps.bin",std::ios::binary);
     if (!input) throw std::runtime_error("maps.bin을 열 수 없음");
@@ -660,6 +692,7 @@ int main(int argc, char** argv) try {
     failures += verifyGlow(dir, device, reg);
     failures += verifySpecialGlow(device);
     failures += verifyNames(game);
+    failures += verifySkins(device);
     failures += verifyMaps(dir,device);
     failures += verifyCameras(dir,game);
     failures += verifyGizmos(dir, device, game);

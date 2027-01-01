@@ -2,6 +2,7 @@
 #include "image.h"
 
 #include <algorithm>
+#include <array>
 
 namespace mc {
 namespace {
@@ -9,11 +10,16 @@ namespace {
 constexpr std::string_view kAlphabets[] = {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"};
 
 std::uint32_t crc32(const std::uint8_t* data, std::size_t n) {
+    static const auto table = [] {
+        std::array<std::uint32_t, 256> t{};
+        for (std::uint32_t i = 0; i < 256; i++) {
+            t[i] = i;
+            for (int bit = 0; bit < 8; bit++) t[i] = t[i] >> 1 ^ (t[i] & 1 ? 0xedb88320u : 0);
+        }
+        return t;
+    }();
     std::uint32_t crc = ~0u;
-    for (std::size_t i = 0; i < n; i++) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; bit++) crc = crc >> 1 ^ (crc & 1 ? 0xedb88320u : 0);
-    }
+    for (std::size_t i = 0; i < n; i++) crc = crc >> 8 ^ table[(crc ^ data[i]) & 255];
     return ~crc;
 }
 std::uint32_t adler32(const std::uint8_t* data, std::size_t n) {
@@ -85,7 +91,8 @@ std::optional<Bytes> decompress(Packing kind, const std::uint8_t* data, std::siz
     if (!n || (kind == Packing::Gzip && !head)) return std::nullopt;
     const std::uint8_t* const tail = data + n;
     if (kind == Packing::Gzip) data += head, n -= head + 8;
-    for (std::size_t room = std::min(most, std::max<std::size_t>(n * 4, 4096));; room = std::min(most, room * 4)) {  // 푼 크기를 모르니 모자라면 넓힌다
+    const std::size_t guess = kind == Packing::Gzip ? little(tail - 4) : n * 4;  // gzip 은 끝에 푼 크기가 적혀 있다
+    for (std::size_t room = std::min(most, std::max<std::size_t>(guess, 4096));; room = std::min(most, room * 4)) {  // 푼 크기를 모르니 모자라면 넓힌다
         Bytes out(room);
         if (const auto size = inflateUpTo(data, n, out, kind == Packing::Zlib)) {
             out.resize(*size);

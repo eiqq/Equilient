@@ -30,6 +30,7 @@ public:
     std::function<bool()> debugOpen;    // F3 가 떠 있는가. 애드온이 묻는다
     void setLanguage(const Language* value) { hud.language = language = value, labelCodes.fill(std::numeric_limits<int>::max()); }
     bool firstPerson = true;            // F5
+    void look(bool eyes) { firstPerson = in.firstPerson = eyes; }  // 틱이 없는 동안 카메라가 바뀌어도 조준점이 맞게
     bool online = false;                // 암호로 이어진 서버. 접속자 목록에 얼굴이 나온다
     bool hardcore = false, inGameScreen = false, effectsOnScreen = false;
     std::function<int()> queued;

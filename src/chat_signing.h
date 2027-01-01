@@ -58,7 +58,7 @@ struct Message {
     Component text;
     std::optional<HudInput::Tag> tag;
     Trust trust = Trust::System;
-    std::optional<Signature> signature;
+    std::optional<Signature> signature, named;  // named: 확인하지 못했어도 서버가 지우라고 할 때 찾는 이름 (Chat::partial 일 때만)
     std::uint64_t id = 0;
     int tick = 0;
     bool replace = false, overlay = false;  // replace면 같은 id의 줄을 원래 시각에 교체
@@ -82,6 +82,7 @@ public:
     bool onlyShowSecureChat = false, hideMatchedNames = true;
     bool receivePlayers = true, receiveSystem = true;
     std::int64_t delayMs = 0;
+    bool partial = false;  // 앞의 채팅이 빠진 기록이다 (다시 보기). 몇 번째부터든 받고, 가리키는 서명이 없는 말은 확인하지 못한 것으로 보인다
 
     void reset(bool onlineMode, bool enforcesSecureChat);
     bool online() const;

@@ -101,12 +101,13 @@ Connection::Connection(const std::string& host, std::uint16_t port, const std::a
         WSACleanup();
         throw std::runtime_error(connectError(failure));
     }
-    heard = std::chrono::steady_clock::now();
+    heard = std::chrono::steady_clock::now(), opened++;
     const BOOL on = TRUE;
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
 }
 
 Connection::~Connection() {
+    if (sock == INVALID_SOCKET) return;
     if (reader.joinable()) {
         {
             std::lock_guard guard(lock);
@@ -121,6 +122,7 @@ Connection::~Connection() {
 }
 
 void Connection::send(int id, const Writer& body) {
+    if (sock == INVALID_SOCKET) return;
     const std::lock_guard guard(sending);  // 암호는 보낸 차례대로 이어진다
     outgoing++;
     Writer packet;

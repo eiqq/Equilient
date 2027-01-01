@@ -212,7 +212,8 @@ int down(lua_State* l) {
         if (i < 0) return luaL_argerror(l, 1, "unknown control");
         const auto& k = keys[i];
         const auto& r = self(l);
-        const bool playing = r.joined && !(ui.now ? ui.now() != nullptr : r.screen);
+        const Screen* over = ui.now ? ui.now() : nullptr;
+        const bool playing = r.joined && (ui.now ? !over || (over->ownKeys() && !over->textArea() && mine(&script(l), over)) : !r.screen);
         return lua_pushboolean(l, playing && k.key && (ui.playerDown ? ui.playerDown(k.key) : !k.toggle && k.down)), 1;
     }
     bool known = false;

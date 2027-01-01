@@ -532,17 +532,19 @@ int ray(lua_State* l) {  // 어디서 어디로든. 겨눈 것(player.target)과
     for (int i = 0; i < 3; i++) from[std::size_t(i)] = range(l, i + 1, -3e7, 3e7), way[std::size_t(i)] = range(l, i + 4, -1e6, 1e6);
     const double length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), far = range(l, 7, 0, kRay);
     if (!(length > 0)) return luaL_argerror(l, 4, "a direction is expected");
-    bool collision = false, fluids = false;
+    bool collision = false, fluids = false, entities = false;
     if (!lua_isnoneornil(l, 8)) {
         luaL_checktype(l, 8, LUA_TTABLE);
         if (option(l, 8, "collision")) luaL_checktype(l, -1, LUA_TBOOLEAN), collision = lua_toboolean(l, -1) != 0, lua_pop(l, 1);
         if (option(l, 8, "fluids")) luaL_checktype(l, -1, LUA_TBOOLEAN), fluids = lua_toboolean(l, -1) != 0, lua_pop(l, 1);
+        if (option(l, 8, "entities")) luaL_checktype(l, -1, LUA_TBOOLEAN), entities = lua_toboolean(l, -1) != 0, lua_pop(l, 1);
     }
     script(l).check(l);
     if (!at.me) return 0;
     Double3 to;
     for (std::size_t i = 0; i < 3; i++) to[i] = from[i] + way[i] * far / length;
-    const HitResult hit = clip(at.game, from, to, collision ? RayBlock::Collider : RayBlock::Outline, fluids ? RayFluid::Any : RayFluid::None);
+    HitResult hit = clip(at.game, from, to, collision ? RayBlock::Collider : RayBlock::Outline, fluids ? RayFluid::Any : RayFluid::None);
+    if (entities) if (const HitResult met = across(at.game, from, hit.type == HitResult::Miss ? to : hit.location); met.type == HitResult::Entity) hit = met;
     pushTarget(l, hit);
     for (const double v : hit.type == HitResult::Miss ? to : hit.location) lua_pushnumber(l, v);
     return 4;

@@ -7,6 +7,7 @@
 
 namespace mc {
 
+struct RecordedBody;
 class PlayerControl : private PhysicsWorld {
 public:
     PlayerControl(Game& game, const std::filesystem::path& data);
@@ -15,6 +16,7 @@ public:
     const PlayerPhysics& body() const { return physics; }
     bool shiftDown() const { return life == game.lives && (lastKeys & PlayerPhysics::Shift); }
     void tick(Connection& net, std::uint8_t keys, const Interaction& play);  // Game::tick 다음에. keys 는 PlayerPhysics::Key 의 합
+    void mirror(const RecordedBody& body);             // 다시 보기: tick 대신. 셈하지 않고 적힌 자리와 자세로 옮긴다
     static double mouseScale(double sensitivity);      // MouseHandler.turnPlayer
     bool struck(Entity& target, int attackTicks);      // 밀치기를 적용하고 치명타인지 돌려준다
     void riptide(float strength);                      // 급류 삼지창을 놓았다

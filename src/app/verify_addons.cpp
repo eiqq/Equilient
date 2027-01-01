@@ -187,6 +187,7 @@ int main(int argc, char** argv) try {
     me->frame(10), check(world.particles.size() == 1, "시간에 걸쳐 그린다: 처음");
     me->frame(10.1001), check(world.particles.size() == 6, "0.1초 뒤");
     me->frame(10.5001), me->event(addons::Dimension), me->frame(12), check(world.particles.size() == 26, "차원이 바뀌면 그친다");
+    say("PARTICLE:flame:0,0,0:0:0:true:0:line:1:0:0:" + axes + ":0:0,0,0:0,1,0"), me->event(addons::Skip), world.particles.clear(), me->frame(12.5), check(world.particles.empty(), "다시 보기를 옮기는 동안 지나간 도형은 그리지 않는다");
     world.particles.clear(), say("PARTICLE:flame:0,0,0:0:0:true:0:line:1:0:0:" + axes + ":22222222-0000-0000-0000-000000000000:0,0,0:0,1,0"), me->frame(13);
     check(world.particles.size() == 2 && world.particles[0].v[0] == 100 && world.particles[1].v[1] == 65 && world.particles[0].force, "엔티티를 따라간다");
     world.particles.clear(), say("PARTICLE:flame:1,1,1:7:0.1:false:0:line:1:0:0:" + axes + ":0:0,0,0:0,1,0"), me->frame(14), check(world.particles.size() == 14, "점마다 여러 개");

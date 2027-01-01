@@ -100,6 +100,7 @@ public:
     PhysicsBox bounds() const;
     bool eyeInWater() const { return eyesWet; }
     bool shiftDown() const { return (input & Shift) != 0; }
+    void hold(std::uint8_t keys) { input = keys; }  // 셈하지 않고 누른 것만 (다시 보기)
     void addVelocity(PhysicsVec delta);
     void fireworkBoost();
     // 아이템 사용이 성립한 순간에 호출한다. 회전 자세 플래그는 서버 동기화 값이다.

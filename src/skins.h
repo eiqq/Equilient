@@ -22,12 +22,13 @@ public:
     // signedOnly: 접속자의 스킨은 서명된 것만 쓴다 (머리와 마네킹은 가리지 않는다)
     PlayerSkin get(const Nbt& profile, const Uuid& id, bool signedOnly);
     void poll();  // 렌더패스 밖에서 프레임마다: 다 받은 그림을 올린다
+    bool offline = false;  // 받아 둔 것만 쓴다 (다시 보기). 없는 것은 풀린 다음에 받는다
     int revision = 0;  // 새 그림이 올라갈 때마다 커진다. get 의 답이 달라졌을 수 있다
     static inline std::filesystem::path folder = "build/skins";  // 받은 그림을 두는 곳 (.minecraft/assets/skins)
 
 private:
     struct Parsed { std::string body, cape, elytra; bool slim = false, any = false; };  // 주소
-    struct Download { std::future<Image> image; const gpu::Texture* texture = nullptr; };
+    struct Download { std::future<Image> image; const gpu::Texture* texture = nullptr; bool stored = false; };  // stored: 받아 둔 것만 찾아보았다
     Textures& textures;
     std::unordered_map<std::string, Parsed> parsed;    // textures 속성 값 -> 주소들
     std::unordered_map<std::string, Download> images;  // 주소 -> 그림

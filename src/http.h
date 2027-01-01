@@ -2,6 +2,7 @@
 // 리소스팩 내려받기, 모장 서버에 묻기 (윈도우에 들어 있는 WinHTTP)
 #include "bytes.h"
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -30,6 +31,7 @@ WebReply httpWeb(const WebRequest& request);  // 한 번만 묻는다. 옮길 �
 HttpReply httpAsk(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers);  // 본문 없이. 상태가 무엇이든 돌려준다
 HttpReply httpPost(const std::string& url, const std::string& json);  // 닿지 못하면 예외. 다른 스레드에서 부른다
 HttpReply httpSend(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body);  // 상태가 무엇이든 돌려준다
+inline std::atomic<int> httpRequests{0};  // 이 프로그램이 물은 수 (검사)
 std::string sha1Hex(const Bytes& data);
 std::string sha256Hex(const Bytes& data);
 // 받은 것을 적는다. 다 적은 다음에 이름을 바꾸므로 반쪽 파일이 남지 않는다. 다른 창이 먼저 놓고 쓰는 중이면 그것으로 된다

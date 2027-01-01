@@ -17,9 +17,10 @@ public:
     void readTags(Reader r);          // configuration, play 의 update_tags
     void collectRegistry(Reader r);
     void collectTags(Reader r);
-    void selectKnownPacks(Reader r);
+    void selectKnownPacks(Reader r, bool any = false);  // any: 버전의 이름이 달라도 (26.4 의 녹화를 26.4.1 에서. 기본 데이터는 같다)
     Writer knownPacks() const;
     void finishConfiguration();
+    void dropPending() { pending.clear(); }  // 설정하던 도중에 그만둔다 (다시 보기를 되감을 때)
 
     int size(const std::string& registry) const;
     int id(const std::string& registry, std::string_view name) const;     // 없으면 -1. 이름에 minecraft: 를 빼도 된다

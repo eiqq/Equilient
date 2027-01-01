@@ -1,5 +1,5 @@
 #pragma once
-// connect.exe 가 적은 캡처 파일 읽기 (검사용): u8 상태, i32 번호, i32 길이, 내용
+// 캡처 읽기: u8 상태, i32 번호, i32 길이, 내용. connect.exe 가 적은 파일(검사용)과 녹화의 덩어리(recording.h)가 이 모양이다
 #include "session.h"
 
 #include <filesystem>
@@ -13,10 +13,7 @@ struct Captured {
     Packet packet;
 };
 
-inline std::vector<Captured> readCapture(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("캡처를 열 수 없음: " + path.u8string());
-    const Bytes all{std::istreambuf_iterator<char>(in), {}};
+inline std::vector<Captured> parseCapture(const Bytes& all) {
     std::vector<Captured> out;
     for (Reader r(all); r.remaining() >= 9;) {
         Captured c;
@@ -29,6 +26,12 @@ inline std::vector<Captured> readCapture(const std::filesystem::path& path) {
         out.push_back(std::move(c));
     }
     return out;
+}
+
+inline std::vector<Captured> readCapture(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("캡처를 열 수 없음: " + path.u8string());
+    return parseCapture(Bytes{std::istreambuf_iterator<char>(in), {}});
 }
 
 }  // namespace mc

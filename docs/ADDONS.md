@@ -336,6 +336,105 @@ Each item has a `text` of up to 256 bytes, which can be styled, and `on`, a func
 
 The first call of any of these functions turns on the bar at the top of the window. It shows in play when there are two or more sessions, and also over chat, containers, the pause menu, the death screen, the disconnect screen and the server list. Click a session to show it. Click its cross or press the wheel to close it. The right button opens the menu of `"session_menu"`. The plus opens the server list in a new session.
 
+### Recording
+
+An add-on can write a connection to a file: everything the server sends that can be seen or heard, and the player's own movements, hands and inventory. The files are in the folder `replays` of the instance and end in `.eqr`.
+
+A world cannot be recorded from the middle, because the server sends a chunk or an entity only once. So the client has to follow the connection from its beginning. `replay.arm(true)` in `main.lua` makes it do that from the next connection on, and `replay.record(name)` decides later whether to keep it:
+
+```lua
+replay.arm(true)
+local rec
+
+client.on("key", function(id, pressed)
+  if id ~= "record" or not pressed then return end
+  if rec and rec:state() == "recording" then return rec:stop() end
+  local why
+  rec, why = replay.record(client.date("%Y-%m-%d %H.%M.%S"))
+  if not rec then chat.show("Cannot record: " .. why) end
+end)
+
+client.on("draw_hud", function(g)
+  if rec and rec:state() == "recording" then
+    g:text(("REC %d:%02d"):format(rec:time() // 60, rec:time() // 1 % 60), 4, 4, 0xff5555)
+  end
+end)
+```
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `replay.arm(on)` | | With `true` every connection from the next one on is written to a temporary file from its beginning. Without `replay.record` that file is gone when the player leaves, also after a crash. One add-on is enough to switch it on. It is off again when the add-on is switched off or reloaded without calling it. |
+| `replay.record(name)` | recording or nil, reason | Starts the recording now. It begins with the world, the player and the inventory as they are at this moment. Called while the player is still coming in, for example in `"join"`, it begins as soon as the player stands in the world. Until then `rec:time()` is 0, but chat that arrives from the call on is kept. What came before is kept only to build the world: earlier chat, titles, sounds and particles are not in the file. The name follows the rules of [Files](#files), without a folder and without an ending. |
+| `rec:time()` | number | Seconds since the start, or the length of what is in the file once it has ended. |
+| `rec:size()` | integer | Bytes on the disk so far, including the part before the start. |
+| `rec:state()` | string | `"recording"`, `"saving"` for a moment at the end, `"saved"`, or why the recording ended early: `"the disk is too slow"`, `"no space"`, `"too large"` or `"the file could not be written"`. What was written until then can still be used. `"nothing was recorded"` means that the player left before it could begin; there is no file. |
+| `rec:stop()` | boolean | Ends the recording, also while another session is in front. `false` when it had already ended. Leaving the server ends it too. |
+| `replay.recording()` | recording or nil, name | The recording that is running on the connection in front. After a reload (F3+T) the add-on takes it over with this. |
+| `replay.list()` | list | The names of all recordings in sorted order. |
+| `replay.rename(from, to)` | boolean, reason | Renames a recording. When it gives `false`, the reason is `"no such recording"`, `"being recorded"`, `"name taken"` or `"the file could not be renamed"`, for example while it is open. |
+| `replay.info(name)` | table or nil | What a recording is, without reading all of it. `nil` when there is no such recording or it cannot be read. |
+
+The reasons of `replay.record` are `"not armed"` (this connection was not followed from its beginning), `"not in a world"`, `"already recording"`, `"already recorded"` (one recording for each connection), `"name taken"` (also by a recording that has just begun in another session), `"no space"` (less than 64 MB free) and the ones of `rec:state()`.
+
+`replay.info` gives a table with
+
+| Field | Meaning |
+| --- | --- |
+| `length` | Seconds. |
+| `version`, `protocol` | The version of the game, such as `"26.3"`, and its protocol number. |
+| `playable` | `true` when this version of the game can play it. 26.4 and 26.4.1 play each other's, otherwise only the same version can. |
+| `date` | When the player joined, such as `"2027-01-01 20:15:00"`, in local time. |
+| `server` | The name of the server in the server list. Empty when that name is the address and the player hides server addresses. |
+| `size`, `recording` | Bytes on the disk, and whether it is being written now. |
+| `packs` | A list of the server's resource packs, each with `hash` and `present`: whether the client still has the file. `hash` is empty when the server gave none and the player did not use the pack. |
+
+`file.remove("/replays/" .. name .. ".eqr")` deletes a recording that is not being written. Files that end in `.eqr` anywhere else cannot be removed, and add-ons cannot write such files. Keep markers and titles next to them, as in `file.write("/replays/" .. name .. ".json", text)`.
+
+The size depends on how far the player travels more than on the time: about 9 KB for each new chunk. A recording ends at 2 GB. When the game or the computer stops suddenly, the recording can be used up to about the last second. Writing runs beside the game, which never waits for the disk.
+
+A reload (F3+T) does not end a recording. `replay.recording()` gives it to the add-on again.
+
+### Playing a recording
+
+`replay.open(name)` opens a recording in a session of its own, next to the server the player is on. It appears in `sessions.list()` like the others, with `replay = true`, and all functions of [Sessions](#sessions) work on it.
+
+```lua
+local s
+
+client.on("key", function(id, pressed)
+  if not pressed then return end
+  if id == "open" then
+    local why
+    s, why = replay.open("my recording")
+    if not s then chat.show(why) end
+  elseif s and id == "pause" then s:speed(s:speed() == 0 and 1 or 0)
+  elseif s and id == "back" then s:time(math.max(0, (s:time() or 0) - 10))
+  end
+end)
+```
+
+| Function | Result | What it does |
+| --- | --- | --- |
+| `replay.open(name)` | session or nil, reason | Opens a recording at its start. The functions below work on the session at once, so `s:speed(0)` or `s:time(30)` right after it decide how and where it opens. Time does not run before the world is on the screen. Works only while handling a key or a click. A recording whose beginning is damaged closes again with a message. The reasons are `"no such recording"` (also when it cannot be read), `"made with Minecraft 26.3"`, `"a recording is open already"`, `"no free session"` and `"not available now"`. |
+| `replay.playing()` | session or nil | The recording in front, if there is one. Unlike the functions of `sessions`, this does not bring up the bar with the sessions. |
+| `session:time()` | number, number or nil | Where it is, in seconds from the start of the recording. The second result is where it is going, while it is on its way after `session:time(seconds)`. |
+| `session:time(seconds)` | number, number or nil | Goes there, forwards or backwards. The client does it over the next frames, 50 milliseconds at a time, so the call returns at once and `session:time()` tells when it has arrived. Values past the end stand for the end. |
+| `session:speed()` | number | The present speed, at first 1. |
+| `session:speed(x)` | number | From 0, which stops everything, to 16. |
+| `session:length()` | number | Seconds. It becomes shorter when a part of the file turns out to be damaged; the recording then ends before that part. |
+
+These functions return `nil` for a session with a server and for one that is gone. At the end the picture stands still and the session stays open.
+
+The world, its sounds and its particles run at the speed of the recording. Screens, `"tick"` and a camera placed with `camera.place` always run at the normal 20 ticks per second, so a camera can fly through a world that stands still. Without a placed camera the player looks through the eyes of the one who recorded: hands, inventory, health and chat are theirs. `player` functions tell about them too. `camera.place`, `camera.follow` and add-on screens keep working when they die. Screens they had open are not shown.
+
+Going back starts again from the beginning and runs quickly up to the point asked for. The time that takes depends on how much there is before it.
+
+`"join"` comes once, when the recording opens, and `"leave"` when it closes. Asking for a reconnection there does nothing. Going to another time gives neither, and nor does a change of server inside the recording. As with every session, changing to another one and back gives them too. `"dimension"` comes when the dimension is another one than before, once after going to another time. Lines of chat reach `"chat"` while the recording runs, not while it goes to another time. An add-on that keeps a log of the chat should look at `replay.playing()` first.
+
+**Playing sends nothing.** Chat, commands, `net.send` and movement go nowhere, although functions such as `chat.send` return the same as with a server. The resource packs the player had are used, in the same order, when the client still has them. A line in the chat names each one that is missing or damaged; the others still work. Skins that are not stored show the default skin, and link previews stay off. Messages that were signed are checked as far as the recording allows; the others have the mark for messages that are not secure. The recording and the server list are not changed, and the chat is not written to the log a second time.
+
+**What is in a recording.** Tell players before they give one to somebody else. It holds the chat that arrived while it ran, also private messages, the names and skins of other players, the coordinates, the inventory and every container that was opened. It does not hold the login, the account, messages as they were typed, cookies, transfers to other servers, the addresses of resource packs, dialogs, server links and the reason for a kick. Of the plugin channels it holds only `minecraft:brand` and those that a built-in add-on draws with (`minecraft:gcb` and `gcb:bulk_data` while GCB is on). Data for `net.on` is not in it.
+
 ### Before the game acts
 
 The new events below work while in a world. The client asks add-ons in order of id, then their functions in registration order. Every handler gets a turn, even after a veto. One `false` wins. A change to a sound or a line of chat is what the next function receives. An error leaves that handler's decision out. Return nothing to leave things alone.
@@ -652,7 +751,7 @@ Outside a world, player queries return `nil`. The actions `player.select` and `p
 | `world.tags(kind, id)` | list | The names of all tags this is in. |
 | `world.entities()` | list | All entities the client knows except this player. Each entry has `number`, `id`, `name`, `x`, `y`, `z`, `yaw`, `pitch`, `invisible`, `sneaking` and, for living entities, `health`. |
 | `world.entity(number)` | table or nil | Everything the client knows about one of those entities. The fields are below the table. The number is only good while that entity is present. |
-| `world.ray(x, y, z, dx, dy, dz, distance, options)` | target, x, y, z | The first block along a line from a point in a direction, up to 256 blocks away, and the exact point where the line stops. `target` is like `player.target()` or `nil`. `options` can hold `fluids = true` to stop at water and lava, and `collision = true` to test the shape you bump into instead of the one you point at. Entities do not stop it. |
+| `world.ray(x, y, z, dx, dy, dz, distance, options)` | target, x, y, z | The first block along a line from a point in a direction, up to 256 blocks away, and the exact point where the line stops. `target` is like `player.target()` or `nil`. `options` can hold `fluids = true` to stop at water and lava, and `collision = true` to test the shape you bump into instead of the one you point at. With `entities = true` an entity nearer than the block is the target, except one that the line starts in. Otherwise entities do not stop it. |
 | `server.address()` | string | The address the player connected to, as typed. |
 | `server.language(code)` | | Changes the language reported to the server, for example `"ko_kr"`. Use up to 16 ASCII letters, digits, underscores or hyphens. Start with a letter and end with a letter or digit. A change in a world is sent at once, with up to 16 calls per second. The screen language stays the same. Pass `nil` to give it back. |
 | `server.brand(text)` | | Sets the brand sent on the next connection. Use 1 to 64 printable characters or `nil` to give it back. F3 shows what was sent on the current connection. |
@@ -1066,7 +1165,7 @@ end)
 
 ### Screens
 
-Use `screen.open{...}` in a world. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. A local command typed in normal chat can replace the chat screen too. After Escape closes an add-on screen or inventory, automatic opening and `input.press("inventory")` wait for another key press in play. The game keeps running behind the screen. Changes of screen and requests to lay out again take effect after the callback returns.
+Use `screen.open{...}` in a world. It gives you a screen, or `nil` if another screen is in the way. You can replace your own screen. A local command typed in normal chat can replace the chat screen too. So can a button you added to the pause menu, while its `on` runs. After Escape closes an add-on screen or inventory, automatic opening and `input.press("inventory")` wait for another key press in play. The game keeps running behind the screen. Changes of screen and requests to lay out again take effect after the callback returns.
 
 Here is a complete `main.lua` for an add-on with a key called `"notes"` in `addon.json`.
 
@@ -1089,6 +1188,7 @@ end)
 | Field of `screen.open` | What it does |
 | --- | --- |
 | `title`, `background` | Optional heading and the game's menu background. Use `background = false` to leave the world visible without the menu background. |
+| `keys` | With `true`, your keys from `addon.json` work while this screen is open: `"key"` comes and `key.down` is right. Not while a text field has the focus or a key is being chosen. |
 | `layout = function(s, w, h)` | Make widgets here. Called when opening and when window size or GUI scale changes. `w` and `h` are in GUI pixels. Old widgets are gone. Keep the values you need in variables. |
 | `draw = function(g, mouseX, mouseY)` | Draws each frame over the background and under the widgets. See "Drawing". |
 | `over = function(g, mouseX, mouseY)` | Draws on top of the widgets. |
@@ -1115,7 +1215,7 @@ Each call below gives you a widget. Use `x`, `y`, `w`, `h` for its rectangle (de
 | `s:keybind{...}` | `key = "toggle"` names a key from your own `addon.json`. Shows its button and conflicts as in Controls. Click and press a key or mouse button, or use Escape to unbind. The choice is saved in Controls. `on = function(name)` receives a name such as `"k"`, `"mouse.left"` or `"unknown"` for unbound. |
 | `s:toggle{...}` | `value` (boolean), `on = function(value)` |
 | `s:choice{...}` | `options = {"A", "B"}` (2 to 128 strings), `value` (index starting at 1), `on = function(index)` |
-| `s:slider{...}` | `min`, `max`, `step`, `value`, `unit`, `on = function(value)`. The default range is 0 to 100 in steps of 1. |
+| `s:slider{...}` | `min`, `max`, `step`, `value`, `unit`, `on = function(value)`. The default range is 0 to 100 in steps of 1. With `options = {"0.5x", "1x", "2x"}` it shows these 2 to 128 texts instead, and the value is the number of the text. `min`, `max` or `step` in the same table keep it a slider of numbers. |
 | `s:list{...}` | `row` (height in pixels, 4 to 1024), `count` (up to 1000000), `draw = function(g, i, x, y, w, h, hovered)`, `on = function(i, button)`. Only visible rows are drawn. Row numbers start at 1. |
 
 Change a widget with `widget:set{text = "Saved", active = false}`. You can change `x`, `y`, `w`, `h`, `text`, `value`, `tooltip`, `active` and `visible` as applicable. A key button gets its label from Controls. For lists you can also set `count`, `scroll` in pixels and `selected` (0 clears the selection). Updating values this way does not call `on`. `widget:get()` gives the same fields back except the tooltip, with `kind` for the kind of widget and, in a field, what the player has written. A widget is valid until the next layout or close.
@@ -1398,7 +1498,7 @@ The add-on's own folder holds up to 64 MB and 1024 entries, including subfolders
 | `hud.move(name, dx, dy)` | | Sets this add-on's offset from the usual position, in whole GUI pixels from -100000 to 100000. Right and down are positive. |
 | `hud.scale(name, factor)` | | Scales from the top left of the part. Use 0.05 to 16, or 1 to restore the size. |
 | `hud.opacity(name, amount)` | | Makes a part see-through, from 0 for invisible to 1 for normal. This includes whatever add-ons draw before, after or instead of it. |
-| `hud.show(name, on)` | | `false` hides a part. `true` lets it appear and can keep food or experience visible while riding. The game still needs something to draw. |
+| `hud.show(name, on)` | | `false` hides a part. `true` lets it appear and can keep food or experience visible while riding. The game still needs something to draw. `nil` takes back what this add-on asked for. |
 | `hud.box(name)` | x, y, w, h or nil | The last drawn rectangle after moving and scaling. Gives `nil` while hidden or before the client has measured it. Ask once to start tracking. |
 | `hud.replace(name, fn)` | | Uses `fn(g, x, y, w, h)` at that place in the drawing order. The rectangle includes moves and scaling. Draw in screen coordinates. Pass `nil` to give the part back. |
 | `hud.before(name, fn)`, `hud.after(name, fn)` | | Uses `fn(g, x, y, w, h)` right before or right after the game draws that part, in the same layer. The rectangle is the one `hud.replace` gets. One function each per add-on and part. Pass `nil` to withdraw it. |
@@ -1707,7 +1807,7 @@ Install only add-ons you trust. An add-on can read incoming chat, server address
 
 ## Changes
 
-**1 January 2027.** Add-ons can complete any command, keep the game visible while packs load, edit chat lines, handle player screenshots, save and load whole items, set creative slots, request a server preview, declare text settings and ask to use HTTPS.
+**1 January 2027.** Add-ons can record a connection and play it back, hear their keys on their own screens, open a screen from the pause menu, complete any command, keep the game visible while packs load, edit chat lines, handle player screenshots, save and load whole items, set creative slots, request a server preview, declare text settings and ask to use HTTPS.
 
 **31 December 2026, second update.** Nothing has to be changed in an add-on. `file` takes names as the player wrote them, the endings of schematics and paths into the instance that begin with `/`. `player.swap` is new. An add-on that returns `false` from `"control"` now still gets the `"key"` event of its own key on that button.
 

@@ -5,7 +5,7 @@ namespace mc {
 ScreenStack::ScreenStack(Window& w, Game& game, Interaction& play, Options& options) : host{game, play, options}, window(w) {
     host.open = [this](std::unique_ptr<Screen> next) { open(std::move(next)); };
     host.now = [this] { return screen.get(); };
-    host.playerDown = [this](int key) { return playable && !overlay && !screen && window.pressed(key); };
+    host.playerDown = [this](int key) { return playable && !overlay && (!screen || screen->ownKeys()) && window.pressed(key); };
     host.clipboard = [] { return Window::clipboard(); };
     host.copy = [](const std::string& text) { Window::copy(text); };
     host.browse = [](const std::string& url) { Window::browse(url); };
@@ -193,11 +193,15 @@ void ScreenStack::button(const WindowEvent& e, bool down) {
             MousePress first = press;
             const std::uint64_t serial = s->serial;
             first.twice = lastScreen == serial && lastButton == e.key && now - lastClick < 250;
-            if (s->pressed(first)) {
+            const bool spare = host.spare && e.key != 1 && s->ownKeys() && !s->textArea();
+            const bool took = s->pressed(first);
+            if (spare && screen.get() == s) host.spare(-e.key, true);
+            if (took) {
                 lastScreen = serial, lastButton = e.key, lastClick = now;
                 return;
             }
         } else {
+            if (host.spare) host.spare(-e.key, false);
             if (was) tell({addons::ScreenInput::Button, e.key, false, x, y});
             if (was.value_or(false) || screen.get() != s || s->released(press)) return;
         }
@@ -210,6 +214,8 @@ void ScreenStack::button(const WindowEvent& e, bool down) {
 void ScreenStack::key(const WindowEvent& e, bool down) {
     KeyBinds& keys = host.options.keys;
     if (screen && !e.repeat) keys.inScreen(e.key);
+    if (host.escaped && !screen && down && !e.repeat && e.key != 41) host.escaped = false;  // 넘기지 않는 키여도 플레이어가 새로 누른 것이다
+    static const int kModifier = keys.find("key.debug.modifier");
     if ((addons::Controls::press || keys.filtering()) && keys.intercept(e.key, down, e.repeat, playable && !screen && !overlay)) return;
     if (auto layer = extra; layer && screen && !screen->choosingKey() && (e.key != 41 || layer->choosingKey()) && layer->inputCaptured()) {
         const KeyPress press{e.key, e.code, {e.mods}, e.repeat};
@@ -220,8 +226,6 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
     const auto was = e.repeat ? std::nullopt : letGo(e.key);
     if (const auto it = heard.find(e.key); e.repeat && it != heard.end() && it->second) return;  // 넘기지 않은 키의 되풀이. 화면이 닫힌 뒤에도
     if (screen && e.key == 41 && down && !screen->choosingKey() && (screen->guestScreen() || screen->slotItem(0) || !host.clientCommands.empty())) host.escaped = true;
-    if (host.escaped && !screen && down && !e.repeat && e.key != 41) host.escaped = false;
-    static const int kModifier = keys.find("key.debug.modifier");
     const InputMods mods{e.mods};
     keys.shiftDown = mods.shift();
     const bool modifier = keys.isDown(kModifier);
@@ -243,9 +247,9 @@ void ScreenStack::key(const WindowEvent& e, bool down) {
             if (down ? refused.value_or(false) : *was) return;
         }
         const std::uint64_t serial = before->serial;
-        const bool notify = host.spare && !e.repeat && e.key && e.key != 41 && before->slotItem(0) && !before->textArea();
+        const bool notify = host.spare && !e.repeat && e.key && e.key != 41 && (!down || (before->hearsKeys() && !before->textArea()));
         const bool handled = down ? screen->key(press) : screen->keyUp(press);
-        if (notify && screen && screen->serial == serial && !screen->textArea()) host.spare(e.key, down), keys.inScreen(e.key, down);
+        if (notify && screen && screen->serial == serial && (!down || !screen->textArea())) host.spare(e.key, down), keys.inScreen(e.key, down);
         if (handled) {
             if (down && !screen) keys.set(e.key, false);
             return;

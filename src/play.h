@@ -14,6 +14,9 @@
 
 namespace mc {
 
+class Replay;
+class ServerPacks;
+struct Captured;
 class Play {
 public:
     struct Target {
@@ -23,6 +26,7 @@ public:
         bool transferred = false, quiet = false, warned = false;  // 다른 서버가 넘겼다. quiet: 그것을 이 서버에 알리지 않는다. warned: 앞 서버에서 이미 채팅 서명 알림을 봤다
         Session::Cookies cookies;
         std::vector<std::pair<std::string, std::string>> properties;  // 주소 뒤에 붙은 것 (ServerAddress::properties)
+        std::filesystem::path replay;                    // 서버 대신 이 녹화를 연다 (play_replay.cpp)
         Target moved(const ServerTarget& to) const;  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
     };
     Play(Shell& shell, Target target);
@@ -33,6 +37,8 @@ public:
     std::unique_ptr<Session> session;
 
     bool joined() const { return view.game.environment.has_value(); }  // 세계의 정보를 받았다. 이제부터 이 화면을 보인다
+    bool arrived() const;                                               // 로비에서 넘어가도 된다. 다시 보기는 켠 때까지 다 채운 다음에
+    addons::Reel reel;                                                  // 다시 보기의 시계
     Component status() const;                                           // 접속하는 동안 적을 글
     // 접속 중에 물어볼 것(서버 팩, 대화 상자)을 띄울 곳. 들어가기 전에는 로비의 화면, 그 뒤에는 자기 화면
     ScreenStack* stage = nullptr;
@@ -66,6 +72,22 @@ public:
     std::vector<std::shared_ptr<Pack>> serverPacks() const;
 
 private:
+    // 다시 보기 (play_replay.cpp). 이 접속이 그것이면 Game::replaying 이다
+    std::unique_ptr<Replay> replay;
+    std::future<std::unique_ptr<Replay>> opening;   // 뒤에서 여는 중
+    void watch();                                   // receive 대신: 녹화의 시계만큼 돌린다
+    void watchTick();                               // tick 대신: 화면과 애드온만
+    bool roll(double until);                        // 녹화의 이때(ms)까지. 시간이 모자라면 거짓
+    void feed(const Captured& c);
+    void step(bool loaded);                         // 녹화의 한 틱
+    void dress(const Captured& c);
+    void stand();
+    void act(Reader r);                             // 휘두르고 캐고 낸 소리
+    void clear();
+    void rewind();
+    void wearPacks();
+    void missing(const std::string& hash);
+    ServerPacks& stock() const;
     void moveTo(ServerTarget to, bool quiet = false);
     void askTransfer();
     bool finished = false, behind = false;

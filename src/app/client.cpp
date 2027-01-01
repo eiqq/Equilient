@@ -18,6 +18,8 @@
 #include "../install.h"
 #include "../lobby_screens.h"
 #include "../play.h"
+#include "../recording.h"
+#include "../replay.h"
 #include "../server_packs.h"
 #include "../tabs.h"
 #include "../profile.h"
@@ -609,6 +611,11 @@ int wmain(int argc, wchar_t** argv) try {
             for (std::size_t i = 0; i < accounts->list.size(); i++) names.push_back(accounts->list[i].name), current = accounts->active() == &accounts->list[i] ? int(i) : current;
             return names;
         },
+        [&](const std::string& name) {
+            Play::Target to;
+            to.server.name = name, to.replay = home / Recording::kFolder / fs::u8path(name + Recording::kEnding);
+            enter(std::move(to)), connecting();
+        },
         [&](int i) { if (i < int(accounts->list.size())) accounts->choose(std::size_t(i)), useAccount(); },
         [&] {  // 앞으로 온 탭의 계정이 이제 쓰는 계정이다. 다시 이을 때 이것을 본다
             if (accounts && shell.account.id) for (std::size_t i = 0; i < accounts->list.size(); i++) if (accounts->list[i].id == *shell.account.id) accounts->choose(i);
@@ -727,6 +734,7 @@ int wmain(int argc, wchar_t** argv) try {
                 }
                 if (s.first != "-") frameLog = std::make_unique<FrameLog>(), frameLog->file = s.first, frameLog->last = seconds();
             }
+            else if (s.what == "slice") Replay::slice = std::stod(s.first);  // 다시 보기가 한 프레임에 쓰는 시간. 0 이면 하나씩이라 옮기는 도중을 오래 볼 수 있다
             else if (s.what == "sample") samplePath = s.first, sampler = std::make_unique<Sampler>(samplePath.c_str());
             else if (s.what == "quit") quit = true;
             else if (s.what == "tab") {  // tab open 주소, tab show 번호, tab close 번호, tab list
@@ -754,9 +762,9 @@ int wmain(int argc, wchar_t** argv) try {
         if (!plain) korean = options.lang == "ko_kr";
 
         // ---- 시간 (DeltaTracker): 이번 프레임에 돌릴 틱. 서버가 틱을 늦추면(/tick rate) 따라 늦어진다 ----
-        const Sight::Timing* clock = &now().game.sight.timing;
-        int ticks = now().game.sight.timing.advance(shell.millis());
-        if (next) next->view.game.sight.timing.advance(shell.millis());
+        const Sight::Timing* clock = &now().timing();
+        int ticks = now().timing().advance(shell.millis());
+        if (next) next->view.timing().advance(shell.millis());
 
         // ---- 서버 ----
         { PROFILE("패킷"); if (play) play->receive(0.01); if (next) next->receive(0.01); }
@@ -804,7 +812,7 @@ int wmain(int argc, wchar_t** argv) try {
             else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
             if (!end.asked && !end.transfer && scripted && !atLobby && !tabs->any()) throw std::runtime_error("들어가지 못함");
         }
-        if (next && next->joined()) {
+        if (next && next->arrived()) {
             if (!next->target.transferred) display.entered();  // 다른 서버가 넘긴 것은 놀던 도중이다
             arrived(), touched = seconds();
         }
@@ -845,7 +853,7 @@ int wmain(int argc, wchar_t** argv) try {
         if (next) next->frame();
 
         // ---- 틱 ----
-        if (clock != &now().game.sight.timing) ticks = 0;  // 방금 다른 세계로 넘어왔다
+        if (clock != &now().timing()) ticks = 0;  // 방금 다른 세계로 넘어왔다
         for (; ticks > 0; ticks--) {
             for (auto& [key, left] : held) if (left-- == 0) now().ui.input({keyEvent(key, false)});
             held.erase(std::remove_if(held.begin(), held.end(), [](const auto& h) { return h.second < 0; }), held.end());
@@ -869,7 +877,7 @@ int wmain(int argc, wchar_t** argv) try {
         }
         const double shown = seconds();
         shell.frameSeconds = shown - std::exchange(last, shown);
-        now().render(color, depth, now().game.sight.timing.frame(shell.millis()), shown);
+        now().render(color, depth, now().frameTime(), shown);
         if (shell.shown != color) shell.shown = color;
         if (shot) {
             shot = false;

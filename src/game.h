@@ -24,6 +24,7 @@ public:
     void see(Sight::PlayerInput in);  // 내 몸까지 움직인 다음에 틱마다. 여기서 모르는 것(차원문에 닿음, 불러오는 화면, 설정)만 채워 준다
     bool running() const { return running_; }
     Camera camera(float partial) const;  // 보고 있는 엔티티의 눈. 투영은 비어 있다
+    void settleEyes() { eyeHeight = oldEyeHeight = eyeTarget(); }  // 다가가지 않고 바로 (다시 보기의 시작)
     std::function<Camera(float partial)> eyes;  // 있으면 camera 를 대신한다 (3인칭)
     const Entity* cameraEntity() const { return entities.find(cameraId); }
     bool cameraSpectator() const { return cameraId == playerId ? spectator() : watchingSpectator; }
@@ -71,6 +72,8 @@ public:
     bool spectator() const { return gameMode == 3; }
     bool flying = false, mayFly = false;
     float flySpeed = 0.05f, health = 20;
+    bool replaying = false;     // 녹화를 다시 보는 중이다 (play_replay.cpp). 여기의 나는 내가 아니라 녹화한 사람이다
+    bool dead() const { return health <= 0 && !replaying; }  // 내가 죽어서 할 수 없는 것이 있나
     // 시야각에 더 곱해지는 것 (AbstractClientPlayer.getFieldOfViewModifier). 직접 노는 쪽이 틱 전에 채운다
     float fovEffectScale = 1;    // 설정
     int drawingBow = 0;          // 활을 당긴 틱
@@ -102,6 +105,7 @@ private:
     mutable int sizeLife = -1, sizeData = -1, sizeLooks = -1;
     float targetFov() const;
     float eyeHeight = 0, oldEyeHeight = 0;
+    float eyeTarget() const;  // 보는 엔티티의 자세에 맞는 눈높이. 틱마다 반씩 다가간다
     float fov = 1, oldFov = 1, walkSpeed = 0.1f;
 
     void play(const Packet& packet);

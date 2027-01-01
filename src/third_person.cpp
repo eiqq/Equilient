@@ -144,13 +144,14 @@ float clipped(const Game& game, const Double3& eye, const Float3& forward, int c
 
 }  // namespace
 
-void ThirdPerson::tick(const Game& game, const PlayerPhysics* physics) {
+void ThirdPerson::tick(const Game& game, const PlayerPhysics* physics, bool atOnce) {
     const auto* e = game.cameraEntity();
     if (!e) return;
     const bool local = e->id == game.playerId && physics && !e->rides();
     const auto d = local ? playerSize(*e,localPose(*e,physics->pose)) : motion::size(*e);
     oldEye = eye;
     eye += (d.eyeHeight - eye) * .5f;
+    if (atOnce) eye = oldEye = d.eyeHeight;
 }
 
 void ThirdPerson::move(Camera& camera, float forward, float up, float right) {

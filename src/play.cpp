@@ -11,6 +11,8 @@
 #include "option_screens.h"
 #include "profile.h"
 #include "recipe_book.h"
+#include "recording.h"
+#include "replay.h"
 #include "server_packs.h"
 #include "server_ping.h"
 #include "world_options.h"
@@ -71,6 +73,7 @@ std::function<void(const Component&)> systemChat(WorldView& view) {  // ChatComp
 
 namespace {
 
+const std::vector<Bytes>* knownKeys = nullptr;  // 이미 받아 둔 것
 const std::vector<Bytes>& mojangKeys(bool ask) {  // 남의 채팅 열쇠를 확인할 모장의 공개 키. 정품 계정일 때만 한 번 묻는다
     static const std::vector<Bytes> none;
     if (!ask) return none;
@@ -81,6 +84,7 @@ const std::vector<Bytes>& mojangKeys(bool ask) {  // 남의 채팅 열쇠를 확
             return std::vector<Bytes>{};
         }
     }();
+    knownKeys = &keys;
     return keys;
 }
 
@@ -89,7 +93,11 @@ const std::vector<Bytes>& mojangKeys(bool ask) {  // 남의 채팅 열쇠를 확
 class Play::Packs : public ServerPacks {
 public:
     Packs(Session& s, WorldView& view)
-        : ServerPacks([&s](const Uuid& id, Session::PackReply r) { s.replyPack(id, r); }, downloader(view.shell.account, view.shell.home)) {
+        : ServerPacks([this, &s, &view](const Uuid& id, Session::PackReply r) {
+              s.replyPack(id, r);
+              if (const auto& recording = view.ui.host.recording; recording && r == Session::Loaded) recording->stored(id, key(id));
+              if (missing && (r == Session::FailedDownload || r == Session::FailedReload)) missing(id);
+          }, downloader(view.shell.account, view.shell.home, view.game.replaying)) {
         progress = [this, &view](int index, int count, std::int64_t bytes, std::int64_t size) {
             if (!token) token = view.toasts.downloadToken();
             view.toasts.download(*token, index, count, bytes, size);
@@ -99,6 +107,7 @@ public:
             if (token) view.toasts.downloadFinished(*token, failed, count), token.reset();
         };
     }
+    std::function<void(const Uuid&)> missing;  // 다시 보기: 못 쓰는 팩
     std::optional<Component> prompt;
     struct Prompt {
         std::vector<menus::PackRequest> requests;
@@ -119,6 +128,15 @@ Play::Target Play::Target::moved(const ServerTarget& to) const {
 
 Play::Play(Shell& shell, Target to)
     : target(std::move(to)), view(shell), control(view.game, "data"), chat(view.ui.host), menus(menus::makeSession()), dialogs(std::make_shared<DialogOptions>()) {
+    if (!target.replay.empty()) {  // 이어질 곳이 없다. 계정에도 묻지 않는다
+        std::promise<std::pair<std::unique_ptr<Connection>, ServerAddress>> nowhere;
+        nowhere.set_value({std::make_unique<Connection>(), ServerAddress{}});
+        dialing = nowhere.get_future();
+        view.game.replaying = true, view.hud.hud.logged = false, target.warned = true, reel.goal = 0;
+        view.reel = std::make_unique<WorldView::Reel>(), view.reel->steady = Sight::Timing(shell.millis());
+        wire();
+        return;
+    }
     logFile("Connecting to %s, %d", target.host.c_str(), int(target.port));
     dialing = background([asked = ServerAddress{target.host, target.port, target.properties, {}}, stop = cancelled] {
         const auto real = resolveServerAddress(asked);
@@ -135,7 +153,7 @@ Play::Play(Shell& shell, Target to)
 }
 
 Play::~Play() {
-    if (!finished && joined() && addons::Controls::leaving) {
+    if (!finished && (joined() || (replay && replay->met)) && addons::Controls::leaving) {  // 되감는 중에는 세계가 비어 있다
         leave();
         finish();
     }
@@ -213,7 +231,7 @@ void Play::wire() {
     for (auto b : profile.id.value_or(offlineUuid(profile.name))) idText += hex[b >> 4], idText += hex[b & 15];
     hooks.hotbarFile = view.shell.home / "hotbar.nbt";  // 바닐라의 자리. 12/31 까지의 판은 계정마다 따로 두었다
     std::error_code none;
-    if (const auto old = view.shell.home / ("hotbar_" + idText + ".nbt"); !std::filesystem::exists(hooks.hotbarFile, none)) std::filesystem::rename(old, hooks.hotbarFile, none);
+    if (const auto old = view.shell.home / ("hotbar_" + idText + ".nbt"); !view.game.replaying && !std::filesystem::exists(hooks.hotbarFile, none)) std::filesystem::rename(old, hooks.hotbarFile, none);
     hooks.hotbarSaved = [this](Component c) { view.hud.hud.setOverlayMessage(std::move(c)); };
     view.ui.playable = true;
     view.ui.fallback = [this] { return instead(); };
@@ -230,6 +248,7 @@ void Play::wire() {
 
 signing::Time Play::chatTime() const {
     using namespace std::chrono;
+    if (replay) return {replay->head().date + std::int64_t(replay->ticked), view.shell.millis(), chatTick};  // 그때의 서명은 그때의 시각으로 본다
     return {duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count(), view.shell.millis(), chatTick};
 }
 
@@ -257,7 +276,7 @@ void Play::askTransfer() {  // 묻는 동안 이 서버와는 이어져 있다. 
 addons::Reconnect Play::finish() {
     using D = addons::Departure;
     if (std::exchange(finished, true) || !ending) return {};
-    if (session && !ending->transfer) {
+    if (session && !ending->transfer && !view.game.replaying) {
         static const Language none;
         const Language* words = view.ui.host.language;
         if (logOpened()) logWarn("Client disconnected with reason: %s", plainText(ending->asked ? tr("multiplayer.status.quitting") : ending->reason, words ? *words : none).c_str());
@@ -274,7 +293,8 @@ addons::Reconnect Play::finish() {
     else if (attempt && !joined()) info.kind = D::Failed, info.attempt = attempt;
     else info.kind = end.kicked ? D::Kicked : D::Lost;
     const auto* language = stage ? stage->host.language : view.ui.host.language;
-    return addons::depart(std::move(info), end.reason, language, end.denied);
+    auto plan = addons::depart(std::move(info), end.reason, language, end.denied);
+    return view.game.replaying ? addons::Reconnect{} : plan;  // 다시 이을 서버가 없다
 }
 
 void Play::fail(const std::exception& e) {
@@ -303,7 +323,8 @@ void Play::fail(const std::exception& e) {
 }
 
 void Play::receive(double seconds) try {
-    if (ending) return;
+    auto& recording = view.ui.host.recording;
+    if (ending) return recording.reset();  // 끊긴 탭은 닫을 때까지 남아 있다. 녹화는 여기서 마친다
     if (!session) {
         if (dialing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         if (allowing.valid()) {
@@ -314,8 +335,11 @@ void Play::receive(double seconds) try {
         net = std::move(line);
         session = std::make_unique<Session>(*net, me.host, me.port, view.shell.account, target.transferred && !target.quiet, target.cookies);
         if (addons::Controls::brand) view.clientBrand = session->clientBrand = *addons::Controls::brand;
+        if (view.game.replaying) session->state = State::Configuration;
+        else if (addons::Controls::record) recording = std::make_shared<Recording>(view.game, view.shell.home / Recording::kFolder, Recording::shownName(target.server, target.host, view.shell.options.hideServerAddress));
         packs = std::make_unique<Packs>(*session, view);
         packs->connecting = stage ? stage->now() : nullptr;
+        if (view.game.replaying) packs->apart = true, packs->missing = [this](const Uuid& id) { for (const auto& one : replay->given) if (one.id == id) return missing(one.hash); };
         extensions = std::make_unique<addons::Link>(addons::Bridge{view.game, view.shell.options.keys,
             [this](const Bytes& body) { net->send(session->state == State::Configuration ? int(config_out::CUSTOM_PAYLOAD) : int(out_::CUSTOM_PAYLOAD), Writer().raw(body.data(), body.size())); }, [this] { return view.ui.now() != nullptr; }, [this] { return int(view.eyes.type); },
             [this](int camera) {
@@ -325,8 +349,9 @@ void Play::receive(double seconds) try {
             },
             [this] { return view.scene && view.scene->effects ? &view.scene->particles : nullptr; }});
         if (behind) extensions->away(true);  // 뒤에 있는 동안 다른 서버로 넘어갔거나 다시 이었다
-        const Account& who = view.shell.account;
-        secure = std::make_unique<signing::Chat>(view.game.registries, mojangKeys(!who.token.empty()));
+        const Account who = view.game.replaying ? Account{} : view.shell.account;  // 다시 보기는 내 계정으로 묻는 것이 없다
+        secure = std::make_unique<signing::Chat>(view.game.registries, view.game.replaying && knownKeys ? *knownKeys : mojangKeys(!who.token.empty()));
+        secure->partial = view.game.replaying;
         view.hud.queued = [this] { return int(secure->queued()); };
         secure->send = view.ui.host.send;
         secure->display = [this](signing::Message&& m) {
@@ -417,6 +442,7 @@ void Play::receive(double seconds) try {
             if (session->state == State::Configuration) net->send(id, body);
         };
     }
+    if (view.game.replaying) return watch();
     const auto begun = std::chrono::steady_clock::now();
     const auto spent = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count(); };
     chunkCame = false;
@@ -435,12 +461,13 @@ void Play::receive(double seconds) try {
     }
     if (net->timedOut()) throw Disconnected("disconnect.timeout");
 } catch (const std::exception& e) {
-    if (session && session->state != State::Login && session->handling >= 0 &&
+    if (session && session->state != State::Login && session->handling >= 0 && !view.game.replaying &&
         !dynamic_cast<const Disconnected*>(&e) && !dynamic_cast<const ConnectionClosed*>(&e)) return packetError(e);
     fail(e);
 }
 
 void Play::packet(State state, const Packet& p) {
+    if (const auto& recording = view.ui.host.recording) recording->packet(state, p);
     Game& game = view.game;
     const bool configuring = state == State::Configuration;
     chunkCame = state == State::Play && p.id == in_::LEVEL_CHUNK_WITH_LIGHT;
@@ -499,7 +526,9 @@ void Play::packet(State state, const Packet& p) {
         game.handle(state, p);
         if (!said) view.hud.handle(p.id, Reader(p.body), view.shell.millis());
     }
-    if (view.scene) {
+    const bool rushing = replay && replay->rushing;
+    if (rushing) {  // 건너뛰는 동안의 소리와 입자는 없다
+    } else if (view.scene) {
         if (p.id == in_::RESPAWN && before != game.world.dimension().name) view.scene->sound.stop();
         view.scene->renderer.transient.handle(p.id, Reader(p.body), std::chrono::steady_clock::now().time_since_epoch().count());
         view.scene->sounds.handle(p.id, Reader(p.body));
@@ -509,7 +538,7 @@ void Play::packet(State state, const Packet& p) {
         view.quiet->sounds.handle(p.id, Reader(p.body));
     }
     view.maps.handle(p);
-    view.toasts.handle(p, secure->enforced(), !target.warned), view.debug.handle(p, view.shell.millis()), view.apply(view.debugKeys.handle(view.ui.host, p));
+    (void)(rushing || view.toasts.handle(p, secure->enforced(), !target.warned)), view.debug.handle(p, view.shell.millis()), view.apply(view.debugKeys.handle(view.ui.host, p));
     containerPacket(view.ui.host, p);
     if (!said) chat.receive(p.id, Reader(p.body));
     menus::handle(menus, game, p);
@@ -524,14 +553,14 @@ void Play::packet(State state, const Packet& p) {
             view.hud.online = login.onlineMode, view.hud.hardcore = hardcore;
             waitForWorld(menus::LoadReason::Other);
             attempt = 0;
-            extensions->event(addons::Join);
+            if (!replay || !std::exchange(replay->met, true)) extensions->event(addons::Join);
             break;
         }
         case in_::RESPAWN: {
             spectate(nullptr);
             const std::string& now = game.world.dimension().name;
             auto either = [&](const char* name) { return now == name || before == name; };
-            if (now != before) view.debug.clearMarkers(), extensions->event(addons::Dimension);
+            if (now != before && !replay) view.debug.clearMarkers(), extensions->event(addons::Dimension);  // 다시 보기는 다 옮긴 다음에 알린다 (watch)
             waitForWorld(dead ? menus::LoadReason::Other : either("minecraft:the_nether") ? menus::LoadReason::Nether : either("minecraft:the_end") ? menus::LoadReason::End : menus::LoadReason::Other);
             break;
         }
@@ -545,7 +574,7 @@ void Play::packet(State state, const Packet& p) {
             break;
         case in_::ENTITY_EVENT: {
             Reader r(p.body);
-            if (r.i32() == game.playerId && r.u8() == 35 && view.scene && view.scene->self)
+            if (r.i32() == game.playerId && r.u8() == 35 && !rushing && view.scene && view.scene->self)
                 view.scene->self->protect(view.shell.millis());
             break;
         }
@@ -599,6 +628,7 @@ void Play::packet(State state, const Packet& p) {
 }
 
 void Play::show(State state, const Packet& p) {
+    if (view.game.replaying) return;  // 녹화한 사람의 화면이다. 보는 사람의 화면을 여닫지 않는다
     ScreenStack& ui = *stage;
     if (state == State::Play && joined()) {
         if (edit::handle(ui.host, p, view.game.textFiltering, &chat)) return;
@@ -617,6 +647,7 @@ void Play::show(State state, const Packet& p) {
 }
 
 void Play::waitForWorld(menus::LoadReason reason) {
+    if (view.game.replaying) return;
     if (dynamic_cast<ChatScreen*>(view.ui.now())) {
         preservedChat = view.ui.take();
         preservedChat->closed();
@@ -637,6 +668,7 @@ bool Play::settled() const {
 }
 
 std::unique_ptr<Screen> Play::instead() {  // Gui.setScreen(null)
+    if (view.game.replaying) return nullptr;
     if (joined() && view.game.health > 0 && preservedChat) return std::move(preservedChat);
     if (joined() && view.game.health <= 0) {
         if (!immediateRespawn) return menus::death(view.ui.host, std::nullopt, playerScore(view.game), hardcore);
@@ -645,6 +677,7 @@ std::unique_ptr<Screen> Play::instead() {  // Gui.setScreen(null)
     return nullptr;
 }
 
+ServerPacks& Play::stock() const { return *packs; }
 std::vector<std::shared_ptr<Pack>> Play::serverPacks() const { return packs ? packs->list() : std::vector<std::shared_ptr<Pack>>(); }
 
 void Play::pause() {
@@ -715,6 +748,7 @@ void Play::wheel(float x, float y) {  // MouseHandler.onScroll, ScrollWheelHandl
     const int turn = dy == 0 ? -dx : dy;
     const KeyBinds& keys = view.shell.options.keys;
     if (keys.isDown(keysOf(keys).zoom)) { zoomTo = std::clamp(zoomTo * std::pow(1.25, turn), 1.25, 50.0); return; }
+    if (view.game.replaying) return;
     Game& game = view.game;
     if (game.spectator()) {
         if (view.hud.hud.spectatorActive()) view.hud.hud.scrollSpectator(view.hud.input(1, view.shell.millis(), 0, false), -turn);
@@ -730,6 +764,10 @@ void Play::keybinds(InteractionInput& in) {
     const Keys& k = keysOf(keys);
     ScreenStack& ui = view.ui;
     Game& game = view.game;
+    if (game.replaying) {  // 보는 키만 된다
+        for (const int key : {k.shaders, k.advancements, k.social, k.chat, k.command, k.inventory, k.quick, k.swap, k.drop, k.attack, k.use, k.pick, k.spectator}) while (keys.consumeClick(key)) {}
+        for (const int key : k.hotbar) while (keys.consumeClick(key)) {}
+    }
     while (keys.consumeClick(k.perspective)) {
         const bool first = view.eyes.type == CameraType::FirstPerson;
         view.eyes.cycle();
@@ -839,6 +877,7 @@ void Play::updateKey(bool login) {
 
 void Play::tick() try {
     if (!session || ending) return;
+    if (view.game.replaying) return watchTick();
     view.debug.logBandwidth(net->takeReceivedBytes());
     if (!joined() || session->state != State::Play) return view.ui.tick();
     // 숫자 키가 바꾼 칸은 같은 틱에 공격·사용하지 않으면 다음 틱에 전송한다.
@@ -893,6 +932,7 @@ void Play::tick() try {
         }
         in.attackHeld = keys.isDown(k.attack), in.useHeld = keys.isDown(k.use), in.pickHeld = keys.isDown(k.pick), in.dropHeld = keys.isDown(k.drop), in.swapHeld = keys.isDown(k.swap);
         Effects* effects = view.scene ? view.scene->effects.get() : nullptr;
+        Recording* recording = view.ui.host.recording.get();
         if (session->state == State::Play && session->playerLoaded) {
             // 삼지창을 놓는 것과 때리는 것은 내 몸의 속도도 바꾼다
             view.play.tick([&](int id, const Writer& body) {
@@ -903,6 +943,7 @@ void Play::tick() try {
                         view.scene->particles.track(target->id, Particle{"minecraft:crit"});
                 }
             }, in, [&](const InteractionEvent& e) {
+                if (recording) recording->event(e);
                 if (e.kind == InteractionEvent::Riptide) return control.riptide(e.strength);
                 if (view.scene && view.scene->self) view.scene->self->event(e);
                 if (effects) effects->interaction(e);
@@ -914,6 +955,7 @@ void Play::tick() try {
         // 조준과 공격은 이번 틱의 엔티티 보간보다 먼저 한다.
         view.eyes.tick(game, &control.body());
         ticking = true;
+        if (recording) recording->tick(session->state == State::Play && session->playerLoaded);
         { PROFILE("게임 틱"); game.tick(); }
         ticking = false;
         if (session->state == State::Play && session->playerLoaded) {
@@ -935,6 +977,7 @@ void Play::tick() try {
             control.autoJump = view.shell.options.autoJump, control.sprintWindow = view.shell.options.sprintWindow;
             control.moved = [this, effects](const PlayerPhysics& p) { view.eyes.moved(p); if (effects) effects->playerTick(p); };
             control.tick(*net, moves, view.play);
+            if (recording) recording->body(view.play, control.body());
             game.playerPhysics = &control.body();
             if (view.scene) view.scene->renderer.obstacles = [this] { return control.obstacles(); };
             game.see(seen);
@@ -1004,8 +1047,13 @@ void Play::frame() try {
     view.sent += net->outgoing.exchange(0), view.received += std::exchange(net->incoming, 0);
     packs->poll();
     Game& game = view.game;
-    const bool newWorld = game.environment && registries != game.registryEpoch;
-    if (packs->changed()) {
+    // 세계가 비어 있는 동안 앞으로 왔거나 팩을 다시 읽었으면 장면이 없거나 로비의 것이다
+    const bool newWorld = game.environment && (registries != game.registryEpoch || !view.scene || !view.scene->self);
+    // 다시 보기의 장면은 다 옮긴 다음에 짓는다. 아직 로비에 있으면 팩만 거기서 읽어 둔다
+    const bool later = replay && (stage && stage != &view.ui ? !packs->changed() : replay->rushing);
+    if (view.reel) view.reel->veiled = later && newWorld;
+    if (later) {
+    } else if (packs->changed()) {
         auto apply = [this] {
             try {
                 packs->apply([this](const ServerPacks::List& extra) {
@@ -1030,7 +1078,7 @@ void Play::frame() try {
     else if (now - unfocused > 500) view.play.cancelUse(view.ui.host.send);  // Minecraft.pauseGame 은 다른 화면이 떠 있어도 쓰던 것을 그만둔다
 #endif
     if (hold && !view.ui.now()) askTransfer();  // 서버가 그 위에 띄운 것을 닫았다
-    extensions->frame(double(now) / 1000);
+    extensions->frame(replay ? reel.time : double(now) / 1000);
     const Options& o = view.shell.options;
     const auto frameTime = std::chrono::steady_clock::now();
     const double dt = std::chrono::duration<double>(frameTime - lastTurn).count();
@@ -1059,7 +1107,7 @@ void Play::frame() try {
         tutorial.mouse(dx, dy);
         if (o.invertXMouse) dx = -dx;
         if (o.invertYMouse) dy = -dy;
-        if ((dx != 0 || dy != 0) && !(addons::Controls::turn && addons::Controls::turn(dx * PlayerControl::kTurn, dy * PlayerControl::kTurn))) control.turn(dx, dy);
+        if ((dx != 0 || dy != 0) && !(addons::Controls::turn && addons::Controls::turn(dx * PlayerControl::kTurn, dy * PlayerControl::kTurn)) && !game.replaying) control.turn(dx, dy);
     }
 } catch (const std::exception& e) {
     fail(e);

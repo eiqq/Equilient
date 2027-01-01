@@ -14,7 +14,7 @@
 
 namespace mc {
 
-enum class State { Login, Configuration, Play, Tick };  // 캡처 파일에 적는 번호이기도 하다 (dev/tools/oracle/Decode.java). Tick 은 캡처에만 있고, 그때 한 틱이 흘렀다는 표시다
+enum class State { Login, Configuration, Play, Tick, Own };  // 캡처 파일에 적는 번호이기도 하다 (dev/tools/oracle/Decode.java). Tick 은 캡처에만 있고, 그때 한 틱이 흘렀다는 표시다. Own 은 녹화에만 있다 (recording.h)
 
 struct Disconnected : std::runtime_error {  // 서버가 내보냈거나 들어가지 못했다
     using std::runtime_error::runtime_error;
@@ -64,6 +64,7 @@ public:
 
     void run(std::chrono::seconds howLong);  // 20틱으로 돌며 가만히 머문다. 끊기면 예외
     bool poll(int timeoutMs = 0);            // 온 패킷 하나를(묶음이면 묶음째) 처리한다. 없으면 거짓
+    void feed(const Packet& p) { handle(p); }  // 다시 보기: 받은 것 대신 녹화에서
     void tickConnection();
     void tick(bool standStill = true);       // 한 틱의 끝. 직접 움직임을 보내는 쪽은 standStill 을 끈다
 

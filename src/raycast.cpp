@@ -554,4 +554,16 @@ HitResult pick(const Game& game, const ItemStack& active, float partial) {
     return filtered(block, from, blocks);
 }
 
+HitResult across(const Game& game, Double3 from, Double3 to) {
+    static const Entity nobody{};
+    HitResult hit;
+    double best = farthest;
+    for (const auto& target : candidates(game, nobody, expanded(centered(from, {}), delta(to, from), 1))) {
+        const Box b = expanded(target.box, {}, target.radius);
+        if (contains(b, from)) continue;
+        if (const auto point = intersect(b, from, to)) if (const double d = distanceSq(from, *point); d < best) best = d, hit = {HitResult::Entity, *point, {}, 0, target.id};
+    }
+    return hit;
+}
+
 }  // namespace mc

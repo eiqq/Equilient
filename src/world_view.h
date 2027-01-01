@@ -97,6 +97,16 @@ public:
     std::unique_ptr<Peek> peeking;
     void peek(int width, int height, int distance, double seconds);  // 한 장 그린다. 렌더패스 밖에서
     void unpeek();
+    // 다시 보기: 세계는 녹화의 시계로, 화면과 애드온과 놓아 둔 카메라는 이 시계로 늘 초당 20틱으로 돈다
+    struct Reel {
+        Sight::Timing steady;
+        float partial = 1, passed = 0;  // 세계의 부분 틱 · 지난번에 그린 뒤로 세계에서 흐른 틱
+        bool seen = false;              // 이 세계를 한 번이라도 그렸다
+        bool veiled = false;            // 등록부가 바뀌었는데 장면은 아직 옛것이다. 세계를 그리지 않는다
+    };
+    std::unique_ptr<Reel> reel;
+    Sight::Timing& timing() { return reel ? reel->steady : game.sight.timing; }
+    Sight::Timing::Result frameTime();
     const std::shared_ptr<Baked>& pack() const { return kept ? kept : shell.baked; }  // 이 세계가 쓰는 팩
     std::shared_ptr<const Language> words() const { return {pack(), &pack()->language}; }
     void load(const std::vector<std::shared_ptr<Pack>>& extra = {}, bool mine = false);  // extra: 서버가 준 팩. mine: 못 읽으면 내 팩부터 끈다. 아니면 서버 팩의 탓으로 보고 던진다
@@ -110,7 +120,8 @@ public:
     std::string skinOf(const Uuid& id);  // 이 접속자의 스킨 그림 이름. 다 받기 전이면 기본 스킨
     void volumes();  // 설정의 음량을 소리에 옮긴다
 
-    void tick();     // 화면과 소리. 세계의 틱은 부르는 쪽이 먼저
+    enum Half { OfScene = 1, OfHud = 2, OfWorld = OfScene | OfHud, OfScreens = 4 };
+    void tick(int halves = OfWorld | OfScreens);  // 화면과 소리. 세계의 틱은 부르는 쪽이 먼저. 다시 보기에서는 반씩 따로 돈다
     // 세계(있으면)와 그 위의 화면을 그린다
     void render(const gpu::TexturePtr& color, const gpu::TexturePtr& depth, const Sight::Timing::Result& time, double seconds);
     bool stale = true;  // HUD 를 다시 만들어야 한다. 틱이나 패킷이 있었다

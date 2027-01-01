@@ -33,6 +33,7 @@ struct Tabs::Seat {
     double volume = 0;                      // 뒤에 있을 때의 소리
     std::vector<std::string> says;          // 뒤에서 보낼 채팅
     bool again = false;                     // 끊긴 것을 다시 잇는다
+    bool replay = false;                    // 녹화를 다시 본다
     gpu::TexturePtr still;                  // 뒤로 갈 때의 화면
     addons::TabPicture preview, wish;       // 지금의 월드를 어떻게 그릴까 · 지난번에 그린 뒤로 애드온들이 바란 것 가운데 큰 것
     bool wished = false;
@@ -163,7 +164,7 @@ const std::unique_ptr<Play>& Tabs::playing(const Seat& s) const { return &s == (
 addons::Tab Tabs::describe(const Seat& s) const {
     addons::Tab t;
     t.id = s.id, t.unread = s.unread, t.front = &s == front;
-    t.name = s.label.empty() ? s.name : s.label, t.address = s.address, t.reason = s.reason, t.volume = s.volume;
+    t.name = s.label.empty() ? s.name : s.label, t.address = s.address, t.reason = s.reason, t.volume = s.volume, t.replay = s.replay;
     const auto& next = &s == (turning ? turning : front) ? set.next : s.next;
     if (next && !next->ending) t.state = "connecting";
     else if (const auto& play = playing(s)) t.state = !play->ending ? "playing" : play->ending->transfer ? "connecting" : "lost";
@@ -191,6 +192,28 @@ int Tabs::open(const std::string& address) {
     opening = ++made;
     wanted.push_back([this, id = opening, address] { ask(id, address); });
     return opening;
+}
+
+int Tabs::watch(const std::string& name) {  // 플레이어가 방금 시킨 일이고 어디에도 이어지지 않으니 묻지 않는다
+    claim();
+    if (opening || int(seats.size()) >= kMost) return 0;
+    opening = ++made, reeling.emplace().goal = 0;
+    wanted.push_back([this, id = opening, name] {
+        if (opening != id) return;
+        const addons::Reel asked = *reeling;
+        park(), hooks.lobby(), hooks.watch(name);
+        if (set.next) set.next->reel = asked;
+    });
+    return opening;
+}
+
+addons::Reel* Tabs::reel(int id) {
+    if (opening && id == opening) return reeling ? &*reeling : nullptr;
+    const Seat* s = find(id);
+    if (!s) return nullptr;
+    const auto& next = s == (turning ? turning : front) ? set.next : s->next;
+    Play* on = next ? next.get() : playing(*s).get();
+    return on && !on->target.replay.empty() ? &on->reel : nullptr;
 }
 
 bool Tabs::show(int id) {
@@ -319,11 +342,13 @@ void Tabs::ask(int id, const std::string& address) {
 
 void Tabs::forgo() {
     pictured = false;
-    if (const int id = std::exchange(opening, 0); id && addons::TabHost::event) {
+    const int id = std::exchange(opening, 0);
+    if (id && addons::TabHost::event) {
         addons::Tab t;
-        t.id = id, t.state = "lost";
+        t.id = id, t.state = "lost", t.replay = reeling.has_value();
         news.push_back([t] { if (addons::TabHost::event) addons::TabHost::event("closed", t); });
     }
+    reeling.reset();
 }
 
 void Tabs::start(const std::string& address, int account) {
@@ -338,7 +363,7 @@ void Tabs::claim() {
     if (front || !set.play) return;
     auto s = std::make_unique<Seat>();
     s->id = ++made, s->told = "playing", s->seen = ++looks;
-    s->name = set.play->target.server.name, s->address = set.play->view.ui.host.address;
+    s->name = set.play->target.server.name, s->address = set.play->view.ui.host.address, s->replay = !set.play->target.replay.empty();
     front = s.get(), seats.push_back(std::move(s));
     shell.over = [this](GuiGraphics& g, const WorldView& v) { draw(g, v); };
 }
@@ -351,8 +376,9 @@ void Tabs::entering(const Play::Target& to) {
         seats.push_back(std::make_unique<Seat>());
         s = front = seats.back().get();
         s->id = opening ? opening : ++made, s->told = "connecting", s->seen = ++looks;
-        opening = 0;
+        opening = 0, reeling.reset();
     }
+    s->replay = !to.replay.empty();
     s->address = to.port == 25565 ? to.host : to.host + ":" + std::to_string(to.port);
     s->name = to.server.name.empty() ? s->address : to.server.name;
     if (fresh) tell("opened", *s);
@@ -419,11 +445,11 @@ bool Tabs::ended(const Play::Ending& end, const Language* language) {
 // ---- 돌리기 ----
 void Tabs::turn(Seat& s) {  // 창을 내려 두었을 때의 주 순환과 같다: 받고, 틱을 돌고, 그리지 않는다
     trade(s), turning = &s;
-    int ticks = view().game.sight.timing.advance(shell.millis());
-    if (set.next) set.next->view.game.sight.timing.advance(shell.millis());
+    int ticks = view().timing().advance(shell.millis());
+    if (set.next) set.next->view.timing().advance(shell.millis());
     if (set.play) set.play->receive(.003);
     if (set.next) set.next->receive(.003);
-    if (set.next && set.next->joined()) hooks.arrived(), ticks = 0;
+    if (set.next && set.next->arrived()) hooks.arrived(), ticks = 0;
     const Play* over = set.play ? set.play.get() : set.next.get();
     if (over && !over->ending) over = nullptr;
     if (over && over->ending->transfer) enter(s, over->target.moved(*over->ending->transfer));

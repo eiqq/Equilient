@@ -101,7 +101,7 @@ void Game::handle(State state, const Packet& packet) {
         if (packet.id == in::POST_EFFECTS) throw ProtocolError("Cannot set player post effects before the player is created.");
         if (packet.id == in::REGISTRY_DATA) registries.collectRegistry(r);
         else if (packet.id == in::UPDATE_TAGS) registries.collectTags(r);
-        else if (packet.id == in::SELECT_KNOWN_PACKS) registries.selectKnownPacks(r);
+        else if (packet.id == in::SELECT_KNOWN_PACKS) registries.selectKnownPacks(r, replaying);
         else if (packet.id == in::FINISH_CONFIGURATION) registries.finishConfiguration(), registryEpoch++;
         else if (packet.id == in::UPDATE_ENABLED_FEATURES) {
             Registries::Features enabled{false};
@@ -436,6 +436,15 @@ bool Game::darkDisc(float partial) const {
 }
 #endif
 
+float Game::eyeTarget() const {
+    const Entity* e = cameraEntity();
+    if (!e) return eyeHeight;
+    static const int kPose = entityField("Entity.DATA_POSE");
+    static const std::string standing = "standing";
+    const std::string* pose = e->get<std::string>(kPose);
+    return entityType(e->type).size(pose ? *pose : standing).eyeHeight * e->scale();
+}
+
 void Game::tick() {
     if (!environment) return;
     blockEvents.swap(nextEvents);
@@ -445,12 +454,7 @@ void Game::tick() {
     oldFov = fov;
     fov = std::clamp(fov + (target - fov) * 0.5f, 0.1f, 1.5f);
     oldEyeHeight = eyeHeight;
-    if (const Entity* e = cameraEntity()) {
-        static const int kPose = entityField("Entity.DATA_POSE");
-        static const std::string standing = "standing";
-        const std::string* pose = e->get<std::string>(kPose);
-        eyeHeight += (entityType(e->type).size(pose ? *pose : standing).eyeHeight * e->scale() - eyeHeight) * 0.5f;
-    }
+    eyeHeight += (eyeTarget() - eyeHeight) * 0.5f;
     const Camera c = camera(1);
     environment->tick(c.position[0], c.position[1], c.position[2], [this](int x, int y, int z) { return world.noiseBiome(x, y, z); },
                       MC >= 260400 ? world.biome(mth::floor(c.position[0]), mth::floor(c.position[1]), mth::floor(c.position[2])) : 0);

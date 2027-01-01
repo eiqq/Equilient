@@ -2,6 +2,7 @@
 
 #include "gen/packet_ids.h"
 #include "entity_motion.h"
+#include "recorded_body.h"
 #include "teams.h"
 
 #include <algorithm>
@@ -212,6 +213,30 @@ void PlayerControl::show(Entity& me) const {
         set(kFlags, (*now & ~(2 | 8 | 16 | 128)) | mine);
     }
     me.inWater = physics.inWater, me.inLava = physics.inLava, me.eyeInWater = physics.eyeInWater();
+}
+
+void PlayerControl::mirror(const RecordedBody& b) {
+    using B = RecordedBody;
+    riding.clear();
+    Entity* me = game.entities.find(game.playerId);
+    if (!me || me->removed) return;
+    if (Entity* mount = b.mount ? game.entities.find(b.mount->id) : nullptr) mount->pos = b.mount->position, mount->yRot = b.mount->yRot, mount->xRot = b.mount->xRot;
+    const Double3 before = std::exchange(me->pos, b.position);
+    motion::updateFluids(*me, game.entities.context);
+    me->pos = before;  // 발소리는 옮기기 전의 자리와 견준다
+    if (std::exchange(life, game.lives) != game.lives) physics.~PlayerPhysics(), new (&physics) PlayerPhysics(table);
+    physics.ridingFluids(me->inWater, me->inLava, me->eyeInWater);
+    physics.position = {b.position[0], b.position[1], b.position[2]}, physics.velocity = {b.motion[0], b.motion[1], b.motion[2]};
+    physics.yaw = b.yRot, physics.pitch = b.xRot, physics.pose = b.pose, physics.attributes.scale = me->scale();
+    physics.onGround = b.is(B::OnGround), physics.sprinting = b.is(B::Sprinting), physics.crouching = b.is(B::Crouching), physics.swimming = b.is(B::Swimming);
+    physics.fallFlying = b.is(B::FallFlying), physics.autoSpinAttack = b.is(B::Spinning), physics.flying = b.is(B::Flying);
+    physics.spectator = game.spectator(), physics.mayFly = game.mayFly, physics.passenger = me->rides(), physics.driver = b.mount.has_value();
+    lastKeys = std::uint8_t(b.keys), physics.hold(lastKeys);
+    if (moved) moved(physics);
+    me->pos = b.position, me->motion = b.motion, me->yRot = b.yRot, me->xRot = b.xRot, me->onGround = physics.onGround;
+    game.flying = physics.flying;
+    show(*me);
+    game.entities.carry(*me);
 }
 
 void PlayerControl::tick(Connection& net, std::uint8_t keys, const Interaction& play) {

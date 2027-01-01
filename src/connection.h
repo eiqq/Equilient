@@ -39,6 +39,7 @@ Uuid offlineUuid(std::string_view name);  // 바닐라 UUIDUtil.createOfflinePla
 class Connection {
 public:
     Connection(const std::string& host, std::uint16_t port, const std::atomic<bool>* cancelled = nullptr);
+    Connection() : sock(~std::uintptr_t(0)) {}  // 서버 없이 (다시 보기). 보내는 것은 모두 버린다
     ~Connection();
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
@@ -50,6 +51,7 @@ public:
     void setCompression(int bytes) { packing = unpacking = bytes; }
     std::int64_t takeReceivedBytes() { return receivedBytes.exchange(0); }
     bool timedOut() const { return std::chrono::steady_clock::now() - heard.load() > std::chrono::seconds(30); }
+    static inline std::atomic<int> opened{0};  // 이 프로그램이 이은 수 (검사)
     std::atomic<int> outgoing = 0;
     int incoming = 0;                   // 오간 패킷의 수. 묶음은 하나로 센다. F3 이 가져가며 비운다
     void encrypt(const Bytes& secret);  // 이다음에 오가는 것부터 모두 암호로 (Connection.setEncryptionKey)

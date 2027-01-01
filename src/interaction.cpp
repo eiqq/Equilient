@@ -2,6 +2,7 @@
 #include "addons/addon_api.h"
 #include "item_enchantments.h"
 #include "gen/packet_ids.h"
+#include "recorded_body.h"
 #include "rows.h"
 
 #include <algorithm>
@@ -396,14 +397,14 @@ bool Interaction::Tick::continueDestroy() {
 }
 
 void Interaction::stopDestroy(const Send& send, const Notify& notify) {
-    if (!breaking) return;
+    if (!breaking || g.replaying) return;  // 녹화한 사람의 손이다
     if (auto* me=g.entities.find(g.playerId))
         Tick{*this,g,inventory,*me,{},send,notify,{},false,false}.stopDestroy();
 }
 
 #if MC >= 260400
 void Interaction::cancelUse(const Send& send) {
-    if (!usingItem()) return;
+    if (!usingItem() || g.replaying) return;
     stopUsing();
     send(packets::play_out::PLAYER_ACTION,Writer().varint(7).i64(0).u8(0).varint(0));  // CANCEL_USE_ITEM
 }
@@ -637,6 +638,19 @@ void Interaction::Tick::run() {
     }
     if (keys.useHeld && !a.delay && !a.usingItem()) startUse(-1);
     continueAttack(!instant && keys.attackHeld && keys.grabbed);
+}
+
+void Interaction::mirror(const RecordedBody& b) {
+    if (epoch!=g.epoch) reset(true);
+    inventory.select(b.selected);
+    if (b.hand<0) stopUsing();
+    else {
+        usingHand=b.hand, used=inventory.hand(b.hand);
+        g.scoping=used.item=="minecraft:spyglass";
+    }
+    remaining=b.remaining, duration=b.duration, chargeTicks=b.charging;
+    charge=b.attack, swapTime=b.swap;
+    breaking=b.is(RecordedBody::Mining), busy=b.is(RecordedBody::Rowing);
 }
 
 void Interaction::tick(Connection& net, const InteractionInput& input, const Notify& notify) {

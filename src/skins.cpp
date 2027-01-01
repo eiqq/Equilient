@@ -110,7 +110,10 @@ const Skins::Parsed& Skins::parse(const std::string& value) {
 const gpu::Texture* Skins::image(const std::string& url, bool body) {
     if (url.empty()) return nullptr;
     const auto [it, fresh] = images.try_emplace(url);
-    if (fresh) it->second.image = background([url, body] {
+    Download& d = it->second;
+    if (!fresh && (!d.stored || offline || d.image.valid() || d.texture)) return d.texture;
+    d.stored = offline;
+    d.image = background([url, body, stay = offline] {
         const std::string hash = url.substr(url.rfind('/') + 1);
         const bool plain = !hash.empty() && hash.size() <= 128 && hash.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
         const std::filesystem::path cached = folder / (hash.size() > 2 ? hash.substr(0, 2) : "xx") / hash;  // SkinTextureDownloader 의 자리
@@ -118,6 +121,8 @@ const gpu::Texture* Skins::image(const std::string& url, bool body) {
         if (plain && std::filesystem::exists(cached)) {
             std::ifstream in(cached, std::ios::binary);
             png.assign(std::istreambuf_iterator<char>(in), {});
+        } else if (stay) {
+            throw std::runtime_error("받아 둔 스킨이 없음");
         } else {
             png = httpGet(url, {}, 1 << 20);
             if (plain) try { store(cached, png.data(), png.size()); } catch (const std::exception&) {}  // 못 적어도 이번에는 보인다
@@ -126,7 +131,7 @@ const gpu::Texture* Skins::image(const std::string& url, bool body) {
         if (!decoded) throw std::runtime_error("스킨이 PNG 가 아님");
         return body ? modernize(std::move(*decoded)) : std::move(*decoded);
     });
-    return it->second.texture;
+    return d.texture;
 }
 
 void Skins::poll() {
@@ -140,7 +145,7 @@ void Skins::poll() {
         asking += l.answer.valid();
     }
     for (auto& [who, l] : lookups)  // 서버가 수천 개를 보내도 한 번에 넷만 묻는다
-        if (!l.started && asking < 4) l.started = true, asking++, l.answer = background([name = who.substr(1), named = who[0] == 'n'] { return askMojang(name, named); });
+        if (!l.started && asking < 4 && !offline) l.started = true, asking++, l.answer = background([name = who.substr(1), named = who[0] == 'n'] { return askMojang(name, named); });
     for (auto& [url, d] : images) {
         if (!d.image.valid() || d.image.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
         try {

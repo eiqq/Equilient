@@ -32,6 +32,7 @@ struct Preedit { std::string text; int caret = 0, selected = 0; };              
 class Screen;
 class Widget;
 namespace containers { struct Hooks; }
+class Recording;
 
 // 화면이 바깥에 시키는 일. 프로그램이 채운다
 struct ScreenHost {
@@ -63,6 +64,7 @@ struct ScreenHost {
     std::function<void(GuiGraphics&)> subtitles;
     std::shared_ptr<containers::Hooks> containerHooks;
     std::shared_ptr<void> levelOptions;  // world_options.cpp 의 것
+    std::shared_ptr<Recording> recording;  // 이 접속을 적는 중이면 (replay.arm). 아니면 비어 있다
     std::optional<Preedit> lastPreedit;  // 입력란을 옮겨도 한글 조합은 이어진다
     InputType input = InputType::Mouse;  // Minecraft.lastInputType
     std::string serverName;
@@ -115,6 +117,8 @@ public:
     enum class Portal { Close, Keep, Container };
     virtual Portal inPortal() const { return Portal::Close; }                                    // 네더 차원문 안에서 닫힌다, 남는다, 서버에 알리고 닫힌다 (isAllowedInPortal)
     virtual const Component* screenTitle() const { return nullptr; }                             // 화면의 제목만. 입력 중인 글은 내주지 않는다
+    virtual bool hearsKeys() const { return slotItem(0) != nullptr; }  // 떠 있는 동안에도 애드온의 키가 눌린다. 글자를 치는 동안은 아니다
+    bool ownKeys() const { return hearsKeys() && !slotItem(0); }  // 애드온이 그렇게 연 제 화면. 걷는 키도 읽는다
     virtual const ItemStack* slotItem(int) const { return nullptr; }                            // 칸이 없으면 nullptr
     // 애드온이 보고 고치는 위젯 (Screens.getWidgets). 화면이 스스로 그리는 것은 들지 않는다
     virtual std::vector<Widget*> widgets() { return {}; }

@@ -334,7 +334,8 @@ const Addon& gcb() {
     static const Addon addon{"gcb", {"GCB", "GCB"}, {"Keys, camera and effects for servers made for GCB-mod.", "GCB-mod 서버의 키, 시점, 효과를 지원합니다."},
         {{"key.keyboard.z", kCategory, 29}, {"key.keyboard.x", kCategory, 27}, {"key.keyboard.c", kCategory, 6}, {"key.keyboard.v", kCategory, 25}, {"key.keyboard.0", kCategory, 39}},
         {{kCategory, "GCB", "게임캐릭터배틀"}, {"key.keyboard.z", "Augment 1", "증강사용 1"}, {"key.keyboard.x", "Augment 2", "증강사용 2"}, {"key.keyboard.c", "Augment 3", "증강사용 3"}, {"key.keyboard.v", "Augment 4", "증강사용 4"}, {"key.keyboard.0", "Keyboard 0", "키보드 0"}},
-        [](const Host& host) -> std::unique_ptr<Session> { return std::make_unique<Gcb>(host); }};
+        [](const Host& host) -> std::unique_ptr<Session> { return std::make_unique<Gcb>(host); },
+        nullptr, {}, nullptr, {}, nullptr, nullptr, {{kChannel, "PARTICLE"}, {kBulk, ""}}};  // 입자 도형과 모델의 뼈대
     return addon;
 }
 static const Listed listed(gcb());

@@ -94,6 +94,7 @@ namespace {
 
 // GET 이거나, body 가 있으면 JSON 을 POST 한다. 상태와 내용을 돌려준다
 int ask(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers, const std::string* body, std::size_t limit, Bytes& out, const char* method = nullptr, const HttpProgress& progress = {}, int hops = 0, HttpAllow allow = nullptr, bool again = false) {
+    httpRequests++;
     if (allow && !allow(url)) throw std::runtime_error("허용되지 않은 주소");
     const auto to = parse(url);
     const std::string file = to ? (to->path.empty() ? "/" : to->path) + (to->asked ? "?" + to->query : "") : "\n";

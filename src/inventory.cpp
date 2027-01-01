@@ -555,6 +555,8 @@ Nbt integer(int number) {
 
 }  // namespace
 
+bool Inventory::same(const ItemStack& a, const ItemStack& b) { return alike(a, b) && (a.empty() || a.count == b.count); }
+
 Nbt Inventory::storedItem(const ItemStack& s) {
     Nbt out, name, patch;
     out.type = patch.type = Nbt::Compound;

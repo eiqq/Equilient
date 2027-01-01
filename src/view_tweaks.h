@@ -17,11 +17,15 @@ struct ViewTweaks {
     };
     struct Place {  // 지난 틱과 이번 틱의 자리. 그 사이의 프레임은 이어 준다
         Pose from, to;
+        Pose pose(float partial) const {
+            Pose p{{}, mth::rotLerp(partial, from.yaw, to.yaw), mth::lerp(partial, from.pitch, to.pitch), mth::rotLerp(partial, from.roll, to.roll)};
+            for (std::size_t i = 0; i < 3; i++) p.position[i] = mth::lerp(double(partial), from.position[i], to.position[i]);
+            return p;
+        }
         Camera at(float partial) const {
+            const Pose p = pose(partial);
             Camera c;
-            Double3 p;
-            for (std::size_t i = 0; i < 3; i++) p[i] = mth::lerp(double(partial), from.position[i], to.position[i]);
-            c.look(p, mth::rotLerp(partial, from.yaw, to.yaw), mth::lerp(partial, from.pitch, to.pitch), mth::rotLerp(partial, from.roll, to.roll));
+            c.look(p.position, p.yaw, p.pitch, p.roll);
             return c;
         }
     };

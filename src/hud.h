@@ -193,6 +193,7 @@ public:
     bool drawing = false, outdated = false;  // 그리는 동안에는 custom 을 고치지 않는다. 그사이 애드온이 바꾼 것은 다음 프레임에 (Running::updateHud)
     void chatVisibility(int visibility);
     int chatLimit = 100;  // 두는 말의 수이자 보이는 줄의 수
+    bool logged = true;   // 온 말을 로그에도 적는다. 다시 보기에서는 적지 않는다
     const Language* language = nullptr;                         // 채팅을 로그에 적을 때. 장면이 없는 동안은 nullptr
     std::vector<std::unique_ptr<ChatGuest>> guests;             // 채팅에 붙는 애드온들. 없으면 빈 것
     void hoverChat(GuiGraphics& g, int row, int x, int y);      // 채팅창에서 맨 아래에서 row 번째 줄을 가리킬 때

@@ -17,6 +17,7 @@ public:
 
     explicit Inventory(const Registries& reg, const std::filesystem::path& data = "data");
     static Nbt storedItem(const ItemStack& stack);
+    static bool same(const ItemStack& a, const ItemStack& b);  // 개수까지
     void handle(const Packet& packet, const Entities* entities = nullptr);  // 탈것을 열 때 엔티티가 필요하다
     void tick();
     bool canDropCreative() const { return dropSpam < 1280; }

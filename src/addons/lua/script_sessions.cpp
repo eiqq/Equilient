@@ -16,6 +16,7 @@ int push(lua_State* l, const Tab& t) {
     lua_pushinteger(l, t.id), lua_setfield(l, -2, "id");
     text("name", t.name), text("address", t.address), text("state", t.state);
     lua_pushboolean(l, t.front), lua_setfield(l, -2, "front");
+    if (t.replay) lua_pushboolean(l, 1), lua_setfield(l, -2, "replay");
     lua_pushinteger(l, t.unread), lua_setfield(l, -2, "unread");
     if (!t.reason.empty()) text("reason", t.reason);
     luaL_setmetatable(l, kSession);
@@ -87,6 +88,26 @@ int move(lua_State* l) {
     const int id = which(l), place = integer(l, 2, 1, 64);
     return answer(l, TabHost::now && TabHost::now->move(id, place - 1));
 }
+// ---- 다시 보기의 시계. 서버와 이어진 세션이면 nil ----
+Reel* reel(lua_State* l) { const int id = which(l); return TabHost::now ? TabHost::now->reel(id) : nullptr; }
+int time(lua_State* l) {  // 자리와, 옮겨 가는 중이면 가는 곳. 옮기는 일은 본체가 이 함수 밖에서 나눠 한다
+    Reel* r = reel(l);
+    if (!r) return lua_pushnil(l), 1;
+    if (!lua_isnoneornil(l, 2)) r->goal = std::min(range(l, 2, 0, 1e6), r->length);
+    lua_pushnumber(l, r->time);
+    return r->goal ? lua_pushnumber(l, *r->goal) : lua_pushnil(l), 2;
+}
+int speed(lua_State* l) {
+    Reel* r = reel(l);
+    if (!r) return lua_pushnil(l), 1;
+    if (!lua_isnoneornil(l, 2)) r->speed = range(l, 2, 0, 16);
+    return lua_pushnumber(l, r->speed), 1;
+}
+int length(lua_State* l) {
+    const Reel* r = reel(l);
+    return r ? lua_pushnumber(l, r->length) : lua_pushnil(l), 1;
+}
+
 int bar(lua_State* l) {
     luaL_checktype(l, 1, LUA_TBOOLEAN);
     script(l).owner.changes.bar = lua_toboolean(l, 1) != 0;
@@ -112,6 +133,7 @@ template <class Push> void tell(Script::Event what, Push&& arguments) {
 
 }  // namespace
 
+int pushSession(lua_State* l, const Tab& tab) { return push(l, tab); }
 void sessionEvent(const char* kind, const Tab& tab) {
     tell(Script::Session, [&](lua_State* l) { return push(l, tab), lua_pushstring(l, kind), lua_setfield(l, -2, "kind"), 1; });
 }
@@ -203,7 +225,7 @@ int status(lua_State* l) {
 void openSessions(lua_State* l) {
     library(l, "transfer", {{"target", safe<target>}, {"go", safe<go>}, {"cancel", safe<cancel>}, {"status", safe<status>}});
     library(l, "sessions", {{"open", safe<open>}, {"list", safe<list>}, {"get", safe<get>}, {"current", safe<current>}, {"show", safe<show>}, {"close", safe<close>}, {"chat", safe<chat>},
-                            {"volume", safe<volume>}, {"picture", safe<picture>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}});
+                            {"volume", safe<volume>}, {"picture", safe<picture>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}, {"time", safe<time>}, {"speed", safe<speed>}, {"length", safe<length>}});
     luaL_newmetatable(l, kSession);
     lua_getglobal(l, "sessions"), lua_setfield(l, -2, "__index");
     lua_pushboolean(l, 0), lua_setfield(l, -2, "__metatable");

@@ -312,6 +312,7 @@ void chain(Checks& t, const Fixture& f, Reader& r, const ProfileKeyPair& pair, G
 
 void events(Checks& t, const Fixture& f, Reader r, const ProfileKeyPair& pair, const Registries& reg, const Language& lang) {
     if (r.varint() < 66) throw ProtocolError("chain length");
+    const Reader whole = r;
     Row first(r);
     auto checkError = [&](int packet, const Bytes& data, const char* key) {
         Harness h(f, reg, lang);
@@ -368,6 +369,33 @@ void events(Checks& t, const Fixture& f, Reader r, const ProfileKeyPair& pair, c
     h.feed(in::PLAYER_CHAT, Row(r).received);
     h.feed(in::START_CONFIGURATION, {});
     t.check("ack", h.sentCount == 2 && h.sent == out::CHAT_ACK && h.packet == Bytes{1});
+
+    // 다시 보기: 앞의 40개가 없는 기록. 없는 서명을 가리키는 말도 끊지 않고 보이고, 가리키는 것이 모두 뒤에 온 것이면 다시 확인된다
+    Harness late(f, reg, lang);
+    late.chat.partial = true;
+    late.feed(in::PLAYER_INFO_UPDATE, f.info);
+    Reader tail = whole;
+    int unsure = 0, sure = 0, wrongly = 0;
+    for (int i = 0; i < 192; ++i) {
+        const Row a(tail);
+        if (i < 40) continue;
+        const int before = late.shown;
+        late.feed(in::PLAYER_CHAT, a.received);
+        if (late.shown == before) { wrongly += a.shown; continue; }
+        const bool checked = late.last.signature.has_value();
+        checked ? ++sure : ++unsure;
+        wrongly += checked ? late.last.trust != a.trust : late.last.trust != Trust::NotSecure;
+        if (!checked && unsure == 1) {  // 확인하지 못한 말도 서버가 지우라고 하면 지워진다
+            Reader said(a.received);
+            said.varint(), said.uuid(), said.varint(), said.boolean();
+            const auto id = late.last.id;
+            late.time.tick += 100;
+            late.feed(in::DELETE_CHAT, Writer().varint(0).raw(said.take(256), 256).data);
+            t.check("late deletion", late.last.replace && late.last.id == id);
+        }
+    }
+    std::cout << "late chat " << unsure << ' ' << sure << ' ' << wrongly << '\n';
+    t.check("late", unsure > 0 && sure > 0 && !wrongly);
 
     Harness other(f, reg, lang);
     other.feed(in::PLAYER_INFO_UPDATE, f.info);

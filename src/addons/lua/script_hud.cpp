@@ -308,7 +308,7 @@ void View::spare(int scancode, bool pressed) {
         return;
     }
     const auto* screen = at.ui.now ? at.ui.now() : nullptr;
-    if (!screen || !screen->slotItem(0) || screen->textArea()) return;
+    if (pressed && (!screen || !screen->hearsKeys() || screen->textArea() || (screen->ownKeys() && !mine(on.script.get(), screen)))) return;  // 제 화면을 연 애드온만 듣는다
     const KeyBinds& all = at.ui.options.keys;
     for (std::size_t i = 0; i < bound.size(); i++)
         if (bound[i] >= 0 && all[bound[i]].key == scancode && held[i] != pressed) {
@@ -332,7 +332,7 @@ bool View::down(const std::string& id, bool& known) const {
     for (std::size_t i = 0; i < bound.size(); i++)
         if (on.package.keys[i].first == id) {
             known = true;
-            if (const auto* screen = at.ui.now ? at.ui.now() : nullptr) return screen->slotItem(0) && !screen->textArea() && held[i];
+            if (const auto* screen = at.ui.now ? at.ui.now() : nullptr) return screen->hearsKeys() && !screen->textArea() && held[i];
             return (at.ui.now || !on.screen) && (held[i] || at.ui.options.keys.isPressed(bound[i]));
         }
     return known = false;

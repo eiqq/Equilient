@@ -28,6 +28,7 @@ public:
         bool running() const { return normal; }
         bool isFrozen() const { return frozen; }
         bool stepping() const { return steps > 0; }
+        float length() const { return normal ? target : 50.0f; }  // 한 틱의 ms
     private:
         std::int64_t last, lastUi;
         float target = 50, residual = 0, deltaTicks = 0;

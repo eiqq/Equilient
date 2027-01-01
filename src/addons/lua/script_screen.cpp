@@ -69,12 +69,17 @@ struct Steps final : Slider {
     using Slider::Slider;
     double low = 0, high = 1, step = 1, current = 0;
     Component label, unit;
+    std::vector<Component> names;  // 있으면 수 대신 이 글을 보인다
     void set(double v) {
         current = std::clamp(low + std::round((v - low) / step) * step, low, high);
         value = (current - low) / (high - low);
         char digits[48];
         std::snprintf(digits, sizeof digits, "%.8g", current);
         message = label;
+        if (!names.empty()) {
+            if (!label.text.empty() || !label.extra.empty()) message.extra.push_back(Component::literal(": "));
+            return message.extra.push_back(names[std::size_t(current) - 1]);
+        }
         message.extra.push_back(Component::literal((label.text.empty() && label.extra.empty() ? std::string{} : ": ") + digits));
         message.extra.push_back(unit);
     }
@@ -115,7 +120,7 @@ struct Child {
 class Page final : public WidgetScreen {
 public:
     Script* owner;
-    bool background = true, quit = false, redo = false, building = false, mute = false, clicking = false;
+    bool background = true, keys = false, asked = false, quit = false, redo = false, building = false, mute = false, clicking = false;
     bool attached = false, keying = false;
     Screen* under = nullptr;     // 붙어 있는 게임 화면
     bool locked = false;         // 그 화면이 나가거나 이어 있는 데 필요하다. 게임의 위젯을 고칠 수 없다
@@ -161,7 +166,7 @@ public:
     void close() override { quit = true; }
     bool guestScreen() const override { return true; }
     bool allowGlobalShortcut() const override { return false; }
-    void tick() override { if (!owner || host.game.health <= 0) WidgetScreen::close(); }
+    void tick() override { if (!owner || host.game.dead()) WidgetScreen::close(); }
 
     // 위젯을 다 쓴 뒤에만 화면을 바꾼다
     template<class F> bool dispatch(F&& body) {
@@ -198,11 +203,12 @@ public:
         Script& s = *owner;
         s.inClick = !attached && clicking;
         s.gesture = clicking || keying;
+        s.fromPause = attached && clicking && under && under->pauseMenu();
         if (!s.call([&](lua_State* l) {
             lua_rawgeti(l, LUA_REGISTRYINDEX, ref);
             lua_call(l, push ? push(l) : 0, 0);
         })) quit = !attached;
-        s.inClick = s.gesture = false;
+        s.inClick = s.gesture = s.fromPause = false;
     }
     void paint(GuiGraphics& g, int ref, const Push& push) {
         if (ref < 0 || !owner || quit) return;
@@ -243,6 +249,7 @@ public:
     }
     bool choosingKey() const override { return owner && waiting && waiting->enabled(); }
     bool inputCaptured() const override { return choosingKey() || WidgetScreen::inputCaptured(); }
+    bool hearsKeys() const override { return keys && !choosingKey(); }
     void choose(int code) {
         auto& b = *std::exchange(waiting, nullptr);
         owner->owner.view()->rebind(b.index, code);
@@ -269,7 +276,10 @@ public:
         });
     }
     bool released(const MousePress& e) override {
-        return dispatch([&] { if (!WidgetScreen::released(e)) mouse(Release, e); });
+        return dispatch([&] {
+            if (!WidgetScreen::released(e)) mouse(Release, e);
+            if (keys && focused() && !inputCaptured()) setFocus(nullptr);  // 방금 누른 단추가 다음 스페이스에 또 눌리지 않게
+        });
     }
     bool dragged(const MousePress& e, double dx, double dy) override {
         return dispatch([&] { if (!WidgetScreen::dragged(e, dx, dy)) mouse(Drag, e, dx, dy); });
@@ -535,6 +545,20 @@ int push(lua_State* l) {  // 누르는 것은 부른 함수가 끝난 다음이�
     return lua_pushboolean(l, 1), 1;
 }
 
+std::vector<Component> choices(lua_State* l, std::size_t& bytes) {  // 맨 위의 목록. 치운다
+    std::vector<Component> items;
+    luaL_checktype(l, -1, LUA_TTABLE);
+    const auto count = lua_rawlen(l, -1);
+    if (count < 2 || count > 128) luaL_error(l, "expected 2 to 128 choices");
+    for (std::size_t i = 1; i <= count; ++i) {
+        lua_rawgeti(l, -1, lua_Integer(i));
+        std::size_t n;
+        items.push_back(styled(l, -1, 256, &n));
+        bytes += n;
+        lua_pop(l, 1);
+    }
+    return lua_pop(l, 1), items;
+}
 template<Kind kind> int widget(lua_State* l) {
     Page& p = page(l);
     luaL_checktype(l, 2, LUA_TTABLE);
@@ -582,17 +606,7 @@ template<Kind kind> int widget(lua_State* l) {
             if constexpr (kind == Toggle) items = {Component::translatable("options.off"), Component::translatable("options.on")};
             else {
                 if (!option(l, 2, "options")) luaL_error(l, "missing options");
-                luaL_checktype(l, -1, LUA_TTABLE);
-                const auto count = lua_rawlen(l, -1);
-                if (count < 2 || count > 128) luaL_error(l, "expected 2 to 128 choices");
-                for (std::size_t i = 1; i <= count; ++i) {
-                    lua_rawgeti(l, -1, lua_Integer(i));
-                    std::size_t n;
-                    items.push_back(styled(l, -1, 256, &n));
-                    p.bytes += n;
-                    lua_pop(l, 1);
-                }
-                lua_pop(l, 1);
+                items = choices(l, p.bytes);
             }
             auto w = std::make_unique<CycleButton>(host, box, Component{}, std::move(items));
             w->valueOnly = true;
@@ -600,6 +614,13 @@ template<Kind kind> int widget(lua_State* l) {
         }
         if constexpr (kind == Slide) {
             auto w = std::make_unique<Steps>(host, box, Component{});
+            bool numbers = false;  // 이것이 있으면 전처럼 수다. 여러 위젯이 표 하나를 함께 쓰기도 한다
+            for (const char* name : {"min", "max", "step"}) if (option(l, 2, name)) numbers = true, lua_pop(l, 1);
+            if (!numbers && option(l, 2, "options")) {
+                w->names = choices(l, p.bytes);
+                w->low = w->current = 1, w->high = double(w->names.size());
+                return w;
+            }
             w->low = real(l, "min", -1e6, 1e6, 0), w->high = real(l, "max", -1e6, 1e6, 100);
             if (w->high - w->low < 1e-6) luaL_error(l, "max must exceed min");
             w->step = real(l, "step", 1e-6, w->high - w->low, std::min(1., w->high - w->low));
@@ -667,13 +688,15 @@ template<Kind kind> int widget(lua_State* l) {
 }
 
 bool room(Script& s, ScreenHost& ui) {
-    if (!ui.now || !ui.open || s.borrowed || ui.game.health <= 0) return false;
+    if (!ui.now || !ui.open || s.borrowed || ui.game.dead()) return false;
     auto* current = ui.now();
     if (!current && ui.escaped) return false;
     if (s.runningCommand && !Controls::acting && current && !s.page) {
         const auto info = current->panel();
         return info.name && std::string_view(info.name) == "chat" && !info.protectedMenu;
     }
+    // 거기 붙인 제 단추를 눌렀다. 닫으면 게임이다
+    if (current && !s.page && current->pauseMenu()) return s.pending ? static_cast<Page*>(s.pending.get())->asked : s.fromPause;
     return current == s.page;
 }
 int open(lua_State* l) {
@@ -685,7 +708,7 @@ int open(lua_State* l) {
     if (!room(s, ui)) return lua_pushnil(l), 1;
     auto next = std::make_unique<Page>(ui, s);
     lua_settop(l, 1), lua_pushvalue(l, 1);
-    next->title = caption(l, "title", next->bytes, 256), next->background = flag(l, "background", true);
+    next->title = caption(l, "title", next->bytes, 256), next->background = flag(l, "background", true), next->keys = flag(l, "keys", false), next->asked = s.fromPause;
     static const char* const names[] = {"layout", "draw", "over", "click", "release", "drag", "scroll", "key", "close"};
     for (int i = 0; i < Count; ++i) next->events[i] = callback(l, 1, names[i]);
     handle(l, kPage, next->serial);
@@ -901,6 +924,8 @@ void Script::closeScreen() {
     if (v && v->at.ui.now && v->at.ui.now() == old && v->at.ui.open) v->at.ui.open(nullptr);
     if (page == old) old->closed();
 }
+bool mine(const Script* s, const Screen* screen) { return s && s->page == screen; }
+
 void Script::settle() {
     if (processing || stopping || closing) return;
     if (off) return stop(true);

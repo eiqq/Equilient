@@ -129,8 +129,8 @@ template<Operation op> int part(lua_State* l) {
     if constexpr (op == Scale) a.scale = float(range(l, 2, .05, 16));
     if constexpr (op == Opacity) a.opacity = float(range(l, 2, 0, 1));
     if constexpr (op == Show) {
-        luaL_checktype(l, 2, LUA_TBOOLEAN);
-        a.visibility = lua_toboolean(l, 2) ? 1 : -1;
+        if (!lua_isnil(l, 2)) luaL_checktype(l, 2, LUA_TBOOLEAN);
+        a.visibility = lua_isnil(l, 2) ? 0 : lua_toboolean(l, 2) ? 1 : -1;
     }
     if constexpr (op >= Replace) {
         if (!lua_isnil(l, 2)) luaL_checktype(l, 2, LUA_TFUNCTION);
@@ -198,7 +198,7 @@ void Running::refresh(bool send) {
     Controls::wheel = nullptr, Controls::lens = nullptr;
     Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100, Controls::serverColumns = 1;
     Controls::serverAddress = Controls::serverPreview = Controls::confirmLeave = false, Controls::packScreen = true, Controls::backgroundFps = 0;
-    Controls::brand = Controls::language = nullptr, Controls::unsignedChat = false;
+    Controls::brand = Controls::language = nullptr, Controls::unsignedChat = Controls::record = false;
     std::uint64_t brand = 0, lang = 0;
     WindowHost::Habits window;
     bool bar = true;
@@ -211,7 +211,7 @@ void Running::refresh(bool send) {
         Controls::serverColumns = std::max(Controls::serverColumns, c.serverColumns);
         Controls::serverAddress |= c.serverAddress, Controls::serverPreview |= c.serverPreview, Controls::confirmLeave |= c.confirmLeave, Controls::packScreen &= !c.barePacks;
         if (c.backgroundFps) Controls::backgroundFps = Controls::backgroundFps ? std::min(Controls::backgroundFps, c.backgroundFps) : c.backgroundFps;
-        Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat;
+        Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat, Controls::record |= c.record;
         window.grab |= c.window.grab, bar &= c.bar;
         if (c.window.minimize) window.minimize = window.minimize.value_or(false) || *c.window.minimize;
         if (!c.window.title.empty()) window.title = c.window.title;

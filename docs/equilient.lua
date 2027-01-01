@@ -10,10 +10,14 @@
 ---@field address string
 ---@field state "connecting"|"playing"|"lost"
 ---@field front boolean
+---@field replay boolean|nil
 ---@field unread integer
 ---@field reason string|nil
 ---@field kind string|nil
 local Session = {}
+
+---@class Recording
+local Recording = {}
 
 ---@class ScreenPage
 local ScreenPage = {}
@@ -53,6 +57,9 @@ transfer = {}
 
 ---@class sessions
 sessions = {}
+
+---@class replay
+replay = {}
 
 ---@class client
 client = {}
@@ -237,6 +244,90 @@ function Session:reconnect() end
 ---The same as `session:reconnect`.
 ---@param session integer|Session
 function sessions.reconnect(session) end
+
+---With `true` every connection from the next one on is written to a temporary file from its beginning. Without `replay.record` that file is gone when the player leaves, also after a crash. One add-on is enough to switch it on. It is off again when the add-on is switched off or reloaded without calling it.
+---@param on boolean
+function replay.arm(on) end
+
+---Starts the recording now. It begins with the world, the player and the inventory as they are at this moment. Called while the player is still coming in, for example in `"join"`, it begins as soon as the player stands in the world. Until then `rec:time()` is 0, but chat that arrives from the call on is kept. What came before is kept only to build the world: earlier chat, titles, sounds and particles are not in the file. The name follows the rules of Files, without a folder and without an ending.
+---@param name string
+---@return Recording|nil
+---@return any
+function replay.record(name) end
+
+---Seconds since the start, or the length of what is in the file once it has ended.
+---@return number
+function Recording:time() end
+
+---Bytes on the disk so far, including the part before the start.
+---@return integer
+function Recording:size() end
+
+---`"recording"`, `"saving"` for a moment at the end, `"saved"`, or why the recording ended early: `"the disk is too slow"`, `"no space"`, `"too large"` or `"the file could not be written"`. What was written until then can still be used. `"nothing was recorded"` means that the player left before it could begin; there is no file.
+---@return string
+function Recording:state() end
+
+---Ends the recording, also while another session is in front. `false` when it had already ended. Leaving the server ends it too.
+---@return boolean
+function Recording:stop() end
+
+---The recording that is running on the connection in front. After a reload (F3+T) the add-on takes it over with this.
+---@return Recording|nil
+---@return any
+function replay.recording() end
+
+---The names of all recordings in sorted order.
+---@return table[]
+function replay.list() end
+
+---Renames a recording. When it gives `false`, the reason is `"no such recording"`, `"being recorded"`, `"name taken"` or `"the file could not be renamed"`, for example while it is open.
+---@param from any
+---@param to? any
+---@return boolean
+---@return any
+function replay.rename(from, to) end
+
+---What a recording is, without reading all of it. `nil` when there is no such recording or it cannot be read.
+---@param name string
+---@return table|nil
+function replay.info(name) end
+
+---Opens a recording at its start. The functions below work on the session at once, so `s:speed(0)` or `s:time(30)` right after it decide how and where it opens. Time does not run before the world is on the screen. Works only while handling a key or a click. A recording whose beginning is damaged closes again with a message. The reasons are `"no such recording"` (also when it cannot be read), `"made with Minecraft 26.3"`, `"a recording is open already"`, `"no free session"` and `"not available now"`.
+---@param name string
+---@return Session|nil
+---@return any
+function replay.open(name) end
+
+---The recording in front, if there is one. Unlike the functions of `sessions`, this does not bring up the bar with the sessions.
+---@return Session|nil
+function replay.playing() end
+
+---Goes there, forwards or backwards. The client does it over the next frames, 50 milliseconds at a time, so the call returns at once and `session:time()` tells when it has arrived. Values past the end stand for the end.
+---@param seconds? number
+---@return number
+---@return number|nil
+function Session:time(seconds) end
+
+---The same as `session:time`.
+---@param session integer|Session
+function sessions.time(session, seconds) end
+
+---From 0, which stops everything, to 16.
+---@param x? number
+---@return number
+function Session:speed(x) end
+
+---The same as `session:speed`.
+---@param session integer|Session
+function sessions.speed(session, x) end
+
+---Seconds. It becomes shorter when a part of the file turns out to be damaged; the recording then ends before that part.
+---@return number
+function Session:length() end
+
+---The same as `session:length`.
+---@param session integer|Session
+function sessions.length(session) end
 
 ---The first of the game's widgets with this id.
 ---@param id string
@@ -692,7 +783,7 @@ function world.entities() end
 ---@return table|nil
 function world.entity(number) end
 
----The first block along a line from a point in a direction, up to 256 blocks away, and the exact point where the line stops. `target` is like `player.target()` or `nil`. `options` can hold `fluids = true` to stop at water and lava, and `collision = true` to test the shape you bump into instead of the one you point at. Entities do not stop it.
+---The first block along a line from a point in a direction, up to 256 blocks away, and the exact point where the line stops. `target` is like `player.target()` or `nil`. `options` can hold `fluids = true` to stop at water and lava, and `collision = true` to test the shape you bump into instead of the one you point at. With `entities = true` an entity nearer than the block is the target, except one that the line starts in. Otherwise entities do not stop it.
 ---@param x number
 ---@param y? number
 ---@param z? number
@@ -1019,7 +1110,7 @@ function ScreenPage:toggle(fields) end
 ---@param fields table
 function ScreenPage:choice(fields) end
 
----`min`, `max`, `step`, `value`, `unit`, `on = function(value)`. The default range is 0 to 100 in steps of 1.
+---`min`, `max`, `step`, `value`, `unit`, `on = function(value)`. The default range is 0 to 100 in steps of 1. With `options = {"0.5x", "1x", "2x"}` it shows these 2 to 128 texts instead, and the value is the number of the text. `min`, `max` or `step` in the same table keep it a slider of numbers.
 ---@param fields table
 function ScreenPage:slider(fields) end
 
@@ -1431,7 +1522,7 @@ function hud.scale(name, factor) end
 ---@param amount? number
 function hud.opacity(name, amount) end
 
----`false` hides a part. `true` lets it appear and can keep food or experience visible while riding. The game still needs something to draw.
+---`false` hides a part. `true` lets it appear and can keep food or experience visible while riding. The game still needs something to draw. `nil` takes back what this add-on asked for.
 ---@param name string
 ---@param on? boolean
 function hud.show(name, on) end

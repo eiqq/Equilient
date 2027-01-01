@@ -27,6 +27,8 @@ class Screen;
 struct GhostBlock;
 struct ItemStack;
 struct Options;
+struct RecordingProgress;
+class Recording;
 }
 
 namespace mc::packet { struct PlayerInfo; }
@@ -86,7 +88,7 @@ struct Adjustments {
         else if (const auto it = bars.find(id); it != bars.end() && it->second.shown) d = &it->second.drawer;
         return d && d->fn >= 0 ? d : nullptr;
     }
-    bool hud = false, wheel = false, filter = false, unsignedChat = false;
+    bool hud = false, wheel = false, filter = false, unsignedChat = false, record = false;
     int history = 100, sent = 100;
     WindowHost::Habits window;
     bool bar = true;  // 창 위의 세션 줄
@@ -235,7 +237,7 @@ public:
     std::vector<std::function<void()>> later;  // 지금 부른 것이 끝난 다음에 할 일 (게임의 단추 누르기)
     void finish();
     std::shared_ptr<const double> retry;              // key 를 다루는 중 (client.copy 는 이때만)
-    bool inClick = false, stopping = false, stopped = false, processing = false, closing = false;
+    bool inClick = false, fromPause = false, stopping = false, stopped = false, processing = false, closing = false;
     Page *page = nullptr, *layer = nullptr;
     struct Local {
         int run = LUA_NOREF, complete = LUA_NOREF;
@@ -273,7 +275,9 @@ public:
     std::vector<GhostBlock>* stack = nullptr;  // 그 가운데 블록
     int states = LUA_NOREF;          // 글로 적은 블록 -> 상태 번호. 같은 글을 다시 풀지 않게
     std::map<int, std::shared_ptr<BlockGroup>> groups;  // client.blocks 로 만든 것들
-    int handles = LUA_NOREF;         // 그 번호 -> Lua 의 손잡이. 약한 표라 Lua 가 버리면 사라진다
+    struct Taped { std::weak_ptr<Recording> on; std::shared_ptr<RecordingProgress> progress; };
+    std::map<int, Taped> recordings;    // replay.record 로 켠 것들. on: 접속이 끝나면 없다. 다른 탭에 있어도 그것을 멈춘다
+    int handles = LUA_NOREF;         // 그 번호 (녹화는 음수) -> Lua 의 손잡이. 약한 표라 Lua 가 버리면 사라진다
     int brush = LUA_NOREF;           // world 에 넘기는 w
     bool through = false, smooth = false;  // w:through, w:smooth
     std::size_t letters = 0;         // 이 장면의 세계에 적은 글자
@@ -456,8 +460,10 @@ void openWindow(lua_State* l);  // window (script_window.cpp)
 void openOptions(lua_State* l); // options (script_options.cpp)
 void openCrypto(lua_State* l);  // crypto (script_crypto.cpp)
 void openBytes(lua_State* l);   // bytes (script_bytes.cpp)
+void openReplay(lua_State* l);  // replay (script_replay.cpp)
 Data data(lua_State* l, int index, std::size_t most = kData);  // script_bytes.cpp: 바이트 인자
 void sessionEvent(const char* kind, const Tab& tab);
+int pushSession(lua_State* l, const Tab& tab);  // script_sessions.cpp: sessions.get 이 주는 것
 void sessionChat(const Tab& tab, const Component& text, const ChatInfo& info, const std::string& sender, const Language* language);
 void sessionTitle(const Tab& tab, const char* kind, const Component& text, const Language* language);
 std::vector<TabItem> sessionMenu(const Tab& tab);
@@ -504,6 +510,8 @@ int module(lua_State* l);
 std::string uuidText(const Uuid& id);
 std::string drawable(lua_State* l, int index);  // script_hud.cpp: 그림 인자(client.picture, 영상, 꾸러미의 파일, 게임의 텍스처)를 올려 두고 그 이름을 준다. 아직 그릴 것이 없는 영상이면 빈 글
 bool scene(lua_State* l, int index, std::string& name);  // script_video.cpp: 영상이면 참과 그 장면의 이름
+bool mine(const Script* s, const Screen* screen);  // script_screen.cpp: 이 애드온이 연 화면인가
+bool dataName(const std::string& name);          // script_file.cpp: 폴더와 파일의 이름으로 받는 글인가
 bool focused(const void* window);                // script_file.cpp: 이 창이 앞에 있는가. 영상 플레이어처럼 이 창에 든 것을 눌러도 앞이다
 std::optional<Uuid> uuidFrom(const std::string& text);
 const std::pair<const Uuid, packet::PlayerInfo>* listed(const Game& game, const std::string& who);  // 접속자 목록에서 이름이나 UUID 로 찾은 사람

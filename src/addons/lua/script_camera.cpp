@@ -144,7 +144,7 @@ int place(lua_State* l) {
     const bool aimed = !lua_isnoneornil(l, 4);
     if (aimed) p.yaw = mth::wrapDegrees(float(range(l, 4, -1e6, 1e6))), p.pitch = float(range(l, 5, -90, 90));
     if (!lua_isnoneornil(l, 6)) p.roll = float(range(l, 6, -180, 180));
-    if (!s.owner.joined || game(l).health <= 0) return 0;
+    if (!s.owner.joined || game(l).dead()) return 0;
     if (!aimed) {  // 보던 쪽 그대로
         if (c.view.place) p.yaw = c.view.place->to.yaw, p.pitch = c.view.place->to.pitch;
         else { const mc::Camera now = seen(l); p.yaw = now.yaw, p.pitch = now.pitch; }
@@ -166,7 +166,7 @@ int follow(lua_State* l) {
     auto& c = r.changes.camera;
     if (lua_isnil(l, 1)) return c.view.attach(), look(seconds()), lua_pushboolean(l, true), 1;
     const int id = whole(l, 1, INT_MIN + 1, INT_MAX);
-    const bool found = r.joined && game(l).health > 0 && id != game(l).playerId && game(l).entities.find(id);
+    const bool found = r.joined && !game(l).dead() && id != game(l).playerId && game(l).entities.find(id);
     if (found) c.view.attach(), c.view.follow = id, c.order = ++order;
     return look(seconds()), lua_pushboolean(l, found), 1;
 }
@@ -267,7 +267,7 @@ Controls::Lens lens(double now) {
 void Running::carryCamera() {
     auto& v = changes.camera.view;
     if (!v.detached() || !view()) return;
-    if (view()->at.ui.game.health <= 0) v.attach();
+    if (view()->at.ui.game.dead()) v.attach();
     else if (v.place) v.place->from = v.place->to;
 }
 

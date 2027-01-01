@@ -107,6 +107,11 @@ struct Link final : Session {  // 서버 하나와 이어진 동안. Host 는 �
         for (const auto& puff : std::exchange(on.puffs, {})) if (ParticleEngine* engine = host.particles()) puff(*engine);
     }
     void event(Event what) override {
+        if (what == addons::Skip) return;
+        if (what == addons::Rewind) {  // 나갔다 온 것이 아니다. 세계가 바뀐 것을 세던 것만 처음부터
+            if (Script* s = on.script.get(); s && !asleep) s->changes.reset(), watchWorld(s);
+            return;
+        }
         if (what != addons::Dimension) inside = what == addons::Join, met = false, waiting = inside && !asleep;
         if (asleep) return;
         arrive();
@@ -346,7 +351,7 @@ void Script::open(lua_State* l) {
     lua_newtable(l), lua_pushstring(l, owner.package.addon.id), lua_pushcclosure(l, safe<module>, 2), lua_setglobal(l, "require");
     library(l, nullptr, {{"print", safe<print>}});
     openWeb(l);
-    openClient(l), openWorld(l), openEntity(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openOverlay(l), openScreens(l), openHooks(l), openItems(l), openSessions(l), openVideo(l), openSound(l), openCamera(l), openBlocks(l), openWindow(l), openOptions(l), openCrypto(l), openBytes(l);
+    openClient(l), openWorld(l), openEntity(l), openHud(l), openShapes(l), openAct(l), openFiles(l), openControls(l), openOverlay(l), openScreens(l), openHooks(l), openItems(l), openSessions(l), openVideo(l), openSound(l), openCamera(l), openBlocks(l), openWindow(l), openOptions(l), openCrypto(l), openBytes(l), openReplay(l);
 }
 
 std::string Script::file(const std::string& path, std::uint64_t most) const {

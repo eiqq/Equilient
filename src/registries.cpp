@@ -62,12 +62,12 @@ void Registries::collectRegistry(Reader r) {
 
 void Registries::collectTags(Reader r) { readTagsInto(r, pending); }
 
-void Registries::selectKnownPacks(Reader r) {
+void Registries::selectKnownPacks(Reader r, bool any) {
     selected.clear();
     negotiated = true;
     for (int n = r.varint(); n > 0; --n) {
         const auto ns = r.utf(), id = r.utf(), version = r.utf();
-        if (!vanilla || ns != "minecraft" || version != packets::kVersionName) continue;
+        if (!vanilla || ns != "minecraft" || (version != packets::kVersionName && !any)) continue;
         if (id == "core" || (validNamespace(id) && vanilla->has(kDatapacks + id + "/pack.mcmeta"))) selected.push_back(id);
     }
 }

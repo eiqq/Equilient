@@ -13,7 +13,7 @@ public:
     void cycle() { type = CameraType((int(type) + 1) % 3); }
     bool firstPerson(const Game& game) const { return type == CameraType::FirstPerson && !game.tweaks.detached(); }
     // Game::tick 직전, 물리 자세가 바뀌기 전의 눈높이를 한 번만 읽는다.
-    void tick(const Game& game, const PlayerPhysics* physics = nullptr);
+    void tick(const Game& game, const PlayerPhysics* physics = nullptr, bool atOnce = false);  // atOnce: 다가가지 않고 바로 (다시 보기의 시작)
     Camera setup(const Game& game, float partial) const;
     static void move(Camera& camera, float forward, float up, float right);
     static float getMaxZoom(const Game& game, const Camera& camera, float distance, bool descending = false, float corner = .1f);

@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -136,6 +137,7 @@ struct Controls {
     static inline bool (*wheel)(double amount) = nullptr;
     static inline void (*debug)(const std::function<void(const DebugLines&)>& show) = nullptr;  // F3 를 띄운 동안 그릴 때마다. 애드온에는 틱마다 한 번만 묻는다
     static inline bool unsignedChat = false;  // 다음 접속부터 열쇠를 알리지 않는다. 열쇠가 없으면 서명도 없다
+    static inline bool record = false;        // 다음 접속부터 처음부터 적어 둔다 (recording.h)
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
     static inline int serverColumns = 1;  // 서버 목록의 한 줄에 많아야 몇
@@ -173,6 +175,11 @@ struct Tab {
     const char* state = "";                   // connecting, playing, lost
     std::string name, address, reason;        // reason: 끊긴 까닭
     double volume = 0;                        // 뒤에 있을 때의 소리
+    bool replay = false;                      // 서버가 아니라 녹화를 다시 보는 중이다
+};
+struct Reel {  // 다시 보는 세션의 시계 (초). speed 와 goal 은 애드온이 고치고 나머지는 본체가 적는다
+    double time = 0, length = 0, speed = 1;
+    std::optional<double> goal;               // 이리로 옮겨 가는 중이다. 다 가면 비워진다
 };
 struct TabPicture {  // 뒤에 있는 세션의 그림
     bool live = false;  // 뒤로 갈 때의 화면이 아니라 지금의 월드. 아래는 이때만 본다
@@ -191,6 +198,8 @@ struct TabHost {
     virtual bool reconnect(int id) = 0;                         // 뒤에서 끊긴 것을 같은 서버와 계정으로 다시 잇는다
     virtual std::string picture(int id, const TabPicture& how) = 0;  // 그릴 그림의 이름. 앞에 있거나 아직 없으면 빈 글. live 는 계속 부르는 동안만 움직인다
     virtual void bar(bool on) = 0;                              // 창 위의 줄을 보이거나 감춘다
+    virtual int watch(const std::string&) { return 0; }         // replays 폴더의 이 녹화를 새 탭에서 연다. 그 번호, 열 수 없으면 0
+    virtual Reel* reel(int) { return nullptr; }                 // 다시 보는 탭이 아니면 없다
     static inline TabHost* now = nullptr;                                       // 없으면 탭을 열 수 없는 곳이다 (런처, 시험)
     static inline void (*event)(const char* kind, const Tab&) = nullptr;        // 듣는 애드온이 있을 때만
     static inline void (*chat)(const Tab&, const Component& text, const ChatInfo&, const std::string& sender, const Language*) = nullptr;
@@ -249,7 +258,7 @@ struct Setting {  // 게임의 Equilient 설정에 더하는 줄. 화면과 저�
     bool (*secret)(const std::filesystem::path&, std::string&, bool write) = nullptr;  // 있으면 options.txt 밖에 따로 둔다
 };
 
-enum Event { Join, Leave, Dimension };  // 월드에 들어왔다, 다시 설정하러 나갔다(다음 서버일 수 있다), 차원이 바뀌었다
+enum Event { Join, Leave, Dimension, Rewind, Skip };  // 월드에 들어왔다, 다시 설정하러 나갔다(다음 서버일 수 있다), 차원이 바뀌었다, 다시 보기를 뒤로 돌리거나 녹화 속의 서버가 바뀌어 세계를 처음부터 새로 채웠다, 다시 보기를 다른 때로 옮겼다(그리다 만 것을 버린다)
 
 struct Session;
 struct Addon {
@@ -264,6 +273,7 @@ struct Addon {
     std::set<std::string> without = {};                        // 되지 않는 마인크래프트 버전 (version.h 의 kVersions). 그 버전의 인스턴스에서는 켤 수 없다
     std::unique_ptr<SceneSource> (*look)(RenderContext& gfx) = nullptr;   // 월드의 빛 (scene_look.h). 켠 것 가운데 하나만
     void (*init)(const std::filesystem::path&) = nullptr;
+    std::map<std::string, std::string> channels = {};          // 월드에 무언가를 그리게 하는 추가 신호. 녹화에도 남긴다 (recording.cpp). 개인의 것이 오가는 채널은 적지 않는다. 값: 이렇게 시작하는 글은 그때만 보이는 것이라 녹화를 켜기 전의 것은 남기지 않는다
 };
 struct Listed { explicit Listed(const Addon& a); };  // 애드온의 .cpp 에 static const Listed 하나를 두면 런처의 목록에 오른다
 

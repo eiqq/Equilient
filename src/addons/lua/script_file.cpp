@@ -88,6 +88,11 @@ bool plainData(const std::string& name) {
     return std::find(std::begin(kKinds), std::end(kKinds), kind) != std::end(kKinds);
 }
 
+bool recorded(const std::vector<std::string>& at) {  // Recording::kFolder 에 바로 있는 녹화
+    const auto w = wide(at.back());
+    return at.size() == 2 && same(wide(at.front()), L"replays") && w.size() > 4 && same(std::wstring_view(w).substr(w.size() - 4), L".eqr");
+}
+
 // 조상 폴더는 일을 마칠 때까지 이름을 바꾸거나 연결점으로 바꾸지 못하게 잡는다.
 struct Handle {
     HANDLE h = INVALID_HANDLE_VALUE;
@@ -266,7 +271,7 @@ template <Mode mode> int access(lua_State* l) {
             failed();
         }
         const bool isFolder = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        if (shared && !isFolder && !plainData(parts.back())) return luaL_argerror(l, 1, "only data files can be removed here, such as .txt, .json or .csv");
+        if (shared && !isFolder && !plainData(parts.back()) && !recorded(parts)) return luaL_argerror(l, 1, "only data files can be removed here, such as .txt, .json or .csv");
         if (!handle.open(file, DELETE | FILE_READ_ATTRIBUTES, isFolder)) return absent();
         FILE_DISPOSITION_INFO info{TRUE};
         if (!SetFileInformationByHandle(handle.h, FileDispositionInfo, &info, sizeof info)) failed();
@@ -315,6 +320,7 @@ bool writeSaved(Script& s) { return writeData(s.store, *s.kept); }
 bool privateSettings(const fs::path& file, std::string& data, bool write) {
     return write ? writeData(file, data) : readData(file, data);
 }
+bool dataName(const std::string& name) { return valid(name); }
 
 bool focused(const void* window) { return !window || GetForegroundWindow() == window; }
 

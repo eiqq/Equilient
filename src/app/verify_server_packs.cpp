@@ -146,11 +146,11 @@ void packs() {
     const auto a = std::make_shared<Pack>(), b = std::make_shared<Pack>();
     std::vector<Result> replies;
     ServerPacks manager([&](const Uuid& id, S::PackReply r) { replies.emplace_back(id.front(), r); },
-        [a, b](const S::PackPush& p, const HttpProgress&) -> std::shared_ptr<Pack> {
+        [a, b](S::PackPush& p, const HttpProgress&) -> std::shared_ptr<Pack> {
             if (p.url == "failed") throw std::runtime_error("download");
             if (p.url == "invalid") return {};
             if (p.url == "a" && p.hash == std::string(40, 'f')) return a;
-            if (p.url == "b" && p.hash.empty()) return b;
+            if (p.url == "b" && p.hash.empty()) return p.hash = std::string(40, 'b'), b;
             throw std::runtime_error("hash");
         });
     auto push = [&](std::uint8_t id, const std::string& url) {
@@ -171,6 +171,7 @@ void packs() {
     push(2, "b");
     expect({{1, S::Accepted}, {2, S::Accepted}, {1, S::Downloaded}, {2, S::Downloaded}});
     check(manager.changed() && manager.list().empty(), "before apply");
+    check(manager.key(Uuid{1}) == std::string(40, 'f') && manager.key(Uuid{2}) == std::string(40, 'b') && manager.key(Uuid{9}).empty(), "the name of the stored file, also when the server gave no hash");
     manager.apply(load);
     check(loaded == List{a, b} && manager.list() == loaded, "request order");
     expect({{1, S::Loaded}, {2, S::Loaded}});
@@ -209,6 +210,12 @@ void packs() {
     manager.poll();
     manager.apply(load);
     check(loaded.empty() && replies.empty(), "pop before reload");
+    manager.apart = true;  // 다시 보기
+    push(5, "failed");
+    push(6, "b");
+    expect({{5, S::Accepted}, {6, S::Accepted}, {5, S::FailedDownload}});
+    manager.apply(load);
+    check(loaded == List{b}, "one bad pack does not take the others with it in a recording");
 }
 
 void vacuum() {  // DownloadCacheCleaner: 같은 팩의 옛 판부터, 그다음 오래 안 쓴 것부터 지워 스무 개만 남긴다
