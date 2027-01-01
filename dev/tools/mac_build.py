@@ -52,12 +52,14 @@ def compile(c):
     r = subprocess.run(['clang', '-O2', '-DVK_NO_PROTOTYPES', '-Ithird_party/vulkan', '-mmacosx-version-min=13.3', '-c', str(c), '-o', str(out / (c.stem + '.c.o'))] if c.suffix == '.c' else ['clang++', *FLAGS, '-c', str(c), '-o', str(out / ('_'.join(c.parts[1:]) + '.o'))], capture_output=True, encoding='utf-8', errors='replace')
     return c, [l for l in r.stderr.splitlines() if ' error: ' in l]
 
-todo = units(S / 'app' / f'{sys.argv[1] if len(sys.argv) > 1 else "client"}.cpp')
+programs = sys.argv[1:] or ['client']  # 첫째가 본체다. 나머지(검사)는 안 되어도 본체는 만든다
+plan = {p: units(S / 'app' / f'{p}.cpp') for p in programs}; todo = list(dict.fromkeys(c for u in plan.values() for c in u))
 with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool: done = list(pool.map(compile, todo))
 bad = sorted([(len(e), c.as_posix(), e) for c, e in done if e], reverse=True)
 print(f'파일 {len(todo)}개 가운데 {len(bad)}개가 컴파일되지 않음, 오류 {sum(b[0] for b in bad)}개')
 for n, c, e in bad: print(f'\n== {c} ({n})', *[l.split(' error: ')[0].split('/')[-1] + ' ' + l.split(' error: ')[1] for l in e[:12]], sep='\n')
-if bad: sys.exit(1)
+failed = {c for _, c, _ in bad}; able = [p for p in programs if not failed & {c.as_posix() for c in plan[p]}]; print('잇는 것:', *able)
+if programs[0] not in able: sys.exit(1)
 
 # ---- 잇기. 라이브러리는 모장이 마인크래프트와 함께 나눠 주는 맥의 것이다. 검사값을 본다 ----
 import hashlib, io, json, platform, urllib.request, zipfile
@@ -73,7 +75,9 @@ for l in about['libraries']:
     one = next((n for n in inside if n.endswith('/' + LIBS[m[1]][0])), None)
     if not one: sys.exit(f'{m[1]}: {LIBS[m[1]][0]} 가 없음')
     (natives / LIBS[m[1]][1]).write_bytes(z.read(one))
-program = sys.argv[1] if len(sys.argv) > 1 else 'client'; exe = root / 'build' / f'mac-{program}'
-r = subprocess.run(['clang++', '-mmacosx-version-min=13.3', *map(str, sorted({out / (c.stem + '.c.o') if c.suffix == '.c' else out / ('_'.join(c.parts[1:]) + '.o') for c in todo})), str(natives / 'libSDL3.dylib'), '-lcurl', '-lresolv', '-licucore',
+def link(program):
+    exe = root / 'build' / f'mac-{program}'
+    r = subprocess.run(['clang++', '-mmacosx-version-min=13.3', *map(str, sorted({out / (c.stem + '.c.o') if c.suffix == '.c' else out / ('_'.join(c.parts[1:]) + '.o') for c in plan[program]})), str(natives / 'libSDL3.dylib'), '-lcurl', '-lresolv', '-licucore',
                     *[w for f in ('AppKit', 'Foundation', 'CoreFoundation', 'CoreGraphics', 'Security', 'ImageIO', 'UniformTypeIdentifiers') for w in ('-framework', f)], '-Wl,-rpath,@executable_path/../Frameworks', '-Wl,-dead_strip', '-o', str(exe)], capture_output=True, encoding='utf-8', errors='replace')
-print(r.stderr[-6000:]); print('이어짐' if r.returncode == 0 else '잇지 못함', exe.name, exe.stat().st_size if exe.exists() else ''); sys.exit(r.returncode)
+    print(r.stderr[-6000:]); print('이어짐' if r.returncode == 0 else '잇지 못함', exe.name, exe.stat().st_size if exe.exists() else ''); return r.returncode
+sys.exit([link(p) for p in able][0])

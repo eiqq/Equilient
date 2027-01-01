@@ -14,12 +14,19 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: python3 dev/tools/mac_build.py
+      - run: python3 dev/tools/mac_build.py client verify_login verify_instances verify_extras verify_signing verify_log verify_update verify_server_packs
       - run: |  # does it start at all
           install_name_tool -add_rpath @executable_path/mac-natives build/mac-client 2>/dev/null || true
           codesign -f -s - build/mac-client
           otool -L build/mac-client | head -20
           build/mac-client -version
+      - name: checks that need nothing from the game
+        run: |
+          for t in login instances extras signing log update server_packs; do
+            [ -x build/mac-verify_$t ] || { echo "== $t: not built"; continue; }
+            install_name_tool -add_rpath @executable_path/mac-natives build/mac-verify_$t; codesign -f -s - build/mac-verify_$t 2>/dev/null
+            echo "== $t"; perl -e 'alarm 60; exec @ARGV' build/mac-verify_$t 2>&1 | tail -25 || true
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: mac-client
