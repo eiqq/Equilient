@@ -301,6 +301,38 @@ struct Checks {
         book.handle(host,decode(lines[8]));
         panel.pressed({110,105,1});
         check(book.size()==0 && sent.empty(),"삭제");
+        {   // 닫혔지만 아직 지워지지 않은 책 (ScreenStack::leaving) 은 새 조합법에 "봤다"고 답하지 않는다
+            const Packet open{packets::play_in::RECIPE_BOOK_SETTINGS,{1,0,0,0,0,0,0,0}};
+            auto fresh = decode(lines[1]);
+            fresh.body[fresh.body.size()-2] = 2;  // 새것 표시
+            const auto seen = [&] {
+                Writer id;
+                id.varint(packets::play_out::RECIPE_BOOK_SEEN_RECIPE);
+                const std::string head = hex(id.data);
+                const auto n = std::count_if(sent.begin(),sent.end(),[&](const std::string& p){return p.compare(0,head.size(),head)==0;});
+                sent.clear();
+                return int(n);
+            };
+            auto late = std::make_unique<RecipePanel>(host);
+            book.handle(host,open), book.handle(host,fresh);
+            check(seen()==0,"뜨기 전의 새 조합법");
+            late->layout(500,300);
+            check(seen()==1,"뜬 책은 새 조합법을 봤다고 한다");
+            book.handle(host,fresh);
+            check(seen()==1,"떠 있는 동안 온 새 조합법");
+            late->closed();
+            book.handle(host,fresh);
+            check(seen()==0,"닫힌 책은 답하지 않는다");
+            late->layout(500,300);
+            check(seen()==1,"다시 뜨면 한 번");
+            late->closed();
+            RecipePanel next(host);
+            next.layout(500,300);
+            seen();
+            late.reset();
+            book.handle(host,fresh);
+            check(seen()==1,"앞의 책이 지워져도 지금 책이 답한다");
+        }
         std::ifstream soundFile(path.parent_path()/"sounds.tsv");
         if (!soundFile) throw std::runtime_error("sounds.tsv 없음");
         for (std::string line; std::getline(soundFile,line);) {
