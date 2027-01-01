@@ -114,7 +114,7 @@ Connection::~Connection() {
             closing = true;
         }
         room.notify_one();
-        shutdown(sock, SD_BOTH);  // 기다리던 recv 가 끝난다
+        shutdown(sock, SD_BOTH);  // 서버에 알린다
         reader.join();
     }
     closesocket(sock);
@@ -204,7 +204,11 @@ void Connection::startReading(std::function<void(Packet&)> prepare) {
         try {
             for (;;) {
                 Packet p;
-                if (!read(p, 60000)) continue;
+                if (!read(p, 100)) {  // 우리가 닫은 것은 WSAPoll 을 깨우지 않는다. 서버가 멈춰 답하지 않아도 나갈 수 있게 자주 본다
+                    std::lock_guard guard(lock);
+                    if (closing) return;
+                    continue;
+                }
                 if (prepare) prepare(p), p.at = std::chrono::steady_clock::now();
                 std::unique_lock guard(lock);
                 room.wait(guard, [this] { return closing || waiting < 64 << 20; });  // 주 스레드가 오래 멈춰 있으면 더 받지 않는다

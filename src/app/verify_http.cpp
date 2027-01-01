@@ -15,6 +15,7 @@
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <future>
 #include <thread>
 
 #pragma comment(lib, "ws2_32")
@@ -65,6 +66,25 @@ bool ends(bool broken) {
     } catch (const ConnectionClosed& e) { right = e.reset == broken; }
     server.join();
     return got && right;
+}
+
+// 멈춘 서버에서도 바로 나갈 수 있는가. 그런 서버는 우리가 닫은 것에 답하지 않는다
+bool leaves() {
+    const SOCKET door = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int n = sizeof a;
+    if (bind(door, reinterpret_cast<sockaddr*>(&a), n) || listen(door, 1) || getsockname(door, reinterpret_cast<sockaddr*>(&a), &n)) return false;
+    auto c = std::make_unique<Connection>("127.0.0.1", ntohs(a.sin_port));
+    const SOCKET s = accept(door, nullptr, nullptr);
+    c->startReading({});
+    Sleep(100);
+    std::promise<void> left;
+    std::thread player([&] { c.reset(), left.set_value(); });
+    const bool quick = left.get_future().wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    closesocket(s), closesocket(door);  // 서버가 닫으면 늘 풀린다
+    player.join();
+    return quick;
 }
 
 // 주 스레드가 서버 팩을 읽느라 손을 놓고 있어도 살아 있느냐는 물음에 답하는가 (Session::reading). 답이 없으면 서버가 30초쯤에 끊는다
@@ -207,6 +227,7 @@ int main(int argc, char** argv) try {
         else if (!wrong.empty()) bad++, std::printf("다름: %s · %s\n", name.substr(0, 90).c_str(), wrong.c_str());
     }
     if (!answersWhileBusy()) bad++, std::puts("다름: 바쁜 동안 서버의 물음에 답하지 않음");
+    if (!leaves()) bad++, std::puts("다름: 답하지 않는 서버에서 바로 나가지 못함");
     for (const bool broken : {false, true}) if (!ends(broken)) bad++, std::printf("다름: 연결이 %s\n", broken ? "끊김" : "닫힘");
     std::printf("경우 %d개, 다른 것 %d개, 바닐라에서는 안 되는데 우리는 되는 것 %d개\n", count, bad, easier);
     return bad != 0 || count == 0;
