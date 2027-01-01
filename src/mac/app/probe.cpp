@@ -3,6 +3,7 @@
 #include "../../crypto.h"
 #include "../../gpu.h"
 #include "../../http.h"
+#include "../../view_window.h"
 #include "../../window.h"
 
 #include <cstdio>
@@ -64,7 +65,13 @@ int wmain(int, wchar_t**) try {
     std::printf("device ok: %s, %s, %s\n", gpu.name.c_str(), gpu.vendor.c_str(), gpu.driver.c_str()), std::fflush(stdout);
     gpu::Swapchain screen(device, window.createSurface(device.instance()));
     const auto color = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, 320, 180, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-    for (int i = 0; i < 240; i++) {
+    auto other = std::make_unique<ViewWindow>(device, "Probe to look at", std::pair(660, 60), 320, 180, false);  // 둘째 창 (session:detach)
+    const auto green = device.createTexture(VK_FORMAT_R8G8B8A8_UNORM, 320, 180, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    int both = 0;
+    for (int i = 0; i < 600; i++) {
+        if (i == 540) other->poke("close");
+        if (other && other->closed) other.reset(), check(both > 30, "the second window is shown, then closes alone");
+        if (const auto at = other ? other->size() : std::pair(0, 0); at.first > 0 && i % 2) device.clear(*green, .2f, 1, .4f, 1), other->present(*green), both++;
         window.poll();
         device.clear(*color, .2f, .6f, 1, 1);
         const auto [w, h] = window.size();
@@ -73,7 +80,8 @@ int wmain(int, wchar_t**) try {
     device.clear(*color, .2f, .6f, 1, 1);
     const auto seen = device.read(*color);
     const bool right = seen.size() == 320 * 180 * 4 && seen[0] == 51 && seen[1] == 153 && seen[2] == 255;
-    std::printf("240 frames shown (%s), pixel %d %d %d: %s\n", screen.mode(), seen[0], seen[1], seen[2], right ? "PASS" : "FAIL");
+    std::printf("second window: %d frames\n", both), check(!other, "nothing of it is left");
+    std::printf("600 frames shown (%s), pixel %d %d %d: %s\n", screen.mode(), seen[0], seen[1], seen[2], right ? "PASS" : "FAIL");
     return right && !wrong ? 0 : 1;
 } catch (const std::exception& e) {
     return std::printf("FAIL: %s\n", e.what()), 1;

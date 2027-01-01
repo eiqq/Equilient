@@ -46,7 +46,8 @@ int monitors(lua_State* l) {
     const auto text = [&](const char* key, const std::string& value) { lua_pushlstring(l, value.data(), value.size()), lua_setfield(l, -2, key); };
     int n = 0;
     for (const Monitor& m : WindowHost::now->monitors()) {
-        lua_createtable(l, 0, 6);
+        lua_createtable(l, 0, 8);
+        lua_pushinteger(l, m.x), lua_setfield(l, -2, "x"), lua_pushinteger(l, m.y), lua_setfield(l, -2, "y");
         text("id", m.id), text("name", m.name);
         lua_pushinteger(l, m.width), lua_setfield(l, -2, "width"), lua_pushinteger(l, m.height), lua_setfield(l, -2, "height");
         lua_pushnumber(l, double(m.rate)), lua_setfield(l, -2, "rate");

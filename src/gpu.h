@@ -221,15 +221,18 @@ private:
 // 창에 내보내기. 그림을 위아래로 뒤집어 옮긴다 (바닐라 VulkanGpuSurface)
 class Swapchain {
 public:
-    Swapchain(Device& device, VkSurfaceKHR surface);  // surface 는 여기서 지운다
+    // surface 는 여기서 지운다. aside: 곁의 창이다. 모니터를 기다리지 않고(보낼 자리가 없으면 그 장은 거른다), 그 창만의 오류는 던지지 않고 broken 으로 알린다
+    Swapchain(Device& device, VkSurfaceKHR surface, bool aside = false);
     ~Swapchain();
     Swapchain(const Swapchain&) = delete;
     void present(const Texture& image, int windowWidth, int windowHeight, bool vsync);  // 제출까지 한다. 창 크기가 바뀌면 알아서 다시 만든다
     const char* mode() const { return chosen; }
+    std::atomic<bool> broken{false};  // 더 내보낼 수 없다
 
 private:
     Device& device;
     VkSurfaceKHR surface;
+    const bool aside;
     VkSwapchainKHR chain = VK_NULL_HANDLE;
     std::vector<VkImage> images;
     std::vector<VkSemaphore> acquired, rendered;

@@ -1298,7 +1298,7 @@ void Device::trim() {
     }
 }
 
-Swapchain::Swapchain(Device& dev, VkSurfaceKHR s) : device(dev), surface(s) {
+Swapchain::Swapchain(Device& dev, VkSurfaceKHR s, bool side) : device(dev), surface(s), aside(side) {
     VkBool32 supported = VK_FALSE;
     vkGetPhysicalDeviceSurfaceSupportKHR(device.impl().physical, device.impl().family, surface, &supported);
     if (!supported) throw std::runtime_error("This graphics card cannot draw to the window");
@@ -1391,9 +1391,10 @@ void Swapchain::show(VkCommandBuffer cmd, VkFence fence, VkImage image, int imag
     std::uint32_t index = 0;
     const std::size_t turn = frame++;
     const VkSemaphore wait = acquired[turn % acquired.size()];
-    const VkResult got = vkAcquireNextImageKHR(d.device, chain, UINT64_MAX, wait, VK_NULL_HANDLE, &index);
-    if (got == VK_ERROR_OUT_OF_DATE_KHR) {
-        stale = true;
+    const VkResult got = vkAcquireNextImageKHR(d.device, chain, aside ? 0 : UINT64_MAX, wait, VK_NULL_HANDLE, &index);
+    if (got == VK_ERROR_OUT_OF_DATE_KHR || (aside && got != VK_SUCCESS && got != VK_SUBOPTIMAL_KHR && got != VK_ERROR_DEVICE_LOST)) {
+        if (got == VK_ERROR_OUT_OF_DATE_KHR) stale = true;
+        else if (got != VK_NOT_READY && got != VK_TIMEOUT) broken = true;
         return check(vkQueueSubmit(d.queue, 1, &submit, fence), "명령 제출");
     }
     if (got != VK_SUBOPTIMAL_KHR) check(got, "화면 버퍼 얻기");
@@ -1446,6 +1447,7 @@ void Swapchain::show(VkCommandBuffer cmd, VkFence fence, VkImage image, int imag
     const VkResult shown = vkQueuePresentKHR(d.queue, &info);
     if (shown == VK_ERROR_OUT_OF_DATE_KHR) stale = true;  // 다음 프레임에 다시 만든다
     else if (shown == VK_SUBOPTIMAL_KHR) stale = frame - born > 60;  // 새로 만들어도 그렇다는 드라이버에서 프레임마다 다시 만들지 않게
+    else if (aside && shown != VK_SUCCESS && shown != VK_ERROR_DEVICE_LOST) broken = true;
     else check(shown, "화면에 내보내기");
 }
 

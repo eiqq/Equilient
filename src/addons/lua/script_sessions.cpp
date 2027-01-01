@@ -20,6 +20,7 @@ int push(lua_State* l, const Tab& t) {
     text("name", t.name), text("address", t.address), text("state", t.state);
     lua_pushboolean(l, t.front), lua_setfield(l, -2, "front");
     if (t.replay) lua_pushboolean(l, 1), lua_setfield(l, -2, "replay");
+    if (t.window) lua_pushboolean(l, 1), lua_setfield(l, -2, "window");
     lua_pushinteger(l, t.unread), lua_setfield(l, -2, "unread");
     if (!t.reason.empty()) text("reason", t.reason);
     luaL_setmetatable(l, kSession);
@@ -247,6 +248,29 @@ int picture(lua_State* l) {
     return name.empty() ? lua_pushnil(l) : (void)lua_pushlstring(l, name.data(), name.size()), 1;
 }
 
+int detach(lua_State* l) {  // 보기만 하는 창. 그 안에서 노는 창은 없다
+    const int id = which(l);
+    luaL_checktype(l, 2, LUA_TTABLE);
+    TabWindow how;
+    const bool view = option(l, 2, "view") && lua_isboolean(l, -1) && lua_toboolean(l, -1);
+    lua_settop(l, 2);
+    luaL_argcheck(l, view, 2, "only windows to look at can be opened. Say {view = true}");
+    const auto number = [&](const char* key, int& value, int least, int most) { return option(l, 2, key) && (value = whole(l, -1, least, most), lua_pop(l, 1), true); };
+    std::pair<int, int> at;
+    const bool x = number("x", at.first, -32768, 32767), y = number("y", at.second, -32768, 32767);
+    luaL_argcheck(l, x == y, 2, "'x' and 'y' belong together");
+    if (x) how.at = at;
+    number("width", how.width, 160, 7680), number("height", how.height, 90, 4320), number("distance", how.distance, 2, 32), number("fps", how.fps, 1, 240);
+    if (option(l, 2, "hud")) how.hud = lua_toboolean(l, -1), lua_pop(l, 1);
+    const std::string why = TabHost::now ? TabHost::now->detach(id, how) : "closed";
+    if (why.empty()) return answer(l, true);
+    return lua_pushboolean(l, 0), lua_pushlstring(l, why.data(), why.size()), 2;
+}
+int attach(lua_State* l) {
+    const int id = which(l);
+    return answer(l, TabHost::now && TabHost::now->attach(id));
+}
+
 template <class Push> void tell(Script::Event what, Push&& arguments) {
     for (Running* r = runningHead; r; r = r->next)
         if (Script* s = r->script.get(); s && !r->stale && r->view() && s->wants(what)) s->fire(what, arguments);
@@ -350,7 +374,7 @@ int status(lua_State* l) {
 void openSessions(lua_State* l) {
     library(l, "transfer", {{"target", safe<target>}, {"go", safe<go>}, {"cancel", safe<cancel>}, {"stay", safe<stay>}, {"status", safe<status>}});
     library(l, "sessions", {{"open", safe<open>}, {"list", safe<list>}, {"get", safe<get>}, {"current", safe<current>}, {"show", safe<show>}, {"close", safe<close>}, {"chat", safe<chat>},
-                            {"volume", safe<volume>}, {"picture", safe<picture>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}, {"time", safe<time>}, {"speed", safe<speed>}, {"length", safe<length>}, {"export", safe<film>}});
+                            {"volume", safe<volume>}, {"picture", safe<picture>}, {"detach", safe<detach>}, {"attach", safe<attach>}, {"rename", safe<rename>}, {"move", safe<move>}, {"reconnect", safe<reconnect>}, {"bar", safe<bar>}, {"time", safe<time>}, {"speed", safe<speed>}, {"length", safe<length>}, {"export", safe<film>}});
     luaL_newmetatable(l, kFilm);
     lua_createtable(l, 0, 3);
     for (const Entry& e : {Entry{"progress", safe<filmProgress>}, Entry{"state", safe<filmState>}, Entry{"cancel", safe<filmCancel>}}) lua_pushcfunction(l, e.call), lua_setfield(l, -2, e.name);

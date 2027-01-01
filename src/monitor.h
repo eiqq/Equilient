@@ -9,6 +9,7 @@ struct Monitor {
     int width = 0, height = 0;
     float rate = 0;        // 초당 새로 그리는 횟수
     bool current = false;  // 지금 창이 있는 곳
+    int x = 0, y = 0;      // 모니터를 모두 이은 자리에서 왼쪽 위
 };
 
 }  // namespace mc

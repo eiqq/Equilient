@@ -3236,6 +3236,11 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
             if (id != 2 || !drawn) return {};
             return "equilient:session/2" + (how.live ? "/live " + std::to_string(how.width) + " " + std::to_string(how.height) + " " + std::to_string(how.distance) + " " + std::to_string(how.fps) : std::string());
         }
+        std::string detach(int id, const addons::TabWindow& w) override {
+            tell("window " + (w.at ? std::to_string(w.at->first) + "," + std::to_string(w.at->second) : std::string("-")) + " " + std::to_string(w.width) + " " + std::to_string(w.height) + " " + std::to_string(w.distance) + " " + std::to_string(w.fps) + (w.hud ? " hud" : ""), id, true);
+            return id == 2 ? "" : "in front";
+        }
+        bool attach(int id) override { return tell("attach", id, id == 2); }
         void bar(bool on) override { line = on; }
     } fake;
     auto* before=std::exchange(addons::TabHost::now,nullptr);
@@ -3324,6 +3329,11 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     fake.drawn=true;
     check(ask(a,"return two:picture()..two:picture{live=true}..tostring(sessions.current():picture{live=true})")=="equilient:session/2equilient:session/2/live 480 270 6 30nil","그림의 이름과 정하지 않은 값");
     check(ask(a,"return two:picture{live=true,width=64,height=36,distance=2,fps=5}")=="equilient:session/2/live 64 36 2 5","크기와 시야와 빠르기");
+    fake.told.clear();
+    check(ask(a,"local ok,why=two:detach{view=true} local no,reason=sessions.detach(1,{view=true,x=-1920,y=40,width=640,height=360,distance=4,fps=10,hud=false}) return tostring(ok)..tostring(why)..tostring(no)..reason..tostring(two:attach())..tostring(sessions.attach(1))")=="truenilfalsein fronttruefalse" &&
+          fake.told=="window - 854 480 10 30 hud 2;window -1920,40 640 360 4 10 1;attach 2;attach 1;","보기만 하는 창: 정하지 않은 값, 정한 값, 안 되는 까닭");
+    check(ask(a,"local function bad(o) return not pcall(two.detach,two,o) end return bad() and bad{} and bad{view=false} and bad{view=0} and bad{view='true'} and bad{view=true,x=1} and bad{view=true,width=159} and bad{view=true,height=89} and bad{view=true,distance=33} and bad{view=true,fps=0}")=="true","창의 한도");
+    fake.all[1].window=true, check(ask(a,"return sessions.get(2).window==true and sessions.get(1).window==nil")=="true","창이 있는 세션"), fake.all[1].window=false;
     check(ask(a,"local function bad(o) return not pcall(two.picture,two,o) end return bad{width=15} and bad{height=721} and bad{distance=17} and bad{fps=0} and bad(1)")=="true","한도");
     ask(a,"heard={} client.on('session',function(s) heard[#heard+1]=s.kind..s.id..s.state end) client.on('session_chat',function(s,text,info) heard[#heard+1]=s.id..text..type(info.line) s:chat('back') end) client.on('session_title',function(s,kind,text) heard[#heard+1]=s.name..kind..text end)");
     check(addons::TabHost::event && addons::TabHost::chat && addons::TabHost::title,"듣는 자리가 이어져 있다");
@@ -3789,7 +3799,7 @@ static void gameWindow(Desktop& d, lua::Script& a, lua::Script& b) {
     a.inKey = false, a.runningCommand = true;
     check(ask(a, "window.mode('exclusive') return window.mode()") == "exclusive", "명령어로도 바꾼다");
     a.runningCommand = false, fake.told.clear();
-    check(ask(a, "local m=window.monitors() return #m==2 and m[1].current and not m[2].current and m[2].id=='One #2' and m[2].name=='One' and m[2].width==1920 and m[2].height==1080 and m[2].rate==60") == "true", "모니터의 칸");
+    check(ask(a, "local m=window.monitors() return #m==2 and m[1].current and not m[2].current and m[2].id=='One #2' and m[2].name=='One' and m[2].width==1920 and m[2].height==1080 and m[2].rate==60 and m[1].x==0 and m[2].y==0") == "true", "모니터의 칸");
     ask(a, "window.start('windowed') window.start(nil) window.flash()");
     ask(a, "window.start('borderless',{join=true}) window.start(nil,{join=true}) window.start('exclusive',{join=false}) window.start(nil,nil)");
     check(ask(a, "return pcall(window.start,'borderless',true)") == "false" && ask(a, "return pcall(window.start,'borderless',{join=1})") == "false" && ask(a, "return pcall(window.start)") == "false", "들어갈 때의 모양: 잘못된 값");
