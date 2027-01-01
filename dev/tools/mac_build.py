@@ -52,7 +52,7 @@ def compile(c):
     return c, [l for l in r.stderr.splitlines() if ' error: ' in l]
 
 programs = sys.argv[1:] or ['client']  # 첫째가 본체다. 나머지(검사)는 안 되어도 본체는 만든다
-plan = {p: units(S / 'app' / f'{p}.cpp') for p in programs}; todo = list(dict.fromkeys(c for u in plan.values() for c in u))
+plan = {p: units(next(f for f in (S / 'mac/app' / f'{p}.cpp', S / 'app' / f'{p}.cpp') if f.exists())) for p in programs}; todo = list(dict.fromkeys(c for u in plan.values() for c in u))
 with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool: done = list(pool.map(compile, todo))
 bad = sorted([(len(e), c.as_posix(), e) for c, e in done if e], reverse=True)
 print(f'파일 {len(todo)}개 가운데 {len(bad)}개가 컴파일되지 않음, 오류 {sum(b[0] for b in bad)}개')

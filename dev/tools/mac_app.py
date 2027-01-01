@@ -1,7 +1,7 @@
 # 맥의 앱을 묶는다. 게임에서 뽑은 표는 GitHub 에 올리지 않으므로 둘로 나뉜다
 #   python3 dev/tools/mac_app.py make <본체들이 있는 폴더> <나올 폴더>      맥에서: 표 없이 묶고 서명한다. 폴더에 mac-client-<버전> 과 라이브러리
 #   python dev/tools/mac_app.py fill <앱.zip> <Equilient.exe> <나올.zip>  아무 데서나: 나눠 주는 exe 에 담긴 표를 넣고, 서명에 적힌 그 파일의 해시만 맞춘다
-import hashlib, io, pathlib, plistlib, re, struct, subprocess, sys, zipfile
+import hashlib, io, pathlib, plistlib, re, struct, subprocess, sys, time, zipfile
 root = pathlib.Path(__file__).resolve().parents[2]
 NAME, VERSION = (re.search(rf'{k} "(.+?)"', (root / 'src/app_name.h').read_text(encoding='utf-8'))[1] for k in ('APP_NAME', 'APP_VERSION'))
 versions = re.findall(r'"([\d.]+)"', re.search(r'kVersions\[\]\{(.*?)\}', (root / 'src/version.h').read_text(encoding='utf-8'))[1])
@@ -21,6 +21,7 @@ def make(parts, to):
     app = to / f'{NAME}.app/Contents'; run = lambda *a: subprocess.run(list(map(str, a)), check=True)
     for d in ('MacOS', 'Frameworks', 'Resources'): (app / d).mkdir(parents=True)
     for v in versions: (app / 'MacOS' / (NAME if v == versions[0] else f'{NAME}-{v}')).write_bytes((parts / f'mac-client-{v}').read_bytes())
+    assert len(list(parts.glob('*.dylib'))) == 5, '라이브러리가 모자람'
     for l in parts.glob('*.dylib'): (app / 'Frameworks' / l.name).write_bytes(l.read_bytes())
     (app / 'Resources/bundle.zip').write_bytes(b'empty'); (app / 'Resources/app.icns').write_bytes(icns((root / 'src/app/client.ico').read_bytes()))
     (app / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleName': NAME, 'CFBundleDisplayName': NAME, 'CFBundleExecutable': NAME, 'CFBundleIdentifier': 'io.github.eiqq.equilient', 'CFBundleIconFile': 'app', 'CFBundlePackageType': 'APPL', 'CFBundleInfoDictionaryVersion': '6.0',
@@ -37,6 +38,7 @@ def fill(app, exe, out):
     for need in ('bundle.txt', *(f'data/{v}/{n}' for v in versions for n in ('version.tsv', 'detail_spawn_ids.tsv'))): assert need in names, need
     with zipfile.ZipFile(made, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as b:
         for n in names: b.writestr(zipfile.ZipInfo(n, (2026, 1, 1, 0, 0, 0)), have.read(n), zipfile.ZIP_DEFLATED, 9)
+        b.writestr(zipfile.ZipInfo('built.txt', (2026, 1, 1, 0, 0, 0)), str(int(time.time())))  # 새 판이 나왔는지 이것으로 견준다 (mac_patch.py 의 update.cpp)
     data = made.getvalue(); seal = files[SEAL][0]; listed = plistlib.loads(seal)
     was = listed['files']['Resources/bundle.zip']; old = hashlib.sha1(files[BUNDLE][0]).digest(); assert was == old, '서명에 적힌 것이 다른 모양임'
     listed['files']['Resources/bundle.zip'] = hashlib.sha1(data).digest()

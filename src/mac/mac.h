@@ -13,6 +13,8 @@ std::filesystem::path body(const std::filesystem::path& exe, const std::string& 
 unsigned long run(const std::filesystem::path& program, const std::wstring& args, bool wait);
 std::wstring args(int argc, wchar_t** argv);                     // 받은 것을 그대로 넘겨줄 글로
 PFN_vkVoidFunction (*vulkan())(VkInstance, const char*);           // 앱 안의 MoltenVK 에서. 없으면 빈 것
+void hold(const std::filesystem::path& file);                    // 끌 때까지 쓰는 중이라고 표시한다
+bool idle(const std::filesystem::path& file);                    // 쓰는 중이라고 표시한 프로그램이 없다
 bool watched();                                                  // 터미널이나 파일로 적고 있나
 void progress(const char* title, const char* text, const std::atomic<std::int64_t>& done, const std::atomic<std::int64_t>& total, const std::atomic<bool>& finished, std::atomic<bool>& stop);  // 게임 파일을 받는 동안의 창
 }  // namespace mc::mac

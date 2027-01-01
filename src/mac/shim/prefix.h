@@ -25,7 +25,7 @@
 #define _stricmp strcasecmp
 #define _strnicmp strncasecmp
 #define _fileno fileno
-#define _dup2 dup2
+inline int _dup2(int from, int to) { return dup2(from, to) < 0 ? -1 : 0; }  // 윈도우의 것은 되면 0 이다
 #define swprintf_s(to, ...) swprintf((to), sizeof(to) / sizeof *(to), __VA_ARGS__)
 #define sscanf_s sscanf
 #define _mkgmtime timegm

@@ -5,8 +5,10 @@
 #import <AppKit/AppKit.h>
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <stdexcept>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -55,6 +57,13 @@ PFN_vkVoidFunction (*vulkan())(VkInstance, const char*) {
     void* h = dlopen((macNatives() + "/libMoltenVK.dylib").c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!h) std::fprintf(stderr, "%s\n", dlerror());
     return h ? reinterpret_cast<PFN_vkVoidFunction (*)(VkInstance, const char*)>(dlsym(h, "vkGetInstanceProcAddr")) : nullptr;
+}
+void hold(const fs::path& file) { if (const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0) flock(fd, LOCK_SH | LOCK_NB); }
+bool idle(const fs::path& file) {
+    const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    const bool free = fd < 0 || !flock(fd, LOCK_EX | LOCK_NB);
+    if (fd >= 0) close(fd);
+    return free;
 }
 bool watched() {
     struct stat s{};

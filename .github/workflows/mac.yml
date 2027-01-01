@@ -20,13 +20,27 @@ jobs:
       MCV: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@v4
-      - run: python3 dev/tools/mac_build.py client ${{ matrix.version == '26.3' && 'verify_login verify_instances verify_extras verify_signing verify_server_packs' || '' }}
+      - run: python3 dev/tools/mac_build.py client ${{ matrix.version == '26.3' && 'verify_login verify_instances verify_extras verify_signing verify_server_packs probe' || '' }}
       - name: does it start at all
         run: |
           otool -L build/mac-client | head -20
           for f in build/mac-natives/*.dylib; do otool -D "$f"; done
           install_name_tool -add_rpath @executable_path/mac-natives build/mac-client; codesign -f -s - build/mac-client
           build/mac-client -version
+      - name: a window and the graphics device
+        if: matrix.version == '26.3'
+        run: |
+          install_name_tool -add_rpath @executable_path/mac-natives build/mac-probe; codesign -f -s - build/mac-probe
+          (sleep 3; screencapture -x build/mac-probe.png) &
+          perl -e 'alarm 60; exec @ARGV' build/mac-probe || echo "probe ended with $?"
+          wait; ls -la build/mac-probe.png || true
+      - uses: actions/upload-artifact@v4
+        if: matrix.version == '26.3'
+        with:
+          name: probe
+          path: build/mac-probe.png
+          if-no-files-found: ignore
+          retention-days: 3
       - name: checks that need nothing from the game
         if: matrix.version == '26.3'
         run: |

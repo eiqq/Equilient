@@ -37,6 +37,7 @@ std::size_t onHeader(char* p, std::size_t, std::size_t n, void* to) {
     Node& r = *static_cast<Node*>(to);
     if (n >= 5 && !std::memcmp(p, "HTTP/", 5)) r.raw.clear();  // 100 Continue 나 프록시의 것 다음에 진짜가 온다
     r.raw.append(p, n);
+    if (n <= 2 && r.raw.size() > 12 && r.raw[9] != '1') r.headed = true;  // 빈 줄: 머리글이 끝났다. 1xx 면 다음 것을 기다린다
     return n;
 }
 std::size_t onBody(char* p, std::size_t, std::size_t n, void* to) {
@@ -91,7 +92,7 @@ BOOL WinHttpReceiveResponse(HINTERNET h, void*) {  // 여기서 보내고, 머�
     const std::string host = r.host.find(':') != std::string::npos && r.host[0] != '[' ? "[" + r.host + "]" : r.host;
     const std::string url = (r.secure ? "https://" : "http://") + host + ":" + std::to_string(r.port) + (r.path.empty() ? "/" : r.path);
     for (const char* none : {"Expect:"}) if (curl_slist* more = curl_slist_append(r.headers, none)) r.headers = more;
-    curl_easy_setopt(c, CURLOPT_URL, url.c_str()), curl_easy_setopt(c, CURLOPT_PATH_AS_IS, 1L), curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L), curl_easy_setopt(c, CURLOPT_USERAGENT, r.agent.c_str());
+    curl_easy_setopt(c, CURLOPT_URL, url.c_str()), curl_easy_setopt(c, CURLOPT_PATH_AS_IS, 1L), curl_easy_setopt(c, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L), curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L), curl_easy_setopt(c, CURLOPT_USERAGENT, r.agent.c_str());
     curl_easy_setopt(c, CURLOPT_HTTP_VERSION, long(CURL_HTTP_VERSION_1_1)), curl_easy_setopt(c, CURLOPT_HTTPHEADER, r.headers), curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, r.secure ? "https" : "http");
     if (r.direct) curl_easy_setopt(c, CURLOPT_PROXY, "");

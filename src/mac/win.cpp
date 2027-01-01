@@ -1,4 +1,6 @@
 // 맥의 빌드에서만: shim/windows.h 의 몸통
+#include <sys/clonefile.h>
+#include <atomic>
 #include <windows.h>
 #include <psapi.h>
 #include <windns.h>
@@ -53,6 +55,7 @@ struct Object {
 };
 Object* of(HANDLE h) { return static_cast<Object*>(h); }
 bool real(HANDLE h) { return h && h != INVALID_HANDLE_VALUE; }
+int fdOf(HANDLE h) { return real(h) ? of(h)->fd : -1; }
 DWORD kindOf(const struct stat& s) { return S_ISLNK(s.st_mode) ? FILE_ATTRIBUTE_REPARSE_POINT : S_ISDIR(s.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL; }
 FILETIME timeOf(const struct stat& s) {
     const ULONGLONG t = (ULONGLONG(s.st_mtimespec.tv_sec) + 11644473600ull) * 10000000ull + ULONGLONG(s.st_mtimespec.tv_nsec) / 100;
@@ -94,19 +97,20 @@ HANDLE CreateFileW(const WinPath& at, DWORD access, DWORD share, void*, DWORD ho
 BOOL CloseHandle(HANDLE h) {
     if (!real(h)) return FALSE;
     Object* o = of(h);
-    if (o->doomed) o->at.empty() || unlink(o->at.c_str()) == 0 || rmdir(o->at.c_str());
+    if (struct stat mine{}, now{}; o->doomed && !fstat(o->fd, &mine) && !lstat(o->at.c_str(), &now) && mine.st_ino == now.st_ino && mine.st_dev == now.st_dev)  // 그사이 다른 것이 그 이름을 차지했으면 두고 간다
+        unlink(o->at.c_str()) == 0 || rmdir(o->at.c_str());
     if (o->dir) closedir(o->dir);
     if (o->fd >= 0) close(o->fd);
     return delete o, TRUE;
 }
 BOOL ReadFile(HANDLE h, void* out, DWORD n, DWORD* done, void*) {
-    const ssize_t got = read(of(h)->fd, out, n);
+    const ssize_t got = read(fdOf(h), out, n);
     *done = got > 0 ? DWORD(got) : 0;
     return got >= 0 || fail();
 }
 BOOL WriteFile(HANDLE h, const void* data, DWORD n, DWORD* done, void*) {
     for (*done = 0; *done < n;) {
-        const ssize_t put = write(of(h)->fd, static_cast<const char*>(data) + *done, n - *done);
+        const ssize_t put = write(fdOf(h), static_cast<const char*>(data) + *done, n - *done);
         if (put < 0 && errno == EINTR) continue;
         if (put <= 0) return fail(put ? errno : ENOSPC);
         *done += DWORD(put);
@@ -114,27 +118,36 @@ BOOL WriteFile(HANDLE h, const void* data, DWORD n, DWORD* done, void*) {
     return TRUE;
 }
 BOOL SetFilePointerEx(HANDLE h, LARGE_INTEGER to, LARGE_INTEGER* now, DWORD from) {
-    const off_t at = lseek(of(h)->fd, to.QuadPart, from == FILE_BEGIN ? SEEK_SET : from == FILE_CURRENT ? SEEK_CUR : SEEK_END);
+    const off_t at = lseek(fdOf(h), to.QuadPart, from == FILE_BEGIN ? SEEK_SET : from == FILE_CURRENT ? SEEK_CUR : SEEK_END);
     if (now) now->QuadPart = at;
     return at >= 0 || fail();
 }
-BOOL SetEndOfFile(HANDLE h) { return ftruncate(of(h)->fd, lseek(of(h)->fd, 0, SEEK_CUR)) == 0 || fail(); }
-BOOL FlushFileBuffers(HANDLE h) { return fsync(of(h)->fd) == 0 || fail(); }
+BOOL SetEndOfFile(HANDLE h) { return ftruncate(fdOf(h), lseek(fdOf(h), 0, SEEK_CUR)) == 0 || fail(); }
+BOOL FlushFileBuffers(HANDLE h) { return fsync(fdOf(h)) == 0 || fail(); }
 BOOL GetFileSizeEx(HANDLE h, LARGE_INTEGER* size) {
     struct stat s{};
-    return fstat(of(h)->fd, &s) ? fail() : (size->QuadPart = s.st_size, true);
+    return fstat(fdOf(h), &s) ? fail() : (size->QuadPart = s.st_size, true);
 }
 DWORD GetFileType(HANDLE h) {
     struct stat s{};
-    return !fstat(of(h)->fd, &s) && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? FILE_TYPE_DISK : FILE_TYPE_UNKNOWN;
+    return !fstat(fdOf(h), &s) && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? FILE_TYPE_DISK : FILE_TYPE_UNKNOWN;
 }
 BOOL GetFileInformationByHandle(HANDLE h, BY_HANDLE_FILE_INFORMATION* out) {
     struct stat s{};
-    return fstat(of(h)->fd, &s) ? fail() : (fill(*out, s), out->nNumberOfLinks = S_ISDIR(s.st_mode) ? 1 : s.st_nlink, true);
+    return fstat(fdOf(h), &s) ? fail() : (fill(*out, s), out->nNumberOfLinks = S_ISDIR(s.st_mode) ? 1 : s.st_nlink, true);
 }
 BOOL SetFileInformationByHandle(HANDLE h, FILE_INFO_BY_HANDLE_CLASS what, void* data, DWORD) {
     Object* o = of(h);
-    if (what == FileDispositionInfo) return o->doomed = static_cast<FILE_DISPOSITION_INFO*>(data)->DeleteFile != 0, TRUE;
+    if (what == FileDispositionInfo) {
+        const bool doom = static_cast<FILE_DISPOSITION_INFO*>(data)->DeleteFile != 0;
+        struct stat s{};
+        if (doom && !fstat(o->fd, &s)) {
+            std::error_code none;
+            if (S_ISDIR(s.st_mode) && !fs::is_empty(o->at, none)) return last = 145, FALSE;            // ERROR_DIR_NOT_EMPTY
+            if (S_ISREG(s.st_mode) && flock(o->fd, LOCK_EX | LOCK_NB)) return fail(EWOULDBLOCK);  // 다른 창이 쓰고 있다
+        }
+        return o->doomed = doom, TRUE;
+    }
     auto* info = static_cast<FILE_RENAME_INFO*>(data);
     const std::string to = fs::path(std::wstring(info->FileName, info->FileNameLength / sizeof(wchar_t))).string();
     if (renamex_np(o->at.c_str(), to.c_str(), info->ReplaceIfExists ? 0 : RENAME_EXCL)) return fail();
@@ -149,7 +162,13 @@ BOOL GetFileAttributesExW(const WinPath& at, GET_FILEEX_INFO_LEVELS, void* out) 
     return lstat(at.c_str(), &s) ? fail() : (fill(*static_cast<WIN32_FILE_ATTRIBUTE_DATA*>(out), s), true);
 }
 BOOL SetFileAttributesW(const WinPath&, DWORD) { return TRUE; }
-BOOL DeleteFileW(const WinPath& at) { return unlink(at.c_str()) == 0 || fail(); }
+BOOL DeleteFileW(const WinPath& at) {  // 윈도우처럼 누가 쥐고 있는 것은 지우지 않는다: 적는 중인 녹화
+    const int fd = open(at.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    const bool busy = fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK, gone = !busy && unlink(at.c_str()) == 0;
+    const int why = busy ? EWOULDBLOCK : errno;
+    if (fd >= 0) close(fd);
+    return gone || fail(why);
+}
 BOOL MoveFileExW(const WinPath& from, const WinPath& to, DWORD flags) {
     if (to.none) return fail(ENOTSUP);  // 다시 켤 때 지워 달라는 것은 맥에 없다
     return renamex_np(from.c_str(), to.c_str(), flags & MOVEFILE_REPLACE_EXISTING ? 0 : RENAME_EXCL) == 0 || fail();
@@ -186,7 +205,12 @@ BOOL FindNextFileW(HANDLE h, WIN32_FIND_DATAW* out) {
 BOOL FindClose(HANDLE h) { return CloseHandle(h); }
 HANDLE CreateFileMappingW(HANDLE file, void*, DWORD, DWORD, DWORD, const wchar_t*) {
     struct stat s{};
-    const int fd = fstat(of(file)->fd, &s) ? -1 : dup(of(file)->fd);
+    static std::atomic<unsigned> count{0};  // 연 파일을 다른 프로그램이 줄이면 읽다가 죽는다. 디스크를 더 쓰지 않는 사본(APFS)을 떠서 그것을 읽는다
+    const std::string copy = (fs::temp_directory_path() / ("equilient-" + std::to_string(getpid()) + "-" + std::to_string(count++))).string();
+    int fd = fclonefileat(fdOf(file), AT_FDCWD, copy.c_str(), 0) ? -1 : open(copy.c_str(), O_RDONLY | O_CLOEXEC);
+    unlink(copy.c_str());
+    if (fd < 0) fd = dup(fdOf(file));
+    if (fd >= 0 && fstat(fd, &s)) close(fd), fd = -1;
     if (fd < 0) return fail(), nullptr;
     auto* o = new Object{Object::Mapping};
     return o->fd = fd, o->size = s.st_size, o;
@@ -217,6 +241,11 @@ HANDLE named(Object::Kind kind, const wchar_t* name) {
     if (o->fd < 0) return fail(), delete o, nullptr;
     return o;
 }
+struct Gate {  // 이름 있는 것을 만들고 여는 동안 프로그램끼리 한 줄로 선다. 하나가 만들다 만 것을 다른 하나가 보지 않게
+    const int fd = open(shared(L"gate").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    Gate() { if (fd >= 0) flock(fd, LOCK_EX); }
+    ~Gate() { if (fd >= 0) close(fd); }
+};
 bool rung(Object& o) {  // 이름 있는 사건이 울렸나: 파일에 한 글자가 있다
     struct stat s{};
     if (fstat(o.fd, &s) || !s.st_size) return false;
@@ -233,7 +262,9 @@ HANDLE CreateEventW(void*, BOOL manual, BOOL set, const wchar_t* name) {
     if (!h) return nullptr;
     Object* o = of(h);
     o->manual = manual, o->set = set;
-    if (name) {  // 만든 쪽이 모두 사라졌는지는 함께 쥔 잠금으로 안다
+    if (name) {
+        const Gate gate;
+        // 만든 쪽이 모두 사라졌는지는 함께 쥔 잠금으로 안다
         last = flock(o->fd, LOCK_EX | LOCK_NB) ? DWORD(ERROR_ALREADY_EXISTS) : (ftruncate(o->fd, 0), DWORD(0));
         flock(o->fd, LOCK_SH | LOCK_NB);
         if (set) SetEvent(h);
@@ -241,6 +272,7 @@ HANDLE CreateEventW(void*, BOOL manual, BOOL set, const wchar_t* name) {
     return h;
 }
 HANDLE OpenEventW(DWORD, BOOL, const wchar_t* name) {
+    const Gate gate;
     HANDLE h = named(Object::Event, name);
     if (!h) return nullptr;
     if (!flock(of(h)->fd, LOCK_EX | LOCK_NB)) return CloseHandle(h), last = ERROR_FILE_NOT_FOUND, nullptr;  // 아무도 쥐고 있지 않다
@@ -258,7 +290,7 @@ BOOL ResetEvent(HANDLE h) {
     const std::lock_guard guard(o->lock);
     return o->set = false, TRUE;
 }
-BOOL ReleaseMutex(HANDLE h) { return of(h)->held = false, of(h)->fd < 0 || flock(of(h)->fd, LOCK_UN) == 0; }
+BOOL ReleaseMutex(HANDLE h) { return real(h) && (of(h)->held = false, of(h)->fd < 0 || flock(of(h)->fd, LOCK_UN) == 0); }
 DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
     if (!real(h)) return WAIT_FAILED;
     Object* o = of(h);
@@ -269,7 +301,9 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
         return o->set && (o->manual || !(o->set = false));
     };
     for (DWORD past = 0;; past += 5) {
+        errno = 0;
         if (ready()) return WAIT_OBJECT_0;
+        if (o->kind == Object::Mutex && errno != EWOULDBLOCK && errno != EINTR) return fail(), WAIT_FAILED;  // 기다려도 안 될 것
         if (ms != INFINITE && past >= ms) return WAIT_TIMEOUT;
         Sleep(5);
     }
