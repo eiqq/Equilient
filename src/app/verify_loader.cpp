@@ -4734,6 +4734,26 @@ static void port() {
     departures(d,a,b,link);
 }
 
+static void skinSwap() {  // GCB 서버는 리스폰 없이 내 스킨을 바꾼다: 목록에서 뺐다가 새것으로 다시 넣고 SKIN 을 보낸다
+    Bench w;
+    addons::enable({"gcb"});
+    addons::Link link(w.bridge());
+    link.event(addons::Join);
+    const Uuid me = w.game.myUuid;
+    const auto feed = [&](int id, Bytes body) { w.game.handle(State::Play, {id, std::move(body)}); };
+    const auto join = [&](const char* skin) { feed(packets::play_in::PLAYER_INFO_UPDATE, Writer().u8(1).varint(1).uuid(me).utf("Tester").varint(1).utf("textures").utf(skin).boolean(false).data); };
+    const auto worn = [&](const char* skin) { const auto* info = w.game.infoOf(*w.game.entities.find(1)); return info && snbt(info->profile).find(skin) != std::string::npos; };
+    w.game.players.erase(me), join("old-skin");  // 이미 있는 사람을 다시 넣는 것은 바닐라도 듣지 않는다
+    check(worn("old-skin"), "gcb: 처음 스킨");
+    feed(packets::play_in::PLAYER_INFO_REMOVE, Writer().varint(1).uuid(me).data), join("new-skin");
+    check(worn("old-skin"), "gcb: 바닐라처럼 몸은 처음 것을 쥐고 있다");
+    const int before = w.game.playersRevision;
+    const Bytes line = Writer().utf("SKIN").data;
+    link.payload(Writer().utf("minecraft:gcb").raw(line.data(), line.size()).data);
+    check(worn("new-skin") && w.game.playersRevision != before, "gcb: SKIN 이면 새 스킨으로 바뀐다");
+    addons::enable({});
+}
+
 static void roundThree() {
     using C=addons::Controls;
     dependencies();
@@ -7846,6 +7866,7 @@ int main(int argc, char** argv) try {
         fs::create_directories(w.place.home), replays::workers(w.script("all"), {});
         return std::printf("%d/%d\n", count - bad, count), bad ? 1 : 0;
     }
+    if (argc > 1 && !std::strcmp(argv[1], "--skin")) return skinSwap(), std::printf("%d/%d\n", count - bad, count), bad != 0;
     if (argc > 1 && std::string(argv[1]) == "--recordings") {  // 녹화만 빨리
         fs::remove_all(kRoot);
         put(kRoot / "names/kit/addon.json", manifest("kit")), put(kRoot / "names/kit/main.lua", "");
@@ -7860,7 +7881,7 @@ int main(int argc, char** argv) try {
         return bad ? 1 : 0;
     }
     fs::remove_all(kRoot);
-    empty(), packages(), launcher(), game(), expanded(), roundTwo(), original(), roundThree(), port(), roundFour(), moreInterfaces(), replays::all(), resourcePacks(), newExamples(), traps();
+    empty(), packages(), launcher(), game(), expanded(), roundTwo(), original(), roundThree(), skinSwap(), port(), roundFour(), moreInterfaces(), replays::all(), resourcePacks(), newExamples(), traps();
     std::printf("%d/%d\n", count - bad, count);
     return bad ? 1 : 0;
 } catch (const std::exception& e) {

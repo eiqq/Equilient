@@ -383,7 +383,7 @@ class LauncherScreen final : public WidgetScreen {
         dropdown({x - 100, height / 2 - 16, 200, 20}, phrase("Size", "크기"), std::move(sizes), std::clamp(hooks.settings->scale, 0, 6), [this](int i) { hooks.settings->scale = i, hooks.saveSettings(); });
         add<CycleButton>({x - 100, height / 2 + 8, 200, 20}, say("Check for updates at start", "시작할 때 업데이트 확인"), std::vector<Component>{say("OFF", "꺼짐"), say("ON", "켜짐")}, hooks.settings->checkUpdates, [this](int i) { hooks.settings->checkUpdates = i != 0, hooks.saveSettings(); });
         add<CycleButton>({x - 100, height / 2 + 32, 200, 20}, say("Default add-ons", "기본 애드온"), std::vector<Component>{say("OFF", "꺼짐"), say("ON", "켜짐")}, hooks.settings->basics.value_or(true), [this](int i) { hooks.basics(i != 0); })
-            .tooltip = say("GCB, link previews, zoom, longer chat history and ChronoBreak. You switch them on for each instance under Edit. OFF deletes their files, so that no instance has them, and stops their updates.", "GCB, 링크 미리보기, 줌, 긴 채팅 기록, 크로노브레이크입니다. 인스턴스의 편집 화면에서 하나씩 켭니다. 끄면 파일을 지워서 모든 인스턴스에서 사라지고, 업데이트도 받지 않습니다.");
+            .tooltip = say("Turns the utility add-ons that come with Equilient on or off.", "기본적으로 제공되는 유틸리티 애드온을 활성/비활성합니다.");
         setFocus(&add<Button>({x - 100, low, 200, 20}, say("Done", "완료"), [this] { show(Mode::Main); }));
     }
 
