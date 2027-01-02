@@ -31,7 +31,7 @@ struct {  // 흉내 낸 본체
     std::vector<Seen> particles;
     std::vector<std::string> logs;
     std::string metadata;
-    int entity = 0, camera = 0, looked = -1, leads = 0;
+    int entity = 0, camera = 0, looked = -1, leads = 0, renewed = 0;
     bool screen = false;
     int held = -1;
     std::vector<std::string> keys;
@@ -75,7 +75,7 @@ const addons::Host kHost{[](const char* text) { world.logs.push_back(text); },
         world.particles.push_back({hex(wire, size), force != 0, {pos[0], pos[1], pos[2], velocity[0], velocity[1], velocity[2]}});
         return 1;
     },
-    []() -> ParticleEngine* { return nullptr; }, [](int steps, double ahead, int most) { world.leads += steps == 1 && ahead == 1 && most == 3; }};
+    []() -> ParticleEngine* { return nullptr; }, [](int steps, double ahead, int most) { world.leads += steps == 1 && ahead == 1 && most == 3; }, []() { world.renewed++; }};
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -132,7 +132,7 @@ int main(int argc, char** argv) try {
     const auto listen = [&](const std::string& channels) { me->payload("minecraft:register", reinterpret_cast<const std::uint8_t*>(channels.data()), channels.size()); };
     const auto taken = [&] { return std::exchange(world.said, {}); };
     using List = std::vector<std::string>;
-    const List hello{"minecraft:gcb 4.2.0", "minecraft:gcb FEATURE:SKIN", "minecraft:gcb FEATURE:PERSPECTIVE", "minecraft:gcb MODS:minecraft", "minecraft:gcb MODS:gcbmod", "minecraft:gcb MODS:equilient", "minecraft:gcb PERSPECTIVE:FIRST_PERSON", "minecraft:register minecraft:gcb|gcb:bulk_data"};
+    const List hello{"minecraft:gcb 4.2.0", "minecraft:gcb FEATURE:SKIN", "minecraft:gcb FEATURE:PERSPECTIVE", "minecraft:gcb PERSPECTIVE:FIRST_PERSON", "minecraft:register minecraft:gcb|gcb:bulk_data"};
     check(a.keys.size() == 5 && std::string(a.keys[0].name) == "key.keyboard.z" && a.texts.size() == 6, "키 다섯과 그 이름");
 
     me->event(addons::Join), world.held = 0, world.camera = 1, me->tick(), me->tick(), listen("bungeecord:main"), me->tick();
@@ -149,7 +149,7 @@ int main(int argc, char** argv) try {
     world.held = 17, me->tick(), check(taken() == List{"minecraft:gcb KEYINPUT:key.hotbar.1:false", "minecraft:gcb KEYINPUT:key.drop:true"}, "버리기 키");
     world.camera = 2, me->tick(), check(taken() == List{"minecraft:gcb PERSPECTIVE:THIRD_PERSON_FRONT"}, "내가 바꾼 시점을 알린다");
     say("PERSPECTIVE:THIRD_PERSON_BACK"), me->tick(), check(world.looked == 1 && taken() == List{"minecraft:gcb PERSPECTIVE:THIRD_PERSON_BACK"}, "서버가 시점을 바꾸고, 바뀐 것을 다시 알린다");
-    say("PERSPECTIVE:NOWHERE"), say("PERSPECTIVE"), say("SKIN"), check(world.looked == 1 && taken().empty(), "모르는 시점은 그대로");
+    say("PERSPECTIVE:NOWHERE"), say("PERSPECTIVE"), say("SKIN"), check(world.looked == 1 && taken().empty() && world.renewed == 1, "모르는 시점은 그대로. SKIN 이면 내 스킨을 새로 읽는다");
     check(world.leads == 7, "말하는 동안에만, 틱마다 탈것을 앞당겨 그리게 한다");
 
     // 도형: 원래 모드가 만든 입자와 하나하나 견준다. 정답은 26.3 에서 뽑아 번호도 26.3 의 것이다

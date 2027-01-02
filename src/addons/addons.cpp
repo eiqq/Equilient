@@ -297,7 +297,8 @@ struct Desk {
         [](const char* name) { return now->to.keys.find(name); }, [](int key) { return int(now->to.keys.isDown(key)); }, []() { return int(now->to.screen()); },
         []() { return now->to.camera(); }, [](int camera) { if (camera >= 0 && camera < 3) now->to.look(camera); },
         [](const char* registry, const char* name) { return now->to.game.registries.id(registry, name); }, block, serializer, display, where, particle, []() { return now->to.particles(); },
-        [](int steps, double ahead, int most) { now->mount.asked = true, now->lead(steps, ahead, most); }};
+        [](int steps, double ahead, int most) { now->mount.asked = true, now->lead(steps, ahead, most); },
+        []() { Game& game = now->to.game; if (Entity* me = game.entities.find(game.playerId)) me->info.reset(), game.playersRevision++; }};
 };
 
 Link::Link(Bridge b) : to(std::move(b)) {

@@ -121,7 +121,7 @@ bool setup(const fs::path& exe, std::optional<bool>& basics) {  // 언어를 고
     if (used(exe.parent_path()) || used(exe.parent_path() / ".minecraft") || same(exe.parent_path(), to.folder) || !bundled(exe)) return false;
     BOOL more = TRUE;
     const int answer = ask(L"Install " APP_NAME, L"For your Windows account only. No administrator rights needed.", L"Install\nAdds shortcuts to the desktop and the Start menu.",
-        L"Run without installing\nKeeps everything in the folder this file is in.", L"Add the default add-ons: GCB, link previews, zoom, longer chat history and ChronoBreak (replays)", &more);
+        L"Run without installing\nKeeps everything in the folder this file is in.", L"Add the default add-ons (utilities that come with " APP_NAME L")", &more);
     basics = more != FALSE;
     if (answer == 2) return false;
     if (answer == 1) {

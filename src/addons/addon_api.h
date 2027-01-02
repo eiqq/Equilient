@@ -176,6 +176,7 @@ struct Host {  // 본체가 해 주는 일. 본체가 애드온을 부른 동안
     int (*particle)(const void* wire, std::size_t size, const double pos[3], const double velocity[3], int force);  // 입자 하나 (ParticleTypes.STREAM_CODEC). 모양이 틀리면 0
     ParticleEngine* (*particles)(void);                                     // 지금 장면의 입자. 없을 수 있다
     void (*lead)(int steps, double ahead, int most);                        // 이번 틱: 내가 탄, 서버가 움직이는 몹을 steps 틱에 나눠 옮기고 속도로 ahead 틱 앞을 그린다. 소식이 끊기면 most 틱까지 이어 간다
+    void (*renew)(void);                                                    // 내 몸이 쥐고 있는 접속자 정보(스킨)를 버리고 접속자 목록의 것을 새로 읽는다
 };
 
 // 한 창의 접속들 (tabs.h)

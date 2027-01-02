@@ -1,6 +1,7 @@
 // GCB 애드온: 제작자의 페브릭 모드 GCB-mod (github.com/eiqq/GCB-mod) 4.2.0 이 하던 일. 서버와 minecraft:gcb 채널로 글 한 줄씩을 주고받는다
-//   보내는 것: 판 번호, 할 수 있는 것(FEATURE), 이 클라이언트의 이름(MODS), 키를 누르고 뗌(KEYINPUT), 시점(PERSPECTIVE)
-//   받는 것: 입자 도형(PARTICLE), 바꿀 시점(PERSPECTIVE), 모델 뼈대의 묶음(gcb:bulk_data). SKIN 은 할 일이 없다: 본체가 스킨을 언제나 접속자 목록에서 읽는다
+//   보내는 것: 판 번호, 할 수 있는 것(FEATURE), 키를 누르고 뗌(KEYINPUT), 시점(PERSPECTIVE). 깔린 모드의 이름은 보내지 않는다 (모드에서도 뺐다)
+//   받는 것: 입자 도형(PARTICLE), 바꿀 시점(PERSPECTIVE), 내 스킨이 바뀌었다(SKIN), 모델 뼈대의 묶음(gcb:bulk_data)
+//   SKIN: 서버가 리스폰 없이 접속자 목록에서 나를 뺐다가 새 스킨으로 다시 넣은 다음에 보낸다. 몸은 바닐라처럼 옛것을 쥐고 있으니 그것을 버린다
 // 서버가 그 채널을 듣는다고 알렸거나 먼저 말을 건 곳에서만 대답한다. 다른 서버에는 아무것도 보내지 않는다 (바닐라와 같다)
 #include "gcb.h"
 #include "../../bytes.h"
@@ -227,7 +228,8 @@ public:
         if (!active) start();
         else if (head != "PARTICLE" && head != "SKIN" && head != "PERSPECTIVE") say(kVersion), say("FEATURE:SKIN"), say("FEATURE:PERSPECTIVE");  // "Detecting GCBMOD"
         try {
-            if (head == "PERSPECTIVE") {
+            if (head == "SKIN") host.renew();
+            else if (head == "PERSPECTIVE") {
                 const std::string want = split(line, ':').at(1);
                 for (int i = 0; i < 3; i++) if (want == kLooks[i]) host.look(i);
             } else if (head == "PARTICLE") {
@@ -287,7 +289,6 @@ private:
     void start() {  // 모드의 JOIN 과 같은 차례. 채널을 알리는 것은 페브릭이 그다음에 한다
         active = true;
         say(kVersion), say("FEATURE:SKIN"), say("FEATURE:PERSPECTIVE");
-        for (const char* id : {"minecraft", "gcbmod", "equilient"}) say(std::string("MODS:") + id);
         say(std::string("PERSPECTIVE:") + kLooks[told = host.camera()]);
         const std::string channels = std::string(kChannel) + '\0' + kBulk;
         host.send("minecraft:register", channels.data(), channels.size());
