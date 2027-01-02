@@ -2,6 +2,6 @@
 #include "../install.h"
 
 namespace mc::install {
-bool setup(const std::filesystem::path&) { return false; }
+bool setup(const std::filesystem::path&, std::optional<bool>&) { return false; }
 bool uninstall(const std::filesystem::path&) { return false; }
 }  // namespace mc::install
