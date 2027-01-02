@@ -95,7 +95,7 @@ struct Adjustments {
         else if (const auto it = bars.find(id); it != bars.end() && it->second.shown) d = &it->second.drawer;
         return d && d->fn >= 0 ? d : nullptr;
     }
-    bool hud = false, wheel = false, filter = false, unsignedChat = false, record = false;
+    bool hud = false, wheel = false, filter = false, unsignedChat = false, record = false, again = false;
     int history = 100, sent = 100;
     WindowHost::Habits window;
     bool bar = true;  // 창 위의 세션 줄

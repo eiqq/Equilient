@@ -29,8 +29,13 @@ fs::path folder(lua_State* l) {
 
 int arm(lua_State* l) {
     luaL_checktype(l, 1, LUA_TBOOLEAN);
+    bool again = false;
+    if (!lua_isnoneornil(l, 2)) {
+        luaL_checktype(l, 2, LUA_TTABLE);
+        if (option(l, 2, "again")) again = lua_toboolean(l, -1), lua_pop(l, 1);
+    }
     Running& r = script(l).owner;
-    r.changes.record = lua_toboolean(l, 1) != 0;
+    r.changes.record = lua_toboolean(l, 1) != 0, r.changes.again = r.changes.record && again;
     return r.refresh(false), 0;
 }
 void pushRecording(lua_State* l, const std::shared_ptr<Recording>& now) {
@@ -53,12 +58,17 @@ std::shared_ptr<Recording> here(lua_State* l) {  // 앞에 있는 접속의 것
 int record(lua_State* l) {
     const std::string name = named(l);
     const auto now = here(l);
-    if (const char* why = !now ? "not armed" : !script(l).owner.joined ? "not in a world" : now->begin(name)) return lua_pushnil(l), lua_pushstring(l, why), 2;
+    const Running& r = script(l).owner;
+    // 다시 켜겠다고 하지 않은 애드온에게는 한 접속에 한 번뿐이다: 들어올 때마다 저절로 켜는 것이, 사람이 멈춘 녹화를 F3+T 뒤에 도로 켜지 않게
+    if (const char* why = !now ? "not armed" : !r.joined ? "not in a world" : now->begin(name, Controls::again, r.changes.again)) return lua_pushnil(l), lua_pushstring(l, why), 2;
     return pushRecording(l, now), 1;
 }
 int recording(lua_State* l) {  // 이미 도는 녹화. 다시 읽은(F3+T) 애드온이 이어 받는다
     const auto now = here(l);
-    if (!now || now->progress->stage != RecordingProgress::Running) return lua_pushnil(l), 1;
+    if (!now || now->progress->stage != RecordingProgress::Running) {  // 끝난 것이 있으면 그 이름
+        lua_pushnil(l);
+        return now && script(l).owner.changes.again && !now->last().empty() ? lua_pushlstring(l, now->last().data(), now->last().size()), 2 : 1;
+    }
     pushRecording(l, now);
     return lua_pushlstring(l, now->name().data(), now->name().size()), 2;
 }

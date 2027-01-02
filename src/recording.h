@@ -77,41 +77,53 @@ public:
     static constexpr const char *kFolder = "replays", *kEnding = ".eqr";
 
     Recording(const Game& game, const std::filesystem::path& folder, const std::string& server);
-    ~Recording() { stop(); }
+    ~Recording();
     Recording(const Recording&) = delete;
     static bool keeps(State state, int id);  // 적는 패킷인가. 되읽을 때에도 이것만 받는다: 남이 준 파일일 수 있다
     static std::shared_ptr<void> reserve(const std::filesystem::path& file);  // 이 이름을 맡아 둔다. 다른 탭이 먼저 맡았으면 없다
     static bool busy(const std::filesystem::path& file);  // 지금 이 이름으로 적는 중인가
     static std::string shownName(const ServerData& server, const std::string& host, bool hideAddress);
 
-    const std::shared_ptr<Progress> progress = std::make_shared<Progress>();
+    std::shared_ptr<Progress> progress = std::make_shared<Progress>();  // 마지막으로 켠 녹화의 것. 켤 수 있으면 Armed 다
     void packet(State state, const Packet& p);                    // 처리하기 전에
     void event(const InteractionEvent& e);
     void stored(const Uuid& pack, const std::string& hash);      // 서버의 팩이 화면에 걸렸다
     void tick(bool loaded = true);                                // Game::tick 바로 앞에서. loaded: 이 틱에 내 몸이 움직인다
     void body(const Interaction& play, const PlayerPhysics& me);  // 그 틱의 조작과 움직임이 끝난 다음
-    const char* begin(const std::string& name);                   // 여기부터가 녹화다. 들어오는 중이면 내 몸이 처음 선 틱부터다. 안 되면 까닭
+    // 여기부터가 녹화다. 들어오는 중이면 내 몸이 처음 선 틱부터다. 안 되면 까닭. 적던 파일이 그대로 녹화가 된다
+    //   follow: 접속은 켜지 않은 것처럼 새 파일로 계속 따라간다. 앞부분은 뒤에서 베낀다. 그것이 끝나면 또 켤 수 있다. 아니면 이것이 이 접속의 마지막 녹화다
+    //   more: 앞에 시작한 녹화가 있어도 켠다
+    const char* begin(const std::string& name, bool follow = false, bool more = false);
     const std::string& name() const { return title; }
-    void stop();                                                  // begin 하지 않았으면 파일이 남지 않는다
+    const std::string& last() const { return made; }              // 이 접속에서 마지막으로 시작한 녹화. 끝났어도 남는다
+    void stop();                                                  // 도는 녹화를 마친다. 켜지 않은 것은 접속과 함께 사라진다
 
     // 검사에서 바꿔 본다
     static inline std::size_t waiting = 64u << 20;      // 디스크가 느려 이만큼 밀리면 거기서 끝낸다. 게임은 기다리지 않는다
     static inline std::uint64_t largest = 2ull << 30;
     static inline int patience = 30;                    // begin 이 디스크의 답을 기다리는 시간 (ms). Lua 가 한 번에 쓸 수 있는 100 ms 보다 넉넉히 짧게
     static bool (*write)(void* file, const void* data, unsigned size);
+    static int writers();                               // 적고 있는 스레드의 수
 
 private:
     friend class RecordingWriter;
     using Clock = std::chrono::steady_clock;
     struct Disk;
+    struct File;
+    struct Track {  // 파일 하나로 가는 것
+        std::shared_ptr<Progress> progress;
+        std::shared_ptr<File> file;
+        RecordingChunk from;
+        Writer pending;
+        bool live() const { return progress->stage <= Progress::Running; }
+    };
     const Game& game;
     const std::filesystem::path folder;
     const std::shared_ptr<Disk> disk;
+    std::unique_ptr<Track> tape, take;  // 접속을 처음부터 따라가는 것 · 도는 녹화. 켜면 tape 가 take 가 된다
     const Clock::time_point opened = Clock::now();
     RecordingHead head;
-    std::string title;  // begin 이 받은 이름
-    RecordingChunk from;
-    Writer pending;
+    std::string title, made;  // begin 이 받은 이름 · 정말 시작한 것의 이름
     int ticks = 0;
     bool introduced = false;
     Bytes lastBody;
@@ -121,14 +133,16 @@ private:
     const PlayerPhysics* self = nullptr;
     std::filesystem::path asked;           // 켰지만 아직 시작하지 못한 녹화의 파일과 맡아 둔 이름
     std::shared_ptr<void> claim;
-    void start();
+    const char* start();
 
     int now() const { return int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - opened).count()); }
-    bool live() const { return progress->stage <= Progress::Running; }
+    bool live() const { return (tape && tape->live()) || (take && take->live()); }
+    bool running() const { return take && take->progress->stage == Progress::Running; }
+    const char* refusal(bool more) const;
     void pack(State state, const Packet& p);
-    void add(State state, int id, const Bytes& body);
-    void flush(const std::filesystem::path& name = {}, std::shared_ptr<void> claim = {});
-    void end(Progress::Stage why);
+    void add(State state, int id, const Bytes& body, bool passing = false);  // passing: 도는 녹화에만. 켜기 전의 것은 세계를 채우는 데만 쓴다
+    bool flush(Track& t, std::filesystem::path name = {}, std::shared_ptr<void> claim = {});  // 줄에 세웠으면 참
+    void end(Track& t, Progress::Stage why);
 };
 
 // 녹화를 새로 짓는다 (일꾼의 replay.write). 틱의 번호와 시각은 여기서 다시 매기고, 팩의 목록은 지나가는 것에서 모은다. 내용은 보지 않는다: 읽는 쪽이 남이 준 파일로 여긴다
@@ -145,6 +159,7 @@ public:
 
 private:
     const std::shared_ptr<Recording::Disk> disk;
+    const std::shared_ptr<Recording::File> file;
     RecordingHead head;
     RecordingChunk from;
     Writer pending;

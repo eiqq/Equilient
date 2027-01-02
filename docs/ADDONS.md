@@ -425,18 +425,18 @@ end)
 
 | Function | Result | What it does |
 | --- | --- | --- |
-| `replay.arm(on)` | | With `true` every connection from the next one on is written to a temporary file from its beginning. Without `replay.record` that file is gone when the player leaves, also after a crash. One add-on is enough to switch it on. It is off again when the add-on is switched off or reloaded without calling it. |
+| `replay.arm(on, options)` | | With `true` every connection from the next one on is written to a temporary file from its beginning. With `{again = true}` a connection can be recorded more than once, see below. Without `replay.record` that file is gone when the player leaves, also after a crash. One add-on is enough to switch it on. It is off again when the add-on is switched off or reloaded without calling it. |
 | `replay.record(name)` | recording or nil, reason | Starts the recording now. It begins with the world, the player and the inventory as they are at this moment. Called while the player is still coming in, for example in `"join"`, it begins as soon as the player stands in the world. Until then `rec:time()` is 0, but chat that arrives from the call on is kept. What came before is kept only to build the world: earlier chat, titles, sounds and particles are not in the file. The name follows the rules of [Files](#files), without a folder and without an ending. |
 | `rec:time()` | number | Seconds since the start, or the length of what is in the file once it has ended. |
 | `rec:size()` | integer | Bytes on the disk so far, including the part before the start. |
 | `rec:state()` | string | `"recording"`, `"saving"` for a moment at the end, `"saved"`, or why the recording ended early: `"the disk is too slow"`, `"no space"`, `"too large"` or `"the file could not be written"`. What was written until then can still be used. `"nothing was recorded"` means that the player left before it could begin; there is no file. |
 | `rec:stop()` | boolean | Ends the recording, also while another session is in front. `false` when it had already ended. Leaving the server ends it too. |
-| `replay.recording()` | recording or nil, name | The recording that is running on the connection in front. After a reload (F3+T) the add-on takes it over with this. |
+| `replay.recording()` | recording or nil, name | The recording that is running on the connection in front. After a reload (F3+T) the add-on takes it over with this. `nil` when none is running. An add-on that asked for `again` then also gets the name of the last one that this connection had. |
 | `replay.list()` | list | The names of all recordings in sorted order. |
 | `replay.rename(from, to)` | boolean, reason | Renames a recording. When it gives `false`, the reason is `"no such recording"`, `"being recorded"`, `"name taken"` or `"the file could not be renamed"`, for example while it is open. |
 | `replay.info(name)` | table or nil | What a recording is, without reading all of it. `nil` when there is no such recording or it cannot be read. |
 
-The reasons of `replay.record` are `"not armed"` (this connection was not followed from its beginning), `"not in a world"`, `"already recording"`, `"already recorded"` (one recording for each connection), `"name taken"` (also by a recording that has just begun in another session), `"no space"` (less than 64 MB free) and the ones of `rec:state()`.
+The reasons of `replay.record` are `"not armed"` (this connection was not followed from its beginning), `"not in a world"`, `"already recording"`, `"already recorded"` (one recording for each connection, unless `again` is used), `"name taken"` (also by a recording that has just begun in another session), `"no space"` (less than 64 MB free) and the ones of `rec:state()`. With `again` there is also `"saving"`, see below.
 
 `replay.info` gives a table with
 
@@ -451,6 +451,39 @@ The reasons of `replay.record` are `"not armed"` (this connection was not follow
 | `packs` | A list of the server's resource packs, each with `hash` and `present`: whether the client still has the file. `hash` is empty when the server gave none and the player did not use the pack. |
 
 `file.remove("/replays/" .. name .. ".eqr")` deletes a recording that is not being written. Files that end in `.eqr` anywhere else cannot be removed, and `file` cannot write such files. To change what is in a recording, see "Changing a recording" below. Keep markers and titles next to them, as in `file.write("/replays/" .. name .. ".json", text)`.
+
+#### Recording a connection more than once
+
+Normally the file that follows the connection becomes the recording, and when that ends, nothing follows the connection any more. To stop and start again without leaving the server, ask for it when arming:
+
+```lua
+replay.arm(true, {again = true})
+
+client.on("key", function(id, pressed)
+  if id ~= "record" or not pressed then return end
+  local rec = replay.recording()
+  if rec then return rec:stop() end
+  local ok, why = replay.record(client.date("%Y-%m-%d %H.%M.%S"))
+  if not ok then chat.show("Cannot record: " .. why) end
+end)
+```
+
+Each recording is then a file of its own, and the client goes on following the connection as if nothing were being recorded. So every recording begins with the world as it is at that moment. What was said and heard during an earlier one, or between two, is not in it. A recording can be played, renamed and deleted as soon as it is `"saved"`, and the next one does not need it. One recording runs at a time.
+
+- `again` counts for the recordings that begin after the call.
+- Every recording contains what came before it on the connection, because the world is built from that. When one begins, the client copies that part beside the game, so `"no space"` also means that there is no room for the copy. While a recording runs, the connection is written twice.
+- The next recording can begin right after `rec:stop()`, unless the earlier one was so short that this copy is not finished yet. Then the reason is `"saving"`, and it works as soon as the earlier one is `"saved"`.
+- When the disk fills up during a recording, the client stops following the connection to make room for the recording. After that the reason is `"no space"` until the player joins again.
+- `date` of `replay.info` is the same for all recordings of a connection: when the player joined.
+- An add-on that did not ask for it still gets `"already recorded"` after the first recording, also when another add-on did.
+- `"join"` comes again after a reload (F3+T) and when a proxy moves the player to another of its servers. An add-on that starts recording by itself should look at the second value of `replay.recording()` first, or it will start again what the player has stopped:
+
+```lua
+client.on("join", function(returning)
+  local running, last = replay.recording()
+  if not returning and not running and not last then replay.record(client.date("%Y-%m-%d %H.%M.%S")) end
+end)
+```
 
 The size depends on how far the player travels more than on the time: about 9 KB for each new chunk. A recording ends at 2 GB. When the game or the computer stops suddenly, the recording can be used up to about the last second. Writing runs beside the game, which never waits for the disk.
 
@@ -2074,6 +2107,8 @@ Servers have their own rules about what a client may show or do. Keeping to them
 Install only add-ons you trust. An add-on can read incoming chat, server addresses, the player list, your surroundings, logs and screenshots. It can send these to the game server and to any web host you allow for that add-on. It can also move, click, drop items, change creative slots and send chat or commands as you. Scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
 
 ## Changes
+
+**2 January 2027, second update.** Nothing has to be changed in an add-on. With `replay.arm(true, {again = true})` a connection can be recorded more than once. `replay.recording()` then also tells the name of the last recording of the connection.
 
 **2 January 2027.** Nothing has to be changed in an add-on. New are `session:detach{view = true}` and `session:attach()`, which show a session in a second window to look at, and the places of the monitors in `window.monitors()`.
 
