@@ -198,13 +198,13 @@ void leaving(const Departure& info, Reconnect& plan) {
         const auto& list = s->handlers[Script::Leave];
         const auto start = Script::now();
         const auto& address = info.address.empty() ? r->view()->at.ui.address : info.address;
-        double wait = 0;
-        bool home = false;
+        double wait = -1;  // 부탁하지 않았다
+        bool home = false, back = false;
         s->retry.reset();
         s->stopped = false;
         for (std::size_t i = 0, n = list.size(); i < n && !s->off; ++i) {
-            double seconds = 0;
-            bool origin = false;
+            double seconds = -1;
+            bool origin = false, previous = false;
             if (s->call([&](lua_State* l) {
                 lua_rawgeti(l, LUA_REGISTRYINDEX, list[i]);
                 lua_createtable(l, 0, 5);
@@ -216,15 +216,17 @@ void leaving(const Departure& info, Reconnect& plan) {
                 lua_pushinteger(l, info.attempt), lua_setfield(l, -2, "attempt");
                 lua_call(l, 1, 1);
                 if (!lua_istable(l, -1) || !option(l, -1, "reconnect")) return;
-                seconds = range(l, -1, 3, 600), lua_pop(l, 1);
-                origin = option(l, -1, "origin") && lua_toboolean(l, -1);
-            }, Script::left(start))) wait = std::max(wait, seconds), home |= origin;
+                seconds = lua_type(l, -1) == LUA_TNUMBER && lua_tonumber(l, -1) == 0 ? 0 : range(l, -1, 3, 600), lua_pop(l, 1);
+                if (option(l, -1, "origin")) origin = lua_toboolean(l, -1), lua_pop(l, 1);
+                previous = option(l, -1, "previous") && lua_toboolean(l, -1);
+            }, Script::left(start))) wait = std::max(wait, seconds), home |= origin, back |= previous;
         }
         if (!r->joined && !s->off) s->stop(false);
-        if (wait && !s->off) {
+        if (wait >= 0 && !s->off) {
             s->retry = std::make_shared<const double>(wait);
             plan.waits.push_back(s->retry);
             if (home) plan.homes.push_back(s->retry);
+            if (back) plan.backs.push_back(s->retry);
         }
     }
 }

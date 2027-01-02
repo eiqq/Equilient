@@ -487,6 +487,7 @@ int wmain(int argc, wchar_t** argv) try {
         if (tabs) tabs->entering(to);
         next = std::make_unique<Play>(shell, std::move(to));
         next->stage = &lobby->ui;
+        if (next->target.replay.empty()) next->board = &lobby->toasts;
     };
     auto join = [&](ServerData server) {
         if (accounts && !(accounts->active() && accounts->active()->fresh())) return;  // 모장이 확인해 준 계정이 아니면 어디에도 들어가지 않는다
@@ -506,6 +507,7 @@ int wmain(int argc, wchar_t** argv) try {
         }, lobbyHooks()));
     };
     std::optional<Play::Target> returning;  // 취소한 next 가 끝나면 이리로 (애드온의 "transfer" 의 back)
+    double hopped = -60;                    // 끊기고 기다리지 않은 채 다른 서버로 돌아간 때
     const auto hop = [&](Play::Target there, bool back, const Play::Target& from) {  // 서버가 넘긴 곳으로. from: 놀던 서버
         enter(std::move(there));
         std::optional<Play::Target> home;
@@ -631,16 +633,21 @@ int wmain(int argc, wchar_t** argv) try {
         auto plan = session.finish();
         if (!plan.delay()) return plan;
         const auto& old = session.target;
-        Play::Target to{old.server, old.host, old.port, false, false, false, {}, old.properties};
+        Play::Target to{old.server, old.host, old.port, false, false, false, {}, old.properties, {}, old.from};
         const int attempt = session.attempt + 1;
         const auto first = parseServerAddress(old.server.ip);
-        plan.moved = first && (first->host != old.host || first->port != old.port || first->properties != old.properties);
-        if (!options.hideServerAddress) plan.first = old.server.ip;
+        const auto elsewhere = [&](const auto& at) { return at && (at->host != old.host || at->port != old.port || at->properties != old.properties); };
+        plan.moved = elsewhere(first), plan.passed = elsewhere(old.from);
+        if (!options.hideServerAddress) plan.first = old.server.ip, plan.last = old.from ? old.from->name() : std::string();
         else if (old.server.name != old.server.ip) plan.first = old.server.name;
-        plan.connect = [&, attempt, to = std::move(to), first, homes = plan, id = shell.account.id, name = shell.account.name]() mutable {
-            if (homes.home()) to.host = first->host, to.port = first->port, to.properties = first->properties;
+        // 놀던 서버가 아닌 곳으로는 바로 가도 된다. 서로 보내고 끊는 서버들 사이를 쉬지 않고 돌지는 않게 30초에 한 번만
+        plan.now = plan.delay() == 0 && !session.attempt && (plan.home() || plan.back()) && seconds() - hopped > 30;
+        plan.connect = [&, attempt, to = std::move(to), first, where = plan, id = shell.account.id, name = shell.account.name]() mutable {
             if (!lobby || play || next || *blocked || renewing || shell.account.id != id || shell.account.name != name) return;
             if (accounts && (!accounts->active() || accounts->active()->id != id || !accounts->active()->fresh())) return;
+            const auto go = [&](const auto& at) { to.host = at.host, to.port = at.port, to.properties = at.properties, to.from.reset(); };
+            if (where.home()) go(*first);
+            else if (where.back()) go(ServerTarget(*to.from));
             tabs->resume(), enter(to);
             next->attempt = attempt;
             connecting();
@@ -669,6 +676,7 @@ int wmain(int argc, wchar_t** argv) try {
     };
     const auto arrived = [&] {  // 들어가는 중이던 것이 월드에 들어갔다
         auto global = lobby ? lobby->ui.global : play->view.ui.global;
+        if (next->board) next->view.toasts.inherit(*std::exchange(next->board, nullptr));
         lobby.reset();
         play = std::move(next);
         using C = addons::Controls;
@@ -917,9 +925,10 @@ int wmain(int argc, wchar_t** argv) try {
             auto plan = reconnect(*next);
             const Play::Ending end = *next->ending;
             const Play::Target target = next->target;
+            const int attempt = next->attempt;
             next.reset();
             const auto home = std::exchange(returning, std::nullopt);
-            if (end.transfer) enter(target.moved(*end.transfer));
+            if (end.transfer) enter(target.moved(*end.transfer, false)), next->attempt = attempt;  // 다시 잇던 것은 넘겨져도 다시 잇는 중이다
             else if (home && end.asked) enter(*home), connecting();  // 여기서 또 취소하면 서버 목록이다
             else if (tabs->any() && tabs->ended(end, now().ui.host.language)) {}
             else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
@@ -954,8 +963,12 @@ int wmain(int argc, wchar_t** argv) try {
             } else if (end.asked) {
                 lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
             } else {
-                lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
-                if (scripted && !atLobby && !tabs->any()) throw std::runtime_error("서버에서 끊김");
+                if (plan.now && (plan.home() || plan.back())) plan.connect();  // 그사이 "stop" 에서 꺼진 애드온의 부탁은 듣지 않는다
+                if (next) hopped = seconds();
+                else {  // 바로 가려다 못 들어갔으면(로그인을 이어 가는 중) 여기서 3초를 센다
+                    lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
+                    if (scripted && !atLobby && !tabs->any()) throw std::runtime_error("서버에서 끊김");
+                }
             }
         }
         if (reload) {

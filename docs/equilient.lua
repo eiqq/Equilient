@@ -278,7 +278,7 @@ function Session:move(place) end
 ---@param session integer|Session
 function sessions.move(session, place) end
 
----Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on.
+---Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on, and with `{previous = true}` to the one before the last transfer.
 ---@param options table|nil
 ---@return boolean
 function Session:reconnect(options) end

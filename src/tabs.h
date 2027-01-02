@@ -48,7 +48,7 @@ public:
     bool volume(int id, double value) override;
     bool rename(int id, const std::string& name) override;
     bool move(int id, int place) override;
-    bool reconnect(int id, bool origin) override;
+    bool reconnect(int id, bool origin, bool previous) override;
     std::string picture(int id, const addons::TabPicture& how) override;
     std::string detach(int id, const addons::TabWindow& how) override;
     bool attach(int id) override;

@@ -27,7 +27,8 @@ public:
         Session::Cookies cookies;
         std::vector<std::pair<std::string, std::string>> properties;  // 주소 뒤에 붙은 것 (ServerAddress::properties)
         std::filesystem::path replay;                    // 서버 대신 이 녹화를 연다 (play_replay.cpp)
-        Target moved(const ServerTarget& to) const;  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
+        std::optional<ServerTarget> from;                // 넘겨지기 바로 전에 놀던 서버. 스스로 들어왔거나 돌아온 것이면 없다
+        Target moved(const ServerTarget& to, bool played = true) const;  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다. played: 이 서버의 월드에 있었다
     };
     Play(Shell& shell, Target target);
     ~Play();
@@ -42,6 +43,7 @@ public:
     Component status() const;                                           // 접속하는 동안 적을 글
     // 접속 중에 물어볼 것(서버 팩, 대화 상자)을 띄울 곳. 들어가기 전에는 로비의 화면, 그 뒤에는 자기 화면
     ScreenStack* stage = nullptr;
+    ToastManager* board = nullptr;  // 그동안 보이는 로비의 알림. 들어갔거나 다시 보기면 없고, 알림은 view 의 것에 뜬다
 
     void receive(double seconds);  // 온 패킷을 이 시간 안에서 처리한다. 하나라도 있었으면 view.stale
     void tick();

@@ -93,19 +93,20 @@ const std::vector<Bytes>& mojangKeys(bool ask) {  // 남의 채팅 열쇠를 확
 
 class Play::Packs : public ServerPacks {
 public:
-    Packs(Session& s, WorldView& view)
+    Packs(Session& s, WorldView& view, ToastManager* const& board)
         : ServerPacks([this, &s, &view](const Uuid& id, Session::PackReply r) {
               s.replyPack(id, r);
               if (const auto& recording = view.ui.host.recording; recording && r == Session::Loaded) recording->stored(id, key(id));
               if (missing && (r == Session::FailedDownload || r == Session::FailedReload)) missing(id);
           }, downloader(view.shell.account, view.shell.home, view.game.replaying)) {
-        progress = [this, &view](int index, int count, std::int64_t bytes, std::int64_t size) {
-            if (!token) token = view.toasts.downloadToken();
-            view.toasts.download(*token, index, count, bytes, size);
+        const auto toasts = [&view, &board]() -> ToastManager& { return board ? *board : view.toasts; };
+        progress = [this, toasts](int index, int count, std::int64_t bytes, std::int64_t size) {
+            if (!token) token = toasts().downloadToken();
+            toasts().download(*token, index, count, bytes, size);
         };
-        finished = [this, &view](int failed, int count) {
-            if (!token && failed) token = view.toasts.downloadToken();
-            if (token) view.toasts.downloadFinished(*token, failed, count), token.reset();
+        finished = [this, toasts](int failed, int count) {
+            if (!token && failed) token = toasts().downloadToken();
+            if (token) toasts().downloadFinished(*token, failed, count), token.reset();
         };
     }
     std::function<void(const Uuid&)> missing;  // 다시 보기: 못 쓰는 팩
@@ -121,8 +122,9 @@ public:
     bool lobbyChanged = false;
 };
 
-Play::Target Play::Target::moved(const ServerTarget& to) const {
+Play::Target Play::Target::moved(const ServerTarget& to, bool played) const {
     Target t = *this;
+    if (played) t.from = ServerTarget{host, port, properties};
     t.host = asciiHost(to.host), t.port = to.port, t.properties = to.properties, t.transferred = true, t.quiet = false;
     return t;
 }
@@ -161,6 +163,7 @@ Play::~Play() {
     extensions.reset();
     view.game.playerPhysics = nullptr;
     cancelled->store(true);
+    if (board && packs && packs->token) board->downloadFinished(*packs->token, 0, 0);  // 팩을 받다가 그만두었다
     if (!ending || !stage || stage == &view.ui) return;
     if (ending->transfer && packs && stage->now() != packs->connecting) stage->take();
     if (packs && packs->lobbyChanged && stage->applyPacks) {
@@ -340,7 +343,7 @@ void Play::receive(double seconds) try {
         if (addons::Controls::brand) view.clientBrand = session->clientBrand = *addons::Controls::brand;
         if (view.game.replaying) session->state = State::Configuration;
         else if (addons::Controls::record) recording = std::make_shared<Recording>(view.game, view.shell.home / Recording::kFolder, Recording::shownName(target.server, target.host, view.shell.options.hideServerAddress));
-        packs = std::make_unique<Packs>(*session, view);
+        packs = std::make_unique<Packs>(*session, view, board);
         packs->connecting = stage ? stage->now() : nullptr;
         if (view.game.replaying) packs->apart = true, packs->missing = [this](const Uuid& id) { for (const auto& one : replay->given) if (one.id == id) return missing(one.hash); };
         extensions = std::make_unique<addons::Link>(addons::Bridge{view.game, view.shell.options.keys,

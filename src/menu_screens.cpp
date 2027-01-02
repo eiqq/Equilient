@@ -433,8 +433,7 @@ public:
     Action back, report;
     addons::Reconnect retry;
     std::int64_t since = 0;
-    int seconds = 0, timerY = 0;
-    bool homeward = false;
+    int seconds = 0, timerY = 0, heading = 0;
     Button *again = nullptr, *cancel = nullptr;
     Component counter;
 
@@ -451,13 +450,14 @@ public:
     }
     void tick() override {
         if (!retry.connect) return;
-        const double wait = retry.delay();
+        const auto wait = retry.delay();
         if (!wait || !host.millis || (host.now && host.now() != this)) return stop();
-        const int left = int(std::ceil(wait - double(host.millis() - since) / 1000));
+        const int left = int(std::ceil(std::max(3., *wait) - double(host.millis() - since) / 1000));  // 바로 이을 것(0)이었으면 여기에 오지 않는다
         if (left <= 0) return reconnect();
-        if (seconds == left && homeward == retry.home()) return;
-        seconds = left, homeward = retry.home();
-        std::string where = !retry.home() ? std::string() : retry.first.empty() ? phrase("the first server", "처음 서버") : retry.first;
+        const int way = retry.home() ? 2 : retry.back();
+        if (seconds == left && heading == way) return;
+        seconds = left, heading = way;
+        std::string where = way == 2 ? (retry.first.empty() ? phrase("the first server", "처음 서버") : retry.first) : way ? (retry.last.empty() ? phrase("the last server", "이전 서버") : retry.last) : std::string();
         if (where.size() > 40) {  // 남은 시간이 화면 밖으로 밀리지 않게
             std::size_t cut = 37;
             while (cut && (where[cut] & 0xc0) == 0x80) cut--;

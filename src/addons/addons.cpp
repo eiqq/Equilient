@@ -213,9 +213,9 @@ void reload() {
 }
 
 // ---- 본체가 해 주는 일. 애드온을 부른 동안의 접속(now)에 한다 ----
-double Reconnect::delay() const {
-    double seconds = 0;
-    for (const auto& wait : waits) if (auto live = wait.lock()) seconds = std::max(seconds, *live);
+std::optional<double> Reconnect::delay() const {
+    std::optional<double> seconds;
+    for (const auto& wait : waits) if (auto live = wait.lock()) seconds = std::max(seconds.value_or(0), *live);
     return seconds;
 }
 
