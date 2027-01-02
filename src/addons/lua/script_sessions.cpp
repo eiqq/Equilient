@@ -117,8 +117,9 @@ int close(lua_State* l) { const int id = which(l); return answer(l, TabHost::now
 int reconnect(lua_State* l) {
     const int id = which(l);
     if (!lua_isnoneornil(l, 2)) luaL_checktype(l, 2, LUA_TTABLE);
-    const bool origin = lua_istable(l, 2) && option(l, 2, "origin") && lua_toboolean(l, -1);
-    return answer(l, TabHost::now && TabHost::now->reconnect(id, origin));
+    const auto wants = [&](const char* name) { return lua_istable(l, 2) && option(l, 2, name) && lua_toboolean(l, -1); };
+    const bool origin = wants("origin"), previous = wants("previous");
+    return answer(l, TabHost::now && TabHost::now->reconnect(id, origin, previous));
 }
 
 int chat(lua_State* l) {  // 앞에 있는 것이면 chat.send 와 같다. 세는 것도 함께 센다

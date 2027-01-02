@@ -33,7 +33,7 @@ struct Tabs::Seat {
     std::string name, address, reason, label;  // label: 애드온이 붙인 이름
     double volume = 0;                      // 뒤에 있을 때의 소리
     std::vector<std::string> says;          // 뒤에서 보낼 채팅
-    bool again = false, origin = false;     // 끊긴 것을 다시 잇는다 · 넘겨진 곳이 아니라 처음 고른 서버로
+    bool again = false, origin = false, previous = false;  // 끊긴 것을 다시 잇는다 · 넘겨진 곳이 아니라 처음 고른 서버로 · 바로 전 서버로
     bool replay = false;                    // 녹화를 다시 본다
     gpu::TexturePtr still;                  // 뒤로 갈 때의 화면
     addons::TabPicture preview, wish;       // 지금의 월드를 어떻게 그릴까 · 지난번에 그린 뒤로 애드온들이 바란 것 가운데 큰 것
@@ -288,9 +288,11 @@ bool Tabs::move(int id, int place) {
     return true;
 }
 
-bool Tabs::reconnect(int id, bool origin) {
+bool Tabs::reconnect(int id, bool origin, bool previous) {
     Seat* s = find(id);
-    return s && s != front && describe(*s).state == std::string_view("lost") && (s->origin = origin || (s->again && s->origin), s->again = true);  // 하나라도 처음 서버를 바라면 그리로
+    if (!s || s == front || describe(*s).state != std::string_view("lost")) return false;
+    if (!std::exchange(s->again, true)) s->origin = s->previous = false;
+    return s->origin |= origin, s->previous |= previous, true;  // 하나라도 바라면 그리로. 처음 서버가 먼저다
 }
 
 std::string Tabs::picture(int id, const addons::TabPicture& how) {
@@ -547,11 +549,12 @@ void Tabs::turn(Seat& s) {  // 창을 내려 두었을 때의 주 순환과 같�
     if (set.next && set.next->arrived()) hooks.arrived(), ticks = 0;
     const Play* over = set.play ? set.play.get() : set.next.get();
     if (over && !over->ending) over = nullptr;
-    if (over && over->ending->transfer) enter(s, over->target.moved(*over->ending->transfer));
+    if (over && over->ending->transfer) enter(s, over->target.moved(*over->ending->transfer, over == set.play.get()));
     else if (std::exchange(s.again, false) && over) {
         Play::Target to = over->target;
         to.transferred = false, to.cookies = {};
-        if (const auto first = s.origin ? parseServerAddress(to.server.ip) : std::nullopt) to.host = first->host, to.port = first->port, to.properties = first->properties;
+        if (const auto first = s.origin ? parseServerAddress(to.server.ip) : std::nullopt) to.host = first->host, to.port = first->port, to.properties = first->properties, to.from.reset();
+        else if (const auto last = s.previous ? std::exchange(to.from, {}) : std::nullopt) to.host = last->host, to.port = last->port, to.properties = last->properties;
         enter(s, std::move(to));
         s.reason.clear(), s.told = "connecting";
     }

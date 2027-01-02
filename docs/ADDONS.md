@@ -197,11 +197,28 @@ end)
 | `target` | Where a transfer goes, otherwise an empty string. |
 | `attempt` | Zero when leaving a world. A failed reconnect gives 1, then 2 and so on until the player joins again. |
 
-Return `{reconnect = seconds}` to offer another try after a kick, loss or failed attempt. Use 3 to 600 seconds. The longest wait requested by an enabled add-on wins. Return nothing to sit this one out. Each handler gets its own table. The client ignores requests after a voluntary exit, a transfer, a failed login, and the game's own messages for a ban, the whitelist, a name in use or a login elsewhere. Many servers write their own messages. Check `info.reason` for those, as the `reconnect` example does.
+Return `{reconnect = seconds}` to offer another try after a kick, loss or failed attempt. Use 3 to 600 seconds, or 0 to go back to another server without waiting, as described below. The longest wait requested by an enabled add-on wins. Return nothing to sit this one out. Each handler gets its own table. The client ignores requests after a voluntary exit, a transfer, a failed login, and the game's own messages for a ban, the whitelist, a name in use or a login elsewhere. Many servers write their own messages. Check `info.reason` for those, as the `reconnect` example does.
 
-After a transfer the client connects to the server that was lost, which may be closed by then. With `{reconnect = seconds, origin = true}` it goes back to the server the player chose in the beginning, however many transfers came after it. The disconnect screen names that server. One add-on asking for it is enough. Without a transfer `origin` changes nothing.
+After a transfer the client connects to the server that was lost, which may be closed by then. Two more fields choose another one:
 
-The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only these two servers and the same account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
+| Field | Where the client goes |
+| --- | --- |
+| `origin = true` | The server the player chose in the beginning, however many transfers came after it. |
+| `previous = true` | The server the player was on before the last transfer. |
+
+```lua
+client.on("leave", function(info)
+  if info.kind ~= "lost" and info.kind ~= "kicked" and info.kind ~= "failed" then return end
+  if info.attempt == 0 then return {reconnect = 0, previous = true} end
+  return {reconnect = 5, origin = true}
+end)
+```
+
+The disconnect screen names that server. One add-on asking for it is enough, and `origin` wins when both are asked for. Without a transfer they change nothing. The client joins as an ordinary connection, so after going back with `previous` there is no previous server any more and the next attempts try the same one again. Ask for `origin` then, as above, to go to the first one.
+
+With `reconnect = 0` the client goes back at once and the disconnect screen does not appear. This works when the player was in the world of the lost server, `origin` or `previous` leads to another one and the client has not done this in the last 30 seconds. In every other case 0 means 3 seconds.
+
+The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only these servers and the same account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
 
 ### Asking before a transfer
 
@@ -281,7 +298,7 @@ A session is a table that says how things were when you got it. It has `id`, `na
 | `session:attach()` | boolean | Closes that window. `false` when there was none. |
 | `session:rename(name)` | boolean | Another name for the bar and for `name`, up to 64 bytes. Leave it out to go back to the server's. |
 | `session:move(place)` | boolean | Moves it to this place in the list, counted from 1. |
-| `session:reconnect(options)` | boolean | Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on. |
+| `session:reconnect(options)` | boolean | Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on, and with `{previous = true}` to the one before the last transfer. |
 
 `sessions.show(id)` is the same as `session:show()`, and so on for the others.
 
@@ -2097,7 +2114,7 @@ There is no counterpart to mixins, registering new blocks or items, or installin
 
 - Scripts can edit the local appearance of chat and titles, cancel a hit or skip a hand. They cannot undo a completed break, change the server's world or forge another player's chat. A bundled pack can change the look and sound of existing content while the add-on is enabled.
 
-- A script can use its package, modules of enabled add-ons, its own `save` table and the allowed folders of the instance. It cannot reach files outside the instance, run another program, read the environment, load native code, choose an account or read the clipboard. It can request a reconnect through the disconnect screen.
+- A script can use its package, modules of enabled add-ons, its own `save` table and the allowed folders of the instance. It cannot reach files outside the instance, run another program, read the environment, load native code, choose an account or read the clipboard. It can request a reconnect to the servers named in [Leaving and reconnecting](#leaving-and-reconnecting).
 - Web requests can go only to HTTPS hosts listed in the add-on and approved by the player. A script can send anything it can read to those hosts. `video.thumbnail` still loads small pictures from YouTube without asking. A script cannot trigger a screenshot.
 - It has no access to the sign-in token, account list, signing keys, server passwords or typed sign-in text. Screen headings do not include the contents of input fields.
 - `tostring` of a table or function does not show its memory address. A script can add its own controls to some game screens and refuse some of them. It can close a dismissible game menu. It cannot read what is written in the game's fields, or prevent pausing, disconnecting or quitting. Only the built-in key picker uses Escape to clear a binding. The `chat_send` event gets submitted messages and commands except the sign-in commands above. A player can paste into a field on an add-on screen or a multi-line field over a game screen. A single-line field over a game screen still blocks paste.
@@ -2107,6 +2124,8 @@ Servers have their own rules about what a client may show or do. Keeping to them
 Install only add-ons you trust. An add-on can read incoming chat, server addresses, the player list, your surroundings, logs and screenshots. It can send these to the game server and to any web host you allow for that add-on. It can also move, click, drop items, change creative slots and send chat or commands as you. Scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
 
 ## Changes
+
+**2 January 2027, third update.** Nothing has to be changed in an add-on. `"leave"` takes `previous` and a `reconnect` of 0, which goes back to another server at once after a transfer. `session:reconnect` takes `previous`.
 
 **2 January 2027, second update.** Nothing has to be changed in an add-on. With `replay.arm(true, {again = true})` a connection can be recorded more than once. `replay.recording()` then also tells the name of the last recording of the connection.
 

@@ -3148,6 +3148,23 @@ static void departures(Desktop& d, lua::Script& a, lua::Script& b, std::unique_p
         check(back.home() && !depart(D::Transfer,lost).delay(),"하나라도 바라면 처음 서버로. 적을 이름이 없어도");
         ask(b,"origin=nil");
     }
+    {  // 기다리지 않기와 바로 전 서버 (이슈 70)
+        ask(a,"wait=0"),ask(b,"wait=nil client.on('leave',function() return previous and {reconnect=0,previous=true,origin=both} or nil end)");
+        check(depart(D::Lost,lost).delay()==0. && !depart(D::Transfer,lost).delay() && !depart(D::Lost,lost,0,true).delay(),"0 은 부탁하지 않은 것과 다르다");
+        ask(a,"wait=nil");
+        check(!depart(D::Lost,lost).delay(),"아무도 부탁하지 않았다");
+        ask(b,"wait=4 previous=true");
+        auto last=depart(D::Lost,lost);
+        check(last.delay()==4. && !last.back() && !last.home(),"기다리려는 쪽이 있으면 기다린다. 넘겨지지 않았으면 그대로");
+        last.passed=true;
+        check(last.back() && !last.home(),"바로 전 서버로");
+        ask(b,"both=true");
+        last=depart(D::Lost,lost),last.passed=true;
+        check(!last.back() && !last.home(),"둘 다 바라면 처음 서버로. 그것이 끊긴 곳이면 거기로");
+        last.moved=true;
+        check(last.home() && !last.back(),"처음 서버가 다른 곳이면 그리로");
+        ask(b,"previous=nil both=nil");
+    }
     ask(a,"order='' wait=3.5"),ask(b,"wait=5");
     auto plan=depart(D::Lost,lost);
     link.reset();
@@ -3188,6 +3205,12 @@ static void departures(Desktop& d, lua::Script& a, lua::Script& b, std::unique_p
     d.now->key({41,27});
     now+=6000,d.now->tick();
     check(back==1 && tries==2,"Escape 로 취소");
+    ask(a,"wait=0"),ask(b,"wait=nil");
+    show(fail(3)),now+=2999,d.now->tick();
+    const int early=tries;
+    now+=1,d.now->tick();
+    check(early==2 && std::exchange(tries,2)==3,"바로 이을 수 없는 0 은 3초다");
+    ask(a,"wait=3.5"),ask(b,"wait=5");
     show(fail(4));
     auto* old=d.now.get();
     w.host.open(menus::pause(w.host));
@@ -3231,7 +3254,7 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
         bool volume(int id, double v) override { return all.at(std::size_t(id - 1)).volume = v, true; }
         bool rename(int id, const std::string& name) override { return tell("name " + name, id, true); }
         bool move(int id, int place) override { return tell("move " + std::to_string(place), id, true); }
-        bool reconnect(int id, bool origin) override { return tell(origin ? "first" : "again", id, id == 2); }
+        bool reconnect(int id, bool origin, bool previous) override { return tell(origin ? "first" : previous ? "last" : "again", id, id == 2); }
         std::string picture(int id, const addons::TabPicture& how) override {
             if (id != 2 || !drawn) return {};
             return "equilient:session/2" + (how.live ? "/live " + std::to_string(how.width) + " " + std::to_string(how.height) + " " + std::to_string(how.distance) + " " + std::to_string(how.fps) : std::string());
@@ -3338,7 +3361,7 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     ask(a,"heard={} client.on('session',function(s) heard[#heard+1]=s.kind..s.id..s.state end) client.on('session_chat',function(s,text,info) heard[#heard+1]=s.id..text..type(info.line) s:chat('back') end) client.on('session_title',function(s,kind,text) heard[#heard+1]=s.name..kind..text end)");
     check(addons::TabHost::event && addons::TabHost::chat && addons::TabHost::title,"듣는 자리가 이어져 있다");
     fake.told.clear();
-    check(ask(a,"return sessions.reconnect(2,{origin=true}) and two:reconnect() and not pcall(sessions.reconnect,2,1)")=="true" && fake.told=="first 2;again 2;","처음 서버로 다시 잇기: "+fake.told);
+    check(ask(a,"return sessions.reconnect(2,{origin=true}) and two:reconnect{previous=true} and two:reconnect() and not pcall(sessions.reconnect,2,1)")=="true" && fake.told=="first 2;last 2;again 2;","처음 서버나 바로 전 서버로 다시 잇기: "+fake.told);
     fake.told.clear();
     fake.all[1].state="lost";
     if (addons::TabHost::event) addons::TabHost::event("lost",fake.all[1]);
@@ -3650,7 +3673,7 @@ static void hudAdditions(Desktop& d, lua::Script& a, lua::Script& b) {  // hud.b
         world.download(pack, 2, 2, 60, 100);
         check(lobby == 2 && moved && together > lobby && lines(world, 8600) == together, "로비의 알림에 이어서 적는다: " + std::to_string(lobby) + " " + std::to_string(together));
         world.downloadFinished(pack, 0, 2), lines(world, 9400);
-        check(lines(world, 10200) == together - lobby && world.downloadToken() != pack, "다 받으면 그것만 사라진다");
+        check(lines(world, 10200) == together - lobby && std::uint64_t(world.downloadToken()) == std::uint64_t(pack) + 1, "다 받으면 그것만 사라진다");
     }
     const fs::path hello = kRoot / "home/addons/hello/main.lua";
     put(hello, "hud.toast{title='x',icon='textures/dot.png'} hud.bar('left',9,function() end) hud.debug(function() end) hud.before('hud',function() end) client.on('toast',function() end)");
@@ -7565,7 +7588,7 @@ static void screening(Bench& pen) {  // pen: 채팅을 줄로 나눠 읽을 때 
         bool volume(int, double) override { return false; }
         bool rename(int, const std::string&) override { return false; }
         bool move(int, int) override { return false; }
-        bool reconnect(int, bool) override { return false; }
+        bool reconnect(int, bool, bool) override { return false; }
         std::string picture(int, const addons::TabPicture&) override { return {}; }
         void bar(bool) override {}
         int watch(const std::string& name) override { return watched = name, 4; }

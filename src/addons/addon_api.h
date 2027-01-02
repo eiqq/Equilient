@@ -74,12 +74,16 @@ struct Departure {
     int attempt = 0;
 };
 struct Reconnect {
-    std::vector<std::weak_ptr<const double>> waits, homes;  // homes: 플레이어가 처음 고른 서버로 돌아가 달라고 한 것들
+    using Votes = std::vector<std::weak_ptr<const double>>;
+    Votes waits, homes, backs;          // homes: 플레이어가 처음 고른 서버로, backs: 넘겨지기 바로 전의 서버로 돌아가 달라고 한 것들
     std::function<void()> connect;
-    bool moved = false;  // 다른 서버로 넘겨진 뒤에 끊겼다. 아니면 돌아갈 곳이 끊긴 곳이다
-    std::string first;   // 처음 서버를 끊긴 화면에 적을 이름. 적지 않을 것이면 비어 있다
-    double delay() const;
-    bool home() const { return moved && std::any_of(homes.begin(), homes.end(), [](const auto& h) { return !h.expired(); }); }
+    bool moved = false, passed = false;  // 처음 서버가, 바로 전 서버가 있고 끊긴 곳이 아니다
+    bool now = false;                    // 끊긴 화면 없이 바로 잇는다
+    std::string first, last;             // 그 서버들을 끊긴 화면에 적을 이름. 적지 않을 것이면 비어 있다
+    std::optional<double> delay() const;  // 부탁한 것이 남아 있지 않으면 없다. 0 은 바로
+    static bool any(const Votes& votes) { return std::any_of(votes.begin(), votes.end(), [](const auto& v) { return !v.expired(); }); }
+    bool home() const { return moved && any(homes); }
+    bool back() const { return passed && !any(homes) && any(backs); }  // 둘 다 바라면 처음 서버로. 그것이 끊긴 곳이어도
 };
 struct PackHost {  // 본체가 해 주는 일: 팩을 다시 읽기와 언어
     using Language = std::array<std::string, 3>;  // "ko_kr", "한국어", "대한민국"
@@ -228,7 +232,7 @@ struct TabHost {
     virtual bool volume(int id, double value) = 0;              // 뒤에 있을 때 서버의 소리를 이 크기로 낸다
     virtual bool rename(int id, const std::string& name) = 0;   // 빈 글이면 처음 이름으로
     virtual bool move(int id, int place) = 0;                   // 왼쪽에서 몇 번째 (0부터)
-    virtual bool reconnect(int id, bool origin) = 0;            // 뒤에서 끊긴 것을 같은 서버와 계정으로 다시 잇는다. origin: 다른 서버로 넘겨졌으면 처음 고른 서버로
+    virtual bool reconnect(int id, bool origin, bool previous) = 0;  // 뒤에서 끊긴 것을 같은 서버와 계정으로 다시 잇는다. 다른 서버로 넘겨졌으면 origin: 처음 고른 서버로, previous: 바로 전 서버로
     virtual std::string picture(int id, const TabPicture& how) = 0;  // 그릴 그림의 이름. 앞에 있거나 아직 없으면 빈 글. live 는 계속 부르는 동안만 움직인다
     virtual std::string detach(int, const TabWindow&) { return "unsupported"; }  // 그 창을 연다. 열려 있으면 at 과 크기 말고 나머지만 바꾼다. 안 되면 까닭
     virtual bool attach(int) { return false; }                  // 닫는다. 없었으면 거짓

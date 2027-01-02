@@ -122,8 +122,9 @@ public:
     bool lobbyChanged = false;
 };
 
-Play::Target Play::Target::moved(const ServerTarget& to) const {
+Play::Target Play::Target::moved(const ServerTarget& to, bool played) const {
     Target t = *this;
+    if (played) t.from = ServerTarget{host, port, properties};
     t.host = asciiHost(to.host), t.port = to.port, t.properties = to.properties, t.transferred = true, t.quiet = false;
     return t;
 }
@@ -162,7 +163,7 @@ Play::~Play() {
     extensions.reset();
     view.game.playerPhysics = nullptr;
     cancelled->store(true);
-    if (board && packs && packs->token) board->hide(*packs->token);  // 팩을 받다가 그만두었다
+    if (board && packs && packs->token) board->downloadFinished(*packs->token, 0, 0);  // 팩을 받다가 그만두었다
     if (!ending || !stage || stage == &view.ui) return;
     if (ending->transfer && packs && stage->now() != packs->connecting) stage->take();
     if (packs && packs->lobbyChanged && stage->applyPacks) {

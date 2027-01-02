@@ -27,7 +27,8 @@ public:
         Session::Cookies cookies;
         std::vector<std::pair<std::string, std::string>> properties;  // 주소 뒤에 붙은 것 (ServerAddress::properties)
         std::filesystem::path replay;                    // 서버 대신 이 녹화를 연다 (play_replay.cpp)
-        Target moved(const ServerTarget& to) const;  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다
+        std::optional<ServerTarget> from;                // 넘겨지기 바로 전에 놀던 서버. 스스로 들어왔거나 돌아온 것이면 없다
+        Target moved(const ServerTarget& to, bool played = true) const;  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다. played: 이 서버의 월드에 있었다
     };
     Play(Shell& shell, Target target);
     ~Play();
