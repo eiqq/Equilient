@@ -216,10 +216,10 @@ bool Leashes::visible(const Entity& e, const Entities& entities, const Camera& c
         const auto at = obj.type == knot ? knotPos(obj,t) : obj.at(t);
         const auto size = motion::size(obj);
         if (const auto head = obj.equipment.find("head"); head != obj.equipment.end() && head->second.item == "minecraft:dragon_head") margin += 0.5;
-        const double w = (obj.display ? obj.display->width : size.width)*0.5 + rule.extraWidth + margin;
+        const double w = (obj.display ? std::abs(obj.display->width) : size.width)*0.5 + rule.extraWidth + margin;
         const double y = rule.extraHeight + margin, height = obj.display ? obj.display->height : size.height;
-        return Box{{at[0]-w,at[1]-y-(obj.type == happy ? height*0.5 : 0),at[2]-w},
-                   {at[0]+w,at[1]+y+height,at[2]+w}};
+        return Box{{at[0]-w,at[1]-y-(obj.type == happy ? height*0.5 : 0)+std::min(height,0.0),at[2]-w},  // 디스플레이의 크기는 음수이기도 하다
+                   {at[0]+w,at[1]+y+std::max(height,0.0),at[2]+w}};
     };
     const auto a = bounds(e,0.5), b = bounds(*h,0);
     Float3 lo,hi;
