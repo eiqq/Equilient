@@ -42,6 +42,7 @@ public:
     Component status() const;                                           // 접속하는 동안 적을 글
     // 접속 중에 물어볼 것(서버 팩, 대화 상자)을 띄울 곳. 들어가기 전에는 로비의 화면, 그 뒤에는 자기 화면
     ScreenStack* stage = nullptr;
+    ToastManager* board = nullptr;  // 그동안 보이는 로비의 알림. 들어갔거나 다시 보기면 없고, 알림은 view 의 것에 뜬다
 
     void receive(double seconds);  // 온 패킷을 이 시간 안에서 처리한다. 하나라도 있었으면 view.stale
     void tick();

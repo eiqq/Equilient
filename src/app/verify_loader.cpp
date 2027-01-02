@@ -3632,6 +3632,26 @@ static void hudAdditions(Desktop& d, lua::Script& a, lua::Script& b) {  // hud.b
     toasts.downloadFinished(token, 1, 1);
     check(asked == "1" && ask(a, "return #seen") == "2", "막은 내려받기는 다 받을 때까지 다시 묻지 않는다. 실패는 따로 묻는다: " + asked);
     a.handlers[lua::Script::Toast].clear(), a.owner.hooks(), toasts.clear();
+    {  // 접속하는 동안 로비에 뜬 것은 월드에 들어가도 이어진다
+        ToastManager world(w.host);
+        const auto lines = [&](ToastManager& board, std::int64_t at) {
+            for (int t : {0, 10, 700}) board.update(at + t);
+            auto g = canvas();
+            board.draw(*g);
+            const auto all = g->elements();
+            return int(std::count_if(all.begin(), all.end(), [](const auto& e) { return e.kind == "text"; }));
+        };
+        const auto pack = toasts.downloadToken();
+        toasts.download(pack, 1, 2, 30, 100);
+        const int lobby = lines(toasts, 7000);
+        world.unsecureServer(), world.inherit(toasts);
+        const bool moved = !toasts.visible() && world.visible();
+        const int together = lines(world, 7800);
+        world.download(pack, 2, 2, 60, 100);
+        check(lobby == 2 && moved && together > lobby && lines(world, 8600) == together, "로비의 알림에 이어서 적는다: " + std::to_string(lobby) + " " + std::to_string(together));
+        world.downloadFinished(pack, 0, 2), lines(world, 9400);
+        check(lines(world, 10200) == together - lobby && world.downloadToken() != pack, "다 받으면 그것만 사라진다");
+    }
     const fs::path hello = kRoot / "home/addons/hello/main.lua";
     put(hello, "hud.toast{title='x',icon='textures/dot.png'} hud.bar('left',9,function() end) hud.debug(function() end) hud.before('hud',function() end) client.on('toast',function() end)");
     auto& early = w.view("hello").on;

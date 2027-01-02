@@ -487,6 +487,7 @@ int wmain(int argc, wchar_t** argv) try {
         if (tabs) tabs->entering(to);
         next = std::make_unique<Play>(shell, std::move(to));
         next->stage = &lobby->ui;
+        if (next->target.replay.empty()) next->board = &lobby->toasts;
     };
     auto join = [&](ServerData server) {
         if (accounts && !(accounts->active() && accounts->active()->fresh())) return;  // 모장이 확인해 준 계정이 아니면 어디에도 들어가지 않는다
@@ -669,6 +670,7 @@ int wmain(int argc, wchar_t** argv) try {
     };
     const auto arrived = [&] {  // 들어가는 중이던 것이 월드에 들어갔다
         auto global = lobby ? lobby->ui.global : play->view.ui.global;
+        if (next->board) next->view.toasts.inherit(*std::exchange(next->board, nullptr));
         lobby.reset();
         play = std::move(next);
         using C = addons::Controls;

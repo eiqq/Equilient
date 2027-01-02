@@ -18,6 +18,7 @@ public:
     bool handle(const Packet&, bool canValidateProfileKeys = true, bool hasServerData = true);
     void clear();  // 음악과 서버 진행도는 유지
     void reset();  // 접속 종료
+    void inherit(ToastManager& lobby);  // 로비에 떠 있던 것을 이어 보인다. 바닐라에는 하나뿐이라 월드에 들어가도 남는다
     bool warned() const;  // 채팅 서명이 없는 서버라고 알렸다. 다른 서버로 넘어가도 한 번만
 
     // HUD를 숨겨도 update는 호출하고 draw만 생략한다. 대기열에서 올라오기 전에는 visible이 거짓이다.

@@ -370,6 +370,15 @@ void ToastManager::reset() {
     impl->downloads.clear();
     impl->warned = false;
 }
+void ToastManager::inherit(ToastManager& lobby) {
+    auto &m = *impl, &old = *lobby.impl;  // 이쪽은 아직 그려진 적이 없어 자리를 얻은 것이 없다
+    m.active = std::move(old.active), m.occupied = std::exchange(old.occupied, 0);
+    m.waiting.insert(m.waiting.begin(), std::make_move_iterator(old.waiting.begin()), std::make_move_iterator(old.waiting.end()));
+    old.active.clear(), old.waiting.clear();
+    m.downloads = std::move(old.downloads), m.nextId = old.nextId;
+    m.dirty = true, m.needsFont |= old.needsFont;
+    ++m.revision;
+}
 
 void ToastManager::update(Time now) {
     auto& m = *impl;
