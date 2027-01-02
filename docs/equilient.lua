@@ -13,6 +13,9 @@
 ---@field replay boolean|nil
 ---@field unread integer
 ---@field reason string|nil
+---@field previous string|nil
+---@field origin string|nil
+---@field window boolean|nil
 ---@field kind string|nil
 local Session = {}
 
@@ -278,7 +281,7 @@ function Session:move(place) end
 ---@param session integer|Session
 function sessions.move(session, place) end
 
----Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on, and with `{previous = true}` to the one before the last transfer.
+---Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on, and with `{previous = true}` to the one before the last transfer. With one of these two the session in front can also go there. It leaves the server it is on, and this works only while handling a key or a click. `false` when there is no such server.
 ---@param options table|nil
 ---@return boolean
 function Session:reconnect(options) end

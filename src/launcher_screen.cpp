@@ -109,6 +109,9 @@ class LauncherScreen final : public WidgetScreen {
     static constexpr int kLine = 14;
     std::filesystem::path picked;      // 고른 인스턴스의 폴더. 이름을 바꾸면 목록의 차례가 달라진다
     std::vector<bool> running;
+    Button* launch = nullptr;
+    std::shared_ptr<void> claimed;     // 방금 켠 게임이 제 표시를 들 때까지 대신 들어 둔다 (Instances::hold)
+    int claims = 0;                    // 그것을 놓을 때까지 남은 틱
     std::vector<Component> heads;
     std::vector<StyledText> hint, status, notice;  // 가운데의 글, 단추 위의 글, 맨 아래의 안내
     int hintX = 0, hintY = 0, statusY = 0;
@@ -222,12 +225,19 @@ class LauncherScreen final : public WidgetScreen {
         if (signing || starting) return;
         if (!who || who->refresh.empty()) return signIn();  // 계정이 없거나, 다른 PC 에서 베껴 와 다시 로그인해야 한다
         hooks.failed.reset(), failed.clear();
+        if (one().running()) return done.clear(), failed = phrase("Already running: " + one().name + ". Copy the instance to play in two at once.", "이미 실행 중입니다: " + one().name + ". 둘을 함께 켜려면 인스턴스를 복사하세요."), layout(width, height);
         try {
-            hooks.play(one()), done = phrase("Starting " + one().name + " as " + who->name + "...", who->name + " 계정으로 " + one().name + " 실행 중..."), starting = 40;
+            hooks.play(one()), claimed = Instances::hold(one().home), claims = 100, refresh(), done = phrase("Starting " + one().name + " as " + who->name + "...", who->name + " 계정으로 " + one().name + " 실행 중..."), starting = 40;
         } catch (const std::exception& e) {
             failed = e.what();
         }
         layout(width, height);
+    }
+    void playButton() {  // 켜 둔 인스턴스는 끌 때까지 또 켜지 않는다 (2027-01-02 제작자: 멀티MC 처럼)
+        const bool on = one().running();
+        launch->active = !signing && !starting && !hooks.accounts->list.empty() && !on;
+        launch->message = on ? say("Running", "실행 중") : say("Play", "플레이");
+        launch->tooltip = on ? std::optional(say("Copy the instance to play in two at once.", "둘을 함께 켜려면 인스턴스를 복사하세요.")) : std::nullopt;
     }
     void dress(const login::Player& p) { p.refresh.empty() || hooks.failed == login::Why::Expired ? signIn() : hooks.skin(picked); }  // 스킨 화면으로. 로그인이 끝난 계정이면 로그인부터
     Component renewal() const {
@@ -594,8 +604,7 @@ public:
 
         // 왼쪽: 고른 인스턴스로 할 일
         const int small = wide ? 58 : (main - 12) / 4, from = wide ? x + main - 4 * small - 12 : x;
-        Button& start = add<Button>({x, first, wide ? from - x - 4 : main, 20}, say("Play", "플레이"), [this] { play(); });
-        start.active = !signing && !starting && !known.empty();
+        launch = &add<Button>({x, first, wide ? from - x - 4 : main, 20}, Component{}, [this] { play(); });
         const auto button = [&](int column, const char* text, Mode to) -> Button& { return add<Button>({from + column * (small + 4), low, small, 20}, say(text), [this, to] { show(to); }); };
         button(0, phrase("New", "새로 만들기"), Mode::Create), button(1, phrase("Edit", "편집"), Mode::Edit), button(2, phrase("Copy", "복사"), Mode::Copy);
         remove = &button(3, phrase("Delete", "삭제"), Mode::Delete);
@@ -623,6 +632,7 @@ public:
             if (i < 0) return;
             picked = all()[std::size_t(i)].home;
             remove->active = all().size() > 1 && !running[std::size_t(i)];
+            playButton();
         };
         list->setScroll(scrolled), list->select(index()), list->onSelect(list->selected);
         people->setScroll(scrolledPeople), people->select(who ? int(who - known.data()) : -1);
@@ -635,8 +645,8 @@ public:
             if (told) redo = true;  // 남아 있는 알림을 지운다. 여기서 바로 다시 짜면 목록이 제 일을 하는 도중에 사라진다
             if (hooks.accounts->list.size() != before) layout(width, height);  // 다른 창에서 넣거나 뺀 것이 있었다
         };
-        if (starting) setFocus(list);
-        else setFocus(start.active ? &start : &enter);  // Enter 로 바로 시작한다
+        if (starting || one().running()) setFocus(list);
+        else setFocus(launch->active ? launch : &enter);  // Enter 로 바로 시작한다
         escapeCloses = signing != nullptr;
     }
 
@@ -698,6 +708,7 @@ public:
     bool scrolled(double x, double y, double dx, double dy) override { return menu || WidgetScreen::scrolled(x, y, dx, dy); }
 
     void tick() override {
+        if (claims && !--claims) claimed.reset();
         if (mode == Mode::Edit && waiting && ++polls % 20 == 0) if (scan(); !waiting) typed = name->value(), layout(width, height);  // 크로노브레이크가 왔다
         if (std::exchange(redo, false) && !copying.valid()) {
             const bool here = people && people == focused();  // 키보드로 계정을 고르던 중이다

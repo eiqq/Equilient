@@ -182,8 +182,12 @@ addons::Tab Tabs::describe(const Seat& s) const {
     t.name = s.label.empty() ? s.name : s.label, t.address = s.address, t.reason = s.reason, t.volume = s.volume, t.replay = s.replay, t.window = s.pane != nullptr;
     const auto& next = &s == (turning ? turning : front) ? set.next : s.next;
     if (next && !next->ending) t.state = "connecting";
-    else if (const auto& play = playing(s)) t.state = !play->ending ? "playing" : play->ending->transfer ? "connecting" : "lost";
+    else if (const auto& play = playing(s)) t.state = !play->ending ? "playing" : play->ending->transfer || play->onward ? "connecting" : "lost";
     else t.state = next && next->ending ? "lost" : "connecting";
+    if (const Play* on = next ? next.get() : playing(s).get(); on && !t.replay) {
+        if (const auto at = on->target.other(false)) t.previous = at->name();
+        if (on->target.other(true)) t.origin = on->target.server.ip;
+    }
     return t;
 }
 
@@ -290,7 +294,8 @@ bool Tabs::move(int id, int place) {
 
 bool Tabs::reconnect(int id, bool origin, bool previous) {
     Seat* s = find(id);
-    if (!s || s == front || describe(*s).state != std::string_view("lost")) return false;
+    if (s && s == front) return (origin || previous) && set.play && set.play->depart(origin);
+    if (!s || describe(*s).state != std::string_view("lost")) return false;
     if (!std::exchange(s->again, true)) s->origin = s->previous = false;
     return s->origin |= origin, s->previous |= previous, true;  // 하나라도 바라면 그리로. 처음 서버가 먼저다
 }
@@ -551,11 +556,7 @@ void Tabs::turn(Seat& s) {  // 창을 내려 두었을 때의 주 순환과 같�
     if (over && !over->ending) over = nullptr;
     if (over && over->ending->transfer) enter(s, over->target.moved(*over->ending->transfer, over == set.play.get()));
     else if (std::exchange(s.again, false) && over) {
-        Play::Target to = over->target;
-        to.transferred = false, to.cookies = {};
-        if (const auto first = s.origin ? parseServerAddress(to.server.ip) : std::nullopt) to.host = first->host, to.port = first->port, to.properties = first->properties, to.from.reset();
-        else if (const auto last = s.previous ? std::exchange(to.from, {}) : std::nullopt) to.host = last->host, to.port = last->port, to.properties = last->properties;
-        enter(s, std::move(to));
+        enter(s, over->target.anew(s.origin || s.previous ? over->target.other(s.origin) : std::nullopt));
         s.reason.clear(), s.told = "connecting";
     }
     if (set.play) set.play->idle();

@@ -3163,6 +3163,13 @@ static void departures(Desktop& d, lua::Script& a, lua::Script& b, std::unique_p
         check(!last.back() && !last.home(),"둘 다 바라면 처음 서버로. 그것이 끊긴 곳이면 거기로");
         last.moved=true;
         check(last.home() && !last.back(),"처음 서버가 다른 곳이면 그리로");
+        ask(b,"both=nil");
+        for (const char* id:{"multiplayer.disconnect.not_whitelisted","multiplayer.disconnect.banned","disconnect.loginFailedInfo.invalidSession","multiplayer.disconnect.duplicate_login"}) {
+            auto barred=depart(D::Failed,Component::translatable(id));
+            const bool same=barred.delay().has_value();
+            barred.passed=true;
+            check(!same && barred.delay().has_value()==(std::string_view(id).find("not_whitelisted")!=std::string_view::npos || std::string_view(id).find("banned")!=std::string_view::npos),std::string("나를 받지 않는 서버에서 다른 서버로 ")+id);
+        }
         ask(b,"previous=nil both=nil");
     }
     ask(a,"order='' wait=3.5"),ask(b,"wait=5");
@@ -3293,8 +3300,8 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     check(ask(a,"two=sessions.get(2) return two:show() and sessions.show(2) and sessions.show(1) and sessions.close(1) and not sessions.close(9)")=="true" && fake.told=="show 2;show 2;show 1;close 1;close 9;","번호로도 세션으로도 부른다: "+fake.told);
     check(ask(a,"return pcall(sessions.show,'a')")=="false" && ask(a,"return pcall(sessions.close)")=="false" && ask(a,"return pcall(sessions.show,{})")=="false","세션이 아닌 것");
     fake.told.clear(), a.owner.said=0;  // 앞의 시험이 1초의 몫을 다 써 두었다
-    check(ask(a,"return not two:chat('hi') and two:reconnect() and not sessions.reconnect(1) and two:rename('Mine') and two:rename() and two:move(1)")=="true" &&
-          fake.told=="say hi 2;again 2;again 1;name Mine 2;name  2;move 0 2;","뒤 세션에 시키는 일: "+fake.told);
+    check(ask(a,"return not two:chat('hi') and two:reconnect() and not sessions.reconnect(1,{previous=true}) and two:rename('Mine') and two:rename() and two:move(1)")=="true" &&
+          fake.told=="say hi 2;again 2;name Mine 2;name  2;move 0 2;","뒤 세션에 시키는 일: "+fake.told);
     fake.told.clear(), fake.all[1].state="playing";
     check(ask(a,"return two:chat('hi') and not two:chat('') and not sessions.chat(0,'x') and not sessions.chat(-1,'x') and sessions.get(0)==nil and not pcall(sessions.chat,1.5,'x')")=="true" && fake.told=="say hi 2;","없는 번호는 다른 세션이 되지 않는다: "+fake.told);
     a.owner.says.clear();
@@ -3362,6 +3369,9 @@ static void sessionHost(Desktop& d, lua::Script& a, lua::Script& b) {
     check(addons::TabHost::event && addons::TabHost::chat && addons::TabHost::title,"듣는 자리가 이어져 있다");
     fake.told.clear();
     check(ask(a,"return sessions.reconnect(2,{origin=true}) and two:reconnect{previous=true} and two:reconnect() and not pcall(sessions.reconnect,2,1)")=="true" && fake.told=="first 2;last 2;again 2;","처음 서버나 바로 전 서버로 다시 잇기: "+fake.told);
+    fake.told.clear(), fake.all[0].previous="zero:0", fake.all[0].origin="Start", a.inKey=true;
+    check(ask(a,"local s=sessions.current() s:reconnect{previous=true} s:reconnect{origin=true} return s.previous..s.origin..tostring(sessions.get(2).previous)")=="zero:0Startnil" && fake.told=="last 1;first 1;","앞의 세션은 누른 때에만 다른 서버로 간다: "+fake.told);
+    a.inKey=false;
     fake.told.clear();
     fake.all[1].state="lost";
     if (addons::TabHost::event) addons::TabHost::event("lost",fake.all[1]);
@@ -4247,6 +4257,24 @@ static void gameWidgets(Desktop& d, lua::Script& a) {  // 게임 화면의 위�
     w.host.open(menus::pause(w.host, {}));
     show();
     check(ask(a, "local p=game:find('menu.returnToGame') return p:get().kind..tostring(pcall(p.set,p,{visible=false}))..tostring(p:press())") == "buttonfalsefalse" && d.now, "나가는 데 필요한 화면은 볼 수만 있다");
+    layer->closed(), layer.reset();
+    ask(a, R"lua(
+      pressed = ""
+      client.on("screen", function(info, s)
+        if info.name ~= "pause" then return end
+        local leave = s:find("menu.disconnect")
+        for name, at in pairs{under = {0, 24}, over = {0, 0}, near = {210, 20}} do s:button{at = leave, x = at[1], y = at[2], text = name, on = function() pressed = pressed .. name end} end
+        s:button{x = 2, y = 300, w = 50, text = "left", on = function() pressed = pressed .. "left" end}
+      end)
+    )lua");
+    w.host.open(menus::pause(w.host, {})), show(), draw();
+    const GuiRect leave = place("game:find('menu.disconnect')");
+    const auto hits = [&](int x, int y) { const MousePress at{double(x), double(y), 1}; return layer->pressed(at) && layer->released(at); };
+    const int below = d.now->panel().below;
+    const bool under = hits(leave.x + 100, leave.y + 30), left = hits(10, 310), over = hits(leave.x + 100, leave.y + 10), astride = hits(leave.x + 220, leave.y + 30);
+    const std::string told = ask(a, "return pressed");
+    check(below == leave.bottom() + 4 && under && left && !over && !astride && told == "underleft", "일시 정지 메뉴에서는 나가기 밑에도 놓는다. 게임의 단추 위나 그 줄에 걸친 것은 눌리지 않는다: " +
+          std::to_string(below) + " " + std::to_string(leave.y) + " " + std::to_string(under) + std::to_string(left) + std::to_string(over) + std::to_string(astride) + " " + told);
 
     // 키와 마우스
     open(OptionPage::Sound);
@@ -7910,6 +7938,17 @@ int main(int argc, char** argv) try {
         return std::printf("%d/%d\n", count - bad, count), bad ? 1 : 0;
     }
     if (argc > 1 && !std::strcmp(argv[1], "--skin")) return skinSwap(), std::printf("%d/%d\n", count - bad, count), bad != 0;
+    if (argc > 1 && std::string(argv[1]) == "--widgets") {  // 게임 화면의 위젯만 빨리
+        fs::remove_all(kRoot);
+        put(kRoot / "names/kit/addon.json", manifest("kit")), put(kRoot / "names/kit/main.lua", "");
+        addons::load(kRoot / "names", {});
+        Bench w;
+        Desktop d(w);
+        w.feed.hud.guests = addons::chat(w.place);
+        addons::Link link(w.bridge());
+        link.event(addons::Join), link.tick(), gameWidgets(d, w.script("kit"));
+        return std::printf("%d/%d\n", count - bad, count), bad ? 1 : 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--recordings") {  // 녹화만 빨리
         fs::remove_all(kRoot);
         put(kRoot / "names/kit/addon.json", manifest("kit")), put(kRoot / "names/kit/main.lua", "");

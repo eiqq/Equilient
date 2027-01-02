@@ -122,6 +122,23 @@ public:
     bool lobbyChanged = false;
 };
 
+std::optional<ServerTarget> Play::Target::other(bool origin) const {
+    std::optional<ServerTarget> at = origin ? std::nullopt : from;
+    if (const auto first = origin ? parseServerAddress(server.ip) : std::nullopt) at = ServerTarget{first->host, first->port, first->properties};
+    if (at && at->host == host && at->port == port && at->properties == properties) at.reset();
+    return at;
+}
+Play::Target Play::Target::anew(const std::optional<ServerTarget>& at) const {
+    Target t = *this;
+    t.transferred = t.quiet = t.warned = false, t.cookies = {};
+    if (at) t.host = at->host, t.port = at->port, t.properties = at->properties, t.from.reset();
+    return t;
+}
+bool Play::depart(bool origin) {
+    const auto at = target.other(origin);
+    if (ending || !joined() || replay || !at) return false;
+    return leave(), onward = target.anew(at), true;
+}
 Play::Target Play::Target::moved(const ServerTarget& to, bool played) const {
     Target t = *this;
     if (played) t.from = ServerTarget{host, port, properties};
@@ -287,8 +304,9 @@ addons::Reconnect Play::finish() {
         const Language* words = view.ui.host.language;
         if (logOpened()) logWarn("Client disconnected with reason: %s", plainText(ending->asked ? tr("multiplayer.status.quitting") : ending->reason, words ? *words : none).c_str());
     }
-    if (!addons::Controls::leaving || (!joined() && !attempt)) return {};
     const auto& end = *ending;
+    const bool astray = target.transferred && !end.asked && !end.transfer;  // 서버가 넘긴 곳에 들어가지 못했다
+    if (!addons::Controls::leaving || (!joined() && !attempt && !astray)) return {};
     D info;
     info.address = view.ui.host.address;
     if (end.transfer) {
@@ -296,7 +314,7 @@ addons::Reconnect Play::finish() {
         info.target = end.transfer->host;
         if (end.transfer->port != 25565) info.target += ":" + std::to_string(end.transfer->port);
     } else if (end.asked) info.kind = D::Left;
-    else if (attempt && !joined()) info.kind = D::Failed, info.attempt = attempt;
+    else if (!joined()) info.kind = D::Failed, info.attempt = attempt;
     else info.kind = end.kicked ? D::Kicked : D::Lost;
     const auto* language = stage ? stage->host.language : view.ui.host.language;
     auto plan = addons::depart(std::move(info), end.reason, language, end.denied);

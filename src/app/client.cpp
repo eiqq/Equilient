@@ -258,6 +258,7 @@ int wmain(int argc, wchar_t** argv) try {
     if (plain && !scripted && !none && (settings->checkUpdates || got < 1024)) freshen();
     if (home.empty()) home = !installed ? fs::absolute("run") : plain ? installed->root : Instances(installed->root / "instances", MC_NAME).latest().home;
     for (const char* folder : {"logs", "crash-reports", "resourcepacks", "addons"}) if (!plain || *folder == 'l' || *folder == 'c') fs::create_directories(home / folder);
+    const auto owned = installed && !plain ? Instances::hold(home) : nullptr;  // 런처에 켜 둔 것으로 보인다. 런처는 이것이 있는 동안 이 인스턴스를 또 켜지 않는다
     if (!watched) {
         openLog(home / "logs", plain ? "launcher" : "latest", !plain);
         logInfo(APP_NAME " " APP_VERSION " for Minecraft " MC_NAME);
@@ -382,7 +383,6 @@ int wmain(int argc, wchar_t** argv) try {
     // 우리가 로그인하는 계정들. 공식 런처가 계정을 주었거나 개발 판이면 없다
     const auto accounts = installed && !named ? std::make_shared<Accounts>(installed->root / "accounts.json", chosen) : nullptr;
     const auto instances = plain ? std::make_shared<Instances>(installed->root / "instances", kVersions[0]) : nullptr;
-    const auto owned = installed && !plain ? Instances::hold(home) : nullptr;  // 런처의 목록에 켜 둔 것으로 보인다
     const auto playTime = plain ? nullptr : std::make_unique<PlayTime>(home);
     std::unique_ptr<login::SignIn> renewing;                 // 하루가 지난 토큰을 뒤에서 다시 받는 중
     std::optional<ServerData> postponed;                         // 그동안 들어가기를 미룬 서버
@@ -631,28 +631,28 @@ int wmain(int argc, wchar_t** argv) try {
     };
     auto reconnect = [&](Play& session) {
         auto plan = session.finish();
-        if (!plan.delay()) return plan;
         const auto& old = session.target;
-        Play::Target to{old.server, old.host, old.port, false, false, false, {}, old.properties, {}, old.from};
-        const int attempt = session.attempt + 1;
-        const auto first = parseServerAddress(old.server.ip);
-        const auto elsewhere = [&](const auto& at) { return at && (at->host != old.host || at->port != old.port || at->properties != old.properties); };
-        plan.moved = elsewhere(first), plan.passed = elsewhere(old.from);
-        if (!options.hideServerAddress) plan.first = old.server.ip, plan.last = old.from ? old.from->name() : std::string();
+        const auto first = old.other(true), last = old.other(false);
+        plan.moved = first.has_value(), plan.passed = last.has_value();
+        if (!plan.delay()) return plan;
+        if (!options.hideServerAddress) plan.first = old.server.ip, plan.last = last ? last->name() : std::string();
         else if (old.server.name != old.server.ip) plan.first = old.server.name;
         // 놀던 서버가 아닌 곳으로는 바로 가도 된다. 서로 보내고 끊는 서버들 사이를 쉬지 않고 돌지는 않게 30초에 한 번만
         plan.now = plan.delay() == 0 && !session.attempt && (plan.home() || plan.back()) && seconds() - hopped > 30;
-        plan.connect = [&, attempt, to = std::move(to), first, where = plan, id = shell.account.id, name = shell.account.name]() mutable {
+        plan.connect = [&, attempt = session.attempt + 1, old, first, last, where = plan, id = shell.account.id, name = shell.account.name] {
             if (!lobby || play || next || *blocked || renewing || shell.account.id != id || shell.account.name != name) return;
             if (accounts && (!accounts->active() || accounts->active()->id != id || !accounts->active()->fresh())) return;
-            const auto go = [&](const auto& at) { to.host = at.host, to.port = at.port, to.properties = at.properties, to.from.reset(); };
-            if (where.home()) go(*first);
-            else if (where.back()) go(ServerTarget(*to.from));
-            tabs->resume(), enter(to);
+            tabs->resume(), enter(old.anew(where.home() ? first : where.back() ? last : std::nullopt));
             next->attempt = attempt;
             connecting();
         };
         return plan;
+    };
+    const auto gone = [&](const Play::Ending& end, addons::Reconnect plan, const char* told) {  // 끊겼거나 들어가지 못했다: 애드온이 부탁한 서버로 바로 가거나, 까닭을 보인다
+        if (plan.now && (plan.home() || plan.back())) plan.connect();  // 그사이 "stop" 에서 꺼진 애드온의 부탁은 듣지 않는다
+        if (next) return void(hopped = seconds());
+        lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));  // 바로 가려다 못 갔으면(로그인을 이어 가는 중) 여기서 3초를 센다
+        if (scripted && !atLobby && !tabs->any()) throw std::runtime_error(told);
     };
     // 월드 밖의 배경. 화면과 로비가 바뀌어도 각도가 이어진다 (GameRenderer.panorama)
     std::function<void(GuiGraphics&)> panorama = [&, turned = 0.f](GuiGraphics& g) mutable {
@@ -931,8 +931,7 @@ int wmain(int argc, wchar_t** argv) try {
             if (end.transfer) enter(target.moved(*end.transfer, false)), next->attempt = attempt;  // 다시 잇던 것은 넘겨져도 다시 잇는 중이다
             else if (home && end.asked) enter(*home), connecting();  // 여기서 또 취소하면 서버 목록이다
             else if (tabs->any() && tabs->ended(end, now().ui.host.language)) {}
-            else if (!end.asked) lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
-            if (!end.asked && !end.transfer && scripted && !atLobby && !tabs->any()) throw std::runtime_error("들어가지 못함");
+            else if (!end.asked) gone(end, std::move(plan), "들어가지 못함");
         }
         if (next && next->arrived()) {
             if (!next->target.transferred) display.entered();  // 다른 서버가 넘긴 것은 놀던 도중이다
@@ -945,7 +944,8 @@ int wmain(int argc, wchar_t** argv) try {
             if (hold && play->session) play->target.cookies = play->session->cookies, play->target.warned |= play->view.toasts.warned();
             const Play::Target target = play->target;
             const bool back = play->returns;
-            const bool elsewhere = tabs->any() && !end.transfer && tabs->ended(end, play->view.ui.host.language);  // 다른 탭이 앞으로 왔다
+            const auto onward = play->onward;
+            const bool elsewhere = tabs->any() && !end.transfer && !onward && tabs->ended(end, play->view.ui.host.language);  // 다른 탭이 앞으로 왔다
             if (!elsewhere) openLobby();
             if (elsewhere) {
             } else if (hold && !end.asked && !end.transfer && !end.denied) {  // 넘어갈지 묻는 동안 끊겼다. 물음은 남는다
@@ -960,16 +960,11 @@ int wmain(int argc, wchar_t** argv) try {
                 Play::Target there = target.moved(*end.transfer);
                 if (end.quiet) there.quiet = true, there.cookies.clear();
                 hop(std::move(there), back, target);
+            } else if (onward) {
+                enter(*onward), connecting();
             } else if (end.asked) {
                 lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks()));
-            } else {
-                if (plan.now && (plan.home() || plan.back())) plan.connect();  // 그사이 "stop" 에서 꺼진 애드온의 부탁은 듣지 않는다
-                if (next) hopped = seconds();
-                else {  // 바로 가려다 못 들어갔으면(로그인을 이어 가는 중) 여기서 3초를 센다
-                    lobby->ui.open(end.screen(lobby->ui.host, [&] { lobby->ui.open(multiplayerScreen(lobby->ui.host, lobbyHooks())); }, std::move(plan)));
-                    if (scripted && !atLobby && !tabs->any()) throw std::runtime_error("서버에서 끊김");
-                }
-            }
+            } else gone(end, std::move(plan), "서버에서 끊김");
         }
         if (reload) {
             const bool cover = addons::Controls::packScreen;  // 애드온도 다시 시작하면서 부탁한 것을 잊는다

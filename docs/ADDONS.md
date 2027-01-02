@@ -191,13 +191,13 @@ end)
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | `"left"` for leaving on purpose, `"kicked"` for a disconnect sent by the server, `"lost"` for a broken connection, `"transfer"` for a move to another server, `"failed"` for an unsuccessful reconnect, `"session"` when another session came to the front and this one stays connected. |
+| `kind` | `"left"` for leaving on purpose, `"kicked"` for a disconnect sent by the server, `"lost"` for a broken connection, `"transfer"` for a move to another server, `"failed"` for a reconnect or a transfer that did not reach the world of the next server, `"session"` when another session came to the front and this one stays connected. |
 | `reason` | The text shown to the player, in plain text. Empty when there is no message. |
 | `address` | The server the player left. |
 | `target` | Where a transfer goes, otherwise an empty string. |
-| `attempt` | Zero when leaving a world. A failed reconnect gives 1, then 2 and so on until the player joins again. |
+| `attempt` | Zero when leaving a world and when a transfer fails. A failed reconnect gives 1, then 2 and so on until the player joins again. |
 
-Return `{reconnect = seconds}` to offer another try after a kick, loss or failed attempt. Use 3 to 600 seconds, or 0 to go back to another server without waiting, as described below. The longest wait requested by an enabled add-on wins. Return nothing to sit this one out. Each handler gets its own table. The client ignores requests after a voluntary exit, a transfer, a failed login, and the game's own messages for a ban, the whitelist, a name in use or a login elsewhere. Many servers write their own messages. Check `info.reason` for those, as the `reconnect` example does.
+Return `{reconnect = seconds}` to offer another try after a kick, loss or failed attempt. Use 3 to 600 seconds, or 0 to go back to another server without waiting, as described below. The longest wait requested by an enabled add-on wins. Return nothing to sit this one out. Each handler gets its own table. The client ignores requests after a voluntary exit, a transfer, a failed login, and the game's own messages for a name in use or a login elsewhere. After its messages for a ban or the whitelist it goes only to another server, as described below. Many servers write their own messages. Check `info.reason` for those, as the `reconnect` example does.
 
 After a transfer the client connects to the server that was lost, which may be closed by then. Two more fields choose another one:
 
@@ -216,7 +216,20 @@ end)
 
 The disconnect screen names that server. One add-on asking for it is enough, and `origin` wins when both are asked for. Without a transfer they change nothing. The client joins as an ordinary connection, so after going back with `previous` there is no previous server any more and the next attempts try the same one again. Ask for `origin` then, as above, to go to the first one.
 
-With `reconnect = 0` the client goes back at once and the disconnect screen does not appear. This works when the player was in the world of the lost server, `origin` or `previous` leads to another one and the client has not done this in the last 30 seconds. In every other case 0 means 3 seconds.
+With `reconnect = 0` the client goes back at once and the disconnect screen does not appear. This works when the player was in the world of the lost server or a transfer to it failed, `origin` or `previous` leads to another one and the client has not done this in the last 30 seconds. In every other case 0 means 3 seconds.
+
+The player can also go back without losing the connection, with [`session:reconnect`](#sessions). This adds a button under **Disconnect** while there is a server to go back to. **Disconnect** itself always leaves:
+
+```lua
+client.on("screen", function(info, s)
+  local here = sessions.current()
+  if info.name ~= "pause" or not here or not here.previous then return end
+  s:button{at = s:find("menu.disconnect"), y = 24, text = "Back to the last server",
+           on = function() here:reconnect{previous = true} end}
+end)
+```
+
+Asking for a session turns on the [bar](#sessions), which also shows over the pause menu. Call `sessions.bar(false)` if you do not want it.
 
 The disconnect screen counts down. The player can choose **Reconnect now** or **Cancel**. Escape, leaving the screen or using another menu action ends the countdown. Switching off removes that add-on's request. Reloading clears all requests. Only these servers and the same account can be used. There is no address argument. A failed attempt calls `"leave"` again before `"stop"` even without a world. The script keeps its variables between attempts.
 
@@ -242,7 +255,7 @@ The screen names the target and offers **Go there**, **Go without telling it was
 
 Escape does the same as **Back to Server List**. With `{ask = true, escape = "stay"}` it does the same as `transfer.stay()` instead. One add-on that returns it is enough, but `escape` alone does not open the question.
 
-Leaving the connecting screen with **Cancel** normally ends at the title screen or the server list. With `{back = true}`, which works with and without `ask`, the button is called **Back to the last server** and joins the server the player was on again, with the same account and as an ordinary connection. Cancelling that one leads to the server list. If the new server refuses the player, nothing changes. One add-on that returns it is enough.
+Leaving the connecting screen with **Cancel** normally ends at the title screen or the server list. With `{back = true}`, which works with and without `ask`, the button is called **Back to the last server** and joins the server the player was on again, with the same account and as an ordinary connection. Cancelling that one leads to the server list. It does nothing when the new server cannot be reached or refuses the player. `"leave"` then comes with `"failed"`, and `{reconnect = 0, previous = true}` goes back, see [Leaving and reconnecting](#leaving-and-reconnecting). One add-on that returns `back` is enough.
 
 These functions work while that screen is open. Otherwise they give `nil` or `false`. The screen itself is reported to `"screen"` as `transfer`, where you can add your own controls in the left margin.
 
@@ -284,7 +297,7 @@ end)
 | `sessions.get(id)` | session or nil | The one with this number. |
 | `sessions.bar(on)` | | `false` hides the bar at the top of the window, for an add-on that draws its own. One add-on is enough to hide it. |
 
-A session is a table that says how things were when you got it. It has `id`, `name`, `address`, `state` (`"connecting"`, `"playing"` or `"lost"`), `front`, `unread`, `window` while it has a window to look at and, after a lost connection, `reason`. Ask again for new values. These functions work on it at any time:
+A session is a table that says how things were when you got it. It has `id`, `name`, `address`, `state` (`"connecting"`, `"playing"` or `"lost"`), `front`, `unread`, `window` while it has a window to look at, `reason` after a lost connection, and `origin` and `previous`, the addresses `session:reconnect` can go back to, as long as they are not the one it is on. Ask again for new values. These functions work on it at any time:
 
 | Function | Result | What it does |
 | --- | --- | --- |
@@ -298,7 +311,7 @@ A session is a table that says how things were when you got it. It has `id`, `na
 | `session:attach()` | boolean | Closes that window. `false` when there was none. |
 | `session:rename(name)` | boolean | Another name for the bar and for `name`, up to 64 bytes. Leave it out to go back to the server's. |
 | `session:move(place)` | boolean | Moves it to this place in the list, counted from 1. |
-| `session:reconnect(options)` | boolean | Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on, and with `{previous = true}` to the one before the last transfer. |
+| `session:reconnect(options)` | boolean | Joins the same server again with the same account, for a session behind the screen whose `state` is `"lost"`. With `{origin = true}` it goes to the server the player chose in the beginning, if that one had sent the player on, and with `{previous = true}` to the one before the last transfer. With one of these two the session in front can also go there. It leaves the server it is on, and this works only while handling a key or a click. `false` when there is no such server. |
 
 `sessions.show(id)` is the same as `session:show()`, and so on for the others.
 
@@ -662,7 +675,7 @@ In `"attack"` and `"use"`, `target` is like `player.target()` or `nil` for air. 
 
 Use the eight widget methods, `widget:set` and `widget:get` from “Screens” below. Use `s:draw(function(g, mouseX, mouseY) ... end)` for a drawing each frame above the game screen and below your widgets. Click a field to type in it. Escape goes to the game except while the player is choosing a binding. The next layout replaces your widgets and drawing functions. You cannot call `s:close()` or `s:layout()` on a game screen. Use `screen.close()` from a button to close a menu that the player could dismiss.
 
-The pause menu, death, loading, disconnecting, confirmations, required dialogs and other screens needed to leave or keep the connection ignore vetoes. On these screens the left margin is available for drawing and controls, and the game's widgets can only be read. Screens dealing with addresses, accounts or passwords are private.
+The pause menu, death, loading, disconnecting, confirmations, required dialogs and other screens needed to leave or keep the connection ignore vetoes. On these screens the left margin is available for drawing and controls, and the game's widgets can only be read. On the pause menu your controls may also lie below the last button of the game, from 4 pixels under it, over the whole width. Screens dealing with addresses, accounts or passwords are private.
 
 `title` is the title screen and the only one that comes outside a world. Its left margin is yours except for the lowest 24 pixels, and a button there may open a screen of your add-on, see “Screens” below. Outside a world there is no `"tick"`, `player` and `world` give `nil` or `false`, and web requests wait for the next server. Files, `setting` and `save` work. The server list, Direct Connection and the accounts stay private.
 
@@ -2124,6 +2137,8 @@ Servers have their own rules about what a client may show or do. Keeping to them
 Install only add-ons you trust. An add-on can read incoming chat, server addresses, the player list, your surroundings, logs and screenshots. It can send these to the game server and to any web host you allow for that add-on. It can also move, click, drop items, change creative slots and send chat or commands as you. Scripts can draw on the HUD and write lines into your chat. Never type a sign-in password in response to an add-on.
 
 ## Changes
+
+**2 January 2027, fourth update.** `"leave"` now also comes with `kind == "failed"` when a transfer could not reach the world of the next server, with an `attempt` of 0. `origin` and `previous` lead away from a server that has banned the player or does not have them on its whitelist. `session:reconnect` also works for the session in front, a session has `origin` and `previous`, and on the pause menu controls may lie below **Disconnect**.
 
 **2 January 2027, third update.** Nothing has to be changed in an add-on. `"leave"` takes `previous` and a `reconnect` of 0, which goes back to another server at once after a transfer. `session:reconnect` takes `previous`.
 

@@ -215,16 +215,18 @@ void reload() {
 // ---- 본체가 해 주는 일. 애드온을 부른 동안의 접속(now)에 한다 ----
 std::optional<double> Reconnect::delay() const {
     std::optional<double> seconds;
+    if (barred && !home() && !back()) return seconds;
     for (const auto& wait : waits) if (auto live = wait.lock()) seconds = std::max(seconds.value_or(0), *live);
     return seconds;
 }
 
-// 다시 이어도 소용없는 까닭: 차단, 화이트리스트, 다른 곳에서 로그인. 서버가 제 말로 적은 것은 애드온이 info.reason 으로 가린다
-static bool refused(const Component& c) {
-    static constexpr std::string_view keys[] = {"disconnect.loginFailedInfo", "multiplayer.disconnect.banned", "multiplayer.disconnect.ip_banned", "multiplayer.disconnect.not_whitelisted",
-        "multiplayer.disconnect.duplicate_login", "multiplayer.disconnect.name_taken", "multiplayer.disconnect.unverified_username"};
+// 다시 이어도 소용없는 까닭. 서버가 제 말로 적은 것은 애드온이 info.reason 으로 가린다
+constexpr std::string_view kBarred[] = {"multiplayer.disconnect.banned", "multiplayer.disconnect.ip_banned", "multiplayer.disconnect.not_whitelisted"};  // 그 서버만의 일이다
+constexpr std::string_view kNowhere[] = {"disconnect.loginFailedInfo", "multiplayer.disconnect.duplicate_login", "multiplayer.disconnect.name_taken", "multiplayer.disconnect.unverified_username"};
+template <class Keys> static bool says(const Component& c, const Keys& keys) {
     if (c.type == Component::Translate) for (const auto key : keys) if (c.text.compare(0, key.size(), key) == 0) return true;
-    return std::any_of(c.with.begin(), c.with.end(), refused) || std::any_of(c.extra.begin(), c.extra.end(), refused);
+    const auto part = [&](const Component& p) { return says(p, keys); };
+    return std::any_of(c.with.begin(), c.with.end(), part) || std::any_of(c.extra.begin(), c.extra.end(), part);
 }
 
 std::string plain(const Component& text, const Language* language) {
@@ -244,8 +246,8 @@ Reconnect depart(Departure info, const Component& reason, const Language* langua
     info.reason = plain(reason, language);
     Reconnect retry;
     Controls::leaving(info, retry);
-    if (retry.waits.empty() || denied || info.kind == Departure::Left || info.kind == Departure::Transfer ||
-        refused(reason)) return {};
+    if (retry.waits.empty() || denied || info.kind == Departure::Left || info.kind == Departure::Transfer || says(reason, kNowhere)) return {};
+    retry.barred = says(reason, kBarred);
     return retry;
 }
 

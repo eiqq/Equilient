@@ -35,11 +35,17 @@ void keep(const fs::path& old) {
     localtime_s(&day, &file.st_mtime);
     char date[16];
     std::strftime(date, sizeof date, "%Y-%m-%d-", &day);
+    fs::path from = old;
     for (int i = 1; i < 10000; i++) {
         const fs::path to = old.parent_path() / (date + std::to_string(i) + ".log"), packed = to.wstring() + L".gz";
         if (fs::exists(to, ec) || fs::exists(packed, ec)) continue;
-        fs::rename(old, to, ec);
-        if (!ec && file.st_size < 64 << 20) std::thread([to, packed, size = std::size_t(file.st_size)] {
+        if (!MoveFileExW(from.c_str(), to.c_str(), 0)) {
+            if (GetLastError() == ERROR_ALREADY_EXISTS) continue;  // 함께 켠 창이 방금 이 번호를 썼다. 덮지 않는다
+            return;
+        }
+        from = to;
+        if (fs::exists(packed, ec)) continue;  // 그 창이 그사이 다 묶었다
+        if (file.st_size < 64 << 20) std::thread([to, packed, size = std::size_t(file.st_size)] {
             try {
                 std::error_code gone;
                 std::ifstream in(to, std::ios::binary);
@@ -78,9 +84,14 @@ void put(const char* level, const char* format, va_list args) {
 }  // namespace
 
 bool openLog(const fs::path& folder, const std::string& name, bool history) {
-    if (history) keep(folder / "previous.log"), keep(folder / (name + ".log"));  // previous.log 는 12/30 까지의 판이 남긴 것
+    if (history) keep(folder / "previous.log");  // 12/30 까지의 판이 남긴 것
     FILE *file = nullptr, *same = nullptr;
-    for (int n = 1; n < 10 && !file; n++) file = _wfsopen((folder / (name + (n == 1 ? "" : "-" + std::to_string(n)) + ".log")).c_str(), L"w", _SH_DENYWR);
+    for (int n = 1; n < 10 && !file; n++) {
+        const fs::path at = folder / (name + (n == 1 ? "" : "-" + std::to_string(n)) + ".log");
+        if (history) keep(at);
+        if (std::error_code none; history && fs::exists(at, none)) continue;  // 다른 창이 쓰는 중이거나, 누가 열어 보고 있어 옮기지 못했다. 지우지 않는다
+        file = _wfsopen(at.c_str(), L"w", _SH_DENYWR);
+    }
     if (!file) return false;
     const bool ok = _wfreopen_s(&same, L"NUL", L"w", stdout) == 0 && _wfreopen_s(&same, L"NUL", L"w", stderr) == 0 &&  // 창만 있는 프로그램에는 아직 표준 출력이 없다
                     _dup2(_fileno(file), _fileno(stdout)) == 0 && _dup2(_fileno(file), _fileno(stderr)) == 0;

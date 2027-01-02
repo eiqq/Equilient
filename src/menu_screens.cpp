@@ -220,7 +220,8 @@ public:
 };
 
 class Pause final : public WidgetScreen {
-    addons::Panel panel() const override { return {"pause", true}; }
+    int bottom = 0;
+    addons::Panel panel() const override { addons::Panel p{"pause", true}; return p.below = bottom, p; }
 public:
     using WidgetScreen::WidgetScreen;
     bool pauseMenu() const override { return true; }
@@ -240,6 +241,7 @@ public:
         clearWidgets();
         title = tr(opts.showMenu ? "menu.game" : "menu.paused");
         titleX = w / 2 - widgets::width(host, title) / 2;
+        bottom = 0;
         if (!opts.showMenu) return;
         const auto extra = pauseDialog(host.game.registries, opts.dialogs ? *opts.dialogs : DialogOptions{});
         const int x = (w - 212) / 2 + 4;
@@ -285,6 +287,7 @@ public:
         }
         add<Button>({x, y, 98, 20}, tr("menu.options"), opts.options).active = bool(opts.options);
         add<Button>({x + 106, y, 98, 20}, tr("options.worldOptions.button"), opts.worldOptions).active = bool(opts.worldOptions);
+        bottom = y + 48;
         add<Button>({x, y + 24, 204, 20}, tr("menu.disconnect"), [this] {
             if (addons::Controls::confirmLeave)  // 애드온이 물어 달라고 했다. 글과 단추는 본체의 것이다
                 return host.open(confirm(host, Component::literal(phrase("Disconnect from this server?", "이 서버에서 나갈까요?")), {}, [&h = host, o = opts](bool yes) {

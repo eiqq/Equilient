@@ -55,6 +55,7 @@ struct Panel {
     bool protectedMenu = false;
     std::string type = {};
     int x = 0, y = 0, w = 0, h = 0;
+    int below = 0;  // 필수 화면에서 게임의 마지막 단추 밑. 여기부터는 너비를 다 써서 애드온의 위젯을 놓을 수 있다. 0 이면 없다
 };
 struct ScreenInput {  // 게임 화면에 온 입력. 화면이 받기 앞서 애드온에 보인다 (ScreenKeyboardEvents, ScreenMouseEvents)
     enum Kind { Key, Button, Drag, Wheel } kind;
@@ -79,6 +80,7 @@ struct Reconnect {
     std::function<void()> connect;
     bool moved = false, passed = false;  // 처음 서버가, 바로 전 서버가 있고 끊긴 곳이 아니다
     bool now = false;                    // 끊긴 화면 없이 바로 잇는다
+    bool barred = false;                 // 끊긴 서버가 나를 받지 않는다 (차단, 화이트리스트). 다른 서버로만 간다
     std::string first, last;             // 그 서버들을 끊긴 화면에 적을 이름. 적지 않을 것이면 비어 있다
     std::optional<double> delay() const;  // 부탁한 것이 남아 있지 않으면 없다. 0 은 바로
     static bool any(const Votes& votes) { return std::any_of(votes.begin(), votes.end(), [](const auto& v) { return !v.expired(); }); }
@@ -192,6 +194,7 @@ struct Tab {
     double volume = 0;                        // 뒤에 있을 때의 소리
     bool replay = false;                      // 서버가 아니라 녹화를 다시 보는 중이다
     bool window = false;                      // 보기만 하는 창이 있다
+    std::string previous, origin;             // 넘겨지기 바로 전에 놀던 서버와 처음 고른 서버. 지금 서버와 같거나 없으면 비어 있다
 };
 struct FilmOrder {  // 다시 보기를 영상으로 (s:export). 위는 애드온이 정하고 아래는 본체가 적는다 (film.h)
     static constexpr const char *kExporting = "exporting", *kSaving = "saving";
@@ -232,7 +235,7 @@ struct TabHost {
     virtual bool volume(int id, double value) = 0;              // 뒤에 있을 때 서버의 소리를 이 크기로 낸다
     virtual bool rename(int id, const std::string& name) = 0;   // 빈 글이면 처음 이름으로
     virtual bool move(int id, int place) = 0;                   // 왼쪽에서 몇 번째 (0부터)
-    virtual bool reconnect(int id, bool origin, bool previous) = 0;  // 뒤에서 끊긴 것을 같은 서버와 계정으로 다시 잇는다. 다른 서버로 넘겨졌으면 origin: 처음 고른 서버로, previous: 바로 전 서버로
+    virtual bool reconnect(int id, bool origin, bool previous) = 0;  // 같은 계정으로 다시 잇는다: 뒤에 있으면 끊긴 것을, 앞에 있으면 나갔다가. origin: 처음 고른 서버로, previous: 넘겨지기 바로 전의 서버로
     virtual std::string picture(int id, const TabPicture& how) = 0;  // 그릴 그림의 이름. 앞에 있거나 아직 없으면 빈 글. live 는 계속 부르는 동안만 움직인다
     virtual std::string detach(int, const TabWindow&) { return "unsupported"; }  // 그 창을 연다. 열려 있으면 at 과 크기 말고 나머지만 바꾼다. 안 되면 까닭
     virtual bool attach(int) { return false; }                  // 닫는다. 없었으면 거짓

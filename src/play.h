@@ -28,6 +28,8 @@ public:
         std::vector<std::pair<std::string, std::string>> properties;  // 주소 뒤에 붙은 것 (ServerAddress::properties)
         std::filesystem::path replay;                    // 서버 대신 이 녹화를 연다 (play_replay.cpp)
         std::optional<ServerTarget> from;                // 넘겨지기 바로 전에 놀던 서버. 스스로 들어왔거나 돌아온 것이면 없다
+        std::optional<ServerTarget> other(bool origin) const;  // 처음 고른 서버(origin)나 바로 전에 놀던 서버. 지금 서버와 같거나 없으면 비어 있다
+        Target anew(const std::optional<ServerTarget>& at) const;  // 보통 접속으로 다시. at: 여기 대신 갈 곳
         Target moved(const ServerTarget& to, bool played = true) const;  // 다른 서버로 넘겨졌다. 서버의 팩과 강령에 동의한 것은 원래 서버의 것을 이어 쓴다. played: 이 서버의 월드에 있었다
     };
     Play(Shell& shell, Target target);
@@ -70,8 +72,10 @@ public:
     std::optional<ServerTarget> hold;    // 서버가 이리로 보내려 한다. 애드온이 물어 달라고 해서 플레이어의 답을 기다린다
     bool holdStays = false;              // 그 물음에서 Esc 는 여기 남는 것이다
     bool returns = false;                // 다른 서버로 들어가다 취소하면 이 서버로 돌아온다. 애드온이 부탁했을 때만
+    std::optional<Target> onward;        // 나간 다음 들어갈 곳
+    bool depart(bool origin);            // 나가서 처음 고른 서버(origin)나 바로 전에 놀던 서버로 간다. 그런 곳이 없으면 거짓이고 그대로 있다
     addons::Reconnect finish();
-    void leave() { ending = Ending{{}, {}, true, {}}; }
+    void leave() { onward.reset(), ending = Ending{{}, {}, true, {}}; }
     void pause();
     std::vector<std::shared_ptr<Pack>> serverPacks() const;
 
