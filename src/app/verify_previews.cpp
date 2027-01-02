@@ -671,7 +671,7 @@ static void screens(const fs::path& home) {
     hooks.directory = home / "resourcepacks";
     hooks.save = [] {};  // 정하지 않으면 지금 폴더에 options.txt 를 적는다
     host.open(optionScreen(host, OptionPage::Equilient, hooks));
-    click(310,176);
+    click(310,47);  // 켠 애드온이 이것뿐이라 첫 줄이다
     check(title() == "imgurpreview.screen.config", "실제 애드온 옵션에서 설정으로");
     click(320,340);
     check(current && title() != "imgurpreview.screen.config", "완료하면 애드온 옵션으로 복귀");

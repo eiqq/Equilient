@@ -51,7 +51,7 @@ std::string labelOf(const Instance& i) {
         if (c == '"' || c == '\\') text += '\\';
         if (static_cast<unsigned char>(c) >= 32) text += c;
     }
-    text += "\", \"played\": \"" + std::to_string(i.played) + "\"" + (i.icon.empty() ? "" : ", \"icon\": \"" + i.icon + "\"") + ", \"version\": \"" + i.version + (i.size.first ? "\", \"size\": \"" + std::to_string(i.size.first) + "x" + std::to_string(i.size.second) : "") + "\", \"addons\": [";
+    text += "\", \"played\": \"" + std::to_string(i.played) + "\"" + (i.icon.empty() ? "" : ", \"icon\": \"" + i.icon + "\"") + ", \"version\": \"" + i.version + (i.size.first ? "\", \"size\": \"" + std::to_string(i.size.first) + "x" + std::to_string(i.size.second) : "") + "\", \"since\": 2, \"addons\": [";  // since: 줌과 긴 채팅이 애드온이 된 뒤에 적었다
     for (const std::string& a : i.addons) text += (a == *i.addons.begin() ? "\"" : ", \"") + a + "\"";
     text += i.off.empty() ? "" : "], \"off\": [";
     for (const std::string& a : i.off) text += (a == *i.off.begin() ? "\"" : ", \"") + a + "\"";
@@ -68,6 +68,8 @@ void write(const Instance& i) {
     if (!MoveFileExW(next.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) throw std::runtime_error(phrase("Could not write ", "저장하지 못했습니다: ") + to.u8string());
 }
 
+bool plain(const std::string& id) { return !id.empty() && id.size() <= 32 && id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == id.npos; }
+
 Instance read(const fs::path& home, const std::string& otherwise) {
     Instance out{home, otherwise, 0, addons::usual(home), {}, "26.3", {}};  // 버전이 적히지 않은 것은 26.3 만 되던 때의 것
     out.spent = Instances::spent(home);
@@ -80,11 +82,12 @@ Instance read(const fs::path& home, const std::string& otherwise) {
         if (const std::string v = j.string("version", ""); !v.empty() && v.find_first_not_of("0123456789.") == v.npos) out.version = v;
         if (int w = 0, h = 0; sscanf_s(j.string("size", "").c_str(), "%5dx%5d", &w, &h) == 2 && w >= 320 && h >= 240) out.size = {w, h};
         if (const Json* on = j.find("addons")) {
-            out.addons.clear();
-            for (const Json& a : on->items()) for (const addons::Addon* known : addons::all()) if (a.string() == known->id) out.addons.insert(known->id);
+            const auto before = std::exchange(out.addons, {});
+            if (!j.find("since")) for (const char* id : {"zoom-key", "chat-history"}) if (before.count(id)) out.addons.insert(id);  // 옵션이던 때부터 쓰던 것
+            for (const Json& a : on->items()) if (const std::string& id = a.string(); plain(id)) out.addons.insert(id);
         }
         if (const Json* off = j.find("off"))  // 패키지의 id 는 [a-z0-9_-] 뿐이다
-            for (const Json& a : off->items()) if (const std::string& id = a.string(); !id.empty() && id.size() <= 32 && id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == id.npos) out.off.insert(id);
+            for (const Json& a : off->items()) if (const std::string& id = a.string(); plain(id)) out.off.insert(id);
         if (out.icon.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != out.icon.npos) out.icon.clear();
     } catch (const std::exception&) {}  // 아직 없거나 손으로 고치다 틀렸다
     return out;

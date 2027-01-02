@@ -753,7 +753,7 @@ void Play::wheel(float x, float y) {  // MouseHandler.onScroll, ScrollWheelHandl
     wheelX -= dx, wheelY -= dy;
     const int turn = dy == 0 ? -dx : dy;
     const KeyBinds& keys = view.shell.options.keys;
-    if (keys.isDown(keysOf(keys).zoom)) { zoomTo = std::clamp(zoomTo * std::pow(1.25, turn), 1.25, 50.0); return; }
+    if (const int zoom = keysOf(keys).zoom; zoom >= 0 && keys.isDown(zoom)) { zoomTo = std::clamp(zoomTo * std::pow(1.25, turn), 1.25, 50.0); return; }
     if (view.game.replaying) return;
     Game& game = view.game;
     if (game.ghost()) {
@@ -1089,9 +1089,10 @@ void Play::frame() try {
     const auto frameTime = std::chrono::steady_clock::now();
     const double dt = std::chrono::duration<double>(frameTime - lastTurn).count();
     lastTurn = frameTime;
-    // 줌 (바닐라에는 없다): 누르는 동안 부드럽게 당기고, 휠로 배율을 바꾸고, 그만큼 마우스를 늦춘다
-    const bool zooming = o.keys.isDown(keysOf(o.keys).zoom);
-    if (!zooming) zoomTo = o.zoomStrength;
+    // 줌 (addons/basics): 누르는 동안 부드럽게 당기고, 휠로 배율을 바꾸고, 그만큼 마우스를 늦춘다. 그 애드온을 켜지 않았으면 키가 없다
+    const int zoomKey = keysOf(o.keys).zoom;
+    const bool zooming = zoomKey >= 0 && o.keys.isDown(zoomKey);
+    if (zoomKey >= 0 && !zooming) zoomTo = o.extra("zoom");
     if (const double goal = zooming ? zoomTo : 1; baseZoom != goal) {
         baseZoom *= std::pow(goal / baseZoom, 1 - std::exp(-18 * dt));
         if (std::abs(baseZoom / goal - 1) < .001) baseZoom = goal;

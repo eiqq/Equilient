@@ -39,7 +39,7 @@ struct Places {
 };
 std::filesystem::path add(const std::filesystem::path& exe, const Places& to);  // 베끼고 바로가기와 항목을 만든다. 설치한 exe 를 돌려준다
 void remove(const Places& from, bool everything);  // everything: 설정과 스크린샷까지
-bool setup(const std::filesystem::path& exe);      // 설치할지 묻는다. 참이면 (설치했거나 그만두었으면) 이 프로그램은 끝낸다
+bool setup(const std::filesystem::path& exe, std::optional<bool>& basics);  // 설치할지 묻는다. 물었으면 basics 는 기본 애드온도 쓸지다. 참이면 (설치했거나 그만두었으면) 이 프로그램은 끝낸다
 bool uninstall(const std::filesystem::path& exe);  // --uninstall. 나눠 주는 판이 아니면 거짓
 std::filesystem::path report(const std::filesystem::path& home, const std::string& text);  // crash-reports 에 적고 그 자리를 돌려준다
 

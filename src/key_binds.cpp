@@ -49,7 +49,6 @@ std::vector<KeyBinds::Mapping> loadMappings() {
     int order = 0;
     // 우리가 더한 것. 바닐라의 갈래(0-7) 뒤에 온다
     const std::string category = "key.category.equilient";
-    keys.push_back({"key.equilient.zoom", category, 8, order++, 0, 0});
     int group = 9;
     for (const addons::Addon* a : addons::active()) {
         for (const addons::Key& more : a->keys) keys.push_back({more.name, more.category, more.category == category ? 8 : group, order++, more.scancode, more.scancode});

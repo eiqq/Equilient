@@ -107,6 +107,20 @@ int main(int argc, char** argv) try {
         }
     }
     addons::enable({}), check(addons::active().empty(), "모두 끈다"), addons::enable({"gcb", "unknown"}), check(addons::active().size() == 1 && std::string(addons::active()[0]->id) == "gcb", "고른 것만 켠다");
+    {  // 기본 애드온의 폴더
+        addons::shelf = home / "shelf";
+        const auto there = [](const char* id) { return fs::exists(addons::shelf / (std::string(id) + ".eqa")); };
+        const auto going = [] { addons::enable({"gcb", "shaders", "zoom-key", "chronobreak"}); std::string out; for (const auto* a : addons::active()) out += std::string(a->id) + " "; return out; };
+        check(going() == "shaders ", "폴더가 없으면 기본 애드온은 돌지 않는다. 쉐이더는 늘 있다");
+        addons::stock(true);
+        check(there("gcb") && there("previews") && there("zoom-key") && there("chat-history") && there("chronobreak") && !there("shaders") && going() == "gcb shaders zoom-key ", "켜면 모두 놓인다");
+        fs::remove(addons::shelf / "gcb.eqa");
+        const auto real = addons::shared("26.3");
+        check(going() == "shaders zoom-key " && real.size() == 1 && !real[0]->problem.empty(), "하나를 지우면 그것만 사라진다. 아직 받지 못한 것은 쓸 수 없다");
+        addons::stock(true), check(there("gcb"), "다시 켜면 돌아온다");
+        addons::stock(false), check(!fs::exists(addons::shelf) && going() == "shaders ", "끄면 모두 치운다");
+        addons::shelf.clear(), addons::enable({"gcb"});
+    }
 
     loadItems("data/item_components.tsv");
     const Registries reg("data/registries.tsv", nullptr);
@@ -203,6 +217,14 @@ int main(int argc, char** argv) try {
     check(world.entity == 300 && world.metadata == hex(m.data.data(), m.data.size()), "모델 뼈대의 묶음을 메타데이터로");
     const auto throws = [&](const char* channel, std::size_t n) { try { me->payload(channel, w.data.data(), n); } catch (const std::exception&) { return true; } return false; };
     check(throws("gcb:bulk_data", 9), "잘린 묶음은 던진다. 본체가 적고 넘어간다 (Link::each)");
+    {  // 기본 애드온의 폴더에 든 진짜 패키지(크로노브레이크)는 켠 인스턴스에서만 돈다
+        addons::shelf = home / "shelf";
+        const auto pack = [](const fs::path& at, const char* id) { fs::create_directories(at), std::ofstream(at / "addon.json") << "{\"api\": 1, \"id\": \"" << id << "\", \"name\": \"x\"}", std::ofstream(at / "main.lua") << ""; };
+        pack(addons::shelf / "chronobreak.eqa", "chronobreak"), pack(addons::shelf / "other", "other"), pack(home / "mine/copy", "chronobreak");
+        const auto loaded = [&](const std::set<std::string>& ids, const char* folder, const std::set<std::string>& off) { addons::enable(ids); const std::size_t had = addons::active().size(); return addons::load(home / folder, off), int(addons::active().size() - had); };
+        check(loaded({}, "none", {}) == 0 && loaded({"chronobreak", "other"}, "mine", {"chronobreak"}) == 0 && loaded({"chronobreak", "other"}, "none", {}) == 1, "폴더의 패키지는 켠 인스턴스에서만. 우리 것만. 인스턴스에서 끈 같은 것이 있으면 돌지 않는다");
+        fs::remove_all(home);
+    }
     std::printf("%s %d개 중 틀린 것 %d개 · 도형 %d개, 입자 %d개, 가장 큰 차이 %.1e\n", bad ? "실패" : "통과", count, bad, shapes, points, worst);
     return bad != 0;
 } catch (const std::exception& e) {
