@@ -1,3 +1,4 @@
+#include "../addons.h"
 #include "script.h"
 
 #include "../../gen/packet_ids.h"
@@ -226,7 +227,7 @@ void Running::refresh(bool send) {
     if (!v) return;
     auto& ui = v->at.ui;
     if (auto* f = v->at.feed) {
-        f->hud.chatLimit = ui.options.moreChatHistory ? 16384 : Controls::chatLimit;
+        f->hud.chatLimit = addons::on("chat-history") ? 16384 : Controls::chatLimit;
         if (changes.hud || f->hud.custom) updateHud(f->hud);
     }
     if (send && joined && ui.send) {

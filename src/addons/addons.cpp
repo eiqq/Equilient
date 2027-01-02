@@ -39,6 +39,29 @@ Listed::Listed(const Addon& a) {  // 이름 순. 채우는 차례는 정해져 �
 
 const std::vector<const Addon*>& all() { return known(); }
 
+bool basic(const Addon& a) { return std::strcmp(a.id, "shaders") != 0; }
+static std::filesystem::path seat(const std::string& id) { return shelf / (id + ".eqa"); }
+bool shelved(const Addon& a) {
+    std::error_code none;
+    return !basic(a) || shelf.empty() || std::filesystem::exists(seat(a.id), none);
+}
+void stock(bool on) {
+    std::error_code none;
+    if (on) std::filesystem::create_directories(shelf, none);
+    const auto place = [&](const char* id, const char* note) {
+        if (!on) std::filesystem::remove(seat(id), none);
+        else if (!std::filesystem::exists(seat(id), none)) std::ofstream(seat(id)) << note << "\nDelete this file to remove the add-on from every instance.\n";
+    };
+    for (const Addon* a : all()) if (basic(*a)) place(a->id, "This add-on is part of Equilient.");
+    place(kChrono, "The launcher replaces this file with ChronoBreak from github.com/eiqq/ChronoBreak.");
+    if (!on) std::filesystem::remove(shelf, none);  // 비었을 때만 지워진다
+}
+std::vector<std::shared_ptr<const Package>> shared(const std::string& version) {
+    auto out = packages(shelf, version);
+    out.erase(std::remove_if(out.begin(), out.end(), [](const auto& p) { return p->file != std::string(kChrono) + ".eqa"; }), out.end());  // 이 폴더는 우리 것만 본다
+    return out;
+}
+
 Loader::Loader(Read r, Again a) : read(r), again(a) { loaders().push_back(this); }
 
 // 의존 순서로 만든 다음, 사건은 id 순서로 보낸다.
@@ -70,7 +93,7 @@ std::set<std::string> usual(const std::filesystem::path& home) {
 
 void enable(const std::set<std::string>& ids) {
     chosen = ids;
-    for (const Addon* a : all()) if (a->without.count(MC_NAME)) chosen.erase(a->id);
+    for (const Addon* a : all()) if (a->without.count(MC_NAME) || !shelved(*a)) chosen.erase(a->id);
 }
 bool on(std::string_view id) { return chosen.count(std::string(id)) != 0; }
 std::vector<const Addon*> active() {
@@ -125,10 +148,13 @@ std::vector<std::shared_ptr<const Package>> packages(const std::filesystem::path
 
 void load(const std::filesystem::path& folder, const std::set<std::string>& off) {
     std::map<std::string, std::shared_ptr<const Package>> ready;
+    std::set<std::string> own;
     for (auto& p : packages(folder, MC_NAME, off)) {
+        own.insert(p->addon.id);
         if (!p->problem.empty()) logWarn("Add-on %s could not be read: %s", p->file.c_str(), p->problem.c_str());
         else if (!off.count(p->addon.id)) ready.emplace(p->addon.id, p);
     }
+    for (auto& p : shared(MC_NAME)) if (p->problem.empty() && on(p->addon.id) && !own.count(p->addon.id)) ready.emplace(p->addon.id, p);  // 인스턴스에 손수 넣은 같은 것이 있으면 그것만 본다
     std::set<std::string> done;
     std::function<void(const Package&)> start = [&](const Package& p) {
         if (!done.insert(p.addon.id).second) return;

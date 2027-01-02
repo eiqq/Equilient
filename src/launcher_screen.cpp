@@ -119,6 +119,10 @@ class LauncherScreen final : public WidgetScreen {
     std::string version;               // 이름을 적는 화면에서 고른 버전
     std::pair<int, int> size{};        // 고치는 화면에서 고른 창의 크기
     std::set<std::string> equipped;    // 고치는 화면에서 켠 애드온
+    std::vector<const addons::Addon*> built;  // 함께 빌드한 것 가운데 보일 것 (addons::shelved)
+    std::size_t common = 0;            // packs 의 앞에서 이만큼은 addons::shared 의 것
+    bool waiting = false;              // 아직 받지 못한 것이 있다
+    int polls = 0;
     std::vector<std::shared_ptr<const addons::Package>> packs;  // 그 인스턴스의 addons 폴더에 든 것. 이름 순. 목록에서 함께 빌드한 것 다음에 온다
     std::set<std::string> off;         // 그 가운데 끈 것
     std::optional<Image> picture;      // 새로 고른 그림. 저장할 때 적는다
@@ -175,16 +179,23 @@ class LauncherScreen final : public WidgetScreen {
         layout(width, height);
     }
     void scan() {  // addon.json 만 읽는다
-        packs = addons::packages(one().home / "addons", version, off);
-        std::stable_sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return _stricmp(a->addon.name.now(), b->addon.name.now()) < 0; });
-        if (extras) extras->setCount(int(addons::all().size() + packs.size()));  // 그사이 폴더에서 지웠을 수 있다
+        auto mine = addons::packages(one().home / "addons", version, off);
+        std::stable_sort(mine.begin(), mine.end(), [](const auto& a, const auto& b) { return _stricmp(a->addon.name.now(), b->addon.name.now()) < 0; });
+        built.clear(), packs.clear(), waiting = false;
+        for (const addons::Addon* a : addons::all()) if (addons::shelved(*a)) built.push_back(a);
+        std::stable_partition(built.begin(), built.end(), [](const addons::Addon* a) { return !addons::basic(*a); });  // 늘 있는 기능이 먼저
+        for (auto& p : addons::shared(version)) if (std::none_of(mine.begin(), mine.end(), [&](const auto& m) { return std::strcmp(m->addon.id, p->addon.id) == 0; })) waiting |= !p->problem.empty(), packs.push_back(p);
+        common = packs.size();
+        packs.insert(packs.end(), mine.begin(), mine.end());
+        if (extras) extras->setCount(int(built.size() + packs.size()));  // 그사이 폴더에서 지웠을 수 있다
     }
-    const addons::Package* pack(int row) const { return std::size_t(row) < addons::all().size() ? nullptr : packs[std::size_t(row) - addons::all().size()].get(); }
+    const addons::Package* pack(int row) const { return std::size_t(row) < built.size() ? nullptr : packs[std::size_t(row) - built.size()].get(); }
+    bool ours(int row) const { return std::size_t(row) < built.size() + common; }  // 기본 애드온. 켠 것을 적는다. 인스턴스에 넣은 것은 끈 것을 적는다
     void toggle(int row) {
         const addons::Package* p = pack(row);
-        const addons::Addon& a = p ? p->addon : *addons::all()[std::size_t(row)];
+        const addons::Addon& a = p ? p->addon : *built[std::size_t(row)];
         if ((p && !p->problem.empty()) || a.without.count(version)) return;  // 쓸 수 없는 것은 켜지 못한다
-        std::set<std::string>& chosen = p ? off : equipped;
+        std::set<std::string>& chosen = ours(row) ? equipped : off;
         if (!chosen.erase(a.id)) chosen.insert(a.id);
         if (p) scan();
     }
@@ -371,6 +382,8 @@ class LauncherScreen final : public WidgetScreen {
         for (int i = 1; i <= 6; i++) sizes.push_back(std::to_string(i) + "x");
         dropdown({x - 100, height / 2 - 16, 200, 20}, phrase("Size", "크기"), std::move(sizes), std::clamp(hooks.settings->scale, 0, 6), [this](int i) { hooks.settings->scale = i, hooks.saveSettings(); });
         add<CycleButton>({x - 100, height / 2 + 8, 200, 20}, say("Check for updates at start", "시작할 때 업데이트 확인"), std::vector<Component>{say("OFF", "꺼짐"), say("ON", "켜짐")}, hooks.settings->checkUpdates, [this](int i) { hooks.settings->checkUpdates = i != 0, hooks.saveSettings(); });
+        add<CycleButton>({x - 100, height / 2 + 32, 200, 20}, say("Default add-ons", "기본 애드온"), std::vector<Component>{say("OFF", "꺼짐"), say("ON", "켜짐")}, hooks.settings->basics.value_or(true), [this](int i) { hooks.basics(i != 0); })
+            .tooltip = say("GCB, link previews, zoom, longer chat history and ChronoBreak. You switch them on for each instance under Edit. OFF deletes their files, so that no instance has them, and stops their updates.", "GCB, 링크 미리보기, 줌, 긴 채팅 기록, 크로노브레이크입니다. 인스턴스의 편집 화면에서 하나씩 켭니다. 끄면 파일을 지워서 모든 인스턴스에서 사라지고, 업데이트도 받지 않습니다.");
         setFocus(&add<Button>({x - 100, low, 200, 20}, say("Done", "완료"), [this] { show(Mode::Main); }));
     }
 
@@ -428,30 +441,38 @@ class LauncherScreen final : public WidgetScreen {
             else if (versions) add<Button>({x - wide / 2, middle + 48, wide, 20}, say("Import zip...", "zip 가져오기..."), [this] { if (const auto file = hooks.chooseFile(Ask::Zip, {})) unpack(*file); });
             if (!edit && !failed.empty()) status = split(Component::literal(failed), width - 20), statusColor = 0xffff5555, statusY = std::max(2, hintY - 6 - 9 * int(status.size()));  // 그림을 읽지 못했다
             if (edit) {  // 애드온: 한 줄에 하나씩, 체크 상자와 이름과 설명 (제작자). 함께 빌드한 것 다음에 addons 폴더에 넣은 것 (.eqa 나 폴더를 창에 끌어다 놓아도 된다)
-                const auto& all = addons::all();
+                const auto& all = built;
                 const int rows = int(all.size() + packs.size());
                 if (!failed.empty() || !done.empty()) status = split(Component::literal(failed.empty() ? done : failed), width - 20), statusColor = failed.empty() ? 0xff55ff55 : 0xffff5555, statusY = low - 3 - 9 * int(status.size());
                 const int total = std::min(width - 16, 480), top = middle + 66, tall = std::max(26, (status.empty() ? low : statusY) - 8 - top), each = 22;
                 int names = 0;
-                for (const addons::Addon* a : all) names = std::max(names, widgets::width(host, say(a->name.now())));
-                for (const auto& p : packs) names = std::max(names, std::min(120, widgets::width(host, say(p->addon.name.now()))));
+                const Component tag = say("(default) ", "(기본) ");  // 기본 애드온의 이름 앞에 노랗게 (제작자)
+                const int tagged = widgets::width(host, tag);
+                for (const addons::Addon* a : all) names = std::max(names, widgets::width(host, say(a->name.now())) + (addons::basic(*a) ? tagged : 0));
+                for (std::size_t i = 0; i < packs.size(); i++) names = std::max(names, i < common ? widgets::width(host, say(packs[i]->addon.name.now())) + tagged : std::min(120, widgets::width(host, say(packs[i]->addon.name.now()))));
                 extras = &add<SelectionList>({x - total / 2, top, total, tall}, rows, each, total - (rows * each + 4 > tall ? 28 : 8));
                 extras->inWorld = extras->showSelection = false;
-                extras->drawRow = [this, names](GuiGraphics& g, int i, GuiRect r, int, int, float) {
+                extras->drawRow = [this, names, tag, tagged](GuiGraphics& g, int i, GuiRect r, int, int, float) {
                     const addons::Package* p = pack(i);
-                    const addons::Addon& a = p ? p->addon : *addons::all()[std::size_t(i)];
+                    const addons::Addon& a = p ? p->addon : *built[std::size_t(i)];
                     const bool broken = p && !p->problem.empty(), locked = a.without.count(version) != 0;
-                    const bool on = !broken && !locked && (p ? !off.count(a.id) : equipped.count(a.id) != 0);
+                    const bool on = !broken && !locked && (ours(i) ? equipped.count(a.id) != 0 : !off.count(a.id));
                     const bool hot = !broken && !locked && (extras->hoveredRow == i || (extras == focused() && extras->selected == i));
                     const int y = r.y + (r.h - 8) / 2, left = r.x + 27 + names + 14;
                     if (!broken) g.sprite(on ? hot ? "widget/checkbox_selected_highlighted" : "widget/checkbox_selected" : hot ? "widget/checkbox_highlighted" : "widget/checkbox", r.x + 3, r.y + (r.h - 17) / 2, 17, 17);
+                    const int called = r.x + 27 + (ours(i) && (p || addons::basic(a)) ? tagged : 0);  // 이름의 자리
+                    if (called != r.x + 27) g.text(tag, r.x + 27, y, 0xffffff55);
                     if (!p) {
-                        g.text(say(a.name.now()), r.x + 27, y, locked ? 0xff808080 : 0xffffffff);
+                        g.text(say(a.name.now()), called, y, locked ? 0xff808080 : 0xffffffff);
                         return g.text(locked ? Component::literal(phrase("Not available for ", "쓸 수 없는 버전: ") + version) : say(a.about.now()), left, y, locked ? 0xff808080 : 0xffa0a0a0);
+                    }
+                    if (broken && ours(i) && p->file == std::string(addons::kChrono) + ".eqa") {  // 아직 이름뿐인 파일이다
+                        g.text(say("ChronoBreak", "크로노브레이크"), called, y, 0xffa0a0a0);
+                        return g.text(say("Comes from github.com/eiqq/ChronoBreak when you are online", "인터넷에 이어지면 github.com/eiqq/ChronoBreak 에서 받습니다"), left, y, 0xffa0a0a0);
                     }
                     const Component about = say(broken ? p->problem.c_str() : a.about.now()), by = say((p->version + (p->version.empty() || p->author.empty() ? "" : "  ") + p->author).c_str());
                     const int room = r.right() - 4 - widgets::width(host, by);  // 판과 만든 사람은 자리가 남을 때만
-                    g.enableScissor(r.x, r.y, left - 6, r.bottom()), g.text(say(a.name.now()), r.x + 27, y, broken ? 0xffa0a0a0 : 0xffffffff), g.disableScissor();
+                    g.enableScissor(r.x, r.y, left - 6, r.bottom()), g.text(say(a.name.now()), called, y, broken ? 0xffa0a0a0 : 0xffffffff), g.disableScissor();
                     g.enableScissor(left, r.y, r.right(), r.bottom()), g.text(about, left, y, broken ? 0xffff5555 : 0xffa0a0a0), g.disableScissor();
                     if (!broken && left + widgets::width(host, about) + 10 <= room) g.text(by, room, y, 0xff707070);
                 };
@@ -677,6 +698,7 @@ public:
     bool scrolled(double x, double y, double dx, double dy) override { return menu || WidgetScreen::scrolled(x, y, dx, dy); }
 
     void tick() override {
+        if (mode == Mode::Edit && waiting && ++polls % 20 == 0) if (scan(); !waiting) typed = name->value(), layout(width, height);  // 크로노브레이크가 왔다
         if (std::exchange(redo, false) && !copying.valid()) {
             const bool here = people && people == focused();  // 키보드로 계정을 고르던 중이다
             layout(width, height);
@@ -754,10 +776,11 @@ void LauncherSettings::load(const std::filesystem::path& file) {
         std::ifstream in(file, std::ios::binary);
         const Json j = Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
         scale = std::clamp(j.integer("scale", 0), 0, 6), checkUpdates = j.boolean("checkUpdates", true), korean = j.string("language", "") == "ko_kr";
+        if (j.find("basics")) basics = j.boolean("basics", true);
     } catch (const std::exception&) {}  // 아직 없거나 망가졌으면 기본값
 }
 void LauncherSettings::save(const std::filesystem::path& file) const {
-    std::ofstream(file, std::ios::binary) << "{\"scale\": " << scale << ", \"checkUpdates\": " << (checkUpdates ? "true" : "false") << ", \"language\": \"" << (korean ? "ko_kr" : "en_us") << "\"}\n";
+    std::ofstream(file, std::ios::binary) << "{\"scale\": " << scale << ", \"checkUpdates\": " << (checkUpdates ? "true" : "false") << (basics ? *basics ? ", \"basics\": true" : ", \"basics\": false" : "") << ", \"language\": \"" << (korean ? "ko_kr" : "en_us") << "\"}\n";
 }
 
 int launcherScale(const LauncherSettings& settings, float display, int w, int h) {  // 고정 배율. 마인크래프트의 자동 배율은 창이 커지면 단추도 따라 커져 휴대 전화 화면 같아진다

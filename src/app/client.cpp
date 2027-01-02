@@ -170,6 +170,7 @@ int wmain(int argc, wchar_t** argv) try {
     std::set<std::string> wanted;
     std::vector<Step> script;
     bool scripted = false, capped = true, atLobby = false, named = false, sized = false, hidden = false, away = false, removing = false, extras = false;
+    std::optional<bool> basics;  // 설치할 때 기본 애드온을 고르거나 뺐다
     for (int i = 1; i < argc; i++) {
         const std::string a = fs::path(argv[i]).u8string();
         const auto next = [&] { return ++i < argc ? fs::path(argv[i]).u8string() : throw std::runtime_error(a + " 뒤에 값이 없음"); };
@@ -203,6 +204,7 @@ int wmain(int argc, wchar_t** argv) try {
         else if (a == "--hide") hidden = true;     // --free 와 함께: 창을 띄우지 않고 잰다
         else if (a == "--away") away = true;       // 창을 화면 밖에 띄운다. 영상처럼 진짜 창이 있어야 하는 시험
         else if (a == "--lobby") atLobby = true;
+        else if (a == "--basics") basics = next() != "off";  // 설치한 창이 넘겨준다
         else if (a == "--uninstall") removing = true;  // 윈도우의 '설치된 앱'에서
         else if (a == "--distance") distance = std::stoi(next());
         else if (a == "--size") {
@@ -222,7 +224,7 @@ int wmain(int argc, wchar_t** argv) try {
     const auto settings = std::make_shared<LauncherSettings>();
     settings->load(exe.parent_path() / "launcher.json"), korean = settings->korean;  // 게임이면 설정을 읽은 다음부터 그 인스턴스의 언어를 따른다
     if (removing && install::uninstall(exe)) return 0;
-    if (!scripted && !named && home.empty() && address.empty() && install::setup(exe)) return 0;
+    if (!scripted && !named && home.empty() && address.empty() && install::setup(exe, basics)) return 0;
     const auto installed = install::prepare(exe, scripted);
     if (installed) settings->load(installed->root / "launcher.json");  // 옛 판의 것이면 방금 이 자리로 옮겨졌다
     if (installed) fs::current_path(installed->tools);
@@ -241,6 +243,19 @@ int wmain(int argc, wchar_t** argv) try {
         bell = {h, CloseHandle};
         if (already) return AllowSetForegroundWindow(ASFW_ANY), SetEvent(h), 0;
     }
+    // 기본 애드온 (addons.h 의 shelf). 설치할 때 정한 대로, 정한 적이 없으면 켠다
+    if (installed) addons::shelf = installed->root / "addons";
+    const auto freshen = [] {
+        std::thread([file = addons::shelf / (std::string(addons::kChrono) + ".eqa")] {
+            try { update::refresh("https://api.github.com/repos/eiqq/ChronoBreak/releases/latest", "chronobreak.eqa", file); } catch (const std::exception& e) { logWarn("ChronoBreak could not be updated: %s", e.what()); }
+        }).detach();
+    };
+    const auto choose = [&](bool on) { settings->basics = on, settings->save(installed->root / "launcher.json"), addons::stock(on); };
+    if (installed && (basics || !settings->basics)) choose(basics.value_or(true));
+    else if (installed && !*settings->basics) addons::stock(false);  // 끌 때 누가 쥐고 있어 남은 것이 있으면
+    std::error_code none;
+    const auto got = fs::file_size(addons::shelf / (std::string(addons::kChrono) + ".eqa"), none);  // 아직 이름뿐이면 업데이트를 묻지 않게 해 두었어도 한 번은 받는다
+    if (plain && !scripted && !none && (settings->checkUpdates || got < 1024)) freshen();
     if (home.empty()) home = !installed ? fs::absolute("run") : plain ? installed->root : Instances(installed->root / "instances", MC_NAME).latest().home;
     for (const char* folder : {"logs", "crash-reports", "resourcepacks", "addons"}) if (!plain || *folder == 'l' || *folder == 'c') fs::create_directories(home / folder);
     if (!watched) {
@@ -581,6 +596,7 @@ int wmain(int argc, wchar_t** argv) try {
         };
         h.folder = openFolder;
         h.saveSettings = [&] { settings->save(installed->root / "launcher.json"); };
+        h.basics = [&](bool on) { choose(on); if (on) freshen(); };
         h.restart = [&] { bell.reset(), spawn({}), quit = true; };  // 갈아 끼운 exe 로. 종을 먼저 놓아야 새 런처가 뜬다
         h.quit = [&] { quit = true; }, h.raise = [&] { window.raise(); };
         h.background = backdrop;

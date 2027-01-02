@@ -114,6 +114,14 @@ int main(int argc, char** argv) try {
     }
     all.load(), all.equip(all.indexOf(copied), {}, "26.3"), all.load();
     check(all.list[all.indexOf(copied)].addons.empty() && Instances::at(copied).name == "Renamed", "다시 끈다");
+    {  // 줌과 긴 채팅이 옵션이던 때부터 쓰던 인스턴스
+        put(copied.parent_path() / "instance.json", "{\"name\": \"Renamed\", \"version\": \"26.3\", \"addons\": [\"gcb\"]}"), put(copied / "options.txt", "equilient.moreChatHistory:true\nkey_key.equilient.zoom:key.keyboard.c\n");
+        check(Instances::at(copied).addons == std::set<std::string>{"chat-history", "gcb", "zoom-key"}, "쓰던 줌과 긴 채팅은 켜진 채로 온다");
+        all.load(), all.equip(all.indexOf(copied), {"gcb", "chronobreak"}, "26.3");
+        check(Instances::at(copied).addons == std::set<std::string>{"chronobreak", "gcb"}, "한 번 정한 다음에는 끈 그대로다");
+        put(copied.parent_path() / "instance.json", "{\"name\": \"Renamed\", \"version\": \"26.3\", \"addons\": []}"), put(copied / "options.txt", "lang:en_us\n");
+        check(Instances::at(copied).addons.empty(), "쓰지 않던 사람의 것은 꺼져 있다"), all.load();
+    }
     const auto refused = [&](std::size_t at) {
         try { all.remove(at); } catch (const std::exception&) { return true; }
         return false;

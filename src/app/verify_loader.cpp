@@ -1576,10 +1576,10 @@ static void messageHooks(Desktop& d, lua::Script& s, lua::Script& other) {
     history.sender = [](std::string_view,bool){};
     for (int i=0;i<145;i++) hud.addChat(Component::literal(std::to_string(i))), history.submit(std::to_string(i));
     check(hud.chatLimit==125 && w.line(124)==U"20" && w.line(125).empty() && history.history.size()==120 && history.history.front()=="25", "두 애드온의 채팅과 보낸 말 한도");
-    w.options.moreChatHistory = true;
+    addons::enable({"chat-history"});
     ask(s,"chat.limit(nil) chat.sent_limit(nil)");
-    check(hud.chatLimit==16384 && addons::Controls::sentLimit==120, "플레이어가 더 크게 정한 한도");
-    w.options.moreChatHistory = false;
+    check(hud.chatLimit==16384 && addons::Controls::sentLimit==120, "긴 채팅 기록 애드온이 더 크게 정한 한도");
+    addons::enable({});
     ask(other,"chat.limit(nil) chat.sent_limit(nil)");
     history.submit("next");
     check(hud.chatLimit==100 && history.history.size()==100, "채팅 한도 해제");

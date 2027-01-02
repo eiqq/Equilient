@@ -501,7 +501,8 @@ void SettingsPanel::mainMenu() {
     link(cell(5), "options.chat", Page::Chat, page);
     link(cell(6), "options.resourcepack", Page::Packs, page);
     link(cell(7), "options.accessibility", Page::Accessibility, page);
-    if (hooks.extras) link(cell(8), "options.equilient", Page::Equilient, page);  // 우리는 모장에 기록을 보내지 않는다. 늘 꺼져 있을 단추의 자리에 둔다
+    const auto on = addons::active();
+    if (hooks.extras && std::any_of(on.begin(), on.end(), [](const addons::Addon* a) { return !a->settings.empty(); })) link(cell(8), "options.equilient", Page::Equilient, page);  // 켠 애드온의 설정. 우리는 모장에 기록을 보내지 않는다. 늘 꺼져 있을 단추의 자리에 둔다
     else {
         auto& telemetry = button(cell(8), "options.telemetry", {});
         telemetry.active = false;
@@ -602,11 +603,6 @@ void SettingsPanel::content() {
             keyRows.push_back({i, &change, nullptr, {}});
             row(name, change);
         };
-        header("options.equilient.chat");
-        toggle("chatHistory", &Options::moreChatHistory).tooltip = text("chatHistory.tooltip");
-        header("options.equilient.zooming");
-        key("zoomKey", "key.equilient.zoom");
-        slide("zoom", 2, 10, 1, "x").tooltip = text("zoom.tooltip");
         const auto known = [&](const std::string& name) { return host.language->entries.count("options.equilient." + name) != 0; };
         for (const addons::Addon* a : addons::active()) for (const addons::Setting& s : a->settings) {  // 애드온이 적어 둔 줄들
             using S = addons::Setting;

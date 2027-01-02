@@ -120,7 +120,7 @@ void verifyLobbyOptions() {
     int fields = checkSave(o, "options", path);
     int vanilla = 0;
     for (int i = 0; i < o.keys.size(); ++i) vanilla += o.keys[i].category != "key.category.equilient";
-    expectSetting(vanilla == kVanillaKeys && o.keys.size() == kVanillaKeys + 1, "bindings");  // 줌은 우리 것. 애드온의 키는 켰을 때만 있다
+    expectSetting(vanilla == kVanillaKeys && o.keys.size() == kVanillaKeys, "bindings");  // 애드온의 키는 켰을 때만 있다
     for (int i = 0; i < o.keys.size(); ++i) expectSetting(o.keys.conflicts(i).empty(), o.keys[i].name);
     std::ifstream codes("data/lobby_codes.tsv");
     int n, names = 0;

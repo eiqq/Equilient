@@ -387,15 +387,7 @@ Language Language::load(const Resources& resources, const std::string& code) {
     // 우리가 더한 글. 팩이 같은 키에 번역을 넣으면 그것을 쓴다
     static const addons::Text kOurs[] = {
         {"key.category.equilient", "Equilient", "Equilient"},
-        {"key.equilient.zoom", "Zoom (hold)", "줌 (누르고 있기)"},
         {"options.equilient", "Equilient...", "Equilient..."},
-        {"options.equilient.chat", "Chat", "채팅"},
-        {"options.equilient.chatHistory", "Longer chat history", "긴 채팅 기록"},
-        {"options.equilient.chatHistory.tooltip", "Keeps 16,384 lines of chat instead of 100.", "채팅을 100줄이 아니라 16,384줄까지 남겨 둡니다."},
-        {"options.equilient.zooming", "Zoom", "줌"},
-        {"options.equilient.zoomKey", "Zoom key", "줌 키"},
-        {"options.equilient.zoom", "Zoom strength", "줌 배율"},
-        {"options.equilient.zoom.tooltip", "How far the key zooms in. Scroll while holding it to change this for the moment.", "키를 눌렀을 때 확대하는 배율입니다. 누른 채로 휠을 돌리면 그동안만 바뀝니다."},
     };
     const auto add = [&](const addons::Text& t) { out.entries.emplace(t.key, code == "ko_kr" ? t.words.hangul : t.words.english); };
     for (const addons::Text& t : kOurs) add(t);

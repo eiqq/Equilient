@@ -13,6 +13,7 @@ namespace mc {
 struct LauncherSettings {  // 런처만의 설정 (.minecraft/launcher.json)
     int scale = 0;         // 화면 배율. 0 이면 윈도우의 배율에 맞춘다
     bool checkUpdates = true, korean = false;
+    std::optional<bool> basics;  // 기본 애드온을 쓰는가 (addons.h 의 shelf). 비었으면 아직 정하지 않았다: 켠다 (제작자)
     void load(const std::filesystem::path& file);
     void save(const std::filesystem::path& file) const;
 };
@@ -31,6 +32,7 @@ struct LauncherHooks {
     std::function<std::optional<std::filesystem::path>(Ask, const std::string& name)> chooseFile;  // 탐색기의 창에서 고른다 (picture_file.h)
     std::function<void(const std::filesystem::path& picked)> skin;  // 고른 계정의 스킨 화면을 연다 (skin_screen.h). picked: 돌아왔을 때 골라 둘 인스턴스
     std::shared_ptr<bool> busy;                    // 내보내거나 가져오는 중이다. 그동안 다른 까닭으로 화면을 바꾸지 않는다
+    std::function<void(bool)> basics;              // 기본 애드온을 쓰거나 그만 쓴다
     std::function<void()> saveSettings, restart, quit;         // restart: 갈아 끼운 새 exe 로 다시 켠다
     std::function<void()> raise;                   // 브라우저에서 로그인을 마치면 창을 앞으로
     std::function<void(GuiGraphics&)> background;  // 로비의 파노라마

@@ -84,6 +84,21 @@ void sweep(const fs::path& exe) {
     }
 }
 
+void refresh(const std::string& question, const std::string& asset, const fs::path& file) {
+    if (!fs::exists(file)) return;
+    const HttpReply r = httpAsk("GET", question, {{"User-Agent", APP_NAME}});
+    const auto found = r.status == 200 ? parse(r.body, asset) : std::nullopt;
+    if (!found) throw std::runtime_error("no release");
+    if (sha256Hex(contents(file)) == found->sha256) return;
+    const Bytes fresh = httpGet(found->url, {{"User-Agent", APP_NAME}}, 16u << 20);
+    if (std::int64_t(fresh.size()) != found->size || sha256Hex(fresh) != found->sha256) throw std::runtime_error("The download is damaged.");
+    const fs::path part = file.parent_path() / (L"." + file.filename().wstring());  // 점으로 시작하는 것은 목록이 건너뛴다
+    std::ofstream out(part, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(fresh.data()), std::streamsize(fresh.size())), out.close();
+    if (out && fs::exists(file) && MoveFileExW(part.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) return;  // 받는 사이에 지웠을 수 있다
+    DeleteFileW(part.c_str());
+}
+
 Updater::Updater(fs::path exe, std::string question, std::string asset) { shared->exe = std::move(exe), shared->question = std::move(question), shared->asset = std::move(asset); }
 
 void Updater::check() {

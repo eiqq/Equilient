@@ -85,9 +85,6 @@ struct OptionTable {
             return fields.emplace_back(std::move(f));
         };
         for (int i = 0; i < keys.size(); i++) if (!ids.count("key_" + keys[i].name)) ours("key_" + keys[i].name, KeyBinds::name(keys[i].defaultKey)).key = i;  // 애드온이 더한 키
-        ours("equilient.moreChatHistory", "false").flag = &Options::moreChatHistory;
-        Field& zoom = ours("equilient.zoom", "4");
-        zoom.integer = &Options::zoomStrength, zoom.kind = "int", zoom.choices = {"2", "10"};
         for (const addons::Addon* a : addons::active()) for (const addons::Setting& s : a->settings) {
             if (s.kind == addons::Setting::Header || s.kind == addons::Setting::KeyRow || s.kind == addons::Setting::ButtonRow) continue;
             if (s.kind == addons::Setting::TextRow) {
