@@ -7147,7 +7147,7 @@ static void again(Bench& w, lua::Script& s) {
     auto then = lua::Clock::now();
     one("X");
     const double asked = passed(then);
-    while (!fs::exists(at("X"))) Sleep(1);
+    for (int i = 0; i < 5000 && !fs::exists(at("X")); i++) Sleep(1);
     const double named = passed(then);
     then = lua::Clock::now(), p = stop();
     const double stopped = passed(then);

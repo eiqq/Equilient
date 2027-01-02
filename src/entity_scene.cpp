@@ -146,8 +146,8 @@ bool EntityScene::visible(const Entity& e, const Double3& at, const Camera& came
         const DisplayState& d = *e.display;
         const double reach = double(d.viewRange) * 64 * scale;
         if (distance >= reach * reach) return false;
-        const float w = d.width / 2 + 0.5f, h = d.height;
-        if (d.width != 0 && h != 0 && !camera.sees(x - w, y - 0.5f, z - w, x + w, y + h + 0.5f, z + w)) return false;
+        const Box box = motion::displayBox(d, {x, y, z});
+        if (d.width != 0 && d.height != 0 && !camera.sees(float(box.min[0]) - 0.5f, float(box.min[1]) - 0.5f, float(box.min[2]) - 0.5f, float(box.max[0]) + 0.5f, float(box.max[1]) + 0.5f, float(box.max[2]) + 0.5f)) return false;
     } else {
         const EntityType& type = entityType(e.type);
         enum Sight : std::uint8_t { Unknown, BySize, Arrow, Frame, Bolt, Near, Knot, Hook, Dragon, Guardian, Crystal, Shulker, Trident, Sniffer, HappyGhast, Sized, Cart, LoadedCart };

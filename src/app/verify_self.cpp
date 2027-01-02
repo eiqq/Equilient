@@ -1,11 +1,13 @@
 // 내 몸과 손. 부활하거나 월드를 옮긴 뒤의 내 손: 바닐라는 그때마다 LocalPlayer 를 새로 만들어, 손의 기준각과 든 것과 휘두르기가 처음으로 돌아가고 불사의 토템 연출만 이어진다
 // 사용: verify_self      dev/client.txt 와 dev/assets.txt 를 쓴다
 #include "../connection.h"
+#include "../entity_motion.h"
 #include "../gen/packet_ids.h"
 #include "../player.h"
 #include "../renderer.h"
 #include "crash.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -121,8 +123,26 @@ int main() try {
     check(game.spectator() && game.ghost() && !stands() && control.body().flying && !swaps(), "진짜 관전자: 벽을 지나고 날며, 바꿔 들지 못한다");
     shown(0), abilities(0);
     check(!game.spectator() && game.ghost() && !stands() && !control.body().flying, "목록에만 관전자: 화면은 그대로이고 몸은 벽을 지난다");
+    // 나를 탄 액자도 블록 칸에 맞춰 붙는다 (HangingEntity.setPos). 내 머리를 그대로 따라오면 눈이 상자 안에 들어가 우클릭을 모두 가로챈다
+    const int kFrame = 50;
+    send(game, packets::play_in::ADD_ENTITY, Writer().varint(kFrame).uuid(Uuid{}).varint(game.registries.id("minecraft:entity_type", "item_frame")).f64(0).f64(64).f64(0).u8(0).u8(0).u8(0).u8(0).varint(3));
+    send(game, packets::play_in::SET_PASSENGERS, Writer().varint(1).varint(1).varint(kFrame));
+    me().pos = me().old = {8.3, 64.0, 8.7}, look(0, 0), game.entities.carry(me());
+    const Double3 hung = game.entities.find(kFrame)->pos;
+    check(hung == Double3{8.5, 65.5, 8.03125}, "나를 탄 액자의 자리: " + std::to_string(hung[0]) + " " + std::to_string(hung[1]) + " " + std::to_string(hung[2]));
+    check(pick(game).entity != kFrame, "나를 탄 액자가 조준을 가로채지 않는다");
     list(0);
     check(!game.ghost() && stands() && swaps(), "돌아온다");
+    // 디스플레이의 상자. 크기가 음수여도 위아래와 양옆이 뒤집히지 않는다 (new AABB)
+    DisplayState d;
+    const auto box = [&](float width, float height, const Double3& low, const Double3& high) {
+        d.width = width, d.height = height;
+        const Box b = motion::displayBox(d, {10, 70, 10});
+        return std::equal(low.begin(), low.end(), b.min) && std::equal(high.begin(), high.end(), b.max);
+    };
+    check(box(4, 3, {8, 70, 8}, {12, 73, 12}), "디스플레이의 상자");
+    check(box(4, -3, {8, 67, 8}, {12, 70, 12}), "높이가 음수면 아래로 뻗는다");
+    check(box(-4, -3, {8, 67, 8}, {12, 70, 12}), "너비가 음수여도 같은 상자");
     std::printf("내 몸과 손 %d/%d\n", count - bad, count);
     return bad ? 1 : 0;
 } catch (const std::exception& e) { return std::printf("실패: %s\n", e.what()), 1; }
