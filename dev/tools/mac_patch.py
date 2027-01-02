@@ -19,7 +19,12 @@ PATCH = {
     'gpu.cpp': [('    check(volkInitialize(), "opening vulkan-1.dll");\n', '    if (const auto entry = mc::mac::vulkan()) volkInitializeCustom(entry);\n    else throw std::runtime_error("MoltenVK could not be opened");\n'),
                 ('    if (d->counted) deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);\n', '    if (d->counted) deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);\n    if (offers("VK_KHR_portability_subset")) deviceExtensions.push_back("VK_KHR_portability_subset");  // MoltenVK 는 이것을 켜라고 한다\n'),
                 ('#include "gpu.h"\n', '#include "gpu.h"\n#include "mac/mac.h"\n')],
-    'window.cpp': [('SDL_PROP_WINDOW_WIN32_HWND_POINTER', 'SDL_PROP_WINDOW_COCOA_WINDOW_POINTER')],
+    # 바닐라의 InputQuirks: 맥에서는 글을 다루는 단축키가 Ctrl 이 아니라 Command 다(3072). Ctrl 도 그대로 듣는다 · Shift 를 누르고 굴리면 맥이 가로로 바꿔 준다 · 키의 이름
+    'screen.h': [('bool control() const { return bits & 192; }', 'bool control() const { return bits & (192 | 3072); }')],
+    'window.cpp': [('SDL_PROP_WINDOW_WIN32_HWND_POINTER', 'SDL_PROP_WINDOW_COCOA_WINDOW_POINTER'),
+                   ('                w.x = e.wheel.x, w.y = e.wheel.y;\n', '                w.x = e.wheel.x, w.y = e.wheel.y;\n                if (w.y == 0 && w.x != 0 && (SDL_GetModState() & SDL_KMOD_SHIFT)) w.y = -w.x, w.x = 0;\n')],
+    'key_binds.cpp': [('        if (id == "key.keyboard.left.win" || id == "key.keyboard.right.win") id += "dows";\n',
+                       '        for (const auto& [from, to] : std::initializer_list<std::pair<std::string, const char*>>{{"win", "command"}, {"alt", "option"}}) if (id == "key.keyboard.left." + from || id == "key.keyboard.right." + from) { id.replace(id.size() - 3, 3, to); break; }\n')],
     'addons/shaders/cache.cpp': [('previous=std::min(stored,fs::file_size(path))', 'previous=std::min<std::uint64_t>(stored,fs::file_size(path))'), ('stored-=std::min(n,stored)', 'stored-=std::min<std::uint64_t>(n,stored)')],
     'addons/addons.cpp': [(' || type == fs::file_type::junction', '')],
     'server_list.cpp': [('std::ofstream f(temp, std::ios::binary);', 'std::ofstream f(std::filesystem::path(temp), std::ios::binary);')],
