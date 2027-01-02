@@ -590,6 +590,7 @@ Double3 packet::PositionMoveRotation::velocity(Double3 v, int flags, float pitch
 // Entity.positionRider. 탑승 지점은 몸 크기와 함께 커진다
 void Entities::place(Entity& rider, const Entity& vehicle, std::size_t seat) {
     motion::placeRider(rider, vehicle, seat);
+    hang(rider, registries, true);  // 탄 액자와 그림과 매듭도 블록 칸에 맞춰 붙는다 (HangingEntity.setPos)
 }
 
 int Entities::root(const Entity& e) const {

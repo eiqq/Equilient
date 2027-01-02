@@ -123,6 +123,14 @@ int main() try {
     check(game.spectator() && game.ghost() && !stands() && control.body().flying && !swaps(), "진짜 관전자: 벽을 지나고 날며, 바꿔 들지 못한다");
     shown(0), abilities(0);
     check(!game.spectator() && game.ghost() && !stands() && !control.body().flying, "목록에만 관전자: 화면은 그대로이고 몸은 벽을 지난다");
+    // 나를 탄 액자도 블록 칸에 맞춰 붙는다 (HangingEntity.setPos). 내 머리를 그대로 따라오면 눈이 상자 안에 들어가 우클릭을 모두 가로챈다
+    const int kFrame = 50;
+    send(game, packets::play_in::ADD_ENTITY, Writer().varint(kFrame).uuid(Uuid{}).varint(game.registries.id("minecraft:entity_type", "item_frame")).f64(0).f64(64).f64(0).u8(0).u8(0).u8(0).u8(0).varint(3));
+    send(game, packets::play_in::SET_PASSENGERS, Writer().varint(1).varint(1).varint(kFrame));
+    me().pos = me().old = {8.3, 64.0, 8.7}, look(0, 0), game.entities.carry(me());
+    const Double3 hung = game.entities.find(kFrame)->pos;
+    check(hung == Double3{8.5, 65.5, 8.03125}, "나를 탄 액자의 자리: " + std::to_string(hung[0]) + " " + std::to_string(hung[1]) + " " + std::to_string(hung[2]));
+    check(pick(game).entity != kFrame, "나를 탄 액자가 조준을 가로채지 않는다");
     list(0);
     check(!game.ghost() && stands() && swaps(), "돌아온다");
     // 디스플레이의 상자. 크기가 음수여도 위아래와 양옆이 뒤집히지 않는다 (new AABB)
