@@ -6802,18 +6802,320 @@ static void limits(Bench& w, lua::Script& s) {
           Recording::shownName(ServerData("가" + std::string(300, 'x'), ""), "", true).size() == 256, "replay: 서버의 이름과 감춘 주소");
 }
 
+// 이슈 69: 멈춘 접속에서 또 켠다. 잣대는 하나다: 앞의 녹화를 아예 하지 않았을 때의 파일과 내용까지 같다
+static std::string differ(const fs::path& a, const fs::path& b) {  // 시각(ms) 말고 다른 것. 없으면 빈 글
+    const RecordingFile x(a), y(b);
+    const Read p = everything(a), q = everything(b);
+    const auto packs = [](const RecordingHead& h) { std::string all; for (const auto& one : h.packs) all += std::to_string(one.id[0]) + one.hash + " "; return all; };
+    if (!x.head.index || !y.head.index) return "차례표";
+    if (x.head.startTick != y.head.startTick || x.head.ticks != y.head.ticks || x.head.server != y.head.server || packs(x.head) != packs(y.head)) return "머리 " + std::to_string(x.head.startTick) + "/" + std::to_string(y.head.startTick) + " " + std::to_string(x.head.ticks) + "/" + std::to_string(y.head.ticks);
+    for (std::size_t i = 1; i < x.chunks.size(); i++) if (x.chunks[i].at <= x.chunks[i - 1].at || x.chunks[i].tick < x.chunks[i - 1].lastTick || x.chunks[i].ms < x.chunks[i - 1].ms) return "덩어리의 차례 " + std::to_string(i);
+    for (std::size_t i = 0; i < std::min(p.all.size(), q.all.size()); i++) {
+        const Captured &m = p.all[i], &n = q.all[i];
+        const std::size_t skip = m.state == State::Tick ? 4 : 0;  // 틱의 시각은 적는 쪽마다 다르다
+        if (m.state != n.state || m.packet.id != n.packet.id || m.packet.body.size() != n.packet.body.size() || !std::equal(m.packet.body.begin() + std::ptrdiff_t(skip), m.packet.body.end(), n.packet.body.begin() + std::ptrdiff_t(skip)))
+            return std::to_string(i) + "째: " + std::to_string(int(m.state)) + "/" + std::to_string(m.packet.id) + " 대 " + std::to_string(int(n.state)) + "/" + std::to_string(n.packet.id);
+    }
+    return p.all.size() == q.all.size() ? "" : "수 " + std::to_string(p.all.size()) + "/" + std::to_string(q.all.size());
+}
+static bool still() {  // 적는 스레드가 모두 끝날 때까지. 그래야 아래의 것을 바꿔도 된다
+    for (int i = 0; i < 2000 && Recording::writers(); i++) Sleep(5);
+    return !Recording::writers();
+}
+struct Slow {  // 디스크 흉내: 쓰기마다 묻는다. 거짓이면 자리가 없다
+    static inline std::mutex gate;
+    static inline std::function<bool(unsigned)> ask;
+    static inline bool (*real)(void*, const void*, unsigned);
+    static inline std::vector<unsigned> sizes;  // 쓴 차례대로
+    static void now(std::function<bool(unsigned)> f) { const std::lock_guard guard(gate); ask = std::move(f), sizes.clear(); }
+    static std::vector<unsigned> seen() { const std::lock_guard guard(gate); return sizes; }
+    static constexpr unsigned kSlice = 1500000;  // 이보다 큰 쓰기는 앞부분을 베끼는 것뿐이다 (덩어리 하나는 1.1 MB 까지)
+    static bool slice(unsigned n) { return n > kSlice; }
+    static auto slices() { const std::lock_guard guard(gate); return std::count_if(sizes.begin(), sizes.end(), slice); }
+    Slow() {
+        real = Recording::write;
+        Recording::write = [](void* file, const void* data, unsigned size) {
+            std::function<bool(unsigned)> f;
+            { const std::lock_guard guard(gate); f = ask, sizes.push_back(size); }
+            return f && !f(size) ? SetLastError(ERROR_DISK_FULL), false : real(file, data, size);
+        };
+    }
+    ~Slow() { now({}), check(still(), "replay: 흉내를 거두기 전에 모두 적었다"), Recording::write = real; }
+};
+template <class F> static std::string patient(F ask) {  // 앞부분을 다 베낄 때까지 다시 묻는다
+    std::string why = ask();
+    for (int i = 0; i < 2000 && why == "saving"; i++) Sleep(5), why = ask();
+    return why;
+}
+static std::string follow(Recording& r, const std::string& name, bool on = true) {  // 또 켠다. 되면 빈 글
+    return patient([&] { const char* why = r.begin(name, on, true); return std::string(why ? why : ""); });
+}
+static void again(Bench& w, lua::Script& s) {
+    const fs::path folder = w.place.home / Recording::kFolder;
+    BlockPhysics table;
+    PlayerPhysics body(table);
+    auto& bag = w.play.inventory;
+    Entity& me = *w.game.entities.find(1);
+    const auto at = [&](const std::string& name) { return folder / fs::u8path(name + ".eqr"); };
+    const auto gcb = [](const std::string& line) { const Bytes b = Writer().utf(line).data; return Writer().utf("minecraft:gcb").raw(b.data(), b.size()).data; };
+    addons::enable({"gcb"});
+    {
+        // two 는 세 번 켜고 멈춘다. once[i] 는 i 번째 것만, 지금까지처럼 한 번 켠다
+        auto two = std::make_unique<Recording>(w.game, folder, "Again");
+        std::unique_ptr<Recording> once[3];
+        for (auto& r : once) r = std::make_unique<Recording>(w.game, folder, "Again");
+        const auto everyone = [&](auto&& act) { act(*two); for (auto& r : once) act(*r); };
+        int made = 0;
+        const auto say = [&](int id, const Bytes& b, State state = State::Play) { everyone([&](Recording& r) { r.packet(state, {id, b}); }); };
+        const auto step = [&](int times) { for (; times > 0; times--) me.pos[0] += .125, everyone([&](Recording& r) { r.tick(), r.body(w.play, body); }); };
+        const auto live = [&](const std::string& mark) {  // 지나가는 것과 남는 것을 섞어 한동안. mark 는 지나가는 것에만 든다
+            for (int i = 0; i < 4; i++) {
+                say(in_::SYSTEM_CHAT, text(mark + "chat")), say(in_::PLAYER_CHAT, text(mark + "said")), say(in_::SET_TITLE_TEXT, text(mark + "title")), say(in_::SOUND, text(mark + "sound"));
+                say(in_::LEVEL_CHUNK_WITH_LIGHT, noise(150000, std::uint32_t(++made))), say(in_::LEVEL_PARTICLES, text(mark + "particles")), say(in_::CUSTOM_PAYLOAD, gcb("PARTICLE:" + mark));
+                say(in_::CUSTOM_PAYLOAD, gcb("PERSPECTIVE:" + std::to_string(made))), say(in_::BLOCK_UPDATE, Writer().i64(made).varint(made).data), say(in_::COOKIE_REQUEST, text("planted-never"));
+                InteractionEvent swing{InteractionEvent::Swing};
+                swing.animation = mark + "swing";
+                everyone([&](Recording& r) { r.event(swing); });
+                bag.item(5) = newItemStack("minecraft:apple", 1 + made % 60), bag.item(5).components["minecraft:custom_name"] = parseSnbt("\"" + mark + "item\"");
+                step(2), bag.item(5) = newItemStack("minecraft:apple", 1 + made % 60), step(1);
+            }
+            Uuid pack{};
+            pack[0] = std::uint8_t(++made);
+            say(in_::RESOURCE_PACK_PUSH, Writer().uuid(pack).utf("https://planted-url.example/p.zip").utf(made % 2 ? std::string(40, 'a') : "").boolean(true).boolean(false).data), step(1);
+            everyone([&](Recording& r) { r.stored(pack, std::string(40, 'b')); });
+            say(in_::RESPAWN, text("respawn")), everyone([](Recording& r) { for (int i = 0; i < 2; i++) r.tick(false); }), step(2);
+        };
+        say(config::REGISTRY_DATA, text("registry"), State::Configuration), say(config::FINISH_CONFIGURATION, {}, State::Configuration), say(in_::LOGIN, text("login")), step(2);
+        live("planted-0-");
+        std::shared_ptr<P> done[3];
+        bool begun = true, free = true;
+        for (int i = 0; i < 3; i++) {
+            const std::string name = std::to_string(i);
+            begun &= (!i || two->begin("more", true) == std::string("already recorded")) && follow(*two, "again " + name).empty() && !once[i]->begin("once " + name);
+            begun &= two->begin("more", true, true) == std::string("already recording") && two->begin("more", true) == std::string("already recording");
+            done[i] = two->progress;
+            if (i < 2) live("heard-" + name + "-");  // 셋째는 켜자마자 멈춘다
+            two->stop(), two->stop(), once[i]->stop();  // 두 번 멈춰도 그만이다
+            free &= two->progress->stage == P::Armed && two->last() == "again " + name && once[i]->begin("more", true, true) == std::string("already recorded");
+            if (i < 1) live("planted-between-");
+        }
+        check(begun && free, "replay: 멈춘 접속에서 또 켠다. 하나가 도는 동안은 하나뿐이다");
+        bool saved = true;
+        for (int i = 0; i < 3; i++) saved &= settled(done[i]) && settled(once[i]->progress) && done[i]->stage == P::Saved && once[i]->progress->stage == P::Saved;
+        check(saved, "replay: 접속을 떠나지 않아도 저장된다");
+        for (int i = 0; i < 3; i++) {
+            const std::string wrong = differ(at("again " + std::to_string(i)), at("once " + std::to_string(i)));
+            check(wrong.empty(), "replay: " + std::to_string(i + 1) + "번째 녹화가 그것만 켰을 때와 같다: " + wrong);
+        }
+        const std::string heard[3] = {everything(at("again 0")).raw, everything(at("again 1")).raw, everything(at("again 2")).raw};
+        const auto has = [&](int i, const char* what) { return heard[i].find(what) != std::string::npos; };
+        check(has(0, "heard-0-chat") && has(0, "heard-0-swing") && has(0, "heard-0-item") && has(1, "heard-1-chat") && !has(0, "planted") && !has(1, "planted") && !has(1, "heard-0") && !has(2, "heard") && !has(2, "planted"),
+              "replay: 앞의 녹화와 멈춘 동안의 채팅, 제목, 소리, 입자, 가방은 뒤의 녹화에 없다");
+        two.reset();
+        for (auto& r : once) r.reset();
+        check(still() && emptied(folder, ".part"), "replay: 떠나면 따라가던 것은 남지 않는다");
+        for (int i = 0; i < 3; i++) fs::remove(at("again " + std::to_string(i))), fs::remove(at("once " + std::to_string(i)));
+    }
+    {  // 채널의 이름 뒤가 글이 아니어도: 도는 녹화에는 남고, 따라가는 쪽에는 가지 않는다
+        Recording r(w.game, folder, "");
+        r.tick(), r.body(w.play, body), r.begin("odd", true), r.packet(State::Play, {in_::CUSTOM_PAYLOAD, Writer().utf("minecraft:gcb").u8(0xff).data}), r.stop();
+        const auto p = r.progress;
+        follow(r, "odd after", false), r.stop(), settled(r.progress), settled(p);
+        const auto odd = [&](const char* name) { const Read all = everything(at(name)); return std::count_if(all.all.begin(), all.all.end(), [](const Captured& c) { return c.packet.id == in_::CUSTOM_PAYLOAD && c.state == State::Play; }); };
+        check(odd("odd") == 1 && odd("odd after") == 0, "replay: 읽을 수 없는 신호도 도는 녹화에는 남는다");
+        fs::remove(at("odd")), fs::remove(at("odd after"));
+    }
+    addons::enable({});
+
+    // ---- 애드온에서 ----
+    const auto stand = [&](Recording& r) { r.tick(), r.body(w.play, body); };
+    const auto fresh = [&] { return w.host.recording = std::make_shared<Recording>(w.game, folder, ""), stand(*w.host.recording), w.host.recording->progress; };
+    int sent = 0;
+    const auto count = [&](int n, std::size_t size = 0) { for (; n > 0; n--) w.host.recording->packet(State::Play, {in_::SET_TIME, Writer().i32(sent++).raw(noise(size, std::uint32_t(sent)).data(), size).data}), stand(*w.host.recording); };
+    const auto whole = [&](const std::string& name, int until) {  // 접속의 처음부터 빠짐없이, 차례대로 있다
+        int next = 0;
+        bool order = true, start = false;
+        for (const Captured& c : everything(at(name)).all) {
+            if (c.state == State::Play && c.packet.id == in_::SET_TIME) order &= Reader(c.packet.body).i32() == next++;
+            start |= c.state == State::Own && c.packet.id == Own::Start;
+        }
+        return order && start && next == until;
+    };
+    const auto now = [&](const std::string& name) { return ask(s, "local r,why=replay.record('" + name + "') held=r or held return tostring(why or r:state())"); };
+    const auto one = [&](const std::string& name) { return patient([&] { return now(name); }); };
+    const auto stop = [&] { const auto p = w.host.recording->progress; ask(s, "held:stop()"); return p; };
+    const auto wrote = [&](std::int64_t bytes) { for (int i = 0; i < 2000 && w.host.recording->progress->bytes < bytes; i++) Sleep(5); };
+    check(ask(s, "return not pcall(replay.arm,true,1) and not pcall(replay.arm,true,'again')") == "true" && !addons::Controls::again, "replay.arm: 선택 값 검사");
+    ask(s, "replay.arm(false,{again=true})"), check(!addons::Controls::record && !addons::Controls::again, "replay.arm(false,{again=true})");
+    ask(s, "replay.arm(true,{again=false})"), check(addons::Controls::record && !addons::Controls::again, "replay.arm(true,{again=false})");
+    ask(s, "replay.arm(true,{again=true})"), check(addons::Controls::record && addons::Controls::again, "replay.arm(true,{again=true})");
+    fresh(), sent = 0, count(5);
+    check(ask(s, "return select('#',replay.recording())") == "1" && one("A") == "recording" && one("B") == "already recording" && ask(s, "return select(2,replay.recording())") == "A", "replay.recording: 도는 것");
+    count(5);
+    auto p = w.host.recording->progress;
+    check(ask(s, "local r,n=replay.recording() return tostring(r~=nil)..n..tostring(held:stop())..tostring(held:stop())") == "trueAtruefalse" && ask(s, "local r,n=replay.recording() return tostring(r)..n") == "nilA", "replay.recording: 끝난 것은 이름만");
+    check(settled(p) && ask(s, "return held:state()..tostring(replay.info('A').recording)") == "savedfalse" && whole("A", 10), "replay: 떠나지 않고 첫 녹화를 읽는다");
+    count(5);
+    check(one("A") == "name taken" && ask(s, "return file.remove('/replays/A.eqr')") == "true" && !fs::exists(at("A")) && one("A") == "recording", "replay: 첫 녹화를 지우고 같은 이름으로 또 켠다");
+    count(5), settled(stop());
+    check(whole("A", 20) && RecordingHead::read(at("A")).startTick == 16, "replay: 지운 다음의 녹화에도 접속의 처음부터 있다");
+    // 다시 켜겠다고 하지 않은 애드온에게는 한 접속에 한 번이고, 답도 전과 같다
+    ask(s, "replay.arm(true)");
+    check(!addons::Controls::again && one("C") == "already recorded" && !fs::exists(at("C")) && ask(s, "return select('#',replay.recording())") == "1", "replay: 다시 켜겠다고 하지 않았으면 지금까지대로 한 번뿐이다");
+    addons::Controls::again = true, check(one("C") == "already recorded", "replay: 다른 애드온이 바랐어도 이 애드온에게는 한 번뿐이다"), addons::Controls::again = false;
+    // 켤 때 바라지 않았으면 그 접속은 그것으로 끝이다
+    fresh(), sent = 0, count(3);
+    check(one("D") == "recording" && ask(s, "replay.arm(true,{again=true}) return held:stop()") == "true" && one("E") == "already recorded", "replay: 바란 것은 그 뒤에 켜는 녹화부터다");
+    fresh(), sent = 0, count(3), one("F"), stop(), count(3);
+    check(follow(*w.host.recording, "G", false).empty() && (count(3), w.host.recording->stop(), settled(w.host.recording->progress)) && whole("G", 9) && w.host.recording->begin("H", true, true) == std::string("already recorded"), "replay: 마지막 것 다음에는 켤 것이 없다");
+    // 서기 전에 멈춰도 또 켤 수 있고, 들어오는 중에 켜도 첫 틱부터다
+    w.host.recording = std::make_shared<Recording>(w.game, folder, ""), w.host.recording->tick(false);
+    w.host.recording->packet(State::Play, {in_::SET_TIME, Writer().i32(0).data}), one("I"), w.host.recording->packet(State::Play, {in_::SYSTEM_CHAT, text("planted-early")}), p = stop();
+    check(p->stage == P::Empty && settled(p) && !fs::exists(at("I")) && ask(s, "return select('#',replay.recording())") == "1" && one("I") == "recording", "replay: 서기 전에 멈춘 것은 세지 않는다");
+    w.host.recording->packet(State::Play, {in_::SYSTEM_CHAT, text("welcome")});
+    for (int i = 0; i < 3; i++) stand(*w.host.recording);
+    settled(stop());
+    check(whole("I", 1) && RecordingHead::read(at("I")).startTick == 2 && everything(at("I")).raw.find("planted") == std::string::npos && everything(at("I")).raw.find("welcome") != std::string::npos, "replay: 켠 다음의 인사는 있고 앞에 멈춘 동안의 것은 없다");
+    // 켜자마자 서버를 떠나도 남는다
+    fresh(), sent = 0, count(20, 50000), one("J"), p = w.host.recording->progress, w.host.recording.reset();
+    check(settled(p) && p->stage == P::Saved && whole("J", 20) && still() && emptied(folder, ".part"), "replay: 켜자마자 떠나도 처음부터 있다");
+
+    // ---- 디스크가 말썽일 때 ----
+    {
+        const Slow disk;
+        // 적던 파일이 먼저 이름을 얻고, 그다음에 베낀다. 베끼는 사이사이에 녹화를 적는다
+        static std::atomic<bool> early, hold;
+        early = false, hold = false;
+        fresh(), sent = 0, count(100, 130000), wrote(9000000);
+        const fs::path first = at("K");
+        Slow::now([first](unsigned size) { if (size > Slow::kSlice) early = early || !fs::exists(first), Sleep(120); return true; });
+        check(one("K") == "recording", "replay: 앞부분이 큰 접속에서 켠다");
+        for (int i = 0; i < 1000 && !Slow::slices(); i++) Sleep(1);
+        count(20, 130000);
+        for (int i = 0; i < 400 && Slow::slices() < 3; i++) Sleep(5);
+        const auto order = Slow::seen();
+        const auto head = std::find_if(order.begin(), order.end(), Slow::slice), tail = std::find_if(order.rbegin(), order.rend(), Slow::slice).base();
+        const auto between = std::count_if(head, tail, [](unsigned n) { return n > 100000 && n <= Slow::kSlice; });
+        check(!early && between > 0, "replay: 이름부터 얻고, 베끼는 사이에 녹화를 적는다: 조각 사이의 덩어리 " + std::to_string(between));
+        p = stop(), count(2);
+        check(settled(p) && whole("K", 120) && one("K2") == "recording", "replay: 베끼는 동안 적은 것도 모두 있다");
+        count(3), check(settled(stop()) && whole("K2", 125), "replay: 느리게 베낀 것에도 처음부터 있다");
+        // 베끼는 도중에 서버를 떠난다: 녹화는 남고, 베끼기는 그만둔다
+        Slow::now([](unsigned size) { if (size > Slow::kSlice) Sleep(250); return true; });
+        fresh(), sent = 0, count(200, 130000), wrote(20000000), one("M"), count(3);
+        for (int i = 0; i < 1000 && !Slow::slices(); i++) Sleep(1);
+        p = w.host.recording->progress;
+        const auto since = lua::Clock::now();
+        w.host.recording.reset();
+        const bool ended = still();
+        const double left = std::chrono::duration<double, std::milli>(lua::Clock::now() - since).count();
+        check(ended && p->stage == P::Saved && whole("M", 203) && left < 1000 && emptied(folder, ".part"), "replay: 베끼는 도중에 떠나면 녹화만 남기고 바로 끝낸다: " + std::to_string(left) + " ms");
+        // 멈춘 디스크에서: 기다리지 않고, 앞의 것을 지울 수 있고, 켜고 끄기를 되풀이해도 쌓이지 않는다
+        Slow::now([](unsigned) { while (hold) Sleep(1); return true; });
+        fresh(), sent = 0, count(5), one("N"), count(5), settled(stop()), count(5), hold = true;
+        const auto then = lua::Clock::now();
+        check(one("O") == "recording" && fs::remove(at("N")) && !fs::exists(at("N")) && !fs::exists(at("O")), "replay: 첫 녹화는 저장된 다음 아무도 쥐고 있지 않다");
+        count(5);
+        const std::string running = now("P");
+        p = stop();
+        std::string refused;
+        for (int i = 0; i < 20; i++) count(1), refused += now("P") == "saving" ? "" : "!";
+        const double waited = std::chrono::duration<double, std::milli>(lua::Clock::now() - then).count();
+        check(running == "already recording" && refused.empty() && p->stage == P::Saving && waited < 2000, "replay: 멈춘 디스크를 기다리지 않고, 아직이라고 답한다: " + std::to_string(waited) + " ms");
+        hold = false;
+        check(one("P") == "recording" && settled(p) && whole("O", 20), "replay: 밀렸던 것이 적히면 또 켜진다");
+        count(5), check(settled(stop()) && whole("P", 45), "replay: 밀린 다음의 것도 온전하다");
+        // 이름을 얻을 덩어리를 못 적었다: 그 녹화만 잃고, 이름도 비고, 또 켤 수 있다
+        static std::atomic<int> none;
+        none = 3, Slow::now([](unsigned) { return --none != 0; });  // 앞부분과 그 머리 다음의 것
+        one("Q"), p = w.host.recording->progress;
+        check(settled(p) && p->stage == P::Full && !fs::exists(at("Q")) && one("Q") == "recording", "replay: 한 번 못 적은 것은 다음 녹화를 망치지 않는다: " + std::to_string(int(p->stage)));
+        count(5), check(settled(stop()) && whole("Q", 50), "replay: 못 적은 다음의 것도 온전하다");
+        // 서기 전에 디스크가 찼다: 그래도 켠 것이 먼저다. 따라가는 쪽을 버리고 계속한다
+        Slow::now({}), w.host.recording = std::make_shared<Recording>(w.game, folder, ""), sent = 0, w.host.recording->tick(false);
+        const auto chunks = [&](int n) { for (; n > 0; n--) w.host.recording->packet(State::Play, {in_::SET_TIME, Writer().i32(sent++).raw(noise(1100000, std::uint32_t(sent)).data(), 1100000).data}); };
+        chunks(3), wrote(2000000), now("E"), chunks(2);
+        for (int i = 0; i < 1000 && !Slow::slices(); i++) Sleep(5);
+        none = 1, Slow::now([](unsigned size) { return size < 100000 || none-- <= 0; }), chunks(2);
+        for (int i = 0; i < 1000 && none > 0; i++) Sleep(5);
+        stand(*w.host.recording), p = w.host.recording->progress;
+        check(p->stage == P::Running && emptied(folder, ".part"), "replay: 서기 전에도 켠 녹화가 먼저다");
+        stop(), check(settled(p) && p->stage == P::Saved && whole("E", 7) && one("E2") == "no space", "replay: 서기 전에 자리가 모자랐던 것도 처음부터 있다: " + std::to_string(int(p->stage)));
+        // 베낄 자리가 없다: 녹화는 그대로고 또 켤 수만 없다
+        fresh(), sent = 0, count(60, 60000), wrote(1900000);
+        Slow::now([](unsigned size) { return size <= Slow::kSlice; });
+        one("R"), count(30, 60000), p = stop();
+        check(settled(p) && p->stage == P::Saved && whole("R", 90) && one("S") == "no space" && ask(s, "return select(2,replay.recording())") == "R" && emptied(folder, ".part"), "replay: 베낄 자리가 없어도 녹화는 온전하다");
+        // 녹화를 적을 자리가 없으면 따라가는 쪽을 버리고 그 자리에 적는다
+        Slow::now({}), fresh(), sent = 0, count(60, 60000), wrote(1900000), one("T"), count(5);
+        for (int i = 0; i < 1000 && !Slow::slices(); i++) Sleep(5);
+        none = 1, Slow::now([](unsigned size) { return size < 100000 || none-- <= 0; });
+        count(40, 60000), p = w.host.recording->progress;
+        for (int i = 0; i < 1000 && none > 0; i++) Sleep(5);
+        check(emptied(folder, ".part") && p->stage == P::Running, "replay: 자리가 모자라면 따라가는 쪽을 버린다");
+        count(5), stop(), check(settled(p) && p->stage == P::Saved && whole("T", 110) && one("U") == "no space", "replay: 자리가 모자라도 녹화는 끝까지 적는다: " + std::to_string(int(p->stage)));
+        w.host.recording.reset();
+    }
+    check(still(), "replay: 적는 스레드가 남지 않는다");
+    // 첫 녹화만 너무 커졌다. 지나가는 것은 따라가는 쪽에 쌓이지 않으니 또 켤 수 있다
+    const auto largest = std::exchange(Recording::largest, std::uint64_t(1) << 20);
+    fresh(), sent = 0, count(5), one("V"), p = w.host.recording->progress;
+    for (int i = 0; i < 8; i++) w.host.recording->packet(State::Play, {in_::SYSTEM_CHAT, noise(1100000, std::uint32_t(i))}), count(1);
+    settled(p), count(5), ask(s, "replay.arm(true)"), addons::Controls::again = true;
+    const std::string other = one("W");  // 저 혼자 끝난 다음에도 다시 켜겠다고 하지 않은 애드온에게는 한 번이다
+    ask(s, "replay.arm(true,{again=true})");
+    check(ask(s, "return held:state()") == "too large" && other == "already recorded" && one("W") == "recording", "replay: 너무 커서 끝난 다음에도 켠다: " + other);
+    count(5), check(settled(stop()) && whole("W", 23), "replay: 큰 것의 다음 녹화");
+    // 서기도 전에 끝난 것은 이름을 쥐고 있지 않는다
+    w.host.recording = std::make_shared<Recording>(w.game, folder, ""), w.host.recording->tick(false), one("Y"), p = w.host.recording->progress;
+    for (int i = 0; i < 3; i++) w.host.recording->packet(State::Play, {in_::SYSTEM_CHAT, noise(1100000, std::uint32_t(i))});
+    const bool large = settled(p) && p->stage == P::Large;
+    const std::string twice = one("Y");
+    check(large && twice == "recording" && !fs::exists(at("Y")), "replay: 서기 전에 너무 커졌으면 그 이름으로 또 켠다: " + twice);
+    w.host.recording.reset(), check(still(), "replay: 한도를 되돌리기 전에 모두 적었다"), Recording::largest = largest;
+    check(emptied(folder, ".part"), "replay: 임시 파일이 남지 않는다");
+
+    // ---- 드는 시간 ----
+    fresh(), sent = 0;
+    for (int i = 0; i < 12; i++) count(30, 150000), wrote(std::int64_t(i) * 1000000);
+    auto size = std::int64_t(w.host.recording->progress->bytes);
+    for (int quiet = 0; quiet < 20; quiet++, Sleep(10)) if (const std::int64_t now = w.host.recording->progress->bytes; now != size) size = now, quiet = 0;  // 밀린 것을 다 적을 때까지
+    const auto passed = [](auto since) { return std::chrono::duration<double, std::milli>(lua::Clock::now() - since).count(); };
+    auto then = lua::Clock::now();
+    one("X");
+    const double asked = passed(then);
+    while (!fs::exists(at("X"))) Sleep(1);
+    const double named = passed(then);
+    then = lua::Clock::now(), p = stop();
+    const double stopped = passed(then);
+    settled(p);
+    const double saved = passed(then);
+    check(whole("X", 360) && stopped < 50, "replay: 큰 것도 처음부터 있다");
+    std::printf("녹화: 앞부분 %.1f MB. 켜기 %.1f ms, 이름을 얻기까지 %.0f ms, 멈추기 %.2f ms, 베끼기가 끝나 저장되기까지 %.0f ms\n", double(size) / 1e6, asked, named, stopped, saved);
+    w.host.recording.reset(), ask(s, "held=nil replay.arm(true)"), still();
+    for (const char* name : {"A", "D", "E", "F", "G", "I", "J", "K", "K2", "M", "O", "P", "Q", "R", "T", "V", "W", "X"}) fs::remove(at(name));
+    check(emptied(folder, ".part") && ask(s, "return #replay.list()") == std::to_string(std::count_if(fs::directory_iterator(folder), fs::directory_iterator(), [](const auto& e) { return e.path().extension() == ".eqr"; })), "replay: 시험한 것을 치웠다");
+}
+
 static void crash(const fs::path& at) {  // 딸린 프로세스에서: 적다가 스스로 죽는다
     Game game("data", nullptr);
     Interaction play(game, "data");
     BlockPhysics table;
     PlayerPhysics body(table);
-    Recording kept(game, at / Recording::kFolder, "Crash"), armed(game, at / Recording::kFolder, "Armed");
+    Recording kept(game, at / Recording::kFolder, "Crash"), armed(game, at / Recording::kFolder, "Armed"), twice(game, at / Recording::kFolder, "Twice"), slow(game, at / Recording::kFolder, "Slow");
+    static bool (*real)(void*, const void*, unsigned);
+    real = Recording::write, Recording::write = [](void* file, const void* data, unsigned size) { if (size > 1500000) Sleep(900); return real(file, data, size); };  // slow 가 베끼는 조각. 죽을 때까지 끝나지 않는다
+    slow.tick(), slow.body(play, body);
+    for (int i = 0; i < 150; i++) slow.packet(State::Play, {in_::LEVEL_CHUNK_WITH_LIGHT, noise(130000, std::uint32_t(i))}), slow.tick(), slow.body(play, body);
+    for (int i = 0; i < 2000 && slow.progress->bytes < 14000000; i++) Sleep(5);
     const auto since = lua::Clock::now();
     int n = 0;
     for (; lua::Clock::now() - since < std::chrono::milliseconds(3500); Sleep(10)) {
         const Packet p{in_::SET_TIME, Writer().i32(n).data};
-        for (Recording* r : {&kept, &armed}) { r->packet(State::Play, p); if (n % 5 == 0) r->tick(), r->body(play, body); }
-        if (++n == 20 && kept.begin("crash")) break;
+        for (Recording* r : {&kept, &armed, &twice, &slow}) { r->packet(State::Play, p); if (n % 5 == 0) r->tick(), r->body(play, body); }
+        if (++n == 20 && (kept.begin("crash") || twice.begin("one", true) || slow.begin("slow", true))) break;
+        if (n == 60) twice.stop();
+        if (n == 80 && !follow(twice, "two").empty()) break;
     }
     put(at / "count.txt", std::to_string(n) + " " + std::to_string(kept.progress->seconds()));
     TerminateProcess(GetCurrentProcess(), 7);
@@ -6835,8 +7137,16 @@ static void crashed() {
     std::ifstream(at / "count.txt") >> sent >> seconds;
     std::vector<std::string> files;
     for (const auto& e : fs::directory_iterator(at / "replays")) files.push_back(e.path().filename().u8string());
-    check(files == std::vector<std::string>{"crash.eqr"}, "replay: 죽어도 녹화만 남고 켜지 않은 것은 사라진다: " + std::to_string(files.size()));
-    if (files.empty()) return;
+    std::sort(files.begin(), files.end());
+    check(files == std::vector<std::string>{"crash.eqr", "one.eqr", "slow.eqr", "two.eqr"}, "replay: 죽어도 녹화만 남고 켜지 않은 것과 따라가던 것은 사라진다: " + std::to_string(files.size()));
+    if (files.size() != 4) return;
+    for (const char* name : {"one.eqr", "slow.eqr", "two.eqr"}) {
+        const RecordingFile in(at / "replays" / name);
+        int next = 0;
+        bool order = true;
+        for (const Captured& c : everything(at / "replays" / name).all) if (c.state == State::Play && c.packet.id == in_::SET_TIME) order &= Reader(c.packet.body).i32() == next++;
+        check(order && (name[0] == 'o' ? in.head.index && next == 60 : !in.head.index && next > 80 && in.head.length() > .5), std::string("replay: 죽어도 앞의 것은 온전하고 뒤의 것은 1초쯤 앞까지 읽힌다: ") + name + " " + std::to_string(next) + "/" + std::to_string(sent));
+    }
     const RecordingFile in(at / "replays/crash.eqr");
     int next = 0;
     bool order = true;
@@ -7459,18 +7769,19 @@ static void screening(Bench& pen) {  // pen: 채팅을 줄로 나눠 읽을 때 
     addons::TabHost::now = had;
 }
 
-static void all() {
+static void all(bool quick = false) {
     Bench w(true);
     w.place.home = kRoot / "record";
     fs::create_directories(w.place.home);
     w.feed.hud.guests = addons::chat(w.place);
     addons::Link link(w.bridge());
     link.event(addons::Join), link.tick();
-    session(w, w.script("kit")), limits(w, w.script("kit")), captured(w), crashed();
+    session(w, w.script("kit")), limits(w, w.script("kit")), again(w, w.script("kit")), captured(w), crashed();
     link.event(addons::Leave);
     addons::reload();
-    check(!addons::Controls::record, "replay: 다시 읽거나 끄면 다음 접속은 적지 않는다");
+    check(!addons::Controls::record && !addons::Controls::again, "replay: 다시 읽거나 끄면 다음 접속은 적지 않는다");
     w.feed.hud.guests.clear();
+    if (quick) return;
     screening(w);
     addons::reload();
 }
@@ -7533,6 +7844,12 @@ int main(int argc, char** argv) try {
         Bench w;
         w.feed.hud.guests = addons::chat(w.place);
         fs::create_directories(w.place.home), replays::workers(w.script("all"), {});
+        return std::printf("%d/%d\n", count - bad, count), bad ? 1 : 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--recordings") {  // 녹화만 빨리
+        fs::remove_all(kRoot);
+        put(kRoot / "names/kit/addon.json", manifest("kit")), put(kRoot / "names/kit/main.lua", "");
+        addons::load(kRoot / "names", {}), replays::all(true);
         return std::printf("%d/%d\n", count - bad, count), bad ? 1 : 0;
     }
     if (argc > 2 && std::string(argv[1]) == "--names") return names(argv[2]), bad ? 1 : 0;

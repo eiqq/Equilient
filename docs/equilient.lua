@@ -287,9 +287,10 @@ function Session:reconnect(options) end
 ---@param session integer|Session
 function sessions.reconnect(session, options) end
 
----With `true` every connection from the next one on is written to a temporary file from its beginning. Without `replay.record` that file is gone when the player leaves, also after a crash. One add-on is enough to switch it on. It is off again when the add-on is switched off or reloaded without calling it.
+---With `true` every connection from the next one on is written to a temporary file from its beginning. With `{again = true}` a connection can be recorded more than once, see below. Without `replay.record` that file is gone when the player leaves, also after a crash. One add-on is enough to switch it on. It is off again when the add-on is switched off or reloaded without calling it.
 ---@param on boolean
-function replay.arm(on) end
+---@param options? any
+function replay.arm(on, options) end
 
 ---Starts the recording now. It begins with the world, the player and the inventory as they are at this moment. Called while the player is still coming in, for example in `"join"`, it begins as soon as the player stands in the world. Until then `rec:time()` is 0, but chat that arrives from the call on is kept. What came before is kept only to build the world: earlier chat, titles, sounds and particles are not in the file. The name follows the rules of Files, without a folder and without an ending.
 ---@param name string
@@ -313,7 +314,7 @@ function Recording:state() end
 ---@return boolean
 function Recording:stop() end
 
----The recording that is running on the connection in front. After a reload (F3+T) the add-on takes it over with this.
+---The recording that is running on the connection in front. After a reload (F3+T) the add-on takes it over with this. `nil` when none is running. An add-on that asked for `again` then also gets the name of the last one that this connection had.
 ---@return Recording|nil
 ---@return any
 function replay.recording() end

@@ -198,7 +198,7 @@ void Running::refresh(bool send) {
     Controls::wheel = nullptr, Controls::lens = nullptr;
     Controls::filters = 0, Controls::chatLimit = Controls::sentLimit = 100, Controls::serverColumns = 1, Controls::serverSort = Controls::Saved, Controls::serverRecent = 0;
     Controls::serverAddress = Controls::serverPreview = Controls::confirmLeave = false, Controls::packScreen = true, Controls::backgroundFps = 0;
-    Controls::brand = Controls::language = nullptr, Controls::unsignedChat = Controls::record = false;
+    Controls::brand = Controls::language = nullptr, Controls::unsignedChat = Controls::record = Controls::again = false;
     std::uint64_t brand = 0, lang = 0, sort = 0;
     WindowHost::Habits window;
     bool bar = true;
@@ -212,7 +212,7 @@ void Running::refresh(bool send) {
         if (c.serverSort && c.sortOrder > sort) Controls::serverSort = c.serverSort, sort = c.sortOrder;
         Controls::serverAddress |= c.serverAddress, Controls::serverPreview |= c.serverPreview, Controls::confirmLeave |= c.confirmLeave, Controls::packScreen &= !c.barePacks;
         if (c.backgroundFps) Controls::backgroundFps = Controls::backgroundFps ? std::min(Controls::backgroundFps, c.backgroundFps) : c.backgroundFps;
-        Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat, Controls::record |= c.record;
+        Controls::filters += c.filter, Controls::unsignedChat |= c.unsignedChat, Controls::record |= c.record, Controls::again |= c.again;
         window.grab |= c.window.grab, bar &= c.bar;
         if (c.window.minimize) window.minimize = window.minimize.value_or(false) || *c.window.minimize;
         if (!c.window.title.empty()) window.title = c.window.title;

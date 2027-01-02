@@ -175,41 +175,153 @@ std::vector<Captured> RecordingFile::read(std::size_t chunk) {
 }
 
 // ---- 적는 스레드 ----
-struct Recording::Disk {
-    struct Job { Bytes head, raw; RecordingChunk span; int length; fs::path name; std::shared_ptr<void> claim; };  // length: 여기까지의 길이 (ms) · name: 이제부터 이 이름으로 남는다 · claim: 그때까지 맡아 둔 이름
+// 한 접속의 파일들을 스레드 하나가 맡는다. 오래된 파일의 일이 늘 먼저다: 녹화를 적고 남는 틈에 따라가는 쪽을 베끼고 적는다
+struct Recording::File {
+    struct Job { Bytes head, raw; RecordingChunk span; int length = 0; fs::path name; std::shared_ptr<void> claim; std::shared_ptr<File> fork; };  // length: 여기까지의 길이 (ms) · name: 이제부터 이 이름으로 남는다 · claim: 그때까지 맡아 둔 이름 · fork: 이 일의 앞까지가 이것의 앞부분이기도 하다
+    enum State { New, Waiting, Copying, Ready, Sealed };  // Waiting, Copying: 앞부분을 다른 파일에서 베껴 와야 한다 · Sealed: 더 적을 것이 없다
+    File(std::shared_ptr<Progress> p, State s) : progress(std::move(p)), state(s) {}
     const std::shared_ptr<Progress> progress;
-    const fs::path folder;
-    std::mutex lock;  // 아래의 것을 지킨다
-    std::condition_variable wake;
+    std::atomic<State> state;           // 적는 스레드만 바꾼다
+    // Disk::lock 이 지키는 것
     std::deque<Job> jobs;
+    std::shared_ptr<File> fork;         // 다음 일에 실려 갈 것
     std::size_t waiting = 0;
-    bool closing = false, broken = false;  // broken: 더 적지 못한다
-    static void launch(const std::shared_ptr<Disk>& disk);  // 게임은 끝나기를 기다리지 않는다
+    bool wanted = false, closing = false, broken = false;  // wanted: 녹화다. 아니면 끝날 때 버린다 · broken: 더 적지 못한다
+    // 적는 스레드만 보는 것
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    fs::path at;                        // 이름을 얻기 전의 파일
+    std::vector<RecordingChunk> index;
+    std::int64_t end = RecordingHead::kSize;
+    bool kept = false;                  // 이름을 얻었다
+    int length = 0;                     // 적은 데까지
+    std::shared_ptr<File> source;       // 앞부분을 여기서 베끼는 중이다. cut 까지, 차례표는 rows 까지
+    std::int64_t cut = 0;
+    std::size_t rows = 0;
+    int readers = 0;                    // 이것을 베끼는 중인 파일의 수. 그동안은 손을 놓지 않는다
+    bool needed() const { return wanted || std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.fork && !j.fork->closing; }); }
+};
 
-    Disk(std::shared_ptr<Progress> p, fs::path f) : progress(std::move(p)), folder(std::move(f)) {}
-    ~Disk() { close(); }
-    void run();
+struct Recording::Disk {
+    explicit Disk(fs::path f) : folder(std::move(f)) {}
+    const fs::path folder;
+    std::mutex lock;
+    std::condition_variable wake;
+    std::vector<std::shared_ptr<File>> files;  // 오래된 것부터. 끝난 것은 적는 스레드가 빼고, 비면 그 스레드도 끝난다
+    static void launch(const std::shared_ptr<Disk>& disk);  // 게임은 끝나기를 기다리지 않는다
+    static void fail(File& f, Progress::Stage why, int length) {  // lock 을 쥐고 부른다. length: 적은 데까지
+        for (File::Job& job : f.jobs) if (job.fork) fail(*job.fork, why, 0);  // 앞부분이 모자라니 함께 안 된다
+        if (f.fork) fail(*std::exchange(f.fork, nullptr), why, 0);
+        f.broken = f.closing = true, f.wanted = f.kept, f.jobs.clear(), f.waiting = 0;  // 자리가 나기를 기다리는 쪽이 있다
+        f.progress->last = length, f.progress->turn(why);
+    }
 
 private:
-    HANDLE file = INVALID_HANDLE_VALUE;
-    void close() { if (file != INVALID_HANDLE_VALUE) CloseHandle(std::exchange(file, INVALID_HANDLE_VALUE)); }
-    bool put(std::int64_t at, const Bytes& data) {
+    enum Step { Create, Copy, Write, Seal, Close };
+    std::shared_ptr<File> next(Step& step) const {
+        for (const auto& f : files) {
+            if (!f->closing || f->needed()) {
+                if (f->state == File::New) return step = Create, f;
+                if (f->state == File::Copying) return step = Copy, f;
+                if (f->state == File::Waiting) continue;
+                if (!f->jobs.empty()) return step = Write, f;
+                if (!f->closing) continue;
+                if (f->state != File::Sealed) return step = Seal, f;
+            }
+            if (!f->readers) return step = Close, f;
+        }
+        return nullptr;
+    }
+    static Progress::Stage failure() {
+        const DWORD e = GetLastError();
+        logWarn("A recording could not be written: error %lu", e);
+        return e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? Progress::Full : Progress::Broken;
+    }
+    static bool seek(const File& f, std::int64_t at) {
         LARGE_INTEGER to;
         to.QuadPart = at;
-        return SetFilePointerEx(file, to, nullptr, FILE_BEGIN) && write(file, data.data(), unsigned(data.size()));
+        return SetFilePointerEx(f.handle, to, nullptr, FILE_BEGIN) != 0;
     }
-    void open(const fs::path& at, DWORD access, DWORD how) {  // 백신이나 색인이 방금 생긴 것을 보고 있으면 잠깐 막힌다
-        for (int i = 0; i < 200; i++) {
-            if (file = CreateFileW(at.c_str(), access, FILE_SHARE_READ, nullptr, how, FILE_FLAG_OPEN_REPARSE_POINT, nullptr); file != INVALID_HANDLE_VALUE) return;
-            const DWORD why = GetLastError();
-            Sleep(20), SetLastError(why);
+    static bool get(const File& f, std::int64_t at, Bytes& out) {
+        DWORD got = 0;
+        return seek(f, at) && ReadFile(f.handle, out.data(), DWORD(out.size()), &got, nullptr) && got == out.size();
+    }
+    static bool put(const File& f, std::int64_t at, const Bytes& data) { return seek(f, at) && write(f.handle, data.data(), unsigned(data.size())); }
+    bool keep(const File& f, std::int64_t at, const Bytes& data) {  // 녹화를 적을 자리가 없으면 켜지 않은 쪽을 버려서라도
+        if (put(f, at, data)) return true;
+        const DWORD why = GetLastError();
+        if ((why != ERROR_DISK_FULL && why != ERROR_HANDLE_DISK_FULL) || !yield(f)) return SetLastError(why), false;
+        return put(f, at, data);
+    }
+    bool yield(const File& f) {
+        std::vector<std::shared_ptr<File>> spare;
+        {
+            const std::lock_guard guard(lock);
+            if (f.wanted) for (const auto& g : files) if (g->handle != INVALID_HANDLE_VALUE && !g->needed()) fail(*g, Progress::Full, 0), spare.push_back(g);
         }
+        for (const auto& g : spare) logWarn("The disk is full. This connection cannot be recorded again"), shut(*g);
+        return !spare.empty();
     }
-    bool doom(bool on) {  // 손을 놓으면 윈도우가 지운다. 게임이 갑자기 꺼져도 남지 않는다
+    static HANDLE open(const fs::path& at, DWORD access, DWORD how, int tries = 200) {  // 백신이나 색인이 방금 생긴 것을 보고 있으면 잠깐 막힌다
+        for (int i = 0; i < tries; i++) {
+            if (const HANDLE h = CreateFileW(at.c_str(), access, FILE_SHARE_READ, nullptr, how, FILE_FLAG_OPEN_REPARSE_POINT, nullptr); h != INVALID_HANDLE_VALUE) return h;
+            const DWORD why = GetLastError();
+            if (tries > 1) Sleep(20);
+            SetLastError(why);
+        }
+        return INVALID_HANDLE_VALUE;
+    }
+    static bool doom(const File& f, bool on) {  // 손을 놓으면 윈도우가 지운다. 게임이 갑자기 꺼져도 남지 않는다
         FILE_DISPOSITION_INFO info{BOOLEAN(on)};
-        return SetFileInformationByHandle(file, FileDispositionInfo, &info, sizeof info) != 0;
+        return SetFileInformationByHandle(f.handle, FileDispositionInfo, &info, sizeof info) != 0;
     }
-    bool rename(const fs::path& to) {
+    static void release(File& f) { if (f.source) f.source->readers--, f.source.reset(); }
+    static void shut(File& f) {
+        release(f);
+        if (f.handle == INVALID_HANDLE_VALUE) return;
+        CloseHandle(std::exchange(f.handle, INVALID_HANDLE_VALUE));
+        if (!f.kept) DeleteFileW(f.at.c_str());  // doom 을 모르는 디스크에서
+    }
+
+    std::optional<Progress::Stage> create(File& f) {
+        static std::atomic<int> made{0};
+        f.at = folder / (kTemporary + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++made) + kPart);
+        if (link(folder)) SetLastError(ERROR_ACCESS_DENIED);
+        else f.handle = open(f.at, GENERIC_READ | GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES, CREATE_NEW, f.state == File::New ? 200 : 1);  // 베낄 것 때문에 녹화가 기다리지 않는다
+        if (f.handle == INVALID_HANDLE_VALUE) return failure();
+        doom(f, true);
+        if (f.state == File::New) f.state = File::Ready;
+        return {};
+    }
+    std::optional<Progress::Stage> copy(File& f) {  // 한 조각씩. 그 사이에 녹화가 밀리지 않는다
+        if (f.handle == INVALID_HANDLE_VALUE) if (const auto why = create(f)) return why;
+        if (f.end < f.cut) {
+            Bytes block(std::size_t(std::min<std::int64_t>(f.cut - f.end, 4 << 20)));
+            if (!get(*f.source, f.end, block) || !put(f, f.end, block)) return failure();
+            f.end += std::int64_t(block.size());
+        }
+        if (f.end < f.cut) return {};
+        f.index.assign(f.source->index.begin(), f.source->index.begin() + std::ptrdiff_t(f.rows));  // 덩어리의 자리도 같다
+        f.progress->bytes = f.end, f.state = File::Ready, release(f);
+        return {};
+    }
+    std::optional<Progress::Stage> store(const std::shared_ptr<File>& file, File::Job& job) {
+        File& f = *file;
+        if (job.fork && job.fork->state == File::Waiting) job.fork->source = file, job.fork->cut = f.end, job.fork->rows = f.index.size(), job.fork->state = File::Copying, f.readers++;
+        if (!job.raw.empty()) {
+            const Bytes packed = compress(Packing::Gzip, job.raw.data(), job.raw.size());
+            Writer w;
+            w.raw("EQCH", 4).i32(int(packed.size())).i32(int(job.raw.size())), mark(w, job.span), w.raw(packed.data(), packed.size());
+            if (std::uint64_t(f.end) + w.data.size() + 8 + 24 * (f.index.size() + 1) > largest) return Progress::Large;  // 끝에 차례표가 붙는다
+            if (packed.empty()) return Progress::Broken;
+            if (!keep(f, f.end, w.data)) return failure();
+            job.span.at = f.end, f.index.push_back(job.span), f.end += std::int64_t(w.data.size()), f.progress->bytes = f.end;
+        }
+        if (!job.head.empty() && !keep(f, 0, job.head)) return failure();
+        if (!job.name.empty() && !rename(f, job.name)) return Progress::Broken;
+        if (f.kept) f.length = job.length;
+        return {};
+    }
+    static bool rename(File& f, const fs::path& to) {
         const std::wstring& name = to.native();
         Bytes room(sizeof(FILE_RENAME_INFO) + name.size() * sizeof(wchar_t));
         auto* info = reinterpret_cast<FILE_RENAME_INFO*>(room.data());
@@ -217,83 +329,69 @@ private:
         std::memcpy(info->FileName, name.data(), info->FileNameLength);
         const auto moved = [&] {
             for (int i = 0; i < 200; i++) {
-                if (SetFileInformationByHandle(file, FileRenameInfo, info, DWORD(room.size()))) return true;
+                if (SetFileInformationByHandle(f.handle, FileRenameInfo, info, DWORD(room.size()))) return true;
                 const DWORD why = GetLastError();
                 if (why == ERROR_ALREADY_EXISTS) break;
                 Sleep(20), SetLastError(why);
             }
             return false;
         };
-        if (!doom(false) || !moved()) return logWarn("A recording could not get its name: error %lu", GetLastError()), doom(true), false;
-        close();  // 지울 수 있게 연 손으로 쥐고 있으면 다른 곳에서 읽지도 못한다
-        open(to, GENERIC_WRITE, OPEN_EXISTING);
-        return true;
+        if (!doom(f, false) || !moved()) return logWarn("A recording could not get its name: error %lu", GetLastError()), doom(f, true), false;
+        f.kept = true;
+        CloseHandle(f.handle);  // 지울 수 있게 연 손으로 쥐고 있으면 다른 곳에서 읽지도 못한다
+        f.handle = open(to, f.readers ? GENERIC_READ | GENERIC_WRITE : GENERIC_WRITE, OPEN_EXISTING);
+        return f.handle != INVALID_HANDLE_VALUE;
     }
+    static void seal(File& f) {
+        f.state = File::Sealed;
+        if (!f.kept) return;
+        if (seek(f, f.end)) SetEndOfFile(f.handle);  // 쓰다 만 덩어리. 여기서부터는 안 되어도 앞의 것이 그대로 읽힌다
+        Writer w;
+        w.raw("EQIX", 4).i32(int(f.index.size()));
+        for (const RecordingChunk& c : f.index) w.i64(c.at), mark(w, c);
+        if (put(f, f.end, w.data) && put(f, kIndexAt, Writer().i64(f.end).data)) f.progress->bytes = f.end + std::int64_t(w.data.size());
+    }
+    void finish(const std::shared_ptr<File>& f) {
+        f->state = File::Sealed, shut(*f);
+        {
+            const std::lock_guard guard(lock);
+            files.erase(std::find(files.begin(), files.end(), f));
+        }
+        f->progress->turn(Progress::Saved);
+    }
+    void run();
 };
 
 void Recording::Disk::run() {
-    static std::atomic<int> made{0};
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    const fs::path at = folder / (kTemporary + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++made) + kPart);
     std::error_code none;
     for (int i = 0; i < 100 && !fs::is_directory(folder, none); i++) if (!fs::create_directories(folder, none)) Sleep(20);  // 방금 지운 폴더는 손이 다 떨어질 때까지 다시 만들지 못한다
-    if (!link(folder)) {
-        for (fs::directory_iterator it(folder, none), end; !none && it != end; it.increment(none)) if (leftover(it->path().filename().native())) DeleteFileW(it->path().c_str());  // 다른 창이 쓰는 것은 지워지지 않는다
-        open(at, GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES, CREATE_NEW);
-    }
-    const auto failure = [] { const DWORD e = GetLastError(); logWarn("A recording could not be written: error %lu", e); return e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? Progress::Full : Progress::Broken; };
-    std::optional<Progress::Stage> why;
-    const bool mine = file != INVALID_HANDLE_VALUE;
-    if (!mine) why = failure();
-    else doom(true);
-    std::vector<RecordingChunk> index;
-    std::int64_t end = RecordingHead::kSize;
-    bool kept = false;
-    int length = 0;  // 적은 데까지
-    while (!why) {
-        Job job;
+    if (!link(folder)) for (fs::directory_iterator it(folder, none), last; !none && it != last; it.increment(none)) if (leftover(it->path().filename().native())) DeleteFileW(it->path().c_str());  // 다른 창이 쓰는 것은 지워지지 않는다
+    for (;;) {
+        Step step{};
+        std::shared_ptr<File> f;
+        File::Job job;
         {
             std::unique_lock guard(lock);
-            wake.wait(guard, [this] { return closing || !jobs.empty(); });
-            if (jobs.empty()) break;
-            job = std::move(jobs.front()), jobs.pop_front();
+            wake.wait(guard, [&] { return (f = next(step)) || files.empty(); });
+            if (!f) return;
+            if (step == Write) job = std::move(f->jobs.front()), f->jobs.pop_front();
         }
-        if (!job.raw.empty()) {
-            const Bytes packed = compress(Packing::Gzip, job.raw.data(), job.raw.size());
-            Writer w;
-            w.raw("EQCH", 4).i32(int(packed.size())).i32(int(job.raw.size())), mark(w, job.span), w.raw(packed.data(), packed.size());
-            if (std::uint64_t(end) + w.data.size() + 8 + 24 * (index.size() + 1) > largest) why = Progress::Large;  // 끝에 차례표가 붙는다
-            else if (packed.empty()) why = Progress::Broken;
-            else if (!put(end, w.data)) why = failure();
-            else job.span.at = end, index.push_back(job.span), end += std::int64_t(w.data.size());
+        std::optional<Progress::Stage> why;
+        try {
+            if (step == Create) why = create(*f);
+            else if (step == Copy) why = copy(*f);
+            else if (step == Write) why = store(f, job);
+            else if (step == Seal) seal(*f);
+            else finish(f);
+        } catch (const std::exception& e) {
+            logWarn("A recording could not be written: %s", e.what()), why = Progress::Broken;
         }
-        if (!why && !put(0, job.head)) why = failure();
-        if (!why && !job.name.empty()) {
-            kept = rename(job.name);
-            if (!kept || file == INVALID_HANDLE_VALUE) why = Progress::Broken;
-        }
-        if (!why && kept) length = job.length;
-        progress->bytes = end;
+        job.claim.reset();  // 실패를 알리기 전에. 그 이름으로 바로 다시 켤 수 있다
         const std::lock_guard guard(lock);
-        waiting -= job.raw.size();
+        f->waiting -= job.raw.size();
+        if (why) fail(*f, *why, f->length);
     }
-    if (why) {
-        const std::lock_guard guard(lock);
-        broken = true, jobs.clear(), waiting = 0, progress->last = length;
-        progress->turn(*why);
-    }
-    if (kept) {  // 여기서부터는 안 되어도 앞의 것이 그대로 읽힌다
-        LARGE_INTEGER to;
-        to.QuadPart = end;
-        if (SetFilePointerEx(file, to, nullptr, FILE_BEGIN)) SetEndOfFile(file);  // 쓰다 만 덩어리
-        Writer w;
-        w.raw("EQIX", 4).i32(int(index.size()));
-        for (const RecordingChunk& c : index) w.i64(c.at), mark(w, c);
-        if (put(end, w.data) && put(kIndexAt, Writer().i64(end).data)) progress->bytes = end + std::int64_t(w.data.size());
-    }
-    close();
-    if (mine && !kept) DeleteFileW(at.c_str());  // doom 을 모르는 디스크에서
-    progress->turn(Progress::Saved);
 }
 
 // ---- 게임 스레드 ----
@@ -317,10 +415,15 @@ std::string Recording::shownName(const ServerData& s, const std::string& host, b
     return s.name.substr(0, most);
 }
 
-Recording::Recording(const Game& g, const fs::path& at, const std::string& server) : game(g), folder(fs::absolute(at)), disk(std::make_shared<Disk>(progress, folder)) {
+Recording::Recording(const Game& g, const fs::path& at, const std::string& server) : game(g), folder(fs::absolute(at)), disk(std::make_shared<Disk>(folder)), tape(std::make_unique<Track>()) {
     head.game = packets::kVersionName, head.protocol = packets::kProtocolVersion, head.server = server;
     head.date = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    tape->progress = progress, tape->file = std::make_shared<File>(progress, File::New), disk->files.push_back(tape->file);
     Disk::launch(disk);
+}
+Recording::~Recording() {
+    stop();
+    if (tape) end(*tape, Progress::Saving);
 }
 
 void Recording::Disk::launch(const std::shared_ptr<Disk>& disk) {
@@ -328,13 +431,22 @@ void Recording::Disk::launch(const std::shared_ptr<Disk>& disk) {
     { const std::lock_guard guard(all->lock); all->count++; }
     std::thread([disk, all] {
         try { disk->run(); } catch (const std::exception& e) {
-            logWarn("A recording could not be written: %s", e.what()), disk->progress->turn(Progress::Broken);
-            const std::lock_guard guard(disk->lock);
-            disk->broken = true, disk->jobs.clear(), disk->waiting = 0;  // 자리가 나기를 기다리는 쪽이 있다
+            logWarn("A recording could not be written: %s", e.what());
+            std::vector<std::shared_ptr<File>> left;
+            {
+                const std::lock_guard guard(disk->lock);
+                for (const auto& f : disk->files) fail(*f, Progress::Broken, f->length);
+                left.swap(disk->files);
+            }
+            for (const auto& f : left) shut(*f);
         }
         const std::lock_guard guard(all->lock);
         all->count--, all->gone.notify_all();
     }).detach();
+}
+int Recording::writers() {
+    const std::lock_guard guard(crew()->lock);
+    return crew()->count;
 }
 
 bool Recording::keeps(State state, int id) {
@@ -348,10 +460,14 @@ void Recording::packet(State state, const Packet& p) try {
     const bool setup = state == State::Configuration;
     if (!setup && (p.id == in_::LOGIN || p.id == in_::RESPAWN)) hands = nullptr, self = nullptr;  // 새 몸은 아직 자리가 없다
     if (p.id == (setup ? int(config::RESOURCE_PACK_PUSH) : int(in_::RESOURCE_PACK_PUSH))) return pack(state, p);
+    bool passing = false;
+    const bool on = running();  // 적는 스레드가 그 사이에 끝낼 수 있다. 한 번만 본다
     if (p.id == (setup ? int(config::CUSTOM_PAYLOAD) : int(in_::CUSTOM_PAYLOAD))) {
-        if (!drawn(p.body, progress->stage == Progress::Armed)) return;
-    } else if (!keeps(state, p.id) || (!setup && progress->stage == Progress::Armed && among(kFleeting, p.id))) return;
-    add(state, p.id, p.body);
+        if (!drawn(p.body, !on)) return;
+        if (on && tape) try { passing = !drawn(p.body, true); } catch (const ProtocolError&) { passing = true; }
+    } else if (!keeps(state, p.id)) return;
+    else if (passing = !setup && among(kFleeting, p.id); passing && !on) return;
+    add(state, p.id, p.body, passing);
 } catch (const ProtocolError&) {}  // 깨진 패킷은 처리하는 쪽이 알린다
 
 void Recording::pack(State state, const Packet& p) {  // 주소에는 개인의 표가, 묻는 글에는 무엇이든 들 수 있다. 해시만 남긴다
@@ -374,11 +490,11 @@ void Recording::stored(const Uuid& id, const std::string& hash) {
 
 void Recording::event(const InteractionEvent& e) {
     using E = InteractionEvent;
-    if (progress->stage != Progress::Running || e.kind == E::EditBlock || e.kind == E::EditMinecart) return;  // 뒤의 둘은 화면을 여는 것이다
+    if (!running() || e.kind == E::EditBlock || e.kind == E::EditMinecart) return;  // 뒤의 둘은 화면을 여는 것이다
     Writer w;
     w.varint(e.kind).i32(e.pos.x).i32(e.pos.y).i32(e.pos.z).varint(e.state).varint(e.face).varint(e.hand).varint(e.stage).utf(e.animation).varint(e.duration).varint(e.entity).varint(int(e.use)).varint(e.sound).f32(e.strength);
     if (e.transform) { const std::string rule = snbt(*e.transform); w.raw(rule.data(), rule.size()); }
-    add(State::Own, Own::Act, w.data);
+    add(State::Own, Own::Act, w.data, true);
 }
 
 void Recording::tick(bool loaded) {
@@ -389,7 +505,7 @@ void Recording::tick(bool loaded) {
 void Recording::body(const Interaction& play, const PlayerPhysics& p) {
     hands = &play, self = &p;
     if (!asked.empty()) start();
-    const Entity* me = progress->stage == Progress::Running ? game.entities.find(game.playerId) : nullptr;
+    const Entity* me = running() ? game.entities.find(game.playerId) : nullptr;
     if (!me) return;
     const bool flags[] = {me->onGround, p.shiftDown(), p.sprinting, p.crouching, p.swimming, p.fallFlying, p.autoSpinAttack, game.flying, play.destroying(), play.handsBusy()};
     int bits = 0;
@@ -407,7 +523,7 @@ void Recording::body(const Interaction& play, const PlayerPhysics& p) {
         for (const double v : mount->pos) w.f64(v);
         w.f32(mount->yRot).f32(mount->xRot);
     }
-    if (w.data != lastBody) add(State::Own, Own::Body, lastBody = std::move(w.data));
+    if (w.data != lastBody) add(State::Own, Own::Body, lastBody = std::move(w.data), true);
     // 가방은 만지는 즉시 내가 바꾸고, 맞으면 서버가 다시 보내지 않는다. 서버가 바꾼 칸도 함께 적힌다: 가려내는 것보다 틀릴 일이 없다
     const bool all = bag.empty();
     bag.resize(kItems);
@@ -415,7 +531,7 @@ void Recording::body(const Interaction& play, const PlayerPhysics& p) {
         const ItemStack& now = play.inventory.item(i);
         if (!all && Inventory::same(bag[std::size_t(i)], now)) continue;
         const std::string text = snbt(Inventory::storedItem(bag[std::size_t(i)] = now));
-        add(State::Own, Own::Item, Writer().u8(i).raw(text.data(), text.size()).data);
+        add(State::Own, Own::Item, Writer().u8(i).raw(text.data(), text.size()).data, true);
     }
 }
 
@@ -434,16 +550,22 @@ bool Recording::busy(const fs::path& file) {  // 쓰는 손잡이가 있으면 �
     return CloseHandle(h), false;
 }
 
-const char* Recording::begin(const std::string& name) {
-    const auto refusal = [this] {
-        const int s = progress->stage;
-        return s == Progress::Armed ? nullptr : s == Progress::Running ? "already recording" : s <= Progress::Saved ? "already recorded" : Progress::kStages[s];
-    };
-    if (const char* why = refusal()) return why;
-    const fs::path file = folder / fs::u8path(name + kEnding);
+const char* Recording::refusal(bool more) const {
+    if (take && take->live()) return "already recording";
+    if (!tape) return progress->stage <= Progress::Saved ? "already recorded" : Progress::kStages[progress->stage];  // 적던 파일이 그 녹화가 되었다
+    if (!more && !made.empty()) return "already recorded";
+    if (const int stage = tape->progress->stage; stage != Progress::Armed) return Progress::kStages[stage];
+    const File::State now = tape->file->state;
+    return now == File::Waiting || now == File::Copying ? "saving" : nullptr;  // 앞부분을 아직 다 베끼지 못했다. 그 앞의 녹화에 기대어 켜면 하나의 실패로 둘을 잃는다
+}
+
+const char* Recording::begin(const std::string& name, bool follow, bool more) {
+    if (const char* why = refusal(more)) return why;
+    stop();  // 저 혼자 끝난 녹화를 놓는다: 너무 크거나, 디스크가 찼거나. 시작하지 못했으면 이름도 쥐고 있다
+    fs::path file = folder / fs::u8path(name + kEnding);
     auto mine = reserve(file);
     if (!mine) return "name taken";
-    auto answer = background([file, folder = folder, room = waiting]() -> const char* {
+    auto answer = background([file, folder = folder, room = waiting + (follow ? std::size_t(tape->progress->bytes) : 0)]() -> const char* {
         std::error_code none;
         if (fs::exists(fs::symlink_status(file, none))) return "name taken";
         const auto left = fs::space(folder, none);
@@ -451,63 +573,100 @@ const char* Recording::begin(const std::string& name) {
     });
     // 애드온이 기다리고 있다. 디스크가 잠들어 답이 늦으면 괜찮은 것으로 본다: 그래도 있는 이름이면 rename 이 덮지 않고 실패한다
     if (answer.wait_for(std::chrono::milliseconds(patience)) == std::future_status::ready) if (const char* why = answer.get()) return why;
-    title = name;
-    if (int was = Progress::Armed; !progress->stage.compare_exchange_strong(was, Progress::Running)) return refusal();
-    asked = file, claim = std::move(mine);
-    if (hands) start();
-    return live() ? nullptr : Progress::kStages[progress->stage];
+    std::string called = name;
+    std::unique_ptr<Track> next;
+    if (follow) next = std::make_unique<Track>(), next->progress = std::make_shared<Progress>(), next->file = std::make_shared<File>(next->progress, File::Waiting);
+    flush(*tape);  // 여기까지가 둘 모두의 앞부분이다
+    {
+        const std::lock_guard guard(disk->lock);
+        disk->files.reserve(disk->files.size() + 1);
+        if (int was = Progress::Armed; !tape->progress->stage.compare_exchange_strong(was, Progress::Running)) return refusal(more);
+        tape->file->wanted = true;
+        if (next) disk->files.push_back(tape->file->fork = next->file);
+    }
+    take = std::move(tape), tape = std::move(next), progress = take->progress;
+    title.swap(called), asked = std::move(file), claim = std::move(mine);
+    return hands ? start() : nullptr;
 }
 
-void Recording::start() {
+const char* Recording::start() {
     const fs::path file = std::exchange(asked, {});
-    flush();
-    head.startTick = ticks, head.startMs = now(), progress->begun = Clock::now();
-    lastBody.clear(), bag.clear(), body(*hands, *self);
-    add(State::Own, Own::Start, {}), flush(file, std::move(claim));
+    auto mine = std::move(claim);
+    flush(*take);
+    if (take->live()) {
+        head.startTick = ticks, head.startMs = now(), progress->begun = Clock::now();
+        lastBody.clear(), bag.clear(), body(*hands, *self);
+        add(State::Own, Own::Start, {}, true);
+        if (flush(*take, file, std::move(mine))) return made = title, nullptr;
+    }
+    return Progress::kStages[take->progress->stage];
 }
 
 void Recording::stop() {
-    if (!live()) return;
-    flush(), end(asked.empty() ? Progress::Saving : Progress::Empty);
+    if (!take) return;
+    if (take->live()) {
+        if (asked.empty()) flush(*take);
+        end(*take, asked.empty() ? Progress::Saving : Progress::Empty);
+    }
     asked.clear(), claim.reset();  // 시작하기 전에 그만두었으면 이름을 놓는다
+    take.reset();
+    if (tape) progress = tape->progress;
 }
 
-void Recording::add(State state, int id, const Bytes& body) {
+void Recording::add(State state, int id, const Bytes& body, bool passing) {
     const int ms = now();
-    if (state != State::Own && (pending.data.size() >= kChunk || ms - from.ms >= kEvery)) flush();  // 틱과 그 틱의 몸은 갈라놓지 않는다
-    if (pending.data.empty()) from.tick = ticks, from.ms = ms;
-    pending.u8(int(state)).i32(id).i32(std::int32_t(body.size())).raw(body.data(), body.size());
+    for (Track* t : {take.get(), passing ? nullptr : tape.get()}) {
+        if (!t || !t->live()) continue;
+        if (state != State::Own && (t->pending.data.size() >= kChunk || ms - t->from.ms >= kEvery)) flush(*t);  // 틱과 그 틱의 몸은 갈라놓지 않는다
+        if (t->pending.data.empty()) t->from.tick = ticks, t->from.ms = ms;
+        t->pending.u8(int(state)).i32(id).i32(std::int32_t(body.size())).raw(body.data(), body.size());
+    }
 }
 
-void Recording::flush(const fs::path& name, std::shared_ptr<void> claim) {
-    if (!live() || (pending.data.empty() && name.empty())) return;
+bool Recording::flush(Track& t, fs::path name, std::shared_ptr<void> claim) {
+    if (!t.live() || (t.pending.data.empty() && name.empty())) return false;
     head.ticks = ticks, head.ms = now();
-    const int length = head.ms - head.startMs;
-    Disk::Job job{head.bytes(), std::exchange(pending.data, {}), {0, from.tick, from.ms, head.ticks, head.ms}, length, name, std::move(claim)};
+    File::Job job;
+    job.head = head.bytes(), job.span = {0, t.from.tick, t.from.ms, head.ticks, head.ms}, job.length = head.ms - head.startMs, job.name = std::move(name), job.claim = std::move(claim);
     {
         const std::lock_guard guard(disk->lock);
-        if (disk->broken) return;
-        if (disk->waiting + job.raw.size() <= waiting) {
-            disk->waiting += job.raw.size(), disk->jobs.push_back(std::move(job));
-            progress->last = length;
-            return disk->wake.notify_one();
+        File& f = *t.file;
+        if (f.broken) return false;
+        const std::size_t size = t.pending.data.size();
+        if (f.waiting + size <= waiting) {
+            f.jobs.push_back(std::move(job));  // 메모리가 없어 던지면 pending 은 그대로 남는다
+            f.jobs.back().raw.swap(t.pending.data), f.jobs.back().fork = std::move(f.fork), f.waiting += size, t.progress->last = f.jobs.back().length;
+            return disk->wake.notify_one(), true;
         }
     }
-    end(Progress::Slow);
+    Bytes().swap(t.pending.data), end(t, Progress::Slow);
+    return false;
+}
+
+void Recording::end(Track& t, Progress::Stage why) {
+    t.progress->turn(why);
+    {
+        const std::lock_guard guard(disk->lock);
+        File& f = *t.file;
+        if (f.fork) f.jobs.emplace_back().fork = std::move(f.fork);
+        if (why == Progress::Empty) f.wanted = false;
+        f.closing = true;
+    }
+    disk->wake.notify_one();
 }
 
 // ---- 새로 짓기 ----
-RecordingWriter::RecordingWriter(const fs::path& folder, const RecordingHead& like) : disk(std::make_shared<Recording::Disk>(progress, fs::absolute(folder))) {
+RecordingWriter::RecordingWriter(const fs::path& folder, const RecordingHead& like) : disk(std::make_shared<Recording::Disk>(fs::absolute(folder))), file(std::make_shared<Recording::File>(progress, Recording::File::New)) {
     head.game = like.game, head.protocol = like.protocol, head.server = like.server, head.date = like.date;
-    Recording::Disk::launch(disk);
+    disk->files.push_back(file), Recording::Disk::launch(disk);
 }
 RecordingWriter::~RecordingWriter() {
-    { const std::lock_guard guard(disk->lock); disk->closing = true; }
+    { const std::lock_guard guard(disk->lock); file->closing = true; }
     disk->wake.notify_one();
 }
 bool RecordingWriter::room() const {
     const std::lock_guard guard(disk->lock);
-    return disk->broken || disk->waiting < Recording::waiting / 4;
+    return file->broken || file->waiting < Recording::waiting / 4;
 }
 void RecordingWriter::add(double seconds, State state, int id, const Bytes& body) {
     if (ms < 0) zero = seconds, ms = 0;
@@ -536,22 +695,16 @@ void RecordingWriter::add(double seconds, State state, int id, const Bytes& body
 void RecordingWriter::flush(const fs::path& name, std::shared_ptr<void> claim) {
     if (pending.data.empty() && name.empty()) return;
     head.ticks = ticks, head.ms = std::max(0, ms);
-    Recording::Disk::Job job{head.bytes(), std::exchange(pending.data, {}), {0, from.tick, from.ms, head.ticks, head.ms}, head.ms - head.startMs, name, std::move(claim)};
+    Recording::File::Job job{head.bytes(), std::exchange(pending.data, {}), {0, from.tick, from.ms, head.ticks, head.ms}, head.ms - head.startMs, name, std::move(claim), {}};
     {
         const std::lock_guard guard(disk->lock);
-        if (!disk->broken) disk->waiting += job.raw.size(), disk->jobs.push_back(std::move(job));
+        if (!file->broken) file->waiting += job.raw.size(), file->jobs.push_back(std::move(job));
     }
     disk->wake.notify_one();
 }
-void RecordingWriter::finish(const fs::path& file, std::shared_ptr<void> claim) {
-    flush(file, std::move(claim)), progress->turn(RecordingProgress::Saving);
-    { const std::lock_guard guard(disk->lock); disk->closing = true; }
-    disk->wake.notify_one();
-}
-
-void Recording::end(Progress::Stage why) {
-    progress->turn(why);
-    { const std::lock_guard guard(disk->lock); disk->closing = true; }
+void RecordingWriter::finish(const fs::path& to, std::shared_ptr<void> claim) {
+    flush(to, std::move(claim)), progress->turn(RecordingProgress::Saving);
+    { const std::lock_guard guard(disk->lock); file->wanted = !file->broken || file->wanted, file->closing = true; }
     disk->wake.notify_one();
 }
 

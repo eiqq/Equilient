@@ -145,7 +145,7 @@ struct Controls {
     static inline bool (*wheel)(double amount) = nullptr;
     static inline void (*debug)(const std::function<void(const DebugLines&)>& show) = nullptr;  // F3 를 띄운 동안 그릴 때마다. 애드온에는 틱마다 한 번만 묻는다
     static inline bool unsignedChat = false;  // 다음 접속부터 열쇠를 알리지 않는다. 열쇠가 없으면 서명도 없다
-    static inline bool record = false;        // 다음 접속부터 처음부터 적어 둔다 (recording.h)
+    static inline bool record = false, again = false;  // 다음 접속부터 처음부터 적어 둔다 (recording.h) · 녹화를 멈춘 뒤에도 계속 따라가 또 켤 수 있게
     static inline const std::string *language = nullptr, *brand = nullptr;
     static inline int chatLimit = 100, sentLimit = 100, filters = 0;
     static inline int serverColumns = 1;  // 서버 목록의 한 줄에 많아야 몇
