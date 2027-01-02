@@ -23,6 +23,8 @@ int push(lua_State* l, const Tab& t) {
     if (t.window) lua_pushboolean(l, 1), lua_setfield(l, -2, "window");
     lua_pushinteger(l, t.unread), lua_setfield(l, -2, "unread");
     if (!t.reason.empty()) text("reason", t.reason);
+    if (!t.previous.empty()) text("previous", t.previous);
+    if (!t.origin.empty()) text("origin", t.origin);
     luaL_setmetatable(l, kSession);
     return 1;
 }
@@ -119,6 +121,8 @@ int reconnect(lua_State* l) {
     if (!lua_isnoneornil(l, 2)) luaL_checktype(l, 2, LUA_TTABLE);
     const auto wants = [&](const char* name) { return lua_istable(l, 2) && option(l, 2, name) && lua_toboolean(l, -1); };
     const bool origin = wants("origin"), previous = wants("previous");
+    const Script& s = script(l);
+    if ((origin || previous) && !s.inKey && !s.inClick && !s.gesture) if (const auto t = find(id); t && t->front) return answer(l, false);  // 놀던 서버를 떠나는 것은 플레이어가 누른 때에만
     return answer(l, TabHost::now && TabHost::now->reconnect(id, origin, previous));
 }
 

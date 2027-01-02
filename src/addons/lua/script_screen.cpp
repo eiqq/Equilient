@@ -842,9 +842,13 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
     // 필수 화면의 가운데에는 손대지 않는다. 타이틀에서는 아래의 새 판 알림과 판 번호도 가리지 않는다
     int edge() const { return info.protectedMenu ? std::max(0, width / 2 - 110) : width; }
     int floor() const { return titled(info) ? std::max(0, height - 24) : height; }
+    bool low(const Widget& w) const { return info.below && w.box.y >= info.below; }  // 게임의 마지막 단추 밑에 있다
+    bool open(double x, double y) const { return y < floor() && (x < edge() || (info.below && y >= info.below)); }  // 애드온의 위젯이 있을 수 있는 자리
     void draw(GuiGraphics& g, int x, int y, float partial) override {
-        if (pages.empty() || !edge()) return;
-        if (info.protectedMenu) g.enableScissor(0, 0, edge(), floor());
+        if (pages.empty() || (!edge() && !info.below)) return;
+        const auto keep = [&](bool low) { if (info.protectedMenu) low ? g.enableScissor(0, info.below, width, floor()) : g.enableScissor(0, 0, edge(), floor()); };
+        const auto free = [&] { if (info.protectedMenu) g.disableScissor(); };
+        keep(false);
         for (const auto& p : pages) if (p->owner) {
             p->budget = {};
             if (!p->draws.empty()) p->dispatch([&] {
@@ -854,34 +858,36 @@ struct Layers final : Screen, std::enable_shared_from_this<Layers> {
                 });
             });
         }
+        free();
         for (const auto& p : pages) if (p->owner && !p->controls.empty()) p->dispatch([&] {
             g.nextStratum();
             for (auto& c : p->controls) {
                 const auto clip = p->follow(c);
+                keep(low(*c.widget));
                 if (clip) g.enableScissor(clip->x, clip->y, clip->right(), clip->bottom());
                 c.widget->draw(g, x, y, partial);
                 if (clip) g.disableScissor();
+                free();
                 if (!p->owner) return;
             }
-            if (p->focused()) p->focused()->drawPreedit(g);
+            if (const Widget* w = p->focused()) keep(low(*w)), p->focused()->drawPreedit(g), free();
         });
-        if (info.protectedMenu) g.disableScissor();
     }
     Page* hit(double x, double y, bool wheel = false) const {
-        if (x >= edge() || y >= floor()) return nullptr;
+        if (!open(x, y)) return nullptr;
         for (auto it = pages.rbegin(); it != pages.rend(); ++it) if ((*it)->owner) {
             bool found = false;
             for (auto& child : (*it)->controls) {
                 const auto clip = (*it)->follow(child);
                 if (clip && (wheel || x < clip->x || y < clip->y || x >= clip->right() || y >= clip->bottom())) child.widget->hidden = true;  // 다음에 그릴 때 돌아온다. 휠은 두루마리의 것이다
-                found |= child.widget->enabled() && child.widget->hitTest(x,y);
+                found |= child.widget->enabled() && child.widget->hitTest(x,y) && (x < edge() || low(*child.widget));
             }
             if (found) return it->get();
         }
         return nullptr;
     }
     bool pressed(const MousePress& e) override {
-        auto* p = choosingKey() && e.x < edge() && e.y < floor() ? focus : hit(e.x, e.y);
+        auto* p = choosingKey() && open(e.x, e.y) ? focus : hit(e.x, e.y);
         if (focus != p) host.lastPreedit.reset();
         if (focus && focus != p) {
             if (focus->waiting) std::exchange(focus->waiting, nullptr)->refresh(false);
